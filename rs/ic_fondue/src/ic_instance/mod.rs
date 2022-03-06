@@ -6,8 +6,6 @@ use ic_types::malicious_behaviour::MaliciousBehaviour;
 use ic_types::p2p::build_default_gossip_config;
 use ic_types::{Height, NodeId, NumBytes, PrincipalId};
 use node_software_version::NodeSoftwareVersion;
-use phantom_newtype::AmountOf;
-use serde::{Deserialize, Serialize};
 use std::collections::{hash_map::DefaultHasher, BTreeMap};
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
@@ -18,9 +16,8 @@ pub mod port_allocator;
 /// Builder object to declare a topology of an InternetComputer. Used as input
 /// to the IC Manager.
 #[derive(Clone, Debug, Default)]
-pub struct InternetComputer {
+pub struct LegacyInternetComputer {
     pub initial_version: Option<NodeSoftwareVersion>,
-    pub vm_allocation: Option<VmAllocation>,
     pub subnets: Vec<Subnet>,
     pub malicious_behaviours: BTreeMap<NodeId, MaliciousBehaviour>,
     pub node_operator: Option<PrincipalId>,
@@ -30,15 +27,7 @@ pub struct InternetComputer {
     pub ssh_readonly_access_to_unassigned_nodes: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub enum VmAllocation {
-    #[serde(rename = "distributeWithinSingleHost")]
-    DistributeWithinSingleHost,
-    #[serde(rename = "distributeAcrossDcs")]
-    DistributeAcrossDcs,
-}
-
-impl InternetComputer {
+impl LegacyInternetComputer {
     pub fn new() -> Self {
         Self::default()
     }
@@ -339,19 +328,10 @@ impl Default for Subnet {
         }
     }
 }
-
-pub type NrOfVCPUs = AmountOf<VCPUs, u64>;
-pub type AmountOfMemoryKiB = AmountOf<MemoryKiB, u64>;
-
-pub enum VCPUs {}
-pub enum MemoryKiB {}
-
 /// A builder for the initial configuration of a node.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Node {
     pub malicious_behaviour: Option<MaliciousBehaviour>,
-    pub vcpus: Option<NrOfVCPUs>,
-    pub memory_kibibytes: Option<AmountOfMemoryKiB>,
 }
 
 impl Node {
