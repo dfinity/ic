@@ -73,7 +73,7 @@ class Test_Experiment(TestCase):
         report.evaluate_summaries = MagicMock()
 
         exp = ExperimentMock()
-        exp.canister_ids = ["abc"]
+        exp.canister_ids = {"foorbar": ["abc"]}
         exp.init_experiment()
         exp.start_experiment()
         exp.run_experiment({})
