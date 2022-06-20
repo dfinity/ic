@@ -1,12 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_library")
 
+package(default_visibility = ["//visibility:public"])
+
 filegroup(
     name = "sources",
     srcs = glob(
         ["**"],
         exclude = ["target/**"],
     ),
-    visibility = ["//visibility:public"],
 )
 
 rust_library(
@@ -19,7 +20,6 @@ rust_library(
     proc_macro_deps = [
         "@crate_index//:async-trait",
     ],
-    visibility = ["//rs/crypto:__subpackages__"],
     deps = [
         "//rs/protobuf",
         "//rs/types/types",
