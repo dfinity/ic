@@ -2,7 +2,7 @@
 
 set -e
 
-# Generate a deterministic IPV6 address.
+# Generate a deterministic IPv6 address.
 
 SCRIPT="$(basename $0)[$$]"
 METRICS_DIR="/run/node_exporter/collector_textfile"
@@ -16,7 +16,7 @@ for argument in "${@}"; do
             ;;
         -h | --help)
             echo 'Usage:
-Generate Deterministic IPV6 Address
+Generate Deterministic IPv6 Address
 
 Arguments:
   -c=, --config=        specify the config.ini configuration file (Default: /boot/config/config.ini)
@@ -78,7 +78,7 @@ function read_variables() {
     done <"${CONFIG}"
 }
 
-# Generate a deterministic IPV6 address based on the:
+# Generate a deterministic IPv6 address based on the:
 #  - Deterministic MAC
 #  - Node index
 function generate_deterministic_ipv6() {
@@ -91,10 +91,10 @@ function generate_deterministic_ipv6() {
 
     echo "${DETERMINISTIC_IPV6}"
 
-    write_log "Using deterministically generated IPV6 address: ${DETERMINISTIC_IPV6}"
+    write_log "Using deterministically generated IPv6 address: ${DETERMINISTIC_IPV6}"
     write_metric "hostos_generate_deterministic_ipv6" \
         "0" \
-        "HostOS generate deterministic IPV6 address" \
+        "HostOS generate deterministic IPv6 address" \
         "gauge"
 }
 
