@@ -1,9 +1,9 @@
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, ::prost::Message)]
 pub struct Cycles {
     #[prost(bytes = "vec", tag = "2")]
     pub raw_cycles: ::prost::alloc::vec::Vec<u8>,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, ::prost::Message)]
 pub struct Funds {
     #[prost(uint64, tag = "2")]
     pub icp: u64,
@@ -45,14 +45,14 @@ pub struct Request {
     #[prost(message, optional, tag = "7")]
     pub cycles_payment: ::core::option::Option<Cycles>,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, ::prost::Message)]
 pub struct RejectContext {
     #[prost(uint64, tag = "1")]
     pub reject_code: u64,
     #[prost(string, tag = "2")]
     pub reject_message: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, ::prost::Message)]
 pub struct Response {
     #[prost(message, optional, tag = "1")]
     pub originator: ::core::option::Option<super::super::super::types::v1::CanisterId>,
@@ -69,7 +69,7 @@ pub struct Response {
 }
 /// Nested message and enum types in `Response`.
 pub mod response {
-    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, ::prost::Oneof)]
     pub enum ResponsePayload {
         #[prost(bytes, tag = "5")]
         Data(::prost::alloc::vec::Vec<u8>),
