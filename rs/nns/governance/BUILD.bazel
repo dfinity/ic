@@ -1,8 +1,11 @@
 load("@rules_rust//rust:defs.bzl", "rust_library")
 load("@rules_rust//cargo:cargo_build_script.bzl", "cargo_build_script")
 load("//bazel:canisters.bzl", "rust_canister")
+load("//bazel:prost.bzl", "generated_files_check")
 
 package(default_visibility = ["//visibility:public"])
+
+exports_files(["canister/governance.did"])
 
 filegroup(
     name = "sources",
@@ -16,6 +19,11 @@ filegroup(
         allow_empty = True,
     )],
     visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "protos",
+    srcs = glob(["proto/**"]),
 )
 
 DEPENDENCIES = [
@@ -67,10 +75,9 @@ cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
     aliases = ALIASES,
-    build_script_env = {
-        "CARGO_PKG_VERSION": "0.8.0",
-    },
+    data = [],  # build script data (e.g. template files) goes here
     edition = "2018",
+    version = "0.8.0",
     deps = BUILD_DEPENDENCIES,
 )
 
@@ -97,5 +104,24 @@ rust_canister(
     deps = DEPENDENCIES + [
         ":governance",
         ":build_script",
+    ],
+)
+
+generated_files_check(
+    name = "check_generated_files",
+    srcs = ["tests/check_generated_files.rs"],
+    data = glob(["gen/**"]) + [
+        ":protos",
+        "//rs/types/base_types:protos",
+        "//rs/nns/common:protos",
+        "//rs/rosetta-api/ledger_canister:protos",
+        "//rs/sns/root:protos",
+        "//rs/sns/swap:protos",
+    ],
+    manifest_dir = "rs/nns/governance",
+    deps = [
+        "//rs/nns/governance/protobuf_generator:lib",
+        "//rs/test_utilities/compare_dirs",
+        "@crate_index//:tempfile",
     ],
 )
