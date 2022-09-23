@@ -1,35 +1,66 @@
 #!/bin/bash
 
-set -ex
+set -euox pipefail
 
-WLOC_ICX_PROXY="/run/ic-node/etc/default/icx-proxy"
+readonly BOOT_CONFIG='/boot/config'
+readonly TMPLT_FILE='/etc/default/icx-proxy.tmplt'
+readonly RUN_DIR='/run/ic-node/etc/default'
 
-# Move active configuration and prepare it for updates
-if [ "$(cat /boot/config/deployment_type)" == "dev" ]; then
-    cp -a /etc/default/icx-proxy.test "$WLOC_ICX_PROXY"
-else
-    cp -a /etc/default/icx-proxy "$WLOC_ICX_PROXY"
-fi
+INVALID_SSL=
 
-if [ ! -f "/boot/config/nginxdomain.conf" ]; then
-    echo "nginxdomain.conf is not provided. icx-proxy won't be configured. " 1>&2
-    exit 1
-fi
+function err() {
+    echo "[$(date +'%Y-%m-%dT%H:%M:%S%z')]: $*" >&2
+}
 
-# Read limited set of keys. Be extra-careful quoting values as it could
-# otherwise lead to executing arbitrary shell code!
-while IFS="=" read -r key value; do
-    case "${key}" in
-        "DOMAIN") DOMAIN="${value}" ;;
-        "TLD") TLD="${value}" ;;
-    esac
-done </boot/config/nginxdomain.conf
+# Read the config variables. The files must be of the form
+# "key=value" for each line with a specific set of keys permissible (see
+# code below).
+function read_variables() {
+    local -r CERT_DIR="${BOOT_CONFIG}/certs"
 
-if [[ -z "$DOMAIN" ]] || [[ -z "$TLD" ]]; then
-    echo "\$DOMAIN or \$TLD variable not set. icx-proxy won't be configured. " 1>&2
-    exit 1
-fi
+    if [[ ! -d "${BOOT_CONFIG}" ]]; then
+        err "missing node configuration directory: ${BOOT_CONFIG}"
+        exit 1
+    fi
+    if [ ! -f "${BOOT_CONFIG}/bn_vars.conf" ]; then
+        err "missing domain configuration: ${BOOT_CONFIG}/bn_vars.conf"
+        exit 1
+    fi
 
-sed -i -e "s/{{DOMAIN}}/${DOMAIN}/g" -e "s/{{TLD}}/${TLD}/g" "$WLOC_ICX_PROXY"
+    # Disable SSL checking if we don't have real certs
+    if [[ ! -f "${CERT_DIR}/fullchain.pem" ]] || [[ ! -f "${CERT_DIR}/privkey.pem" ]] || [[ ! -f "${CERT_DIR}/chain.pem" ]]; then
+        SSL_OPTIONS="--danger-accept-invalid-ssl"
+    fi
 
-mount --bind "$WLOC_ICX_PROXY" /etc/default/icx-proxy
+    # Read limited set of keys. Be extra-careful quoting values as it could
+    # otherwise lead to executing arbitrary shell code!
+    while IFS="=" read -r key value; do
+        case "${key}" in
+            "domain") DOMAIN="${value}" ;;
+        esac
+    done <"${BOOT_CONFIG}/bn_vars.conf"
+
+    if [[ -z "${DOMAIN:-}" ]]; then
+        err "missing domain configuration value(s): $(cat "${BOOT_CONFIG}/bn_vars.conf")"
+        exit 1
+    fi
+}
+
+function generate_icx_proxy_config() {
+    # Create config dir
+    mkdir -p "${RUN_DIR}"
+
+    # Move configuration and prepare it
+    cp -a "${TMPLT_FILE}" "$RUN_DIR/icx-proxy"
+    sed -i \
+        -e "s/{{DOMAIN}}/${DOMAIN}/g" \
+        -e "s/{{SSL_OPTIONS}}/${SSL_OPTIONS:-}/g" \
+        "$RUN_DIR/icx-proxy"
+}
+
+function main() {
+    read_variables
+    generate_icx_proxy_config
+}
+
+main "$@"
