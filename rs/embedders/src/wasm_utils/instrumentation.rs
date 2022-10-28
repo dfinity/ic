@@ -94,10 +94,11 @@
 //! bound by the length of the longest execution path consisting of
 //! non-reentrant basic blocks.
 
-use super::{errors::into_parity_wasm_error, wasm_module_builder::WasmModuleBuilder};
-use ic_replicated_state::canister_state::WASM_PAGE_SIZE_IN_BYTES;
+use super::{
+    errors::into_parity_wasm_error, wasm_module_builder::WasmModuleBuilder, InstrumentationOutput,
+    Segments,
+};
 use ic_replicated_state::NumWasmPages;
-use ic_sys::{PageBytes, PageIndex, PAGE_SIZE};
 use ic_types::methods::WasmMethod;
 use ic_types::NumInstructions;
 use ic_wasm_types::{BinaryEncodedWasm, WasmInstrumentationError};
@@ -107,10 +108,7 @@ use parity_wasm::elements::{
     BlockType, BulkInstruction, ExportEntry, FuncBody, FunctionType, GlobalEntry, GlobalType,
     InitExpr, Instruction, Instructions, Internal, Local, Module, Section, Type, ValueType,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
 use std::convert::TryFrom;
-use std::iter::FromIterator;
 
 // The indicies of injected functions.
 enum InjectedImports {
@@ -227,125 +225,6 @@ fn inject_helper_functions(module: Module) -> Module {
         }
     }
     module
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Segment {
-    offset: usize,
-    #[serde(with = "serde_bytes")]
-    bytes: Vec<u8>,
-}
-
-/// Vector of heap data chunks with their offsets.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Segments(Vec<Segment>);
-
-impl FromIterator<(usize, Vec<u8>)> for Segments {
-    fn from_iter<T: IntoIterator<Item = (usize, Vec<u8>)>>(iter: T) -> Self {
-        Segments(
-            iter.into_iter()
-                .map(|(offset, bytes)| Segment { offset, bytes })
-                .collect(),
-        )
-    }
-}
-
-impl Segments {
-    // Returns the slice of the internal data. For testing purposes only.
-    #[doc(hidden)]
-    pub fn into_slice(self) -> Vec<(usize, Vec<u8>)> {
-        self.0
-            .into_iter()
-            .map(|seg| (seg.offset, seg.bytes))
-            .collect()
-    }
-
-    pub fn validate(
-        &self,
-        initial_wasm_pages: NumWasmPages,
-    ) -> Result<(), WasmInstrumentationError> {
-        let initial_memory_size =
-            (initial_wasm_pages.get() as usize) * WASM_PAGE_SIZE_IN_BYTES as usize;
-        for Segment { offset, bytes } in self.0.iter() {
-            let out_of_bounds = match offset.checked_add(bytes.len()) {
-                None => true,
-                Some(end) => end > initial_memory_size,
-            };
-            if out_of_bounds {
-                return Err(WasmInstrumentationError::InvalidDataSegment {
-                    offset: *offset,
-                    len: bytes.len(),
-                });
-            }
-        }
-        Ok(())
-    }
-
-    // Takes chunks extracted from data, and creates pages out of them, by mapping
-    // them to the corresponding page, leaving uninitialized parts filled with
-    // zeros.
-    pub fn as_pages(&self) -> Vec<(PageIndex, PageBytes)> {
-        self.0
-            .iter()
-            // We go over all chunks and split them into multiple chunks if they cross page
-            // boundaries.
-            .flat_map(|Segment { offset, bytes }| {
-                // First, we determine the size of the first chunk, which is equal to the chunk
-                // itself, if it does not cross the page boundary.
-                let first_chunk_size = std::cmp::min(bytes.len(), PAGE_SIZE - (offset % PAGE_SIZE));
-                let mut split_chunks = vec![(*offset, bytes[..first_chunk_size].to_vec())];
-                // If the chunk crosses the page boundary, split the rest of it into
-                // page-sized chunks and compute the correct offset for them.
-                split_chunks.extend_from_slice(
-                    bytes[first_chunk_size..]
-                        .chunks(PAGE_SIZE)
-                        .enumerate()
-                        .map(move |(chunk_num, chunk)| {
-                            (
-                                offset + first_chunk_size + PAGE_SIZE * chunk_num,
-                                chunk.to_vec(),
-                            )
-                        })
-                        .collect::<Vec<(usize, Vec<u8>)>>()
-                        .as_slice(),
-                );
-                split_chunks
-            })
-            // Second, after we know, that no chunk crosses the page boundary, simply fold all of
-            // them into a map page_num -> page. Whenever we map a chunk into its page,
-            // we simply copy its bytes to the right place inside the page.
-            .fold(HashMap::new(), |mut acc, (offset, bytes)| {
-                let page_num = offset / PAGE_SIZE;
-                let list = acc
-                    .entry(PageIndex::new(page_num as u64))
-                    .or_insert_with(|| [0; PAGE_SIZE]);
-                let local_offset = offset % PAGE_SIZE;
-                list[local_offset..local_offset + (bytes.len() as usize)].copy_from_slice(&bytes);
-                acc
-            })
-            .into_iter()
-            .collect()
-    }
-}
-
-pub struct InstrumentationOutput {
-    /// All exported methods that are relevant to the IC.
-    /// Methods relevant to the IC are:
-    ///     - Queries (e.g. canister_query ___)
-    ///     - Updates (e.g. canister_update ___)
-    ///     - System methods (e.g. canister_init)
-    /// Other methods are assumed to be private to the module and are ignored.
-    pub exported_functions: BTreeSet<WasmMethod>,
-
-    /// Data segements.
-    pub data: Segments,
-
-    /// Instrumented Wasm binary.
-    pub binary: BinaryEncodedWasm,
-
-    /// The time it takes to compile this module is comparable to executing this
-    /// many instructions.
-    pub compilation_cost: NumInstructions,
 }
 
 #[derive(Default)]
