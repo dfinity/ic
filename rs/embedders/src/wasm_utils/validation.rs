@@ -1,7 +1,7 @@
 //! This module is responsible for validating the wasm binaries that are
 //! installed on the Internet Computer.
 
-use super::errors::into_parity_wasm_error;
+use super::{errors::into_parity_wasm_error, WasmImportsDetails, WasmValidationDetails};
 
 use ic_config::embedders::Config as EmbeddersConfig;
 use ic_replicated_state::canister_state::execution_state::{
@@ -14,7 +14,6 @@ use parity_wasm::elements::{
     Instruction::{self},
     Internal, Module, Section, Type, ValueType,
 };
-use serde::{Deserialize, Serialize};
 use std::{
     cmp,
     collections::{BTreeMap, HashMap, HashSet},
@@ -1130,33 +1129,6 @@ fn can_compile(wasm: &BinaryEncodedWasm) -> Result<(), WasmValidationError> {
             err
         ))
     })
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct WasmImportsDetails {
-    // True if the module imports these IC0 methods.
-    pub imports_call_simple: bool,
-    pub imports_controller_size: bool,
-    pub imports_controller_copy: bool,
-    pub imports_call_cycles_add: bool,
-    pub imports_canister_cycle_balance: bool,
-    pub imports_msg_cycles_available: bool,
-    pub imports_msg_cycles_refunded: bool,
-    pub imports_msg_cycles_accept: bool,
-    pub imports_mint_cycles: bool,
-}
-
-/// Returned as a result of `validate_wasm_binary` and provides
-/// additional information about the validation.
-#[derive(Debug, PartialEq, Eq, Default)]
-pub struct WasmValidationDetails {
-    // The number of exported functions that are not in the list of
-    // allowed exports and whose name starts with the reserved
-    // "canister_" prefix.
-    pub reserved_exports: usize,
-    pub imports_details: WasmImportsDetails,
-    pub wasm_metadata: WasmMetadata,
-    pub largest_function_instruction_count: NumInstructions,
 }
 
 /// Validates a Wasm binary against the requirements of the interface spec
