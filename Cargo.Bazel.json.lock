@@ -1,5 +1,5 @@
 {
-  "checksum": "c0a59873c51a16a3d6dc6845d09a4e2b5e3b4c726dd0964ec57c9d482280a693",
+  "checksum": "7d28d3d9c14506c2ed81edc80a7bd05e7a6a77a1a4a8d0d595d011ab0655225b",
   "crates": {
     "abnf 0.12.0": {
       "name": "abnf",
@@ -217,13 +217,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "actix-http 3.2.2": {
+    "actix-http 3.3.0": {
       "name": "actix-http",
-      "version": "3.2.2",
+      "version": "3.3.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/actix-http/3.2.2/download",
-          "sha256": "0c83abf9903e1f0ad9973cc4f7b9767fd5a03a583f51a5b7a339e07987cd2724"
+          "url": "https://crates.io/api/v1/crates/actix-http/3.3.0/download",
+          "sha256": "0070905b2c4a98d184c4e81025253cb192aa8a73827553f38e9410801ceb35bb"
         }
       },
       "targets": [
@@ -269,7 +269,7 @@
               "target": "actix_codec"
             },
             {
-              "id": "actix-rt 2.7.0",
+              "id": "actix-rt 2.8.0",
               "target": "actix_rt"
             },
             {
@@ -285,7 +285,7 @@
               "target": "ahash"
             },
             {
-              "id": "base64 0.13.1",
+              "id": "base64 0.21.0",
               "target": "base64"
             },
             {
@@ -369,11 +369,19 @@
               "target": "smallvec"
             },
             {
+              "id": "tokio 1.24.2",
+              "target": "tokio"
+            },
+            {
+              "id": "tokio-util 0.7.4",
+              "target": "tokio_util"
+            },
+            {
               "id": "tracing 0.1.37",
               "target": "tracing"
             },
             {
-              "id": "zstd 0.11.2+zstd.1.5.2",
+              "id": "zstd 0.12.2+zstd.1.5.2",
               "target": "zstd"
             }
           ],
@@ -389,7 +397,7 @@
           ],
           "selects": {}
         },
-        "version": "3.2.2"
+        "version": "3.3.0"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -501,13 +509,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "actix-rt 2.7.0": {
+    "actix-rt 2.8.0": {
       "name": "actix-rt",
-      "version": "2.7.0",
+      "version": "2.8.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/actix-rt/2.7.0/download",
-          "sha256": "7ea16c295198e958ef31930a6ef37d0fb64e9ca3b6116e6b93a8bdae96ee1000"
+          "url": "https://crates.io/api/v1/crates/actix-rt/2.8.0/download",
+          "sha256": "15265b6b8e2347670eb363c47fc8c75208b4a4994b27192f345fcbe707804f3e"
         }
       },
       "targets": [
@@ -557,17 +565,17 @@
           ],
           "selects": {}
         },
-        "version": "2.7.0"
+        "version": "2.8.0"
       },
       "license": "MIT OR Apache-2.0"
     },
-    "actix-server 2.1.1": {
+    "actix-server 2.2.0": {
       "name": "actix-server",
-      "version": "2.1.1",
+      "version": "2.2.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/actix-server/2.1.1/download",
-          "sha256": "0da34f8e659ea1b077bb4637948b815cd3768ad5a188fdcd74ff4d84240cd824"
+          "url": "https://crates.io/api/v1/crates/actix-server/2.2.0/download",
+          "sha256": "3e8613a75dd50cc45f473cee3c34d59ed677c0f7b44480ce3b8247d7dc519327"
         }
       },
       "targets": [
@@ -595,7 +603,7 @@
         "deps": {
           "common": [
             {
-              "id": "actix-rt 2.7.0",
+              "id": "actix-rt 2.8.0",
               "target": "actix_rt"
             },
             {
@@ -638,7 +646,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "2.1.1"
+        "version": "2.2.0"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -743,13 +751,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "actix-web 4.2.1": {
+    "actix-web 4.3.0": {
       "name": "actix-web",
-      "version": "4.2.1",
+      "version": "4.3.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/actix-web/4.2.1/download",
-          "sha256": "d48f7b6534e06c7bfc72ee91db7917d4af6afe23e7d223b51e68fffbb21e96b9"
+          "url": "https://crates.io/api/v1/crates/actix-web/4.3.0/download",
+          "sha256": "464e0fddc668ede5f26ec1f9557a8d44eda948732f40c6b0ad79126930eb775f"
         }
       },
       "targets": [
@@ -790,7 +798,7 @@
               "target": "actix_codec"
             },
             {
-              "id": "actix-http 3.2.2",
+              "id": "actix-http 3.3.0",
               "target": "actix_http"
             },
             {
@@ -798,11 +806,11 @@
               "target": "actix_router"
             },
             {
-              "id": "actix-rt 2.7.0",
+              "id": "actix-rt 2.8.0",
               "target": "actix_rt"
             },
             {
-              "id": "actix-server 2.1.1",
+              "id": "actix-server 2.2.0",
               "target": "actix_server"
             },
             {
@@ -926,7 +934,7 @@
           ],
           "selects": {}
         },
-        "version": "4.2.1"
+        "version": "4.3.0"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -1057,7 +1065,7 @@
         "deps": {
           "common": [
             {
-              "id": "gimli 0.27.0",
+              "id": "gimli 0.27.1",
               "target": "gimli"
             }
           ],
@@ -1274,13 +1282,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "ahash 0.8.2": {
+    "ahash 0.8.3": {
       "name": "ahash",
-      "version": "0.8.2",
+      "version": "0.8.3",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/ahash/0.8.2/download",
-          "sha256": "bf6ccdb167abbf410dcb915cabd428929d7f6a04980b54a11f26a39f1c7f7107"
+          "url": "https://crates.io/api/v1/crates/ahash/0.8.3/download",
+          "sha256": "2c99f64d1e06488f620f932677e24bc6e2897582980441ae90a671415bd7ec2f"
         }
       },
       "targets": [
@@ -1323,7 +1331,7 @@
         "deps": {
           "common": [
             {
-              "id": "ahash 0.8.2",
+              "id": "ahash 0.8.3",
               "target": "build_script_build"
             },
             {
@@ -1345,7 +1353,7 @@
           }
         },
         "edition": "2018",
-        "version": "0.8.2"
+        "version": "0.8.3"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -2215,7 +2223,7 @@
               "target": "syn"
             },
             {
-              "id": "toml 0.5.10",
+              "id": "toml 0.5.11",
               "target": "toml"
             }
           ],
@@ -2507,7 +2515,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
@@ -2618,13 +2626,13 @@
       },
       "license": "MIT"
     },
-    "async-trait 0.1.61": {
+    "async-trait 0.1.63": {
       "name": "async-trait",
-      "version": "0.1.61",
+      "version": "0.1.63",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/async-trait/0.1.61/download",
-          "sha256": "705339e0e4a9690e2908d2b3d049d85682cf19fbd5782494498fbf7003a6a282"
+          "url": "https://crates.io/api/v1/crates/async-trait/0.1.63/download",
+          "sha256": "eff18d764974428cf3a9328e23fc5c986f5fbed46e6cd4cdf42544df5d297ec1"
         }
       },
       "targets": [
@@ -2661,7 +2669,7 @@
         "deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "build_script_build"
             },
             {
@@ -2680,7 +2688,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.1.61"
+        "version": "0.1.63"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -2820,13 +2828,13 @@
       },
       "license": "Apache-2.0 OR MIT"
     },
-    "axum 0.6.2": {
+    "axum 0.6.4": {
       "name": "axum",
-      "version": "0.6.2",
+      "version": "0.6.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/axum/0.6.2/download",
-          "sha256": "1304eab461cf02bd70b083ed8273388f9724c549b316ba3d1e213ce0e9e7fb7e"
+          "url": "https://crates.io/api/v1/crates/axum/0.6.4/download",
+          "sha256": "e5694b64066a2459918d8074c2ce0d5a88f409431994c2356617c8ae0c4721fc"
         }
       },
       "targets": [
@@ -2874,11 +2882,11 @@
         "deps": {
           "common": [
             {
-              "id": "axum 0.6.2",
+              "id": "axum 0.6.4",
               "target": "build_script_build"
             },
             {
-              "id": "axum-core 0.3.1",
+              "id": "axum-core 0.3.2",
               "target": "axum_core"
             },
             {
@@ -2976,13 +2984,13 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
           "selects": {}
         },
-        "version": "0.6.2"
+        "version": "0.6.4"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -3000,13 +3008,13 @@
       },
       "license": "MIT"
     },
-    "axum-core 0.3.1": {
+    "axum-core 0.3.2": {
       "name": "axum-core",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/axum-core/0.3.1/download",
-          "sha256": "f487e40dc9daee24d8a1779df88522f159a54a980f99cfbe43db0be0bd3444a8"
+          "url": "https://crates.io/api/v1/crates/axum-core/0.3.2/download",
+          "sha256": "1cae3e661676ffbacb30f1a824089a8c9150e71017f7e1e38f2aa32009188d34"
         }
       },
       "targets": [
@@ -3043,7 +3051,7 @@
         "deps": {
           "common": [
             {
-              "id": "axum-core 0.3.1",
+              "id": "axum-core 0.3.2",
               "target": "build_script_build"
             },
             {
@@ -3081,13 +3089,13 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
           "selects": {}
         },
-        "version": "0.3.1"
+        "version": "0.3.2"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -3225,7 +3233,7 @@
               "target": "miniz_oxide"
             },
             {
-              "id": "object 0.30.2",
+              "id": "object 0.30.3",
               "target": "object"
             },
             {
@@ -5628,13 +5636,13 @@
       },
       "license": "MIT"
     },
-    "bytemuck 1.12.3": {
+    "bytemuck 1.13.0": {
       "name": "bytemuck",
-      "version": "1.12.3",
+      "version": "1.13.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/bytemuck/1.12.3/download",
-          "sha256": "aaa3a8d9a1ca92e282c96a32d6511b695d7d994d1d102ba85d279f9b2756947f"
+          "url": "https://crates.io/api/v1/crates/bytemuck/1.13.0/download",
+          "sha256": "c041d3eab048880cb0b86b256447da3f18859a163c3b8d8893f4e6368abe6393"
         }
       },
       "targets": [
@@ -5657,7 +5665,7 @@
           "**"
         ],
         "edition": "2018",
-        "version": "1.12.3"
+        "version": "1.13.0"
       },
       "license": "Zlib OR Apache-2.0 OR MIT"
     },
@@ -5990,7 +5998,7 @@
               "target": "num_traits"
             },
             {
-              "id": "num_enum 0.5.7",
+              "id": "num_enum 0.5.9",
               "target": "num_enum"
             },
             {
@@ -6139,7 +6147,7 @@
               "target": "num_traits"
             },
             {
-              "id": "num_enum 0.5.7",
+              "id": "num_enum 0.5.9",
               "target": "num_enum"
             },
             {
@@ -6611,11 +6619,11 @@
               "target": "log"
             },
             {
-              "id": "pest_meta 2.5.3",
+              "id": "pest_meta 2.5.4",
               "target": "pest_meta"
             },
             {
-              "id": "pest_vm 2.5.3",
+              "id": "pest_vm 2.5.4",
               "target": "pest_vm"
             },
             {
@@ -7463,13 +7471,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "clap 4.1.1": {
+    "clap 4.1.4": {
       "name": "clap",
-      "version": "4.1.1",
+      "version": "4.1.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/clap/4.1.1/download",
-          "sha256": "4ec7a4128863c188deefe750ac1d1dfe66c236909f845af04beed823638dc1b2"
+          "url": "https://crates.io/api/v1/crates/clap/4.1.4/download",
+          "sha256": "f13b9c79b5d1dd500d20ef541215a6423c75829ef43117e1b4d17fd8af0b5d76"
         }
       },
       "targets": [
@@ -7552,7 +7560,7 @@
           ],
           "selects": {}
         },
-        "version": "4.1.1"
+        "version": "4.1.4"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -7867,7 +7875,7 @@
               "target": "percent_encoding"
             },
             {
-              "id": "reqwest 0.11.13",
+              "id": "reqwest 0.11.14",
               "target": "reqwest"
             },
             {
@@ -7901,7 +7909,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
@@ -12076,11 +12084,11 @@
         "deps": {
           "common": [
             {
-              "id": "actix-rt 2.7.0",
+              "id": "actix-rt 2.8.0",
               "target": "actix_rt"
             },
             {
-              "id": "actix-web 4.2.1",
+              "id": "actix-web 4.3.0",
               "target": "actix_web"
             },
             {
@@ -12124,7 +12132,7 @@
               "target": "async_stream"
             },
             {
-              "id": "axum 0.6.2",
+              "id": "axum 0.6.4",
               "target": "axum"
             },
             {
@@ -12236,7 +12244,7 @@
               "target": "clap"
             },
             {
-              "id": "clap 4.1.1",
+              "id": "clap 4.1.4",
               "target": "clap",
               "alias": "clap_4_0_0"
             },
@@ -12301,7 +12309,7 @@
               "target": "digest"
             },
             {
-              "id": "ed25519-consensus 2.0.1",
+              "id": "ed25519-consensus 2.1.0",
               "target": "ed25519_consensus"
             },
             {
@@ -12449,7 +12457,7 @@
               "target": "ic_btc_validation"
             },
             {
-              "id": "ic-cdk 0.6.8",
+              "id": "ic-cdk 0.6.10",
               "target": "ic_cdk"
             },
             {
@@ -12659,6 +12667,10 @@
               "target": "openssl"
             },
             {
+              "id": "openssl-sys 0.9.80",
+              "target": "openssl_sys"
+            },
+            {
               "id": "opentelemetry 0.17.0",
               "target": "opentelemetry"
             },
@@ -12796,7 +12808,7 @@
               "target": "rcgen"
             },
             {
-              "id": "redis 0.22.2",
+              "id": "redis 0.22.3",
               "target": "redis"
             },
             {
@@ -12804,7 +12816,7 @@
               "target": "regex"
             },
             {
-              "id": "reqwest 0.11.13",
+              "id": "reqwest 0.11.14",
               "target": "reqwest"
             },
             {
@@ -12837,7 +12849,7 @@
               "target": "rusqlite"
             },
             {
-              "id": "rust_decimal 1.27.0",
+              "id": "rust_decimal 1.28.0",
               "target": "rust_decimal"
             },
             {
@@ -13054,7 +13066,7 @@
               "target": "tokio_util"
             },
             {
-              "id": "toml 0.5.10",
+              "id": "toml 0.5.11",
               "target": "toml"
             },
             {
@@ -13134,7 +13146,7 @@
               "target": "wasmparser"
             },
             {
-              "id": "wasmprinter 0.2.46",
+              "id": "wasmprinter 0.2.49",
               "target": "wasmprinter"
             },
             {
@@ -13154,7 +13166,7 @@
               "target": "wast"
             },
             {
-              "id": "wat 1.0.53",
+              "id": "wat 1.0.56",
               "target": "wat"
             },
             {
@@ -13170,7 +13182,7 @@
               "target": "wee_alloc"
             },
             {
-              "id": "which 4.3.0",
+              "id": "which 4.4.0",
               "target": "which"
             },
             {
@@ -13204,7 +13216,7 @@
               "target": "async_recursion"
             },
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             },
             {
@@ -13244,7 +13256,7 @@
               "target": "prost_derive"
             },
             {
-              "id": "rust_decimal_macros 1.27.0",
+              "id": "rust_decimal_macros 1.28.0",
               "target": "rust_decimal_macros"
             },
             {
@@ -13728,13 +13740,13 @@
       },
       "license": "Apache-2.0 OR MIT"
     },
-    "ed25519-consensus 2.0.1": {
+    "ed25519-consensus 2.1.0": {
       "name": "ed25519-consensus",
-      "version": "2.0.1",
+      "version": "2.1.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/ed25519-consensus/2.0.1/download",
-          "sha256": "e1dd91246c940272326f665724138660a183577ffb77b384a5e10d67d2d5075a"
+          "url": "https://crates.io/api/v1/crates/ed25519-consensus/2.1.0/download",
+          "sha256": "3c8465edc8ee7436ffea81d21a019b16676ee3db267aa8d5a8d729581ecf998b"
         }
       },
       "targets": [
@@ -13797,7 +13809,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "2.0.1"
+        "version": "2.1.0"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -17095,13 +17107,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "gimli 0.27.0": {
+    "gimli 0.27.1": {
       "name": "gimli",
-      "version": "0.27.0",
+      "version": "0.27.1",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/gimli/0.27.0/download",
-          "sha256": "dec7af912d60cdbd3677c1af9352ebae6fb8394d165568a2234df0fa00f87793"
+          "url": "https://crates.io/api/v1/crates/gimli/0.27.1/download",
+          "sha256": "221996f774192f0f718773def8201c4ae31f02616a54ccfc2d358bb0e5cefdec"
         }
       },
       "targets": [
@@ -17128,7 +17140,7 @@
           "read-core"
         ],
         "edition": "2018",
-        "version": "0.27.0"
+        "version": "0.27.1"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -19078,7 +19090,7 @@
               "target": "rand"
             },
             {
-              "id": "reqwest 0.11.13",
+              "id": "reqwest 0.11.14",
               "target": "reqwest"
             },
             {
@@ -19128,7 +19140,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
@@ -19233,13 +19245,13 @@
       },
       "license": "Apache-2.0"
     },
-    "ic-cdk 0.6.8": {
+    "ic-cdk 0.6.10": {
       "name": "ic-cdk",
-      "version": "0.6.8",
+      "version": "0.6.10",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/ic-cdk/0.6.8/download",
-          "sha256": "e2693ba66f3d54284643713ca2be0b23f91a02cb3ab793a22ffd75f95593305e"
+          "url": "https://crates.io/api/v1/crates/ic-cdk/0.6.10/download",
+          "sha256": "c98b304a2657bad15bcb547625a018e13cf596676d834cfd93023395a6e2e03a"
         }
       },
       "targets": [
@@ -19272,7 +19284,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "ic0 0.18.7",
+              "id": "ic0 0.18.9",
               "target": "ic0"
             },
             {
@@ -19296,7 +19308,7 @@
           ],
           "selects": {}
         },
-        "version": "0.6.8"
+        "version": "0.6.10"
       },
       "license": "Apache-2.0"
     },
@@ -19649,7 +19661,7 @@
               "target": "ciborium"
             },
             {
-              "id": "ic-cdk 0.6.8",
+              "id": "ic-cdk 0.6.10",
               "target": "ic_cdk"
             },
             {
@@ -19894,7 +19906,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             },
             {
@@ -20042,13 +20054,13 @@
       },
       "license": "Apache-2.0"
     },
-    "ic0 0.18.7": {
+    "ic0 0.18.9": {
       "name": "ic0",
-      "version": "0.18.7",
+      "version": "0.18.9",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/ic0/0.18.7/download",
-          "sha256": "e17ec1438d667907ee275368801390f45ba0b4f6e6c2a45221e5d01199187f4f"
+          "url": "https://crates.io/api/v1/crates/ic0/0.18.9/download",
+          "sha256": "978b91fc78de9d2eb0144db717839cde3b35470199ea51aca362cb6310e93dfd"
         }
       },
       "targets": [
@@ -20071,7 +20083,7 @@
           "**"
         ],
         "edition": "2021",
-        "version": "0.18.7"
+        "version": "0.18.9"
       },
       "license": "Apache-2.0"
     },
@@ -20256,11 +20268,11 @@
         "deps": {
           "common": [
             {
-              "id": "matches 0.1.9",
+              "id": "matches 0.1.10",
               "target": "matches"
             },
             {
-              "id": "unicode-bidi 0.3.8",
+              "id": "unicode-bidi 0.3.10",
               "target": "unicode_bidi"
             },
             {
@@ -20306,7 +20318,7 @@
         "deps": {
           "common": [
             {
-              "id": "unicode-bidi 0.3.8",
+              "id": "unicode-bidi 0.3.10",
               "target": "unicode_bidi"
             },
             {
@@ -20539,13 +20551,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "inferno 0.11.13": {
+    "inferno 0.11.14": {
       "name": "inferno",
-      "version": "0.11.13",
+      "version": "0.11.14",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/inferno/0.11.13/download",
-          "sha256": "d7207d75fcf6c1868f1390fc1c610431fe66328e9ee6813330a041ef6879eca1"
+          "url": "https://crates.io/api/v1/crates/inferno/0.11.14/download",
+          "sha256": "d6e66fa9bb3c52f40d05c11b78919ff2f18993c2305bd8a62556d20cb3e9606f"
         }
       },
       "targets": [
@@ -20670,7 +20682,7 @@
         "deps": {
           "common": [
             {
-              "id": "ahash 0.8.2",
+              "id": "ahash 0.8.3",
               "target": "ahash"
             },
             {
@@ -20713,7 +20725,7 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "0.11.13"
+        "version": "0.11.14"
       },
       "license": "CDDL-1.0"
     },
@@ -21459,7 +21471,7 @@
           "selects": {
             "cfg(not(any(windows, target_os = \"hermit\", target_os = \"unknown\")))": [
               {
-                "id": "rustix 0.36.6",
+                "id": "rustix 0.36.7",
                 "target": "rustix"
               }
             ],
@@ -21955,7 +21967,7 @@
         "deps": {
           "common": [
             {
-              "id": "pest 2.5.3",
+              "id": "pest 2.5.4",
               "target": "pest"
             },
             {
@@ -21969,7 +21981,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "pest_derive 2.5.3",
+              "id": "pest_derive 2.5.4",
               "target": "pest_derive"
             }
           ],
@@ -24981,13 +24993,13 @@
       },
       "license": "MIT/Apache-2.0"
     },
-    "matches 0.1.9": {
+    "matches 0.1.10": {
       "name": "matches",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/matches/0.1.9/download",
-          "sha256": "a3e378b66a060d48947b590737b30a1be76706c8dd7b8ba0f2fe3989c68a853f"
+          "url": "https://crates.io/api/v1/crates/matches/0.1.10/download",
+          "sha256": "2532096657941c2fea9c289d370a250971c689d4f143798ff67113ec042024a5"
         }
       },
       "targets": [
@@ -25010,7 +25022,7 @@
           "**"
         ],
         "edition": "2015",
-        "version": "0.1.9"
+        "version": "0.1.10"
       },
       "license": "MIT"
     },
@@ -26569,7 +26581,7 @@
               "target": "matrixmultiply"
             },
             {
-              "id": "num-complex 0.4.2",
+              "id": "num-complex 0.4.3",
               "target": "num_complex"
             },
             {
@@ -26725,11 +26737,11 @@
                 "target": "libc"
               },
               {
-                "id": "security-framework 2.7.0",
+                "id": "security-framework 2.8.1",
                 "target": "security_framework"
               },
               {
-                "id": "security-framework-sys 2.6.1",
+                "id": "security-framework-sys 2.8.0",
                 "target": "security_framework_sys"
               },
               {
@@ -27025,6 +27037,53 @@
         },
         "edition": "2018",
         "version": "7.1.3"
+      },
+      "license": "MIT"
+    },
+    "nom8 0.2.0": {
+      "name": "nom8",
+      "version": "0.2.0",
+      "repository": {
+        "Http": {
+          "url": "https://crates.io/api/v1/crates/nom8/0.2.0/download",
+          "sha256": "ae01545c9c7fc4486ab7debaf2aad7003ac19431791868fb2e8066df97fad2f8"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "nom8",
+            "crate_root": "src/lib.rs",
+            "srcs": {
+              "include": [
+                "**/*.rs"
+              ],
+              "exclude": []
+            }
+          }
+        }
+      ],
+      "library_target_name": "nom8",
+      "common_attrs": {
+        "compile_data_glob": [
+          "**"
+        ],
+        "crate_features": [
+          "alloc",
+          "default",
+          "std"
+        ],
+        "deps": {
+          "common": [
+            {
+              "id": "memchr 2.5.0",
+              "target": "memchr"
+            }
+          ],
+          "selects": {}
+        },
+        "edition": "2018",
+        "version": "0.2.0"
       },
       "license": "MIT"
     },
@@ -27344,7 +27403,7 @@
               "target": "num_bigint"
             },
             {
-              "id": "num-complex 0.4.2",
+              "id": "num-complex 0.4.3",
               "target": "num_complex"
             },
             {
@@ -27756,13 +27815,13 @@
       },
       "license": "MIT/Apache-2.0"
     },
-    "num-complex 0.4.2": {
+    "num-complex 0.4.3": {
       "name": "num-complex",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/num-complex/0.4.2/download",
-          "sha256": "7ae39348c8bc5fbd7f40c727a9925f03517afd2ab27d46702108b6a7e5414c19"
+          "url": "https://crates.io/api/v1/crates/num-complex/0.4.3/download",
+          "sha256": "02e0d21255c828d6f128a1e41534206671e8c3ea0c62f32291e808dc82cff17d"
         }
       },
       "targets": [
@@ -27797,7 +27856,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.4.2"
+        "version": "0.4.3"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -28304,13 +28363,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "num_enum 0.5.7": {
+    "num_enum 0.5.9": {
       "name": "num_enum",
-      "version": "0.5.7",
+      "version": "0.5.9",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/num_enum/0.5.7/download",
-          "sha256": "cf5395665662ef45796a4ff5486c5d41d29e0c09640af4c5f17fd94ee2c119c9"
+          "url": "https://crates.io/api/v1/crates/num_enum/0.5.9/download",
+          "sha256": "8d829733185c1ca374f17e52b762f24f535ec625d2cc1f070e34c8a9068f341b"
         }
       },
       "targets": [
@@ -28340,23 +28399,23 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "num_enum_derive 0.5.7",
+              "id": "num_enum_derive 0.5.9",
               "target": "num_enum_derive"
             }
           ],
           "selects": {}
         },
-        "version": "0.5.7"
+        "version": "0.5.9"
       },
       "license": "BSD-3-Clause OR MIT OR Apache-2.0"
     },
-    "num_enum_derive 0.5.7": {
+    "num_enum_derive 0.5.9": {
       "name": "num_enum_derive",
-      "version": "0.5.7",
+      "version": "0.5.9",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/num_enum_derive/0.5.7/download",
-          "sha256": "3b0498641e53dd6ac1a4f22547548caa6864cc4933784319cd1775271c5a46ce"
+          "url": "https://crates.io/api/v1/crates/num_enum_derive/0.5.9/download",
+          "sha256": "2be1598bf1c313dcdd12092e3f1920f463462525a21b7b4e11b4168353d0123e"
         }
       },
       "targets": [
@@ -28385,7 +28444,7 @@
         "deps": {
           "common": [
             {
-              "id": "proc-macro-crate 1.2.1",
+              "id": "proc-macro-crate 1.3.0",
               "target": "proc_macro_crate"
             },
             {
@@ -28404,7 +28463,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.5.7"
+        "version": "0.5.9"
       },
       "license": "BSD-3-Clause OR MIT OR Apache-2.0"
     },
@@ -28557,13 +28616,13 @@
       },
       "license": "Apache-2.0 OR MIT"
     },
-    "object 0.30.2": {
+    "object 0.30.3": {
       "name": "object",
-      "version": "0.30.2",
+      "version": "0.30.3",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/object/0.30.2/download",
-          "sha256": "2b8c786513eb403643f2a88c244c2aaa270ef2153f55094587d0c48a3cf22a83"
+          "url": "https://crates.io/api/v1/crates/object/0.30.3/download",
+          "sha256": "ea86265d3d3dcb6a27fc51bd29a4bf387fae9d2986b823079d4986af253eb439"
         }
       },
       "targets": [
@@ -28604,7 +28663,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.30.2"
+        "version": "0.30.3"
       },
       "license": "Apache-2.0 OR MIT"
     },
@@ -29224,7 +29283,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
@@ -29557,7 +29616,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
@@ -30655,13 +30714,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "pest 2.5.3": {
+    "pest 2.5.4": {
       "name": "pest",
-      "version": "2.5.3",
+      "version": "2.5.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/pest/2.5.3/download",
-          "sha256": "4257b4a04d91f7e9e6290be5d3da4804dd5784fafde3a497d73eb2b4a158c30a"
+          "url": "https://crates.io/api/v1/crates/pest/2.5.4/download",
+          "sha256": "4ab62d2fa33726dbe6321cc97ef96d8cde531e3eeaf858a058de53a8a6d40d8f"
         }
       },
       "targets": [
@@ -30702,17 +30761,17 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.5.3"
+        "version": "2.5.4"
       },
       "license": "MIT/Apache-2.0"
     },
-    "pest_derive 2.5.3": {
+    "pest_derive 2.5.4": {
       "name": "pest_derive",
-      "version": "2.5.3",
+      "version": "2.5.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/pest_derive/2.5.3/download",
-          "sha256": "241cda393b0cdd65e62e07e12454f1f25d57017dcc514b1514cd3c4645e3a0a6"
+          "url": "https://crates.io/api/v1/crates/pest_derive/2.5.4/download",
+          "sha256": "8bf026e2d0581559db66d837fe5242320f525d85c76283c61f4d51a1238d65ea"
         }
       },
       "targets": [
@@ -30741,28 +30800,28 @@
         "deps": {
           "common": [
             {
-              "id": "pest 2.5.3",
+              "id": "pest 2.5.4",
               "target": "pest"
             },
             {
-              "id": "pest_generator 2.5.3",
+              "id": "pest_generator 2.5.4",
               "target": "pest_generator"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.5.3"
+        "version": "2.5.4"
       },
       "license": "MIT/Apache-2.0"
     },
-    "pest_generator 2.5.3": {
+    "pest_generator 2.5.4": {
       "name": "pest_generator",
-      "version": "2.5.3",
+      "version": "2.5.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/pest_generator/2.5.3/download",
-          "sha256": "46b53634d8c8196302953c74d5352f33d0c512a9499bd2ce468fc9f4128fa27c"
+          "url": "https://crates.io/api/v1/crates/pest_generator/2.5.4/download",
+          "sha256": "2b27bd18aa01d91c8ed2b61ea23406a676b42d82609c6e2581fba42f0c15f17f"
         }
       },
       "targets": [
@@ -30790,11 +30849,11 @@
         "deps": {
           "common": [
             {
-              "id": "pest 2.5.3",
+              "id": "pest 2.5.4",
               "target": "pest"
             },
             {
-              "id": "pest_meta 2.5.3",
+              "id": "pest_meta 2.5.4",
               "target": "pest_meta"
             },
             {
@@ -30813,17 +30872,17 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.5.3"
+        "version": "2.5.4"
       },
       "license": "MIT/Apache-2.0"
     },
-    "pest_meta 2.5.3": {
+    "pest_meta 2.5.4": {
       "name": "pest_meta",
-      "version": "2.5.3",
+      "version": "2.5.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/pest_meta/2.5.3/download",
-          "sha256": "0ef4f1332a8d4678b41966bb4cc1d0676880e84183a1ecc3f4b69f03e99c7a51"
+          "url": "https://crates.io/api/v1/crates/pest_meta/2.5.4/download",
+          "sha256": "9f02b677c1859756359fc9983c2e56a0237f18624a3789528804406b7e915e5d"
         }
       },
       "targets": [
@@ -30852,24 +30911,24 @@
               "target": "once_cell"
             },
             {
-              "id": "pest 2.5.3",
+              "id": "pest 2.5.4",
               "target": "pest"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.5.3"
+        "version": "2.5.4"
       },
       "license": "MIT/Apache-2.0"
     },
-    "pest_vm 2.5.3": {
+    "pest_vm 2.5.4": {
       "name": "pest_vm",
-      "version": "2.5.3",
+      "version": "2.5.4",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/pest_vm/2.5.3/download",
-          "sha256": "249f7a7c5c1c61668bb9f12d7193ea873180acc2f2844dc2c21468e074bc5c7e"
+          "url": "https://crates.io/api/v1/crates/pest_vm/2.5.4/download",
+          "sha256": "a17e87441f457d693144f38d8d5a9088874c6be112b4d095253ced207cc6c32d"
         }
       },
       "targets": [
@@ -30894,18 +30953,18 @@
         "deps": {
           "common": [
             {
-              "id": "pest 2.5.3",
+              "id": "pest 2.5.4",
               "target": "pest"
             },
             {
-              "id": "pest_meta 2.5.3",
+              "id": "pest_meta 2.5.4",
               "target": "pest_meta"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.5.3"
+        "version": "2.5.4"
       },
       "license": "MIT/Apache-2.0"
     },
@@ -31734,7 +31793,7 @@
               "target": "findshlibs"
             },
             {
-              "id": "inferno 0.11.13",
+              "id": "inferno 0.11.14",
               "target": "inferno"
             },
             {
@@ -32579,7 +32638,7 @@
         "deps": {
           "common": [
             {
-              "id": "toml 0.5.10",
+              "id": "toml 0.5.11",
               "target": "toml"
             }
           ],
@@ -32590,13 +32649,13 @@
       },
       "license": "Apache-2.0/MIT"
     },
-    "proc-macro-crate 1.2.1": {
+    "proc-macro-crate 1.3.0": {
       "name": "proc-macro-crate",
-      "version": "1.2.1",
+      "version": "1.3.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/proc-macro-crate/1.2.1/download",
-          "sha256": "eda0fc3b0fb7c975631757e14d9049da17374063edb6ebbcbc54d880d4fe94e9"
+          "url": "https://crates.io/api/v1/crates/proc-macro-crate/1.3.0/download",
+          "sha256": "66618389e4ec1c7afe67d51a9bf34ff9236480f8d51e7489b7d5ab0303c13f34"
         }
       },
       "targets": [
@@ -32625,20 +32684,16 @@
               "target": "once_cell"
             },
             {
-              "id": "thiserror 1.0.38",
-              "target": "thiserror"
-            },
-            {
-              "id": "toml 0.5.10",
-              "target": "toml"
+              "id": "toml_edit 0.18.0",
+              "target": "toml_edit"
             }
           ],
           "selects": {}
         },
-        "edition": "2018",
-        "version": "1.2.1"
+        "edition": "2021",
+        "version": "1.3.0"
       },
-      "license": "Apache-2.0/MIT"
+      "license": "MIT OR Apache-2.0"
     },
     "proc-macro-error 1.0.4": {
       "name": "proc-macro-error",
@@ -33066,7 +33121,7 @@
               "target": "build_script_build"
             },
             {
-              "id": "rustix 0.36.6",
+              "id": "rustix 0.36.7",
               "target": "rustix"
             }
           ],
@@ -33532,7 +33587,7 @@
               "target": "tempfile"
             },
             {
-              "id": "which 4.3.0",
+              "id": "which 4.4.0",
               "target": "which"
             }
           ],
@@ -35251,7 +35306,7 @@
               "target": "either"
             },
             {
-              "id": "rayon-core 1.10.1",
+              "id": "rayon-core 1.10.2",
               "target": "rayon_core"
             }
           ],
@@ -35262,13 +35317,13 @@
       },
       "license": "MIT OR Apache-2.0"
     },
-    "rayon-core 1.10.1": {
+    "rayon-core 1.10.2": {
       "name": "rayon-core",
-      "version": "1.10.1",
+      "version": "1.10.2",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/rayon-core/1.10.1/download",
-          "sha256": "cac410af5d00ab6884528b4ab69d1e8e146e8d471201800fa1b4524126de6ad3"
+          "url": "https://crates.io/api/v1/crates/rayon-core/1.10.2/download",
+          "sha256": "356a0625f1954f730c0201cdab48611198dc6ce21f4acff55089b5a78e6e835b"
         }
       },
       "targets": [
@@ -35321,14 +35376,14 @@
               "target": "num_cpus"
             },
             {
-              "id": "rayon-core 1.10.1",
+              "id": "rayon-core 1.10.2",
               "target": "build_script_build"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "1.10.1"
+        "version": "1.10.2"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -35454,13 +35509,13 @@
       },
       "license": "ISC"
     },
-    "redis 0.22.2": {
+    "redis 0.22.3": {
       "name": "redis",
-      "version": "0.22.2",
+      "version": "0.22.3",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/redis/0.22.2/download",
-          "sha256": "5c1aada340fba5deba625c84d109d0a83cc3565452d38083417992a702c2428d"
+          "url": "https://crates.io/api/v1/crates/redis/0.22.3/download",
+          "sha256": "aa8455fa3621f6b41c514946de66ea0531f57ca017b2e6c7cc368035ea5b46df"
         }
       },
       "targets": [
@@ -35562,13 +35617,13 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             }
           ],
           "selects": {}
         },
-        "version": "0.22.2"
+        "version": "0.22.3"
       },
       "license": "BSD-3-Clause"
     },
@@ -36097,13 +36152,13 @@
       },
       "license": "MIT"
     },
-    "reqwest 0.11.13": {
+    "reqwest 0.11.14": {
       "name": "reqwest",
-      "version": "0.11.13",
+      "version": "0.11.14",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/reqwest/0.11.13/download",
-          "sha256": "68cc60575865c7831548863cc02356512e3f1dc2f3f82cb837d7fc4cc8f3c97c"
+          "url": "https://crates.io/api/v1/crates/reqwest/0.11.14/download",
+          "sha256": "21eed90ec8570952d53b772ecf8f206aa1ec9a3d76b2521c56c42973f2d91ee9"
         }
       },
       "targets": [
@@ -36147,17 +36202,26 @@
           "tokio-native-tls",
           "tokio-rustls",
           "tokio-util",
+          "wasm-streams",
           "webpki-roots"
         ],
         "deps": {
           "common": [
             {
-              "id": "base64 0.13.1",
+              "id": "base64 0.21.0",
               "target": "base64"
             },
             {
               "id": "bytes 1.3.0",
               "target": "bytes"
+            },
+            {
+              "id": "futures-core 0.3.25",
+              "target": "futures_core"
+            },
+            {
+              "id": "futures-util 0.3.25",
+              "target": "futures_util"
             },
             {
               "id": "http 0.2.8",
@@ -36193,14 +36257,6 @@
               {
                 "id": "encoding_rs 0.8.31",
                 "target": "encoding_rs"
-              },
-              {
-                "id": "futures-core 0.3.25",
-                "target": "futures_core"
-              },
-              {
-                "id": "futures-util 0.3.25",
-                "target": "futures_util"
               },
               {
                 "id": "h2 0.3.15",
@@ -36298,6 +36354,10 @@
                 "target": "wasm_bindgen_futures"
               },
               {
+                "id": "wasm-streams 0.2.3",
+                "target": "wasm_streams"
+              },
+              {
                 "id": "web-sys 0.3.60",
                 "target": "web_sys"
               }
@@ -36311,9 +36371,9 @@
           }
         },
         "edition": "2018",
-        "version": "0.11.13"
+        "version": "0.11.14"
       },
-      "license": "MIT/Apache-2.0"
+      "license": "MIT OR Apache-2.0"
     },
     "resolv-conf 0.7.0": {
       "name": "resolv-conf",
@@ -36484,7 +36544,7 @@
         "deps": {
           "common": [
             {
-              "id": "bytemuck 1.12.3",
+              "id": "bytemuck 1.13.0",
               "target": "bytemuck"
             }
           ],
@@ -37142,13 +37202,13 @@
       },
       "license": "MIT"
     },
-    "rust_decimal 1.27.0": {
+    "rust_decimal 1.28.0": {
       "name": "rust_decimal",
-      "version": "1.27.0",
+      "version": "1.28.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/rust_decimal/1.27.0/download",
-          "sha256": "33c321ee4e17d2b7abe12b5d20c1231db708dd36185c8a21e9de5fed6da4dbe9"
+          "url": "https://crates.io/api/v1/crates/rust_decimal/1.28.0/download",
+          "sha256": "7fe32e8c89834541077a5c5bbe5691aa69324361e27e6aeb3552a737db4a70c8"
         }
       },
       "targets": [
@@ -37222,7 +37282,7 @@
               "target": "rkyv"
             },
             {
-              "id": "rust_decimal 1.27.0",
+              "id": "rust_decimal 1.28.0",
               "target": "build_script_build"
             },
             {
@@ -37237,7 +37297,7 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "1.27.0"
+        "version": "1.28.0"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -37246,13 +37306,13 @@
       },
       "license": "MIT"
     },
-    "rust_decimal_macros 1.27.0": {
+    "rust_decimal_macros 1.28.0": {
       "name": "rust_decimal_macros",
-      "version": "1.27.0",
+      "version": "1.28.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/rust_decimal_macros/1.27.0/download",
-          "sha256": "5a7e2dba1342e9f1166786a4329ba0d6d6b8d9db7e81d702ec9ba3b39591ddff"
+          "url": "https://crates.io/api/v1/crates/rust_decimal_macros/1.28.0/download",
+          "sha256": "d71a78314ee3b7e684f34f1574fe0935cac8eb453217974473be82f032d9b4ee"
         }
       },
       "targets": [
@@ -37284,14 +37344,14 @@
               "target": "quote"
             },
             {
-              "id": "rust_decimal 1.27.0",
+              "id": "rust_decimal 1.28.0",
               "target": "rust_decimal"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "1.27.0"
+        "version": "1.28.0"
       },
       "license": "MIT"
     },
@@ -37558,13 +37618,13 @@
       },
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"
     },
-    "rustix 0.36.6": {
+    "rustix 0.36.7": {
       "name": "rustix",
-      "version": "0.36.6",
+      "version": "0.36.7",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/rustix/0.36.6/download",
-          "sha256": "4feacf7db682c6c329c4ede12649cd36ecab0f3be5b7d74e6a20304725db4549"
+          "url": "https://crates.io/api/v1/crates/rustix/0.36.7/download",
+          "sha256": "d4fdebc4b395b7fbb9ab11e462e20ed9051e7b16e42d24042c776eca0ac81b03"
         }
       },
       "targets": [
@@ -37621,7 +37681,7 @@
               "target": "io_lifetimes"
             },
             {
-              "id": "rustix 0.36.6",
+              "id": "rustix 0.36.7",
               "target": "build_script_build"
             }
           ],
@@ -37662,7 +37722,7 @@
           }
         },
         "edition": "2018",
-        "version": "0.36.6"
+        "version": "0.36.7"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -37861,7 +37921,7 @@
             ],
             "cfg(target_os = \"macos\")": [
               {
-                "id": "security-framework 2.7.0",
+                "id": "security-framework 2.8.1",
                 "target": "security_framework"
               }
             ],
@@ -38671,13 +38731,13 @@
       },
       "license": "CC0-1.0"
     },
-    "security-framework 2.7.0": {
+    "security-framework 2.8.1": {
       "name": "security-framework",
-      "version": "2.7.0",
+      "version": "2.8.1",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/security-framework/2.7.0/download",
-          "sha256": "2bc1bb97804af6631813c55739f771071e0f2ed33ee20b68c86ec505d906356c"
+          "url": "https://crates.io/api/v1/crates/security-framework/2.8.1/download",
+          "sha256": "7c4437699b6d34972de58652c68b98cb5b53a4199ab126db8e20ec8ded29a721"
         }
       },
       "targets": [
@@ -38723,24 +38783,24 @@
               "target": "libc"
             },
             {
-              "id": "security-framework-sys 2.6.1",
+              "id": "security-framework-sys 2.8.0",
               "target": "security_framework_sys"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "2.7.0"
+        "version": "2.8.1"
       },
       "license": "MIT OR Apache-2.0"
     },
-    "security-framework-sys 2.6.1": {
+    "security-framework-sys 2.8.0": {
       "name": "security-framework-sys",
-      "version": "2.6.1",
+      "version": "2.8.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/security-framework-sys/2.6.1/download",
-          "sha256": "0160a13a177a45bfb43ce71c01580998474f556ad854dcbca936dd2841a5c556"
+          "url": "https://crates.io/api/v1/crates/security-framework-sys/2.8.0/download",
+          "sha256": "31c9bb296072e961fcbd8853511dd39c2d8be2deb1e17c6860b1d30732b323b4"
         }
       },
       "targets": [
@@ -38780,7 +38840,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "2.6.1"
+        "version": "2.8.0"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -40580,7 +40640,7 @@
               "target": "approx"
             },
             {
-              "id": "num-complex 0.4.2",
+              "id": "num-complex 0.4.3",
               "target": "num_complex"
             },
             {
@@ -45541,13 +45601,13 @@
       },
       "license": "MIT"
     },
-    "toml 0.5.10": {
+    "toml 0.5.11": {
       "name": "toml",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/toml/0.5.10/download",
-          "sha256": "1333c76748e868a4d9d1017b5ab53171dfd095f70c712fdb4653a406547f598f"
+          "url": "https://crates.io/api/v1/crates/toml/0.5.11/download",
+          "sha256": "f4f7f0dd8d50a853a531c426359045b1998f04219d88799810762cd4ad314234"
         }
       },
       "targets": [
@@ -45582,9 +45642,95 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.5.10"
+        "version": "0.5.11"
       },
       "license": "MIT/Apache-2.0"
+    },
+    "toml_datetime 0.5.1": {
+      "name": "toml_datetime",
+      "version": "0.5.1",
+      "repository": {
+        "Http": {
+          "url": "https://crates.io/api/v1/crates/toml_datetime/0.5.1/download",
+          "sha256": "4553f467ac8e3d374bc9a177a26801e5d0f9b211aa1673fb137a403afd1c9cf5"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "toml_datetime",
+            "crate_root": "src/lib.rs",
+            "srcs": {
+              "include": [
+                "**/*.rs"
+              ],
+              "exclude": []
+            }
+          }
+        }
+      ],
+      "library_target_name": "toml_datetime",
+      "common_attrs": {
+        "compile_data_glob": [
+          "**"
+        ],
+        "edition": "2021",
+        "version": "0.5.1"
+      },
+      "license": "MIT OR Apache-2.0"
+    },
+    "toml_edit 0.18.0": {
+      "name": "toml_edit",
+      "version": "0.18.0",
+      "repository": {
+        "Http": {
+          "url": "https://crates.io/api/v1/crates/toml_edit/0.18.0/download",
+          "sha256": "729bfd096e40da9c001f778f5cdecbd2957929a24e10e5883d9392220a751581"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "toml_edit",
+            "crate_root": "src/lib.rs",
+            "srcs": {
+              "include": [
+                "**/*.rs"
+              ],
+              "exclude": []
+            }
+          }
+        }
+      ],
+      "library_target_name": "toml_edit",
+      "common_attrs": {
+        "compile_data_glob": [
+          "**"
+        ],
+        "crate_features": [
+          "default"
+        ],
+        "deps": {
+          "common": [
+            {
+              "id": "indexmap 1.9.2",
+              "target": "indexmap"
+            },
+            {
+              "id": "nom8 0.2.0",
+              "target": "nom8"
+            },
+            {
+              "id": "toml_datetime 0.5.1",
+              "target": "toml_datetime"
+            }
+          ],
+          "selects": {}
+        },
+        "edition": "2021",
+        "version": "0.18.0"
+      },
+      "license": "MIT OR Apache-2.0"
     },
     "tonic 0.8.3": {
       "name": "tonic",
@@ -45638,7 +45784,7 @@
               "target": "async_stream"
             },
             {
-              "id": "axum 0.6.2",
+              "id": "axum 0.6.4",
               "target": "axum"
             },
             {
@@ -45729,7 +45875,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             },
             {
@@ -46814,7 +46960,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "async-trait 0.1.61",
+              "id": "async-trait 0.1.63",
               "target": "async_trait"
             },
             {
@@ -47328,13 +47474,13 @@
       },
       "license": "MIT/Apache-2.0"
     },
-    "unicode-bidi 0.3.8": {
+    "unicode-bidi 0.3.10": {
       "name": "unicode-bidi",
-      "version": "0.3.8",
+      "version": "0.3.10",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/unicode-bidi/0.3.8/download",
-          "sha256": "099b7128301d285f79ddd55b9a83d5e6b9e97c92e0ea0daebee7263e932de992"
+          "url": "https://crates.io/api/v1/crates/unicode-bidi/0.3.10/download",
+          "sha256": "d54675592c1dbefd78cbd98db9bacd89886e1ca50692a0692baefffdeb92dd58"
         }
       },
       "targets": [
@@ -47362,7 +47508,7 @@
           "std"
         ],
         "edition": "2018",
-        "version": "0.3.8"
+        "version": "0.3.10"
       },
       "license": "MIT OR Apache-2.0"
     },
@@ -49149,13 +49295,13 @@
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
-    "wasm-encoder 0.21.0": {
+    "wasm-encoder 0.22.0": {
       "name": "wasm-encoder",
-      "version": "0.21.0",
+      "version": "0.22.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/wasm-encoder/0.21.0/download",
-          "sha256": "29ab2fe77b325731603297debb4573e002d06ae0aa1f4dc108585c81961e0609"
+          "url": "https://crates.io/api/v1/crates/wasm-encoder/0.22.0/download",
+          "sha256": "ef126be0e14bdf355ac1a8b41afc89195289e5c7179f80118e3abddb472f0810"
         }
       },
       "targets": [
@@ -49187,9 +49333,67 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "0.21.0"
+        "version": "0.22.0"
       },
       "license": "Apache-2.0 WITH LLVM-exception"
+    },
+    "wasm-streams 0.2.3": {
+      "name": "wasm-streams",
+      "version": "0.2.3",
+      "repository": {
+        "Http": {
+          "url": "https://crates.io/api/v1/crates/wasm-streams/0.2.3/download",
+          "sha256": "6bbae3363c08332cadccd13b67db371814cd214c2524020932f0804b8cf7c078"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "wasm_streams",
+            "crate_root": "src/lib.rs",
+            "srcs": {
+              "include": [
+                "**/*.rs"
+              ],
+              "exclude": []
+            }
+          }
+        }
+      ],
+      "library_target_name": "wasm_streams",
+      "common_attrs": {
+        "compile_data_glob": [
+          "**"
+        ],
+        "deps": {
+          "common": [
+            {
+              "id": "futures-util 0.3.25",
+              "target": "futures_util"
+            },
+            {
+              "id": "js-sys 0.3.60",
+              "target": "js_sys"
+            },
+            {
+              "id": "wasm-bindgen 0.2.83",
+              "target": "wasm_bindgen"
+            },
+            {
+              "id": "wasm-bindgen-futures 0.4.33",
+              "target": "wasm_bindgen_futures"
+            },
+            {
+              "id": "web-sys 0.3.60",
+              "target": "web_sys"
+            }
+          ],
+          "selects": {}
+        },
+        "edition": "2021",
+        "version": "0.2.3"
+      },
+      "license": "MIT OR Apache-2.0"
     },
     "wasmparser 0.77.0": {
       "name": "wasmparser",
@@ -49308,13 +49512,13 @@
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
-    "wasmparser 0.97.0": {
+    "wasmparser 0.99.0": {
       "name": "wasmparser",
-      "version": "0.97.0",
+      "version": "0.99.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/wasmparser/0.97.0/download",
-          "sha256": "b98123a0d2bacf9286239231b116cbd66c65d9b89793f7c9bba3a3ae7f1b15f3"
+          "url": "https://crates.io/api/v1/crates/wasmparser/0.99.0/download",
+          "sha256": "9ef3b717afc67f848f412d4f02c127dd3e35a0eecd58c684580414df4fde01d3"
         }
       },
       "targets": [
@@ -49350,17 +49554,17 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "0.97.0"
+        "version": "0.99.0"
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
-    "wasmprinter 0.2.46": {
+    "wasmprinter 0.2.49": {
       "name": "wasmprinter",
-      "version": "0.2.46",
+      "version": "0.2.49",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/wasmprinter/0.2.46/download",
-          "sha256": "595cca929e47a7bec3c941b5a8e133f51b17e6d9dd8c82ab97902196f5a07b42"
+          "url": "https://crates.io/api/v1/crates/wasmprinter/0.2.49/download",
+          "sha256": "27c13dff901f9354fa9a6a877152d9c5642513645985635c9b83bcca99e40ea1"
         }
       },
       "targets": [
@@ -49389,14 +49593,14 @@
               "target": "anyhow"
             },
             {
-              "id": "wasmparser 0.97.0",
+              "id": "wasmparser 0.99.0",
               "target": "wasmparser"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "0.2.46"
+        "version": "0.2.49"
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
@@ -50223,13 +50427,13 @@
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
-    "wast 51.0.0": {
+    "wast 52.0.2": {
       "name": "wast",
-      "version": "51.0.0",
+      "version": "52.0.2",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/wast/51.0.0/download",
-          "sha256": "a1f621e6e9af96438d3e05f0699da5b1dae59f2df964a2982166aa9b03c5b599"
+          "url": "https://crates.io/api/v1/crates/wast/52.0.2/download",
+          "sha256": "707a9fd59b0144c530f0a31f21737036ffea6ece492918cae0843dd09b6f9bc9"
         }
       },
       "targets": [
@@ -50270,24 +50474,24 @@
               "target": "unicode_width"
             },
             {
-              "id": "wasm-encoder 0.21.0",
+              "id": "wasm-encoder 0.22.0",
               "target": "wasm_encoder"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "51.0.0"
+        "version": "52.0.2"
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
-    "wat 1.0.53": {
+    "wat 1.0.56": {
       "name": "wat",
-      "version": "1.0.53",
+      "version": "1.0.56",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/wat/1.0.53/download",
-          "sha256": "5dd18c1168d7e8743d9b4f713c0203924f5dcc4a3983eb5e584de9614f9fccde"
+          "url": "https://crates.io/api/v1/crates/wat/1.0.56/download",
+          "sha256": "91d73cbaa81acc2f8a3303e2289205c971d99c89245c2f56ab8765c4daabc2be"
         }
       },
       "targets": [
@@ -50312,14 +50516,14 @@
         "deps": {
           "common": [
             {
-              "id": "wast 51.0.0",
+              "id": "wast 52.0.2",
               "target": "wast"
             }
           ],
           "selects": {}
         },
         "edition": "2021",
-        "version": "1.0.53"
+        "version": "1.0.56"
       },
       "license": "Apache-2.0 WITH LLVM-exception"
     },
@@ -50352,6 +50556,7 @@
           "**"
         ],
         "crate_features": [
+          "AbortSignal",
           "Blob",
           "BlobPropertyBag",
           "CanvasRenderingContext2d",
@@ -50369,6 +50574,7 @@
           "HtmlElement",
           "MessageEvent",
           "Node",
+          "ReadableStream",
           "Request",
           "RequestCredentials",
           "RequestInit",
@@ -50638,13 +50844,13 @@
       },
       "license": "MPL-2.0"
     },
-    "which 4.3.0": {
+    "which 4.4.0": {
       "name": "which",
-      "version": "4.3.0",
+      "version": "4.4.0",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/which/4.3.0/download",
-          "sha256": "1c831fbbee9e129a8cf93e7747a82da9d95ba8e16621cae60ec2cdc849bacb7b"
+          "url": "https://crates.io/api/v1/crates/which/4.4.0/download",
+          "sha256": "2441c784c52b289a054b7201fc93253e288f094e2f4be9058343127c4226a269"
         }
       },
       "targets": [
@@ -50687,7 +50893,7 @@
           }
         },
         "edition": "2018",
-        "version": "4.3.0"
+        "version": "4.4.0"
       },
       "license": "MIT"
     },
@@ -52646,13 +52852,13 @@
       },
       "license": "Apache-2.0 OR MIT"
     },
-    "zstd 0.11.2+zstd.1.5.2": {
+    "zstd 0.12.2+zstd.1.5.2": {
       "name": "zstd",
-      "version": "0.11.2+zstd.1.5.2",
+      "version": "0.12.2+zstd.1.5.2",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/zstd/0.11.2+zstd.1.5.2/download",
-          "sha256": "20cc960326ece64f010d2d2107537f26dc589a6573a316bd5b1dba685fa5fde4"
+          "url": "https://crates.io/api/v1/crates/zstd/0.12.2+zstd.1.5.2/download",
+          "sha256": "e9262a83dc741c0b0ffec209881b45dbc232c21b02a2b9cb1adb93266e41303d"
         }
       },
       "targets": [
@@ -52683,24 +52889,24 @@
         "deps": {
           "common": [
             {
-              "id": "zstd-safe 5.0.2+zstd.1.5.2",
+              "id": "zstd-safe 6.0.2+zstd.1.5.2",
               "target": "zstd_safe"
             }
           ],
           "selects": {}
         },
         "edition": "2018",
-        "version": "0.11.2+zstd.1.5.2"
+        "version": "0.12.2+zstd.1.5.2"
       },
       "license": "MIT"
     },
-    "zstd-safe 5.0.2+zstd.1.5.2": {
+    "zstd-safe 6.0.2+zstd.1.5.2": {
       "name": "zstd-safe",
-      "version": "5.0.2+zstd.1.5.2",
+      "version": "6.0.2+zstd.1.5.2",
       "repository": {
         "Http": {
-          "url": "https://crates.io/api/v1/crates/zstd-safe/5.0.2+zstd.1.5.2/download",
-          "sha256": "1d2a5585e04f9eea4b2a3d1eca508c4dee9592a89ef6f450c11719da0726f4db"
+          "url": "https://crates.io/api/v1/crates/zstd-safe/6.0.2+zstd.1.5.2/download",
+          "sha256": "a6cf39f730b440bab43da8fb5faf5f254574462f73f260f85f7987f32154ff17"
         }
       },
       "targets": [
@@ -52747,7 +52953,7 @@
               "target": "libc"
             },
             {
-              "id": "zstd-safe 5.0.2+zstd.1.5.2",
+              "id": "zstd-safe 6.0.2+zstd.1.5.2",
               "target": "build_script_build"
             },
             {
@@ -52758,7 +52964,7 @@
           "selects": {}
         },
         "edition": "2018",
-        "version": "5.0.2+zstd.1.5.2"
+        "version": "6.0.2+zstd.1.5.2"
       },
       "build_script_attrs": {
         "data_glob": [
@@ -52861,12 +53067,12 @@
     "cc 1.0.78",
     "cddl 0.9.1",
     "clap 3.2.23",
-    "clap 4.1.1",
+    "clap 4.1.4",
     "cpp_demangle 0.3.5",
     "difference 2.0.0",
     "escargot 0.5.7",
     "ic-wasm 0.1.5",
-    "inferno 0.11.13",
+    "inferno 0.11.14",
     "lalrpop 0.19.8",
     "leb128 0.2.5",
     "multipart 0.18.0",
