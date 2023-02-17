@@ -23,8 +23,8 @@ dfx deploy icrc1-ledger --network $NETWORK --argument "(variant {
     metadata = vec {};
     initial_balances = vec {};
     archive_options = record {
-        num_blocks_to_archive = 40_000;
-        trigger_threshold = 50_000;
+        num_blocks_to_archive = 80_000;
+        trigger_threshold = 100_000;
         controller_id = principal \"$PRINCIPAL\";
         cycles_for_archive_creation = opt 4_000_000_000_000;
     };
@@ -78,7 +78,11 @@ echo "Upload worker canister wasm"
 dfx canister call --argument-file argument-worker.txt icrc1-benchmark-generator upload_worker_wasm
 
 echo "Step 6: fabricating cycles for all canisters..."
-dfx ledger fabricate-cycles --all --t 500000
+#dfx ledger fabricate-cycles --all --t 500000
+dfx ledger fabricate-cycles --t 500000 --canister icrc1-ledger
+dfx ledger fabricate-cycles --t 500000 --canister icrc1-index
+dfx ledger fabricate-cycles --t 500000 --canister icrc1-benchmark-generator
+dfx ledger fabricate-cycles --t 500000 --canister icrc1-benchmark-worker
 
 echo "Step 7: transferring 1M tokens to benchmark canister..."
 dfx canister call icrc1-ledger icrc1_transfer "(record {
@@ -91,3 +95,4 @@ dfx canister call icrc1-ledger icrc1_transfer "(record {
 echo "Benchmark environment ready! Launch benchmark with one of the following:"
 echo "dfx canister call icrc1-benchmark-generator run_scenario '(variant {Accounts})'"
 echo "dfx canister call icrc1-benchmark-generator run_scenario '(variant {Transactions})'"
+echo "dfx canister call icrc1-benchmark-generator run_scenario '(variant {IndexPerf})'"
