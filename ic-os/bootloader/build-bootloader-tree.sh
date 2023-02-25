@@ -18,9 +18,12 @@ while getopts "o:t:v:p:x:" OPT; do
     esac
 done
 
+trap 'rm -rf "${TMPDIR}"; docker rm -f "${CONTAINER}"' exit
+TMPDIR=$(mktemp -d -t build-image-XXXXXXXXXXXX)
+
 BASE_IMAGE="dfinity/ic-build-bazel@sha256:1978886cfda51b09057bffd60f2e5edb588c6c0b74de87696cd4e964335dba87"
 
-IMAGE=$(docker build - <<<"
+docker build --iidfile ${TMPDIR}/iidfile - <<<"
     FROM $BASE_IMAGE
     RUN mkdir -p /build/boot/grub
     RUN cp -r /usr/lib/grub/x86_64-efi /build/boot/grub
@@ -33,10 +36,10 @@ IMAGE=$(docker build - <<<"
         test keystatus gfxmenu regexp probe \
         efi_gop efi_uga all_video gfxterm font \
         echo read ls cat png jpeg halt reboot loadenv
-" | grep -Po '(?<=Successfully built )[0-9a-f]+|^[0-9a-f]{64}$')
+"
 
-trap 'rm -rf "${TMPDIR}"; docker rm -f "${CONTAINER}"' exit
-TMPDIR=$(mktemp -d -t build-image-XXXXXXXXXXXX)
+IMAGE=$(cat ${TMPDIR}/iidfile | cut -d':' -f2)
+
 CONTAINER=$(docker run -d "$IMAGE")
 
 docker export "$CONTAINER" | tar -C "$TMPDIR" -x build --strip-components=1
