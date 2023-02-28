@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
-source "$SCRIPT_DIR/functions.sh"
+NNS_TOOLS_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
+source "$NNS_TOOLS_DIR/lib/include.sh"
 
 help() {
     print_green "
@@ -23,38 +23,17 @@ fi
 PROPOSAL_FILE=$1
 NEURON_ID=$2
 
-value_from_proposal_text() {
-    local FILE=$1
-    local FIELD=$2
-    cat $FILE | grep "### $FIELD" | sed "s/.*$FIELD[[:space:]]*//"
-}
-
-check_or_set_dfx_hsm_pin() {
-    VALUE=${DFX_HSM_PIN:-}
-    if [ -z "$VALUE" ]; then
-        echo -n "Enter your HSM_PIN":
-        read -s DFX_HSM_PIN
-        export DFX_HSM_PIN
-        echo
-    fi
-}
-
-extract_previous_version() {
-    local FILE=$1
-    cat $FILE | grep "git log" | sed 's/.*\([0-9a-f]\{40\}\)\.\.[0-9a-f]\{40\}.*/\1/'
-}
-
 submit_nns_publish_sns_wasm_proposal_mainnet() {
     ensure_variable_set IC_ADMIN
 
     PROPOSAL_FILE=$1
     NEURON_ID=$2
 
-    VERSION=$(value_from_proposal_text "$PROPOSAL_FILE" "Git Hash:")
-    PROPOSAL_SHA=$(value_from_proposal_text "$PROPOSAL_FILE" "New Wasm Hash:")
+    VERSION=$(proposal_header_field_value "$PROPOSAL_FILE" "Git Hash:")
+    PROPOSAL_SHA=$(proposal_header_field_value "$PROPOSAL_FILE" "New Wasm Hash:")
     TITLE_CANISTER_TYPE=$(cat $PROPOSAL_FILE | grep "## Proposal to Publish the SNS" | cut -d' ' -f7)
     NORMALIZED_TITLE_CANISTER_TYPE="$(tr '[:upper:]' '[:lower:]' <<<${TITLE_CANISTER_TYPE:0:1})${TITLE_CANISTER_TYPE:1}"
-    CANISTER_TYPE="$(value_from_proposal_text "$PROPOSAL_FILE" "Canister Type:")${CAPITALIZED_CANISTER_TYPE:1}"
+    CANISTER_TYPE="$(proposal_header_field_value "$PROPOSAL_FILE" "Canister Type:")${CAPITALIZED_CANISTER_TYPE:1}"
 
     if [ "$CANISTER_TYPE" != "$NORMALIZED_TITLE_CANISTER_TYPE" ]; then
         echo "Request malformed, title canister type does not match 'Canister Type' in proposal header."
@@ -63,18 +42,12 @@ submit_nns_publish_sns_wasm_proposal_mainnet() {
 
     echo >&2 $VERSION
 
+    # Functions that exit if error
+    validate_sns_version_wasm_sha "$CANISTER_TYPE" "$VERSION" "$PROPOSAL_SHA"
+    validate_no_todos "$PROPOSAL_FILE"
+
     WASM_GZ=$(get_sns_canister_wasm_gz_for_type "$CANISTER_TYPE" "$VERSION")
     WASM_SHA=$(sha_256 $WASM_GZ)
-
-    if [ "$WASM_SHA" != "$PROPOSAL_SHA" ]; then
-        echo "SHA256 hash for WASM at proposed version does not match hash stated in proposal"
-        exit 1
-    fi
-
-    if grep -q -i TODO "$PROPOSAL_FILE"; then
-        echo "Cannot submit proposal with 'TODO' items"
-        exit 1
-    fi
 
     echo
     print_green "Proposal Text To Submit"
@@ -99,16 +72,7 @@ submit_nns_publish_sns_wasm_proposal_mainnet() {
         --summary-file=$PROPOSAL_FILE
         --proposer=$NEURON_ID)
 
-    echo "Going to run command: "
-    echo ${cmd[@]} | sed 's/pin=[0-9]*/pin=\*\*\*\*\*\*/' | fold -w 100 -s | sed -e "s|^|     |g"
-
-    echo "Type 'yes' to confirm, anything else, or Ctrl+C to cancel"
-    read CONFIRM
-
-    if [ "$CONFIRM" != "yes" ]; then
-        echo "Aborting proposal execution..."
-        exit 1
-    fi
+    confirm_submit_proposal_command "${cmd[@]}"
 
     "${cmd[@]}"
 
