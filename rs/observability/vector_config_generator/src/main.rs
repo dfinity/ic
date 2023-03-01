@@ -137,7 +137,7 @@ fn main() -> Result<()> {
 
     filters_vec.push(Box::new(OldMachinesFilter {}));
 
-    let filters = TargetGroupFilterList::new(filters_vec);
+    let filters = Arc::new(TargetGroupFilterList::new(filters_vec));
 
     let config_writer_loop = config_writer_loop(
         log.clone(),
