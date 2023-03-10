@@ -9,4 +9,5 @@ icos_build(
     name = "prod",
     image_deps = image_deps,
     upload_prefix = "guest-os",
+    visibility = ["//visibility:public"],
 )
