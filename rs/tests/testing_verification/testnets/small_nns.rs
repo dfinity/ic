@@ -89,7 +89,7 @@ pub fn setup(env: TestEnv) {
         .use_real_certs_and_dns()
         .start(&env)
         .expect("failed to setup BoundaryNode VM");
-    install_ii_and_nns_dapp(&env, BOUNDARY_NODE_NAME);
+    install_ii_and_nns_dapp(&env, BOUNDARY_NODE_NAME, None);
     set_authorized_subnets(&env);
     env.sync_prometheus_config_with_topology();
     await_boundary_node_healthy(&env, BOUNDARY_NODE_NAME);
