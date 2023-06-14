@@ -1,20 +1,13 @@
-use std::time::Duration;
-
 use anyhow::Result;
-use ic_nns_common::pb::v1::NeuronId;
-use ic_nns_governance::pb::v1::{neuron::DissolveState, Neuron};
-use ic_sns_init::pb::v1::SnsInitPayload;
-use ic_tests::driver::test_env_api::NnsCanisterWasmStrategy;
-use icp_ledger::Subaccount;
-use rand::RngCore;
-use rand_chacha::rand_core::SeedableRng;
-use rand_chacha::ChaChaRng;
-use rust_decimal::prelude::ToPrimitive;
-
 use ic_nervous_system_common::{i2d, E8};
-use ic_sns_swap::pb::v1::{params::NeuronBasketConstructionParameters, DerivedState, Params};
+use ic_nervous_system_proto::pb::v1::Tokens;
+use ic_nns_common::pb::v1::NeuronId;
+use ic_nns_governance::pb::v1::CreateServiceNervousSystem;
+use ic_nns_governance::pb::v1::{neuron::DissolveState, Neuron};
+use ic_sns_swap::pb::v1::DerivedState;
 use ic_tests::driver::group::SystemTestGroup;
 use ic_tests::driver::test_env::TestEnv;
+use ic_tests::driver::test_env_api::NnsCanisterWasmStrategy;
 use ic_tests::nns_tests::{
     sns_deployment,
     sns_deployment::{
@@ -22,28 +15,47 @@ use ic_tests::nns_tests::{
     },
 };
 use ic_tests::sns_client::{
-    oc_sns_init_payload, two_days_from_now_in_secs, SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S,
+    openchat_create_service_nervous_system_proposal, SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S,
     SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S,
 };
 use ic_tests::systest;
 use ic_tests::util::{block_on, generate_identity};
+use icp_ledger::Subaccount;
+use rand::RngCore;
+use rand_chacha::rand_core::SeedableRng;
+use rand_chacha::ChaChaRng;
+use rust_decimal::prelude::ToPrimitive;
+use std::time::Duration;
 
 const CF_CONTRIBUTION: u64 = 100 * E8;
 
-fn sale_params() -> Params {
-    Params {
-        min_participants: 4,
-        min_icp_e8s: SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S,
-        max_icp_e8s: SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S,
-        min_participant_icp_e8s: SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S,
-        max_participant_icp_e8s: SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S,
-        swap_due_timestamp_seconds: two_days_from_now_in_secs(),
-        sns_token_e8s: 25_000_000 * E8,
-        neuron_basket_construction_parameters: Some(NeuronBasketConstructionParameters {
-            count: 5,
-            dissolve_delay_interval_seconds: 7_889_400,
-        }),
-        sale_delay_seconds: None,
+fn create_service_nervous_system_proposal() -> CreateServiceNervousSystem {
+    // The higher the value for MIN_PARTICIPANTS, the longer the test will take.
+    // But lower values are less realistic. In the long term, we should have a
+    // load test that uses a high value for MIN_PARTICIPANTS, but 4 is high enough
+    // to still discover many potential problems.
+    const MIN_PARTICIPANTS: u64 = 4;
+    let openchat_parameters = openchat_create_service_nervous_system_proposal();
+    CreateServiceNervousSystem {
+        swap_parameters: Some(
+            ic_nns_governance::pb::v1::create_service_nervous_system::SwapParameters {
+                minimum_participants: Some(MIN_PARTICIPANTS),
+                minimum_icp: Some(Tokens::from_e8s(SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S)),
+                maximum_icp: Some(Tokens::from_e8s(SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S)),
+                minimum_participant_icp: Some(Tokens::from_e8s(
+                    SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S,
+                )),
+                maximum_participant_icp: Some(Tokens::from_e8s(
+                    SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S,
+                )),
+                ..openchat_parameters
+                    .swap_parameters
+                    .as_ref()
+                    .unwrap()
+                    .clone()
+            },
+        ),
+        ..openchat_parameters
     }
 }
 
@@ -75,43 +87,47 @@ fn nns_cf_neuron() -> Neuron {
     }
 }
 
-fn init_payload() -> SnsInitPayload {
-    oc_sns_init_payload()
-}
-
-fn sns_setup_fast(env: TestEnv) {
-    sns_deployment::setup(
+fn sns_setup_legacy(env: TestEnv) {
+    sns_deployment::setup_legacy(
         env,
         vec![],
         vec![nns_cf_neuron()],
-        init_payload(),
+        create_service_nervous_system_proposal(),
         NnsCanisterWasmStrategy::TakeBuiltFromSources,
         true,
     );
 }
-
+/// Initiate the token swap with the parameters returned by
+/// [`create_service_nervous_system_proposal`] (rather than the default
+/// parameters)
 fn initiate_token_swap_with_custom_parameters(env: TestEnv) {
-    let params = sale_params();
-    initiate_token_swap(env, params, CF_CONTRIBUTION);
+    initiate_token_swap(
+        env,
+        create_service_nervous_system_proposal(),
+        CF_CONTRIBUTION,
+    );
 }
 
-/// Creates ticket participants and has them contribute in such a way that they'll hit max_icp_e8s with min_participants.
+/// Creates ticket participants which will contribute in such a way that they'll hit max_icp_e8s with min_participants.
 /// So if min_participants is 3 and max_participant_icp_e8s is 12 icp, we'll create 3 participants who contribute 4 icp each.
-fn multiple_ticket_participants(env: TestEnv) {
-    let params = sale_params();
+fn generate_ticket_participants_workload_necessary_to_close_the_swap(env: TestEnv) {
+    let swap_params = create_service_nervous_system_proposal()
+        .swap_parameters
+        .unwrap();
     assert_ne!(
-        params.min_participants, 0,
+        swap_params.minimum_participants.unwrap(),
+        0,
         "min_participants must be greater than zero!"
     );
     // We'll have the test use params.min_participants as the number of
-    // participants, to allow the sale to have enough participants to close.
-    let num_participants = params.min_participants as u64;
+    // participants, to allow the swap to have enough participants to close.
+    let num_participants = swap_params.minimum_participants.unwrap();
 
     // Calculate a value for `contribution_per_user` that will cause the icp
     // raised by the swap to exactly equal `params.max_icp_e8s - CF_CONTRIBUTION`.
     let contribution_per_user = ic_tests::util::divide_perfectly(
         "max_icp_e8s",
-        params.max_icp_e8s - CF_CONTRIBUTION,
+        swap_params.maximum_icp.unwrap().e8s.unwrap() - CF_CONTRIBUTION,
         num_participants,
     )
     .unwrap();
@@ -128,31 +144,36 @@ fn multiple_ticket_participants(env: TestEnv) {
 }
 
 fn finalize_swap(env: TestEnv) {
-    let params = sale_params();
-    let init_payload = init_payload();
+    let create_service_nervous_system_proposal = create_service_nervous_system_proposal();
+    let swap_params = create_service_nervous_system_proposal
+        .swap_parameters
+        .as_ref()
+        .unwrap()
+        .clone();
 
-    let sns_tokens_per_icp = i2d(params.sns_token_e8s)
-        .checked_div(i2d(params.max_icp_e8s))
-        .and_then(|d| d.to_f32())
-        .unwrap();
+    let sns_tokens_per_icp = i2d(create_service_nervous_system_proposal
+        .sns_token_e8s()
+        .unwrap())
+    .checked_div(i2d(swap_params.maximum_icp.unwrap().e8s.unwrap()))
+    .and_then(|d| d.to_f32())
+    .unwrap();
 
     let expected_derived_swap_state = DerivedState {
-        direct_participant_count: Some(params.min_participants as u64),
+        direct_participant_count: swap_params.minimum_participants,
         cf_participant_count: Some(1),
         cf_neuron_count: Some(1),
-        buyer_total_icp_e8s: params.max_icp_e8s,
+        buyer_total_icp_e8s: swap_params.maximum_icp.unwrap().e8s.unwrap(),
         sns_tokens_per_icp,
     };
 
     block_on(finalize_swap_and_check_success(
         env,
         expected_derived_swap_state,
-        params,
-        init_payload,
+        create_service_nervous_system_proposal,
     ));
 }
 
-/// This test is similar to //rs/tests/nns/sns:payment_flow_test, except it also finalizes the sale.
+/// This test is similar to //rs/tests/nns/sns:payment_flow_test, except it also finalizes the swap.
 /// A load test is currently not possible because finalization is too slow. This will be fixed during
 /// one-proposal, so a load test will be added then.
 ///
@@ -160,22 +181,24 @@ fn finalize_swap(env: TestEnv) {
 /// 1. Install NNS (with N users, each with X ICP) and SNS
 ///     * N = NUM_SNS_SALE_PARTICIPANTS
 ///     * SNS_SALE_PARAM_MIN_PARTICIPANT_ICP_E8S <= X <= SNS_SALE_PARAM_MAX_PARTICIPANT_ICP_E8S
-/// 2. Initiate Token Sale
-/// 3. Transfer X ICP to the test user's sale sub-account of the SNS sale canister
-/// 4. Create a token sale ticket (of X ICP) for the test user
+/// 2. Initiate Token Swap
+/// 3. Transfer X ICP to the test user's swap sub-account of the SNS swap canister
+/// 4. Create a token swap ticket (of X ICP) for the test user
 /// 5. Initiate the participation of the test user
-/// 6. Assert that the user is actually participating in the sale of X ICP worth of SNS tokens
-/// 7. Finalize the sale
+/// 6. Assert that the user is actually participating in the swap of X ICP worth of SNS tokens
+/// 7. Finalize the swap
 ///
 /// Some `get_open_ticket failed: SaleClosed` messages are expected.
 /// These occur when the test is trying to assert that the user's ticket has been deleted, but the
-/// sale has already closed.
+/// swap has already closed.
 fn main() -> Result<()> {
     SystemTestGroup::new()
         .with_overall_timeout(Duration::from_secs(15 * 60)) // 15 min
-        .with_setup(sns_setup_fast)
+        .with_setup(sns_setup_legacy)
         .add_test(systest!(initiate_token_swap_with_custom_parameters))
-        .add_test(systest!(multiple_ticket_participants))
+        .add_test(systest!(
+            generate_ticket_participants_workload_necessary_to_close_the_swap
+        ))
         .add_test(systest!(finalize_swap))
         .execute_from_args()?;
     Ok(())
