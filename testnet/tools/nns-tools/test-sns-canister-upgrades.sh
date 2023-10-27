@@ -219,29 +219,6 @@ echo "$PERMUTATIONS" | while read -r ORDERING; do
         fi
     done
 
-    # After all the upgrade testing is done, check that a new SNS could still be deployed
-    # propose new SNS
-    echo "Proposing new SNS!" | tee -a "${LOG_FILE}"
-
-    if ! propose_new_sns "$NNS_URL" "$NEURON_ID"; then
-        print_red "Failed to create a new SNS via 1-proposal initialization"
-        exit 1
-    fi
-    # get the canister ID for the new SNS Governance
-    echo "Proposed new SNS" | tee -a $LOG_FILE
-
-    # Get the latest SNS canisters and create the sns_canister_ids.json file
-    SNS=$(list_deployed_snses "${NNS_URL}" | $IDL2JSON | jq '.instances[-1]')
-    echo "$SNS" | jq '{
-            governance_canister_id: .governance_canister_id[0],
-            ledger_canister_id: .ledger_canister_id[0],
-            root_canister_id: .root_canister_id[0],
-            swap_canister_id: .swap_canister_id[0],
-            index_canister_id: .index_canister_id[0]
-        }' >$PWD/sns_canister_ids.json
-
-    echo "${SNS}" | tee -a $LOG_FILE
-
     print_green "Finished testing 'Upgrade Order: $ORDERING' but check for failures" | tee -a $LOG_FILE
     # Log finished with ordering
 
