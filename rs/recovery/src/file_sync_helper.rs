@@ -144,7 +144,11 @@ where
     I::Item: std::fmt::Display,
 {
     let mut rsync = Command::new("rsync");
-    rsync.arg("--delete").arg("-acP").arg("--no-g");
+    rsync
+        .arg("--timeout=15")
+        .arg("--delete")
+        .arg("-acP")
+        .arg("--no-g");
     rsync.args(excludes.into_iter().map(|e| format!("--exclude={e}")));
     rsync.arg(src).arg(target);
     rsync.arg("-e").arg(ssh_helper::get_rsync_ssh_arg(key_file));
@@ -245,6 +249,7 @@ mod tests {
         assert_eq!(
             rsync.get_args().collect::<Vec<_>>(),
             vec![
+                "--timeout=15",
                 "--delete",
                 "-acP",
                 "--no-g",
