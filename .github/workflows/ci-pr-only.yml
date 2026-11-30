@@ -223,6 +223,11 @@ jobs:
         run: |
           set -eufo pipefail
 
+          # The runner's bazel must run Bazel through ci/scripts/bazelisk/bazel, which checks it against pinned
+          # SHA-256s. Only Bazelisk v1.21 or newer does, reading BAZELISK_WRAPPER_DIRECTORY from .bazeliskrc.
+          env -u BAZEL_REAL bazel --print_env | grep '^BAZEL_REAL=' \
+              || { echo "::error::bazel doesn't run Bazel through ci/scripts/bazelisk/bazel (see .bazeliskrc)"; exit 1; }
+
           EXIT_STATUS=0
 
           # Update the cargo lockfile, if necessary

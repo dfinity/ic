@@ -26,6 +26,9 @@ To install Bazel follow the instructions on
 [https://github.com/bazelbuild/bazelisk](https://github.com/bazelbuild/bazelisk).
 IDX recommends and only supports `bazelisk` - do not install the `bazel`
 package with native package managers such as apt get, homebrew, etc..
+Use Bazelisk v1.21 or newer: only those run Bazel through
+`ci/scripts/bazelisk/bazel` (configured in `.bazeliskrc`), which checks the
+downloaded Bazel binary against pinned SHA-256s.
 
 To build Rust and IC-OS code will require a minimal set of packages. On a Linux
 host the
