@@ -1,12 +1,14 @@
 use crate::{
     CHECKPOINTS, DataLocation, IC_CERTIFICATIONS_PATH, IC_CHECKPOINTS_PATH, IC_CONSENSUS_POOL_PATH,
     IC_DATA_PATH, IC_JSON5_PATH, IC_REGISTRY_LOCAL_STORE, IC_STATE, NEW_IC_STATE, OLD_IC_STATE,
-    Recovery,
+    Recovery, STATES_METADATA,
     admin_helper::IcAdmin,
     cli::consent_given,
     command_helper::{confirm_exec_cmd, exec_cmd},
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{clear_dir, create_dir, read_dir, rsync, rsync_includes},
+    file_sync_helper::{
+        clear_dir, create_dir, path_exists, read_dir, remove_dir, rsync, rsync_includes,
+    },
     get_available_nodes_heights_from_metrics, get_member_node_ids_and_ips,
     registry_helper::RegistryHelper,
     replay_helper,
@@ -20,9 +22,16 @@ use ic_config::artifact_pool::ArtifactPoolConfig;
 use ic_interfaces::certification::CertificationPool;
 use ic_metrics::MetricsRegistry;
 use ic_replay::cmd::{GetRecoveryCupCmd, SubCommand};
+use ic_state_layout::MANIFESTS_DIR;
 use ic_types::{Height, ReplicaVersion, SubnetId, consensus::certification::CertificationMessage};
 use slog::{Logger, debug, info, warn};
-use std::{collections::HashMap, net::IpAddr, path::PathBuf, process::Command, thread, time};
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    process::Command,
+    thread, time,
+};
 
 /// Stops ic-replica, then the crypto vault (`ic-crypto-csp`) and its socket.
 ///
@@ -348,6 +357,12 @@ impl Step for DownloadIcDataStep {
         let target = self.backup_dir.as_ref().unwrap_or(&self.working_dir);
 
         if !self.data_includes.is_empty() {
+            if includes_checkpoint(&self.data_includes) {
+                remove_persisted_manifests(&target.join("data"))?;
+                if self.backup_dir.is_some() {
+                    remove_persisted_manifests(&self.working_dir.join("data"))?;
+                }
+            }
             self.ssh_helper.rsync_includes(
                 &self.data_includes,
                 self.ssh_helper.remote_path(PathBuf::from(IC_DATA_PATH)),
@@ -390,6 +405,28 @@ impl Step for DownloadIcDataStep {
     }
 }
 
+/// Whether `data_includes` (relative to the data directory) include a checkpoint.
+fn includes_checkpoint(data_includes: &[PathBuf]) -> bool {
+    let checkpoints = PathBuf::from(IC_STATE).join(CHECKPOINTS);
+    data_includes
+        .iter()
+        .any(|path| path.starts_with(&checkpoints))
+}
+
+/// Removes the persisted manifests (see `Recovery::is_optional_state_include`)
+/// that an earlier download or copy of the state left under `data_dir`: only
+/// those that the node has are transferred again, and a stale one would be
+/// used.
+fn remove_persisted_manifests(data_dir: &Path) -> RecoveryResult<()> {
+    let ic_state = data_dir.join(IC_STATE);
+    let states_metadata = ic_state.join(STATES_METADATA);
+    if path_exists(&states_metadata)? {
+        std::fs::remove_file(&states_metadata)
+            .map_err(|e| RecoveryError::file_error(&states_metadata, e))?;
+    }
+    remove_dir(&ic_state.join(MANIFESTS_DIR))
+}
+
 pub struct CopyLocalIcStateStep {
     pub logger: Logger,
     pub working_dir: PathBuf,
@@ -412,6 +449,9 @@ impl Step for CopyLocalIcStateStep {
         let log = self.require_confirmation.then_some(&self.logger);
 
         // State
+        if includes_checkpoint(&self.data_includes) {
+            remove_persisted_manifests(&self.working_dir.join("data"))?;
+        }
         for include in self.data_includes.iter() {
             let src = PathBuf::from(IC_DATA_PATH).join(include);
             let dst_parent = self
@@ -1284,6 +1324,27 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn remove_persisted_manifests_removes_both_kinds() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("data");
+        let ic_state = data_dir.join(IC_STATE);
+        std::fs::create_dir_all(ic_state.join(MANIFESTS_DIR)).unwrap();
+        std::fs::write(ic_state.join(STATES_METADATA), b"").unwrap();
+        std::fs::write(
+            ic_state.join(MANIFESTS_DIR).join("0000000000000064.pbuf"),
+            b"",
+        )
+        .unwrap();
+
+        remove_persisted_manifests(&data_dir).unwrap();
+
+        assert!(!ic_state.join(STATES_METADATA).exists());
+        assert!(!ic_state.join(MANIFESTS_DIR).exists());
+        // Nothing left to remove.
+        remove_persisted_manifests(&data_dir).unwrap();
+    }
 
     fn make_certification(height: u64, hash: Vec<u8>) -> CertificationMessage {
         CertificationMessage::Certification(Certification {
