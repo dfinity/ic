@@ -28,7 +28,8 @@ use ic_test_utilities_types::ids::{SUBNET_12, SUBNET_23, SUBNET_27, user_test_id
 use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_test_utilities_types::xnet::StreamHeaderBuilder;
 use ic_types::messages::{
-    CallbackId, CanisterMessage, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
+    CallbackId, CanisterMessage, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+    MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::{RejectReason, RejectSignal, StreamFlags, StreamIndexedQueue};
@@ -311,6 +312,77 @@ fn induct_loopback_stream_reroute_response() {
             ]);
             assert_eq!(3, metrics.fetch_inducted_payload_sizes_stats().count);
             // No critical errors raised.
+            metrics.assert_eq_critical_errors(CriticalErrorCounts::default());
+        },
+    );
+}
+
+/// Tests that a best-effort response from the management canister that is too large for
+/// another subnet has its payload replaced with a reject, keeping its refund, when it is
+/// rerouted out of the loopback stream to a migrated canister.
+#[test]
+fn induct_loopback_stream_reroute_large_best_effort_response() {
+    with_local_test_setup(
+        btreemap![LOCAL_SUBNET => StreamConfig {
+            begin: 21,
+            messages: vec![BestEffortResponse(
+                CanisterId::from(LOCAL_SUBNET),
+                *OTHER_LOCAL_CANISTER,
+                CoarseTime::from_secs_since_unix_epoch(123),
+            )],
+            signals_end: 21,
+            ..StreamConfig::default()
+        }],
+        |stream_handler, mut state, metrics| {
+            // The largest response the management canister may send to a local canister.
+            let StreamMessage::Response(response) =
+                message_in_stream(state.get_stream(&LOCAL_SUBNET), 21).clone()
+            else {
+                panic!("expected a response");
+            };
+            let response = ic_types::messages::Response {
+                response_payload: Payload::Data(vec![
+                    0;
+                    MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES.get()
+                        as usize
+                ]),
+                ..ic_types::messages::Response::clone(&response)
+            };
+            state.with_streams(btreemap![LOCAL_SUBNET => stream_from_config(StreamConfig {
+                begin: 21,
+                messages: vec![response.clone().into()],
+                signals_end: 21,
+                ..StreamConfig::default()
+            })]);
+            // `OTHER_LOCAL_CANISTER` was hosted by the `LOCAL_SUBNET` but then migrated.
+            let state = simulate_canister_migration(
+                state,
+                *OTHER_LOCAL_CANISTER,
+                LOCAL_SUBNET,
+                CANISTER_MIGRATION_SUBNET,
+            );
+
+            let mut available_guaranteed_response_memory =
+                stream_handler.available_guaranteed_response_memory(&state);
+            let inducted_state = stream_handler
+                .induct_loopback_stream(state, &mut available_guaranteed_response_memory);
+
+            let rerouted: StreamMessage = ic_types::messages::Response {
+                response_payload: Payload::Reject(RejectContext::new(
+                    RejectCode::SysTransient,
+                    format!(
+                        "Response of {} bytes exceeds the limit of {} bytes for a caller on another subnet",
+                        response.payload_size_bytes(),
+                        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+                    ),
+                )),
+                ..response
+            }
+            .into();
+            assert_eq!(
+                &rerouted,
+                message_in_stream(inducted_state.get_stream(&CANISTER_MIGRATION_SUBNET), 0)
+            );
             metrics.assert_eq_critical_errors(CriticalErrorCounts::default());
         },
     );

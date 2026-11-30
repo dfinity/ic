@@ -2,6 +2,7 @@ use crate::message_routing::{
     CRITICAL_ERROR_ILLEGAL_ENGINE_MESSAGE, CRITICAL_ERROR_INDUCT_RESPONSE_FAILED, LatencyMetrics,
     MessageRoutingMetrics,
 };
+use crate::routing::reject_response_too_large_for_remote;
 use ic_error_types::RejectCode;
 use ic_interfaces::messaging::{
     LABEL_VALUE_CANISTER_METHOD_NOT_FOUND, LABEL_VALUE_CANISTER_NOT_FOUND,
@@ -18,8 +19,9 @@ use ic_replicated_state::replicated_state::{
 };
 use ic_replicated_state::{ReplicatedState, StateError};
 use ic_types::messages::{
-    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
-    Refund, RejectContext, Request, RequestOrResponse, Response, StreamMessage,
+    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64,
+    MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload, Refund, RejectContext, Request,
+    RequestOrResponse, Response, StreamMessage,
 };
 use ic_types::xnet::{RejectReason, RejectSignal, StreamIndex, StreamIndexedQueue, StreamSlice};
 use ic_types::{CanisterId, SubnetId};
@@ -551,7 +553,8 @@ impl StreamHandlerImpl {
         available_guaranteed_response_memory: &mut i64,
     ) {
         fn reroute_message(
-            response: StreamMessage,
+            mut response: StreamMessage,
+            subnet_id: SubnetId,
             state: &ReplicatedState,
             streams: &mut StreamMap,
             log: &ReplicaLogger,
@@ -561,6 +564,12 @@ impl StreamHandlerImpl {
                 .network_topology
                 .route(response.receiver().get())
                 .expect("Canister disappeared from registry. Registry in an inconsistent state.");
+            if new_destination != subnet_id
+                && let StreamMessage::Response(rep) = &mut response
+                && rep.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+            {
+                reject_response_too_large_for_remote(Arc::make_mut(rep));
+            }
             info!(
                 log,
                 "Canister {} is being migrated, rerouting to subnet {} for {:?}",
@@ -607,7 +616,13 @@ impl StreamHandlerImpl {
                         Accept => {}
                         // Canister is being migrated, reroute reject response.
                         Reject(RejectReason::CanisterMigrating, reject_response) => {
-                            reroute_message(reject_response.into(), state, streams, &self.log);
+                            reroute_message(
+                                reject_response.into(),
+                                self.subnet_id,
+                                state,
+                                streams,
+                                &self.log,
+                            );
                         }
                         Reject(..) => {
                             unreachable!(
@@ -636,7 +651,7 @@ impl StreamHandlerImpl {
                     }
                     // The policy for guaranteed responses enforces rerouting all responses
                     // regardless of signal/response pairing.
-                    reroute_message(msg, state, streams, &self.log);
+                    reroute_message(msg, self.subnet_id, state, streams, &self.log);
                 }
             }
         }

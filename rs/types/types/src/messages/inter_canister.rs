@@ -1,5 +1,5 @@
 use crate::{
-    CanisterId, CountBytes, NumBytes, Time,
+    CanisterId, CountBytes, NumBytes, SubnetId, Time,
     ingress::WasmResult,
     time::{CoarseTime, UNIX_EPOCH},
 };
@@ -560,6 +560,17 @@ impl Response {
     /// (i.e. if it has a non-zero deadline).
     pub fn is_best_effort(&self) -> bool {
         self.deadline != NO_DEADLINE
+    }
+
+    /// Returns the largest payload this `Response` may have when delivered on subnet
+    /// `subnet_id`: a best-effort response from that subnet's management canister may be
+    /// larger than others.
+    pub fn max_payload_size_bytes(&self, subnet_id: SubnetId) -> NumBytes {
+        if self.is_best_effort() && self.respondent.get() == subnet_id.get() {
+            super::MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES
+        } else {
+            super::MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+        }
     }
 }
 

@@ -66,6 +66,12 @@ pub const MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64: u64 = 2 * 1024 * 1024; // 2 M
 pub const MAX_INTER_CANISTER_PAYLOAD_IN_BYTES: NumBytes =
     NumBytes::new(MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64); // 2 MiB
 
+/// The upper bound on the payload of a best-effort response from a subnet's management
+/// canister to a canister on the same subnet, e.g. that of an HTTP outcall made by a
+/// bounded-wait call.
+pub const MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES: NumBytes =
+    NumBytes::new(4 * 1024 * 1024); // 4 MiB
+
 /// The maximum size of an inter-canister request or response that the IC can
 /// support.
 ///
