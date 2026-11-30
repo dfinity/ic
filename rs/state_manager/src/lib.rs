@@ -1387,6 +1387,11 @@ struct PopulatedMetadata {
     states_metadata: StatesMetadata,
     checkpoint_layouts_to_compute_manifest: Vec<CheckpointLayout<ReadOnly>>,
     snapshots_with_checkpoint_layouts: Vec<(Snapshot, CheckpointLayout<ReadOnly>)>,
+    /// Whether the persisted metadata had entries for checkpoints that were not loaded (e.g.
+    /// archived ones). The file must then be rewritten without them, before a checkpoint can be
+    /// re-created at such a height: otherwise, until the new checkpoint's manifest is published, a
+    /// restart would give it the old checkpoint's manifest.
+    dropped_entries: bool,
 }
 
 /// Persists metadata after releasing the write lock
@@ -1713,6 +1718,7 @@ impl StateManagerImpl {
             states_metadata,
             checkpoint_layouts_to_compute_manifest,
             snapshots_with_checkpoint_layouts,
+            dropped_entries,
         } = Self::populate_metadata(&log, &metrics, loaded_states_metadata, states);
 
         info!(
@@ -1788,6 +1794,15 @@ impl StateManagerImpl {
             tip_height: tip_height_and_state.0,
             tip: Some(tip_height_and_state.1),
         }));
+        if dropped_entries {
+            release_lock_and_persist_metadata(
+                &log,
+                &metrics,
+                &state_layout,
+                states.write(),
+                &persist_metadata_guard,
+            );
+        }
 
         let deallocator_thread =
             DeallocatorThread::new("StateDeallocator", Duration::from_millis(1));
@@ -2197,6 +2212,7 @@ impl StateManagerImpl {
             states_metadata,
             checkpoint_layouts_to_compute_manifest,
             snapshots_with_checkpoint_layouts,
+            dropped_entries: !metadatas.is_empty(),
         }
     }
 
@@ -3837,9 +3853,8 @@ impl StateManager for StateManagerImpl {
         // tip if needed.
         states.tip_height = next_tip.0;
         states.tip = Some(next_tip.1);
-        // Note: for `Full` scope, `states_metadata` has already been persisted to disk by
-        // the hash thread (under the same write lock that inserted the entry), so there is
-        // no need to persist here.
+        // For `Full` scope, `states_metadata` is persisted when the checkpoint's manifest is
+        // published.
         drop(states);
         for req in follow_up_tip_requests {
             self.tip_channel
@@ -4019,8 +4034,8 @@ fn spawn_hash_thread(
                             // For checkpointing heights, insert `states_metadata` under the same
                             // write lock as `certifications_metadata`, so the two maps are always
                             // consistent. We use `or_insert` so that an existing entry (e.g.
-                            // populated by state sync) is preserved. It is persisted once its
-                            // manifest is published: until then, a restart has no use for it.
+                            // populated by state sync) is preserved. It is persisted when its
+                            // manifest is published.
                             if let Some(state_metadata) = state_metadata {
                                 states
                                     .states_metadata
@@ -4076,7 +4091,6 @@ fn spawn_hash_thread(
                                     );
                                 }
                             }
-
                         }
                         HashRequest::Wait { sender } => {
                             sender.send(()).unwrap();
