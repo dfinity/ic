@@ -651,12 +651,14 @@ fn check_subnet_merging_canister(
             .await
             .unwrap_or_else(|e| panic!("the subnet merging canister rejected the merge: {e}"));
 
+        // In replicated mode, as users have to call it to rely on its
+        // response.
         let reply = agent
-            .query(&canister_id, "get_merge")
+            .update(&canister_id, "get_merge")
             .with_arg(Encode!(&s.get().0).unwrap())
-            .call()
+            .call_and_wait()
             .await
-            .expect("failed to query the merge");
+            .expect("failed to call get_merge");
         Decode!(&reply, Option<Merge>)
             .unwrap()
             .expect("the subnet merging canister holds no merge of subnet S")
