@@ -4,7 +4,7 @@ use candid::Encode;
 use ic_management_canister_types_private::{
     BoundedHttpHeaders, CanisterHttpResponsePayload, HttpMethod,
 };
-use ic_registry_routing_table::CanisterIdRange;
+use ic_registry_routing_table::{CanisterIdRange, CanisterIdRanges, is_subset_of};
 use ic_state_machine_tests::{StateMachine, two_subnets_simple};
 use ic_subnet_splitting::post_split_estimations::PostSplitEstimations;
 use ic_test_utilities_logger::with_test_logger;
@@ -111,12 +111,13 @@ fn load_metrics_e2e_test() {
             "Using `split-finder` to find candidate canister ranges to be migrated"
         );
         let split_output_path = dir.path().join("split_output.csv");
-        let subnet_canister_id_ranges: Vec<String> = state_machine
+        let subnet_canister_id_ranges: CanisterIdRanges = state_machine
             .get_latest_state()
             .metadata
             .network_topology
             .routing_table()
-            .ranges(state_machine.get_subnet_id())
+            .ranges(state_machine.get_subnet_id());
+        let subnet_canister_id_range_args: Vec<String> = subnet_canister_id_ranges
             .iter()
             .map(|range| format!("{}:{}", range.start, range.end))
             .collect();
@@ -137,7 +138,7 @@ fn load_metrics_e2e_test() {
                 &communication_samples_baseline_path.display().to_string(),
             ])
             .arg("--subnet-canister-id-ranges")
-            .args(&subnet_canister_id_ranges)
+            .args(&subnet_canister_id_range_args)
             .args(["--output-path", &split_output_path.display().to_string()])
             .args(["--load-type", "instructions_executed"])
             .args(["--epsilon-load", &EPSILON.to_string()])
@@ -168,6 +169,14 @@ fn load_metrics_e2e_test() {
             ranges, but it produced {}: {canister_id_ranges:?}",
             subnet_canister_id_ranges.len(),
             canister_id_ranges.len(),
+        );
+        // The registry only migrates canister ranges which lie within one of the subnet's canister
+        // ID ranges.
+        assert!(
+            is_subset_of(canister_id_ranges.iter(), subnet_canister_id_ranges.iter()),
+            "The split-finder script should have produced canister ranges which each lie within \
+            one of the subnet canister ID ranges {subnet_canister_id_ranges:?}, but it produced \
+            {canister_id_ranges:?}",
         );
 
         // And finally use the `subnet-splitting-tool` to estimate the loads on each subnet after a
