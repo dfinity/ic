@@ -2007,12 +2007,9 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
         SchedulerState::default(),
         CanisterSnapshots::default(),
     );
-    canister
-        .system_state
-        .consume_cycles(CompoundCycles::<Memory>::new(
-            Cycles::new(7_890),
-            CanisterCyclesCostSchedule::Normal,
-        ));
+    let memory_charge =
+        CompoundCycles::<Memory>::new(Cycles::new(7_890), CanisterCyclesCostSchedule::Normal);
+    canister.system_state.consume_cycles(memory_charge);
     canister
         .system_state
         .consume_cycles(CompoundCycles::<Instructions>::new(
@@ -2023,7 +2020,7 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
         .system_state
         .canister_metrics()
         .consumed_cycles_monotonic();
-    assert_eq!(consumed_by_canister_monotonic, NominalCycles::new(7_890));
+    assert_eq!(consumed_by_canister_monotonic, memory_charge.nominal());
 
     // A running replica publishes the aggregate on every commit.
     let mut live = ReplicatedState::new(SUBNET_ID, SubnetType::Application);

@@ -750,9 +750,6 @@ pub struct CanisterStateBits {
     pub canister_creation_timestamp_nanos: ::core::option::Option<u64>,
     /// Consumed cycles by use case, monotonic. The consumed amount is only updated
     /// once the refund (if any) is known, to perform a single accounting step.
-    ///
-    /// These have an HTTPOutcalls entry, which HTTPS outcalls otherwise only have
-    /// at the subnet level.
     #[prost(message, repeated, tag = "65")]
     pub consumed_cycles_by_use_cases_monotonic: ::prost::alloc::vec::Vec<ConsumedCyclesByUseCase>,
     #[prost(message, optional, tag = "37")]

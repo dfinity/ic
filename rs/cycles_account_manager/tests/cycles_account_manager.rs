@@ -585,10 +585,9 @@ fn response_execution_cycles_match_response_execution_setting() {
 /// of `adjust_prepayment_for_response_execution` which its callers rely on.
 ///
 /// In the second setting below the prepayment falls short of the requirement in
-/// the real part while exceeding it in the nominal one, so that the excess to be
-/// refunded is not zero. That is what pins down the order of the two: were the
-/// refund performed before the failing withdrawal, it would record the settled part
-/// of the prepayment as consumed.
+/// the real part while exceeding it in the nominal one, i.e. the shortfall is
+/// mixed: the adjustment still fails on the real part and leaves the state
+/// unchanged.
 #[test]
 fn adjust_prepayment_for_response_execution_leaves_state_unchanged_on_failure() {
     // The third component is the direction of the nominal part of the prepayment

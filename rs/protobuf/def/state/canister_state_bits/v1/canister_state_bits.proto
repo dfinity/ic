@@ -502,9 +502,6 @@ message CanisterStateBits {
   optional uint64 canister_creation_timestamp_nanos = 70;
   // Consumed cycles by use case, monotonic. The consumed amount is only updated
   // once the refund (if any) is known, to perform a single accounting step.
-  //
-  // These have an HTTPOutcalls entry, which HTTPS outcalls otherwise only have
-  // at the subnet level.
   repeated ConsumedCyclesByUseCase consumed_cycles_by_use_cases_monotonic = 65;
   CanisterHistory canister_history = 37;
   // Resource reservation cycles.

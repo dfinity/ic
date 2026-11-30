@@ -1190,12 +1190,9 @@ mod tests {
             INITIAL_CYCLES,
             NumSeconds::from(100_000),
         );
-        canister_state
-            .system_state
-            .consume_cycles(CompoundCycles::<Memory>::new(
-                Cycles::new(7_890),
-                CanisterCyclesCostSchedule::Normal,
-            ));
+        let memory_charge =
+            CompoundCycles::<Memory>::new(Cycles::new(7_890), CanisterCyclesCostSchedule::Normal);
+        canister_state.system_state.consume_cycles(memory_charge);
         canister_state
             .system_state
             .consume_cycles(CompoundCycles::<Instructions>::new(
@@ -1206,7 +1203,7 @@ mod tests {
             .system_state
             .canister_metrics()
             .consumed_cycles_monotonic();
-        assert_eq!(consumed_by_canisters_monotonic, NominalCycles::new(7_890));
+        assert_eq!(consumed_by_canisters_monotonic, memory_charge.nominal());
         state.put_canister_state(canister_state);
 
         // The tree reads the stored aggregate, which is zero until refreshed.
