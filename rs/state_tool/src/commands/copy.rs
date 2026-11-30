@@ -76,6 +76,19 @@ fn do_copy_with_state_layouts(
         }
     }
 
+    // Remove any manifests persisted for the destination heights first, so that an
+    // interrupted copy leaves none rather than another checkpoint's.
+    for (_, dst_height) in heights.iter() {
+        match std::fs::remove_file(dst_layout.manifest_file(*dst_height)) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "Failed to remove the manifest of checkpoint {dst_height}: {err}"
+                ));
+            }
+            _ => {}
+        }
+    }
+
     for (src_height, dst_height) in heights {
         dst_layout
             .copy_and_sync_checkpoint(
@@ -90,32 +103,15 @@ fn do_copy_with_state_layouts(
             )
             .map_err(|e| format!("Failed to copy checkpoint. Not all states might have been copied and some metadata might be missing: {e}"))?;
 
-        copy_manifest(src_layout, dst_layout, src_height, dst_height)
-            .map_err(|e| format!("Failed to copy the manifest of checkpoint {src_height}: {e}"))?;
+        let src_manifest = src_layout.manifest_file(src_height);
+        if src_manifest.exists() {
+            std::fs::copy(&src_manifest, dst_layout.manifest_file(dst_height)).map_err(|e| {
+                format!("Failed to copy the manifest of checkpoint {src_height}: {e}")
+            })?;
+        }
     }
 
     Ok(())
-}
-
-/// Copies the manifest persisted for the source checkpoint at `src_height` (see
-/// `StateLayout::manifest_file`), if any, as that of the destination checkpoint
-/// at `dst_height`. Without one, removes any manifest file at the destination,
-/// which would be another checkpoint's.
-fn copy_manifest(
-    src_layout: &StateLayout,
-    dst_layout: &StateLayout,
-    src_height: Height,
-    dst_height: Height,
-) -> Result<(), std::io::Error> {
-    let src = src_layout.manifest_file(src_height);
-    let dst = dst_layout.manifest_file(dst_height);
-    if src.exists() {
-        return std::fs::copy(&src, &dst).map(|_| ());
-    }
-    match std::fs::remove_file(&dst) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
 }
 
 #[cfg(test)]
@@ -236,5 +232,33 @@ mod tests {
             vec![Height::new(4)]
         );
         assert!(dst_layout.manifest_file(Height::new(4)).exists());
+    }
+
+    #[test]
+    fn copy_removes_a_stale_manifest_at_the_destination() {
+        let env = StateMachineBuilder::new().build();
+        env.checkpointed_tick();
+        env.state_manager.flush_tip_channel();
+        let src_layout = env.state_manager.state_layout();
+        // A source checkpoint whose manifest was not persisted.
+        std::fs::remove_file(src_layout.manifest_file(Height::new(1))).unwrap();
+
+        let tmp_dir = TempDir::new().unwrap();
+        let dst_layout = StateLayout::try_new(
+            no_op_logger(),
+            tmp_dir.path().to_path_buf(),
+            &MetricsRegistry::new(),
+        )
+        .unwrap();
+        std::fs::write(dst_layout.manifest_file(Height::new(1)), b"stale").unwrap();
+
+        do_copy_with_state_layouts(
+            src_layout,
+            &dst_layout,
+            vec![(Height::new(1), Height::new(1))],
+        )
+        .unwrap();
+
+        assert!(!dst_layout.manifest_file(Height::new(1)).exists());
     }
 }
