@@ -13,8 +13,7 @@ use ic_types::{
     CanisterId, ComputeAllocation, MemoryAllocation, NumBytes, NumInstructions, NumberOfNodes,
     PrincipalId, SubnetId,
     canister_http::{DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES, Replication, ReplicationKind},
-    messages::{MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, NO_DEADLINE, Payload, SignedIngress},
-    time::CoarseTime,
+    messages::{MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, Response, SignedIngress},
 };
 use ic_types_cycles::{
     CanisterCreation, CanisterCyclesCostSchedule, CompoundCycles, Cycles,
@@ -970,24 +969,18 @@ impl CyclesAccountManager {
 
     /// Returns the refund cycles for the response transmission bytes reserved at
     /// the initial call time.
-    ///
-    /// Only a guaranteed response is bounded by the bytes reserved. A best-effort
-    /// response (one with a `deadline`), such as a bounded-wait HTTP outcall's, may
-    /// be larger, in which case nothing is refunded.
     pub fn refund_for_response_transmission(
         &self,
         log: &ReplicaLogger,
         error_counter: &IntCounter,
-        response: &Payload,
-        deadline: CoarseTime,
+        response: &Response,
         prepayment_for_response_transmission: CompoundCycles<RequestAndResponseTransmission>,
         subnet_cycles_config: CyclesAccountManagerSubnetConfig,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
-        let max_expected_bytes = MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get();
-        let transmitted_bytes = response.size_bytes().get();
-        let unexpected_size = deadline == NO_DEADLINE && max_expected_bytes < transmitted_bytes;
-        debug_assert!(!unexpected_size);
-        if unexpected_size {
+        let max_expected_bytes = response.max_payload_size_bytes(self.own_subnet_id).get();
+        let transmitted_bytes = response.payload_size_bytes().get();
+        debug_assert!(transmitted_bytes <= max_expected_bytes);
+        if max_expected_bytes < transmitted_bytes {
             error_counter.inc();
             error!(
                 log,

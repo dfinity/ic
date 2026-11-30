@@ -2480,17 +2480,26 @@ impl ExecutionTest {
             .real()
     }
 
-    pub fn refund_for_response_transmission(&self, response: &ResponsePayload) -> Cycles {
+    /// Returns the response transmission refund of an inter-canister call that gets a
+    /// response with `payload`.
+    pub fn refund_for_response_transmission(&self, payload: &ResponsePayload) -> Cycles {
         let no_op_counter: IntCounter = IntCounter::new("no_op", "no_op").unwrap();
         let prepayment_for_response_transmission = self
             .cycles_account_manager
             .prepayment_for_response_transmission(self.get_own_subnet_cycles_config());
+        let response = Response {
+            originator: CanisterId::ic_00(),
+            respondent: CanisterId::ic_00(),
+            originator_reply_callback: CallbackId::from(0),
+            refund: Cycles::zero(),
+            response_payload: payload.clone(),
+            deadline: ic_types::messages::NO_DEADLINE,
+        };
         self.cycles_account_manager
             .refund_for_response_transmission(
                 &self.log,
                 &no_op_counter,
-                response,
-                ic_types::messages::NO_DEADLINE,
+                &response,
                 prepayment_for_response_transmission,
                 self.get_own_subnet_cycles_config(),
             )
