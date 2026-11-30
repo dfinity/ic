@@ -5016,6 +5016,8 @@ pub mod testing {
         }
 
         fn purge_manifest(&mut self, height: Height) -> bool {
+            // The tip thread may be reading the checkpoint, whose manifest file is removed below.
+            self.flush_tip_channel();
             let mut guard = self.states.write();
             let purged = match guard.states_metadata.get_mut(&height) {
                 Some(metadata) => {
