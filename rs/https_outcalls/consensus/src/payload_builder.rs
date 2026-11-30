@@ -69,6 +69,21 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+/// Returns the limit on the total size of the OK responses that the flexible outcall
+/// of `context` delivers, given whether `state` routes its caller to `subnet_id`.
+fn max_flexible_responses_size(
+    state: &ReplicatedState,
+    subnet_id: SubnetId,
+    context: &CanisterHttpRequestContext,
+) -> usize {
+    let caller_is_local = state
+        .metadata
+        .network_topology
+        .route(context.request.sender.get())
+        == Some(subnet_id);
+    context.max_flexible_responses_size(caller_is_local)
+}
+
 pub(crate) mod parse;
 pub use parse::PastPayloads;
 
@@ -354,6 +369,7 @@ impl CanisterHttpPayloadBuilderImpl {
                         *max_responses,
                         &budget,
                         request,
+                        max_flexible_responses_size(state.get_ref(), self.subnet_id, request),
                         &*pool_access,
                     ) {
                         FlexibleFindResult::OkResponses(group) => {
@@ -792,7 +808,7 @@ impl CanisterHttpPayloadBuilderImpl {
                 .iter()
                 .map(|r| FlexibleCanisterHttpResponseWithProof::count_bytes(&r.response, &r.proof))
                 .sum();
-            let limit = context.max_flexible_responses_size();
+            let limit = max_flexible_responses_size(state.get_ref(), self.subnet_id, context);
             if size > limit {
                 return invalid_artifact(
                     InvalidCanisterHttpPayloadReason::FlexibleResponsesExceedLimit {
@@ -1053,7 +1069,9 @@ impl CanisterHttpPayloadBuilderImpl {
 
                     ok_entry_sizes.sort_unstable();
                     let smallest_sum: usize = ok_entry_sizes.iter().take(min_known_ok_needed).sum();
-                    if smallest_sum <= context.max_flexible_responses_size() {
+                    if smallest_sum
+                        <= max_flexible_responses_size(state.get_ref(), self.subnet_id, context)
+                    {
                         return invalid_artifact(
                             InvalidCanisterHttpPayloadReason::FlexibleResponsesNotTooLarge(
                                 callback_id,

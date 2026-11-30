@@ -1369,6 +1369,7 @@ impl ExecutionEnvironment {
                                         cost_schedule,
                                         rng,
                                         pricing_version,
+                                        self.is_local_canister(&state, request.sender),
                                     ) {
                                         Err(err) => ExecuteSubnetMessageResult::Finished {
                                             response: Err(err.into()),
@@ -1426,6 +1427,7 @@ impl ExecutionEnvironment {
                                     cost_schedule,
                                     rng,
                                     pay_as_you_go_enabled,
+                                    self.is_local_canister(&state, request.sender),
                                 ) {
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
                                         response: Err(err.into()),
@@ -2265,6 +2267,11 @@ impl ExecutionEnvironment {
                 refund: msg.take_cycles(),
             },
         }
+    }
+
+    /// Whether `canister_id` is on this subnet, according to `state`'s routing table.
+    fn is_local_canister(&self, state: &ReplicatedState, canister_id: CanisterId) -> bool {
+        state.metadata.network_topology.route(canister_id.get()) == Some(self.own_subnet_id)
     }
 
     fn try_add_http_context_to_replicated_state(

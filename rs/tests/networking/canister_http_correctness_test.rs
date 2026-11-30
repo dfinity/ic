@@ -3468,6 +3468,7 @@ fn expected_cycle_cost(
         // would be charged with does not matter.
         /* pay_as_you_go_enabled = */
         false,
+        /* caller_is_local = */ true,
     )
     .unwrap();
     let req_size = dummy_context.variable_parts_size();
