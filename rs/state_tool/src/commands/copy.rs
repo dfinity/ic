@@ -82,9 +82,9 @@ fn do_copy_with_state_layouts(
         }
     }
 
-    // Left by an earlier release, which persisted the manifests of all
-    // checkpoints there. It ran after any manifest file was written, so it
-    // takes precedence (as in the state manager).
+    // Left by an earlier release, which persisted the manifests of all checkpoints
+    // there. It ran after any manifest file was written, so it takes precedence (as
+    // in the state manager).
     let src_metadata = load_states_metadata_if_any(src_layout)?;
     // Likewise, it takes precedence over the manifest files at the destination.
     let mut dst_metadata = load_states_metadata_if_any(dst_layout)?;

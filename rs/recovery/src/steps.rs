@@ -730,11 +730,10 @@ impl UploadStateAndRestartStep {
             );
             ssh_helper.ssh(cmd_create_and_copy_checkpoint_dir)?;
 
-            // The persisted manifests are only a cache that the state
-            // manager rebuilds if it is missing, so they are uploaded only if
-            // present. For any that is absent, a copy left in the upload
-            // directory by an interrupted upload is removed. This is a command
-            // of its own, so that a failure stops the upload.
+            // The persisted manifests are only a cache that the state manager rebuilds if
+            // it is missing, so they are uploaded only if present. For any that is absent,
+            // a copy left in the upload directory by an interrupted upload is removed. This
+            // is a command of its own, so that a failure stops the upload.
             let (includes, absent): (Vec<_>, Vec<_>) =
                 Recovery::get_state_includes_with_given_checkpoint(max_checkpoint)
                     .into_iter()

@@ -2015,9 +2015,9 @@ impl StateManagerImpl {
     /// Loads the manifest persisted for the checkpoint at `height` (see
     /// `StateLayout::manifest_file`), if any.
     fn load_manifest_file(
-        log: &ReplicaLogger,
         state_layout: &StateLayout,
         height: Height,
+        log: &ReplicaLogger,
     ) -> Option<BundledManifest> {
         let path = state_layout.manifest_file(height);
         let buf = match std::fs::read(&path) {
@@ -2247,7 +2247,7 @@ impl StateManagerImpl {
                 Some(metadatas) => metadatas
                     .remove(&height)
                     .and_then(|metadata| metadata.bundled_manifest),
-                None => Self::load_manifest_file(log, state_layout, height),
+                None => Self::load_manifest_file(state_layout, height, log),
             };
 
             if bundled_manifest.is_some() {
@@ -3932,8 +3932,7 @@ impl StateManager for StateManagerImpl {
         // tip if needed.
         states.tip_height = next_tip.0;
         states.tip = Some(next_tip.1);
-        // For `Full` scope, the checkpoint's manifest is persisted when
-        // published.
+        // For `Full` scope, the checkpoint's manifest is persisted when published.
         drop(states);
         for req in follow_up_tip_requests {
             self.tip_channel
