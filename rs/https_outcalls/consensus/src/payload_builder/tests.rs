@@ -2594,6 +2594,63 @@ fn validate_flexible_responses_over_the_group_limit() {
     }
 }
 
+/// A bounded-wait call's flexible outcall gets the larger limit only while its caller
+/// is on this subnet: otherwise, building and validating both apply
+/// `MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`.
+#[test]
+fn flexible_responses_of_a_caller_on_another_subnet_have_the_smaller_group_limit() {
+    let num_nodes = 4;
+    let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
+    let callback_id = CallbackId::from(42);
+    let mut context = with_deadline(flexible_request_context(committee, 2, 2), FAR_FUTURE);
+    context.subnet_size = NumberOfNodes::from(num_nodes as u32);
+    // Together, the two responses exceed `MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`.
+    let content = vec![0xAB; MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE / 2 + 1000];
+
+    test_config_with_http_feature(true, num_nodes, |mut payload_builder, pool| {
+        inject_contexts_with_callers_on(
+            &mut payload_builder,
+            [(callback_id, context)],
+            [],
+            None,
+            subnet_test_id(1),
+        );
+        add_flexible_ok_shares(&pool, callback_id, 0..num_nodes as u64, &content);
+
+        let parsed = build_and_validate_and_parse_payload(&payload_builder);
+        assert!(parsed.flexible_responses.is_empty());
+        assert_matches!(
+            parsed.flexible_errors.as_slice(),
+            [FlexibleCanisterHttpError::ResponsesTooLarge { callback_id: id, .. }]
+                if *id == callback_id
+        );
+
+        let payload = flexible_payload(vec![flexible_group(
+            callback_id,
+            num_nodes as u32,
+            2,
+            vec![
+                flexible_response(42, 0, &content),
+                flexible_response(42, 1, &content),
+            ],
+        )]);
+        let result = payload_builder.validate_payload(
+            Height::from(1),
+            &test_proposal_context(&default_validation_context()),
+            &payload_to_bytes_max_4mb(payload),
+            &[],
+        );
+        assert_matches!(
+            result,
+            Err(ValidationError::InvalidArtifact(
+                InvalidPayloadReason::InvalidCanisterHttpPayload(
+                    InvalidCanisterHttpPayloadReason::FlexibleResponsesExceedLimit { limit, .. }
+                )
+            )) if limit == MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE
+        );
+    });
+}
+
 /// The responses of a bounded-wait call's flexible outcall must be within
 /// `MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE` instead.
 #[test]
@@ -8502,14 +8559,35 @@ pub(crate) fn inject_request_contexts_with_cost_schedule(
 /// Replaces the payload_builder's state_reader with one containing the given
 /// request contexts, split into the ones still awaiting a response and the
 /// `delivered` ones, which have already been responded to and are only kept
-/// around for their asynchronous receipts.
+/// around for their asynchronous receipts. Their callers are on the payload
+/// builder's subnet.
 pub(crate) fn inject_contexts(
     payload_builder: &mut CanisterHttpPayloadBuilderImpl,
     contexts: impl IntoIterator<Item = (CallbackId, CanisterHttpRequestContext)>,
     delivered: impl IntoIterator<Item = (CallbackId, CanisterHttpRequestContext)>,
     cost_schedule: Option<CanisterCyclesCostSchedule>,
 ) {
-    let mut init_state = ic_test_utilities_state::get_initial_state(0, 0);
+    let callers_subnet = payload_builder.subnet_id;
+    inject_contexts_with_callers_on(
+        payload_builder,
+        contexts,
+        delivered,
+        cost_schedule,
+        callers_subnet,
+    );
+}
+
+/// Like [`inject_contexts`], but the state routes every caller to `callers_subnet`.
+fn inject_contexts_with_callers_on(
+    payload_builder: &mut CanisterHttpPayloadBuilderImpl,
+    contexts: impl IntoIterator<Item = (CallbackId, CanisterHttpRequestContext)>,
+    delivered: impl IntoIterator<Item = (CallbackId, CanisterHttpRequestContext)>,
+    cost_schedule: Option<CanisterCyclesCostSchedule>,
+    callers_subnet: ic_types::SubnetId,
+) {
+    let mut init_state = ic_test_utilities_state::ReplicatedStateBuilder::new()
+        .with_subnet_id(callers_subnet)
+        .build();
     let with_cost_schedule = |mut ctx: CanisterHttpRequestContext| {
         if let Some(cost_schedule) = cost_schedule {
             ctx.cost_schedule = cost_schedule;

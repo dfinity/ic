@@ -887,8 +887,7 @@ struct FlexibleCandidate<'a> {
 /// - **TooManyRejects**: more nodes returned rejects than the slack
 ///   allows (`committee.len() - min_responses`).
 /// - **ResponsesTooLarge**: even the smallest `min_responses` many OK responses
-///   (approximated by `count_bytes()`) exceed the request's
-///   [limit](CanisterHttpRequestContext::max_flexible_responses_size).
+///   (approximated by `count_bytes()`) exceed `responses_size_limit`.
 /// - **OutOfCycles**: delivering a response can never be paid for again (see
 ///   [`check_flexible_out_of_cycles`]).
 /// - **Pending**: not enough data to decide yet.
@@ -907,6 +906,7 @@ pub(crate) fn find_flexible_result(
     max_responses: u32,
     budget: &PayloadBudget,
     context: &CanisterHttpRequestContext,
+    responses_size_limit: usize,
     pool_access: &dyn CanisterHttpPool,
 ) -> FlexibleFindResult {
     let mut all_shares: Vec<&CanisterHttpResponseShare> = Vec::new();
@@ -966,6 +966,7 @@ pub(crate) fn find_flexible_result(
             /* min_responses = */ min_responses as u32,
             budget,
             context,
+            responses_size_limit,
         ) {
             let group = FlexibleCanisterHttpResponses {
                 callback_id,
@@ -990,6 +991,7 @@ pub(crate) fn find_flexible_result(
             /* min_responses = */ min_responses as u32,
             budget,
             context,
+            responses_size_limit,
         ) {
             let error = FlexibleCanisterHttpError::TooManyRejects {
                 callback_id,
@@ -1012,7 +1014,7 @@ pub(crate) fn find_flexible_result(
             .map(|candidate| candidate.size)
             .sum();
 
-        if smallest_content_sum > context.max_flexible_responses_size() {
+        if smallest_content_sum > responses_size_limit {
             let all_seen_shares: Vec<_> = ok_candidates
                 .iter()
                 .chain(reject_candidates.iter())
@@ -1077,8 +1079,7 @@ struct FlexibleSelection<'a> {
 
 /// Returns how many (up to `max_to_select`) of `candidates` to include in the payload, and
 /// which extra shares of `all_shares` to fund them with. Returns `None` if even the smallest
-/// `min_to_select` responses exceed the request's
-/// [limit](CanisterHttpRequestContext::max_flexible_responses_size) or do not fit
+/// `min_to_select` responses exceed `responses_size_limit` or do not fit
 /// into what is left of the block, or if the committee's unspent allowance can not cover their
 /// cost.
 ///
@@ -1093,6 +1094,7 @@ fn select_flexible_responses<'a>(
     min_responses: u32,
     budget: &PayloadBudget,
     context: &CanisterHttpRequestContext,
+    responses_size_limit: usize,
 ) -> Option<FlexibleSelection<'a>> {
     let max_to_select = max_to_select.min(candidates.len());
 
@@ -1103,7 +1105,7 @@ fn select_flexible_responses<'a>(
     for selected in (min_to_select..=max_to_select).rev() {
         let selected = &candidates[..selected];
         let responses_size: usize = selected.iter().map(|candidate| candidate.size).sum();
-        if responses_size > context.max_flexible_responses_size() {
+        if responses_size > responses_size_limit {
             continue;
         }
         // Compute the cost of the current selection without any extra shares.

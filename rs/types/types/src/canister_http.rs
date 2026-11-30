@@ -666,20 +666,25 @@ fn validate_url_length(url: &str) -> Result<(), CanisterHttpRequestContextError>
     Ok(())
 }
 
-/// The largest request (headers and body) that a canister http request made by
-/// `request` may send.
-pub fn max_canister_http_request_bytes(request: &Request) -> u64 {
-    if request.is_best_effort() {
+/// Whether a canister http request made by `request` gets the larger limits of a
+/// bounded-wait call. Its caller must be on this subnet (`caller_is_local`): only
+/// there is a response above `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES` delivered.
+fn has_bounded_wait_limits(request: &Request, caller_is_local: bool) -> bool {
+    request.is_best_effort() && caller_is_local
+}
+
+/// The largest request (headers and body) that a canister http request may send.
+fn max_canister_http_request_bytes(bounded_wait_limits: bool) -> u64 {
+    if bounded_wait_limits {
         MAX_BOUNDED_WAIT_CANISTER_HTTP_REQUEST_BYTES
     } else {
         MAX_CANISTER_HTTP_REQUEST_BYTES
     }
 }
 
-/// The largest `max_response_bytes` that a canister http request made by
-/// `request` may ask for.
-pub fn max_canister_http_response_bytes(request: &Request) -> u64 {
-    if request.is_best_effort() {
+/// The largest `max_response_bytes` that a canister http request may ask for.
+fn max_canister_http_response_bytes(bounded_wait_limits: bool) -> u64 {
+    if bounded_wait_limits {
         MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES
     } else {
         MAX_CANISTER_HTTP_RESPONSE_BYTES
@@ -740,6 +745,8 @@ impl CanisterHttpRequestContext {
         }
     }
 
+    /// Creates the context of an outcall made by `request`, whose caller is on this
+    /// subnet if `caller_is_local`.
     pub fn generate_from_args(
         time: Time,
         request: &Request,
@@ -749,13 +756,15 @@ impl CanisterHttpRequestContext {
         cost_schedule: CanisterCyclesCostSchedule,
         rng: &mut dyn RngCore,
         pay_as_you_go_enabled: bool,
+        caller_is_local: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
+        let bounded_wait_limits = has_bounded_wait_limits(request, caller_is_local);
         validate_transform_principal(&args.transform, request.sender.get())?;
         validate_url_length(&args.url)?;
         validate_http_headers_and_body(
             args.headers.get(),
             args.body.as_ref().unwrap_or(&vec![]),
-            max_canister_http_request_bytes(request),
+            max_canister_http_request_bytes(bounded_wait_limits),
         )?;
         if node_ids.is_empty() {
             return Err(CanisterHttpRequestContextError::NoNodesAvailableForDelegation);
@@ -763,7 +772,7 @@ impl CanisterHttpRequestContext {
 
         let max_response_bytes = validate_max_response_bytes(
             args.max_response_bytes,
-            max_canister_http_response_bytes(request),
+            max_canister_http_response_bytes(bounded_wait_limits),
         )?;
 
         // Allow PUT, DELETE, and PATCH only in non-replicated mode to avoid
@@ -827,6 +836,8 @@ impl CanisterHttpRequestContext {
         })
     }
 
+    /// Creates the context of a flexible outcall made by `request`, whose caller is
+    /// on this subnet if `caller_is_local`.
     pub fn generate_from_flexible_args(
         time: Time,
         request: &Request,
@@ -836,17 +847,19 @@ impl CanisterHttpRequestContext {
         cost_schedule: CanisterCyclesCostSchedule,
         rng: &mut dyn RngCore,
         pricing_version: PricingVersion,
+        caller_is_local: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
+        let bounded_wait_limits = has_bounded_wait_limits(request, caller_is_local);
         validate_transform_principal(&args.transform, request.sender.get())?;
         validate_url_length(&args.url)?;
         validate_http_headers_and_body(
             args.headers.get(),
             args.body.as_ref().unwrap_or(&vec![]),
-            max_canister_http_request_bytes(request),
+            max_canister_http_request_bytes(bounded_wait_limits),
         )?;
         let max_response_bytes = validate_max_response_bytes(
             args.max_response_bytes,
-            max_canister_http_response_bytes(request),
+            max_canister_http_response_bytes(bounded_wait_limits),
         )?;
 
         let n = node_ids.len() as u32;
@@ -1358,9 +1371,10 @@ impl CanisterHttpRequestContext {
     }
 
     /// The total [`CountBytes`] of OK responses up to which the payload builder
-    /// delivers this flexible outcall's responses.
-    pub fn max_flexible_responses_size(&self) -> usize {
-        if self.request.is_best_effort() {
+    /// delivers this flexible outcall's responses, while its caller is on this subnet
+    /// if `caller_is_local`.
+    pub fn max_flexible_responses_size(&self, caller_is_local: bool) -> usize {
+        if has_bounded_wait_limits(&self.request, caller_is_local) {
             MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE
         } else {
             MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE
@@ -2500,6 +2514,8 @@ mod tests {
         }
     }
 
+    /// A bounded-wait call from a canister on this subnet gets the larger limits; any
+    /// other call the smaller ones.
     #[test]
     fn bounded_wait_calls_have_larger_size_limits() {
         let node_ids = BTreeSet::from([node_test_id(1)]);
@@ -2519,7 +2535,7 @@ mod tests {
                 max_response_bytes: Some(max_response_bytes),
                 ..dummy_flexible_args(None)
             };
-        let generate = |request: &Request, args| {
+        let generate = |(request, caller_is_local): (&Request, bool), args| {
             CanisterHttpRequestContext::generate_from_args(
                 UNIX_EPOCH,
                 request,
@@ -2529,9 +2545,10 @@ mod tests {
                 CanisterCyclesCostSchedule::Normal,
                 &mut ReproducibleRng::new(),
                 /* pay_as_you_go_enabled = */ false,
+                caller_is_local,
             )
         };
-        let generate_flexible = |request: &Request, args| {
+        let generate_flexible = |(request, caller_is_local): (&Request, bool), args| {
             CanisterHttpRequestContext::generate_from_flexible_args(
                 UNIX_EPOCH,
                 request,
@@ -2541,17 +2558,23 @@ mod tests {
                 CanisterCyclesCostSchedule::Normal,
                 &mut ReproducibleRng::new(),
                 PricingVersion::PayAsYouGo,
+                caller_is_local,
             )
         };
 
         for (request, max_request_bytes, max_response_bytes) in [
             (
-                &bounded_wait,
+                (&bounded_wait, true),
                 MAX_BOUNDED_WAIT_CANISTER_HTTP_REQUEST_BYTES,
                 MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES,
             ),
             (
-                &unbounded_wait,
+                (&bounded_wait, false),
+                MAX_CANISTER_HTTP_REQUEST_BYTES,
+                MAX_CANISTER_HTTP_RESPONSE_BYTES,
+            ),
+            (
+                (&unbounded_wait, true),
                 MAX_CANISTER_HTTP_REQUEST_BYTES,
                 MAX_CANISTER_HTTP_RESPONSE_BYTES,
             ),
@@ -2607,6 +2630,7 @@ mod tests {
             CanisterCyclesCostSchedule::Normal,
             &mut ReproducibleRng::new(),
             /* pay_as_you_go_enabled = */ false,
+            /* caller_is_local = */ true,
         )
     }
 
@@ -2626,6 +2650,7 @@ mod tests {
             CanisterCyclesCostSchedule::Normal,
             &mut ReproducibleRng::new(),
             PricingVersion::PayAsYouGo,
+            /* caller_is_local = */ true,
         )
     }
 }

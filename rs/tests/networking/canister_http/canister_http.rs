@@ -1018,6 +1018,7 @@ pub fn fees_for(
         CanisterCyclesCostSchedule::Normal,
         &mut rand::thread_rng(),
         /* pay_as_you_go_enabled = */ true,
+        /* caller_is_local = */ true,
     )
     .expect("the request should be valid enough to price");
 
