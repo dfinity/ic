@@ -10513,7 +10513,10 @@ fn recreated_checkpoint_does_not_get_the_archived_checkpoints_manifest() {
         // restart.
         std::fs::write(&path, &file_after_restart).unwrap();
         let state_manager = restart_fn(state_manager, None);
-        assert_eq!(wait_for_checkpoint(&state_manager, Height(2)), recreated_hash);
+        assert_eq!(
+            wait_for_checkpoint(&state_manager, Height(2)),
+            recreated_hash
+        );
     });
 }
 
