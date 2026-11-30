@@ -7,9 +7,9 @@ use crate::{
     steps::{
         CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
         CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DeleteSourceSubnetStep, DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep,
-        RestartDestinationReplicaStep, StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep,
-        UploadMergedStateStep, ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
+        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
+        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -917,18 +917,13 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 logger: self.recovery.logger.clone(),
             }
             .into(),
-            StepType::DeleteSourceSubnet => DeleteSourceSubnetStep {
-                source_subnet_id: self.params.source_subnet_id,
-                layout: self.layout.clone(),
-                registry_helper: self.recovery.registry_helper.clone(),
-                proposal: AdminStep {
-                    logger: self.recovery.logger.clone(),
-                    ic_admin_cmd: get_propose_to_delete_subnet_command(
-                        &self.recovery.admin_helper,
-                        self.params.source_subnet_id,
-                        self.params.destination_subnet_id,
-                    ),
-                },
+            StepType::DeleteSourceSubnet => AdminStep {
+                logger: self.recovery.logger.clone(),
+                ic_admin_cmd: get_propose_to_delete_subnet_command(
+                    &self.recovery.admin_helper,
+                    self.params.source_subnet_id,
+                    self.params.destination_subnet_id,
+                ),
             }
             .into(),
             StepType::CheckRegistryForSourceSubnetDeletion => CheckSourceSubnetDeletedStep {
