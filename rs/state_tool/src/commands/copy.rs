@@ -89,18 +89,17 @@ fn do_copy_with_state_layouts(
     // Likewise, it takes precedence over the manifest files at the destination.
     let mut dst_metadata = load_states_metadata_if_any(dst_layout)?;
 
-    // Remove any manifests persisted for the destination heights first, so that an
-    // interrupted copy leaves none rather than another checkpoint's.
-    for (_, dst_height) in heights.iter() {
-        write_manifest(dst_layout, *dst_height, None).map_err(|e| {
-            format!("Failed to remove the manifest of checkpoint {dst_height}: {e}")
-        })?;
-        if let Some(dst_metadata) = &mut dst_metadata {
+    // Remove any manifests persisted for the destination heights first, durably, so
+    // that an interrupted copy leaves none rather than another checkpoint's.
+    let dst_heights: Vec<_> = heights.iter().map(|(_, dst_height)| *dst_height).collect();
+    dst_layout.remove_manifests(&dst_heights).map_err(|e| {
+        format!("Failed to remove the manifests of checkpoints {dst_heights:?}: {e}")
+    })?;
+    if let Some(dst_metadata) = &mut dst_metadata {
+        for dst_height in &dst_heights {
             dst_metadata.by_height.remove(&dst_height.get());
         }
-    }
-    if let Some(dst_metadata) = &dst_metadata {
-        write_metadata_proto(&dst_layout.states_metadata(), dst_metadata)
+        write_metadata_proto(dst_layout, dst_metadata)
             .map_err(|e| format!("Failed to write metadata: {e}"))?;
     }
 
@@ -130,7 +129,7 @@ fn do_copy_with_state_layouts(
     }
 
     if let Some(dst_metadata) = dst_metadata {
-        write_metadata_proto(&dst_layout.states_metadata(), &dst_metadata).map_err(|e| {
+        write_metadata_proto(dst_layout, &dst_metadata).map_err(|e| {
             format!(
                 "Failed to write metadata. Metadata might be missing or corrupted in destination: {e}"
             )
@@ -186,8 +185,21 @@ fn write_manifest(
     }
 }
 
-fn write_metadata_proto(path: &Path, metadata: &pb::StatesMetadata) -> Result<(), std::io::Error> {
-    std::fs::write(path, metadata.encode_to_vec())
+/// Writes `metadata` as the states metadata at `layout`, durably: into a
+/// temporary file, synced and then renamed over it, with its directory synced.
+fn write_metadata_proto(
+    layout: &StateLayout,
+    metadata: &pb::StatesMetadata,
+) -> Result<(), std::io::Error> {
+    use std::io::Write;
+
+    let path = layout.states_metadata();
+    let tmp = layout.tmp().join("states_metadata.pbuf");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&metadata.encode_to_vec())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, &path)?;
+    std::fs::File::open(layout.raw_path())?.sync_all()
 }
 
 fn load_metadata_proto(path: &Path) -> Result<pb::StatesMetadata, std::io::Error> {
