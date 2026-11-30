@@ -203,8 +203,9 @@ impl Claim {
                 return Ok(());
             }
             chunks.push(chunk);
+            // Pairs with the supervisor's load, which then sees memory accepted for this chunk.
             self.claimed
-                .fetch_add(self.chunk_size.get() as u64, Ordering::Relaxed);
+                .fetch_add(self.chunk_size.get() as u64, Ordering::Release);
         }
         Ok(())
     }
@@ -258,10 +259,13 @@ fn supervise(
             }
             None => None,
         };
+        // Read before `/proc/meminfo`, which then shows the acceptance of every chunk counted, so
+        // that chunks claimed in between can only lower the overdraw, not raise it.
+        let claimed = claim.claimed.load(Ordering::Acquire);
         let sample = Sample {
             unaccepted: proc::read_meminfo()?.unaccepted.unwrap_or(0),
             pressure_percent,
-            claimed: claim.claimed.load(Ordering::Relaxed),
+            claimed,
             elapsed: start.elapsed(),
         };
         if let Some(reason) = policy::check(limits, baseline, &sample) {
