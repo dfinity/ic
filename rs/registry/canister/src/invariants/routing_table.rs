@@ -1,19 +1,25 @@
 use crate::invariants::common::{InvariantCheckError, RegistrySnapshot};
 
+use std::collections::BTreeMap;
 use std::convert::TryFrom;
 
-use ic_base_types::CanisterId;
+use ic_base_types::{CanisterId, SubnetId};
 use ic_protobuf::registry::routing_table::v1::{
-    CanisterMigrations as pbCanisterMigrations, RoutingTable as pbRoutingTable,
+    CanisterIdAllocation as pbCanisterIdAllocation, CanisterMigrations as pbCanisterMigrations,
+    RoutingTable as pbRoutingTable,
 };
 use ic_registry_keys::{
-    CANISTER_RANGES_PREFIX, make_canister_migrations_record_key, make_canister_ranges_key,
+    CANISTER_RANGES_PREFIX, make_canister_id_allocation_key, make_canister_migrations_record_key,
+    make_canister_ranges_key,
 };
-use ic_registry_routing_table::{CanisterMigrations, RoutingTable};
+use ic_registry_routing_table::{
+    CanisterIdRange, CanisterMigrations, RoutingTable, canister_id_into_u64,
+};
 use prost::Message;
 
 /// Checks that the routing table shards (the `canister_ranges_*` keys) are consistent:
 ///
+/// * each shard key and value can be decoded;
 /// * the canister IDs in the shard keys are strictly increasing;
 /// * each shard is a valid routing table;
 /// * no entry of a shard starts before the canister ID in the shard's key;
@@ -22,11 +28,17 @@ use prost::Message;
 /// Together, these imply that all shards concatenated form a valid routing table, since the
 /// entries of each shard are confined to the canister IDs between the shard's key (inclusive) and
 /// the next shard's key (exclusive).
+///
+/// Returns that routing table, so that other checks that need it (e.g.,
+/// `check_canister_migrations_invariants`) do not have to decode it again.
 pub(crate) fn check_routing_table_invariants(
     snapshot: &RegistrySnapshot,
-) -> Result<(), InvariantCheckError> {
-    let mut shards = get_routing_table_shards(snapshot).into_iter().peekable();
+) -> Result<RoutingTable, InvariantCheckError> {
+    let mut shards = try_decode_routing_table_shards(snapshot)?
+        .into_iter()
+        .peekable();
 
+    let mut entries = Vec::<(CanisterIdRange, SubnetId)>::new();
     while let Some((shard_key, shard)) = shards.next() {
         let next_shard_key = shards.peek().map(|(next_shard_key, _)| *next_shard_key);
 
@@ -70,41 +82,69 @@ pub(crate) fn check_routing_table_invariants(
                 source: None,
             });
         }
+
+        entries.extend(
+            routing_table
+                .iter()
+                .map(|(range, subnet_id)| (*range, *subnet_id)),
+        );
     }
 
-    Ok(())
-}
-
-// Return routing table from snapshot
-fn get_routing_table(snapshot: &RegistrySnapshot) -> RoutingTable {
-    // If there are shards, they should match the routing table record.
-    let shards: Vec<pbRoutingTable> = get_routing_table_shards(snapshot)
+    // This builds the routing table from the already decoded entries (rather than from the
+    // shards' protobufs), and merges adjacent ranges of the same subnet across shard boundaries.
+    // Given the checks above, `entries` is sorted (so collecting it into a `BTreeMap` is cheap)
+    // and this cannot fail.
+    let entries = entries
         .into_iter()
-        .map(|(_, routing_table)| routing_table)
-        .collect();
-    RoutingTable::try_from(shards).unwrap()
+        .collect::<BTreeMap<CanisterIdRange, SubnetId>>();
+    RoutingTable::try_from(entries).map_err(|err| InvariantCheckError {
+        msg: format!("The routing table shards do not form a valid routing table: {err:?}"),
+        source: None,
+    })
 }
 
-fn get_routing_table_shards(snapshot: &RegistrySnapshot) -> Vec<(CanisterId, pbRoutingTable)> {
+/// Returns the routing table shards in `snapshot`, keyed by the canister ID in the shard's key,
+/// in increasing order of the shard's key.
+fn try_decode_routing_table_shards(
+    snapshot: &RegistrySnapshot,
+) -> Result<Vec<(CanisterId, pbRoutingTable)>, InvariantCheckError> {
     let start = make_canister_ranges_key(CanisterId::from_u64(0)).into_bytes();
     let end = make_canister_ranges_key(CanisterId::from_u64(u64::MAX)).into_bytes();
+
     let mut shards = vec![];
     for (key, value) in snapshot.range(start..=end) {
-        let shard_key = key
+        let Some(shard_key) = key
             .strip_prefix(CANISTER_RANGES_PREFIX.as_bytes())
             .and_then(|key| hex::decode(key).ok())
             .and_then(|key| CanisterId::try_from(key).ok())
-            .expect("invalid canister ranges key");
-        let routing_table_proto = pbRoutingTable::decode(value.as_slice()).unwrap();
-        shards.push((shard_key, routing_table_proto));
+        else {
+            return Err(InvariantCheckError {
+                msg: format!(
+                    "Unable to decode the canister ID in the routing table shard key {}.",
+                    String::from_utf8_lossy(key)
+                ),
+                source: None,
+            });
+        };
+
+        let shard =
+            pbRoutingTable::decode(value.as_slice()).map_err(|err| InvariantCheckError {
+                msg: format!(
+                    "Unable to decode the routing table shard {}.",
+                    String::from_utf8_lossy(key)
+                ),
+                source: Some(Box::new(err)),
+            })?;
+        shards.push((shard_key, shard));
     }
 
-    shards
+    Ok(shards)
 }
 
 /// Iff `canister_migrations` is present, check that its invariants hold if reading and conversion succeed.
 pub(crate) fn check_canister_migrations_invariants(
     snapshot: &RegistrySnapshot,
+    routing_table: &RoutingTable,
 ) -> Result<(), InvariantCheckError> {
     if let Some(canister_migrations_bytes) =
         snapshot.get(make_canister_migrations_record_key().as_bytes())
@@ -114,7 +154,6 @@ pub(crate) fn check_canister_migrations_invariants(
             pbCanisterMigrations::decode(canister_migrations_bytes.as_slice()).unwrap();
         let canister_migrations = CanisterMigrations::try_from(canister_migrations_proto).unwrap();
 
-        let routing_table = get_routing_table(snapshot);
         // Check if each canister range is assigned to one of the subnets on the migration trace.
         // The subnet could be either the source before the migration or the destination after migration.
         for (canister_migrations_range, trace) in canister_migrations.iter() {
@@ -149,6 +188,71 @@ pub(crate) fn check_canister_migrations_invariants(
     Ok(())
 }
 
+/// Checks the invariants of the `CanisterIdAllocation`.
+///
+/// The `CanisterIdAllocation` is meant to guarantee that no canister index at or above its
+/// `next_unallocated_canister_index` has ever been allocated to a subnet. This function cannot
+/// check that, since it only sees the current snapshot and the previous value, not the history.
+/// What it does check is the following:
+///
+/// * Once present, it is never deleted.
+/// * It never decreases. `previous_next_unallocated_canister_index` is its value before the
+///   mutations being checked, if it was present.
+/// * If present, every range in `routing_table` (the routing table in `snapshot`) ends below it,
+///   i.e., every canister ID hosted by a subnet has been accounted for as allocated.
+pub(crate) fn check_canister_id_allocation_invariants(
+    snapshot: &RegistrySnapshot,
+    routing_table: &RoutingTable,
+    previous_next_unallocated_canister_index: Option<u64>,
+) -> Result<(), InvariantCheckError> {
+    // Enforce no deleting.
+    let Some(bytes) = snapshot.get(make_canister_id_allocation_key().as_bytes()) else {
+        if previous_next_unallocated_canister_index.is_some() {
+            return Err(InvariantCheckError {
+                msg: "The CanisterIdAllocation must not be deleted.".to_string(),
+                source: None,
+            });
+        }
+        return Ok(());
+    };
+    let next_unallocated_canister_index = pbCanisterIdAllocation::decode(bytes.as_slice())
+        .map_err(|err| InvariantCheckError {
+            msg: "Unable to decode the CanisterIdAllocation.".to_string(),
+            source: Some(Box::new(err)),
+        })?
+        .next_unallocated_canister_index;
+
+    // Enforce monotonic.
+    if let Some(previous) = previous_next_unallocated_canister_index
+        && next_unallocated_canister_index < previous
+    {
+        return Err(InvariantCheckError {
+            msg: format!(
+                "next_unallocated_canister_index of the CanisterIdAllocation must never \
+                 decrease, but it would go from {previous} to {next_unallocated_canister_index}."
+            ),
+            source: None,
+        });
+    }
+
+    // Enforce that the routing table only hosts allocated canister IDs. It suffices to check the
+    // last range, since the ranges of a `RoutingTable` are sorted.
+    if let Some((last_range, last_subnet_id)) = routing_table.iter().next_back()
+        && canister_id_into_u64(last_range.end) >= next_unallocated_canister_index
+    {
+        return Err(InvariantCheckError {
+            msg: format!(
+                "The routing table hosts canister IDs at or above the \
+                 next_unallocated_canister_index {next_unallocated_canister_index} of the \
+                 CanisterIdAllocation: its last range is {last_range:?} (subnet {last_subnet_id})."
+            ),
+            source: None,
+        });
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -166,6 +270,10 @@ mod tests {
     use maplit::btreemap;
     use prost::Message;
     use std::convert::TryFrom;
+
+    fn get_routing_table(snapshot: &RegistrySnapshot) -> RoutingTable {
+        check_routing_table_invariants(snapshot).unwrap()
+    }
 
     fn insert_routing_table_to_snapshot(
         routing_table: RoutingTable,
@@ -189,7 +297,9 @@ mod tests {
         insert_routing_table_to_snapshot(routing_table, &mut snapshot);
 
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
     }
 
     #[test]
@@ -252,7 +362,9 @@ mod tests {
         );
 
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
     }
 
     #[test]
@@ -266,7 +378,9 @@ mod tests {
         }).unwrap();
         insert_routing_table_to_snapshot(routing_table, &mut snapshot);
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
 
         // Prepare canister migrations by adding entries.
         let canister_migrations = CanisterMigrations::try_from(btreemap! {
@@ -279,7 +393,9 @@ mod tests {
             canister_migrations.encode_to_vec(),
         );
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
 
         // Reassign ranges in routing table.
         let routing_table = RoutingTable::try_from(btreemap! {
@@ -289,7 +405,9 @@ mod tests {
 
         insert_routing_table_to_snapshot(routing_table, &mut snapshot);
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
 
         // Complete canister migrations by removing entries.
         snapshot.insert(
@@ -297,7 +415,9 @@ mod tests {
             PbCanisterMigrations { entries: vec![] }.encode_to_vec(),
         );
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
     }
 
     #[test]
@@ -313,7 +433,9 @@ mod tests {
 
         insert_routing_table_to_snapshot(routing_table, &mut snapshot);
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
 
         // Prepare canister migrations by adding entries.
         // The canister ID range {0x200:0x2ff} in `canister_migrations` is hosted by subnet_3.
@@ -329,7 +451,9 @@ mod tests {
         );
 
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_err());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_err()
+        );
     }
 
     #[test]
@@ -356,7 +480,9 @@ mod tests {
             canister_migrations.encode_to_vec(),
         );
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_ok());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_ok()
+        );
 
         // The new routing table after reassigning ranges.
 
@@ -370,7 +496,9 @@ mod tests {
         insert_routing_table_to_snapshot(new_routing_table_1, &mut snapshot);
 
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_err());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_err()
+        );
 
         // Case 2: find the entry containing `range.start` but the entry cannot fully cover the canister migration range {0x0:0xff}.
         let new_routing_table_2 = RoutingTable::try_from(btreemap! {
@@ -382,6 +510,244 @@ mod tests {
         insert_routing_table_to_snapshot(new_routing_table_2, &mut snapshot);
 
         assert!(check_routing_table_invariants(&snapshot).is_ok());
-        assert!(check_canister_migrations_invariants(&snapshot).is_err());
+        assert!(
+            check_canister_migrations_invariants(&snapshot, &get_routing_table(&snapshot)).is_err()
+        );
+    }
+
+    #[test]
+    fn test_overlapping_routing_table_shards_fail_invariants_check() {
+        // Step 1: Prepare the world: two shards whose ranges overlap.
+        let mut snapshot = RegistrySnapshot::new();
+        for (shard_key, start, end, subnet_id) in [
+            (0x000, 0x000, 0x1ff, subnet_test_id(1)),
+            (0x100, 0x100, 0x2ff, subnet_test_id(2)),
+        ] {
+            let range = CanisterIdRange {
+                start: CanisterId::from(start),
+                end: CanisterId::from(end),
+            };
+            let shard = RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap();
+            snapshot.insert(
+                make_canister_ranges_key(CanisterId::from(shard_key)).into_bytes(),
+                PbRoutingTable::from(shard).encode_to_vec(),
+            );
+        }
+
+        // Step 2: Run the code under test.
+        let result = check_routing_table_invariants(&snapshot);
+
+        // Step 3: Verify result: an error, not a panic. The first shard's range
+        // reaches into the second shard's key, which is where the overlap is
+        // detected.
+        let error = result.unwrap_err();
+        assert!(
+            error.msg.contains("overlaps the next shard key"),
+            "{}",
+            error.msg
+        );
+        assert!(
+            error.msg.contains(&CanisterId::from(0x100).to_string()),
+            "{}",
+            error.msg
+        );
+    }
+
+    #[test]
+    fn test_undecodable_routing_table_shard_fails_invariants_check() {
+        // Step 1: Prepare the world.
+        let mut snapshot = RegistrySnapshot::new();
+        let shard_key = make_canister_ranges_key(CanisterId::from(0));
+        snapshot.insert(shard_key.clone().into_bytes(), b"not a protobuf".to_vec());
+
+        // Step 2: Run the code under test.
+        let result = check_routing_table_invariants(&snapshot);
+
+        // Step 3: Verify result: an error naming the shard, not a panic.
+        let error = result.unwrap_err();
+        assert!(error.msg.contains("Unable to decode"), "{}", error.msg);
+        assert!(error.msg.contains(&shard_key), "{}", error.msg);
+        assert!(error.source.is_some());
+    }
+
+    fn insert_canister_id_allocation_to_snapshot(
+        next_unallocated_canister_index: u64,
+        snapshot: &mut RegistrySnapshot,
+    ) {
+        let canister_id_allocation = pbCanisterIdAllocation {
+            next_unallocated_canister_index,
+        };
+        snapshot.insert(
+            make_canister_id_allocation_key().into_bytes(),
+            canister_id_allocation.encode_to_vec(),
+        );
+    }
+
+    fn new_snapshot_with_routing_table_up_to_0x1ff() -> RegistrySnapshot {
+        let mut snapshot = RegistrySnapshot::new();
+        let routing_table = RoutingTable::try_from(btreemap! {
+            CanisterIdRange{ start: CanisterId::from(0x0), end: CanisterId::from(0xff) } => subnet_test_id(1),
+            CanisterIdRange{ start: CanisterId::from(0x100), end: CanisterId::from(0x1ff) } => subnet_test_id(2),
+        })
+        .unwrap();
+        insert_routing_table_to_snapshot(routing_table, &mut snapshot);
+        snapshot
+    }
+
+    #[test]
+    fn test_absent_canister_id_allocation_passes_invariants_check() {
+        let snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+
+        assert!(
+            check_canister_id_allocation_invariants(
+                &snapshot,
+                &get_routing_table(&snapshot),
+                /* previous_next_unallocated_canister_index = */ None
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_canister_id_allocation_covering_routing_table_passes_invariants_check() {
+        let mut snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+        // Above the routing table, e.g., because the subnet that held 0x200..=0x2ff was deleted.
+        insert_canister_id_allocation_to_snapshot(0x300, &mut snapshot);
+
+        assert!(
+            check_canister_id_allocation_invariants(
+                &snapshot,
+                &get_routing_table(&snapshot),
+                /* previous_next_unallocated_canister_index = */ None
+            )
+            .is_ok()
+        );
+        assert!(
+            check_canister_id_allocation_invariants(
+                &snapshot,
+                &get_routing_table(&snapshot),
+                /* previous_next_unallocated_canister_index = */ Some(0x200)
+            )
+            .is_ok()
+        );
+        assert!(
+            check_canister_id_allocation_invariants(
+                &snapshot,
+                &get_routing_table(&snapshot),
+                /* previous_next_unallocated_canister_index = */ Some(0x300)
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_routing_table_beyond_canister_id_allocation_fails_invariants_check() {
+        // The routing table ends at 0x1ff, so every value up to (and including) 0x1ff is too low.
+        for next_unallocated_canister_index in [0, 1, 2, 0xff, 0x100, 0x101, 0x1fe, 0x1ff] {
+            let mut snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+            insert_canister_id_allocation_to_snapshot(
+                next_unallocated_canister_index,
+                &mut snapshot,
+            );
+
+            let error = check_canister_id_allocation_invariants(
+                &snapshot,
+                &get_routing_table(&snapshot),
+                /* previous_next_unallocated_canister_index = */ None,
+            )
+            .unwrap_err();
+
+            assert!(error.msg.contains("at or above"), "{}", error.msg);
+            assert!(
+                error.msg.contains(&subnet_test_id(2).to_string()),
+                "{}",
+                error.msg
+            );
+        }
+    }
+
+    #[test]
+    fn test_routing_table_shard_with_out_of_order_ranges_fails_invariants_check() {
+        // Step 1: Prepare the world. The shard with the larger key holds the lower range, so the
+        // highest range, 0x200..=0x2ff, is in the shard with the smaller key. If this were
+        // accepted, the last shard would end at 0x1ff, and a check that only looks at the last
+        // shard would miss that canister IDs up to 0x2ff are hosted.
+        let mut snapshot = RegistrySnapshot::new();
+        let shards = [
+            (0x000, 0x200, 0x2ff, subnet_test_id(1)),
+            (0x100, 0x100, 0x1ff, subnet_test_id(2)),
+        ];
+        for (shard_key, start, end, subnet_id) in shards {
+            let range = CanisterIdRange {
+                start: CanisterId::from(start),
+                end: CanisterId::from(end),
+            };
+            let shard = RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap();
+            snapshot.insert(
+                make_canister_ranges_key(CanisterId::from(shard_key)).into_bytes(),
+                PbRoutingTable::from(shard).encode_to_vec(),
+            );
+        }
+
+        // Step 2: Run the code under test.
+        let result = check_routing_table_invariants(&snapshot);
+
+        // Step 3: Verify result. The range 0x200..=0x2ff reaches into the next shard's key.
+        let error = result.unwrap_err();
+        assert!(
+            error.msg.contains("overlaps the next shard key"),
+            "{}",
+            error.msg
+        );
+    }
+
+    #[test]
+    fn test_decreasing_canister_id_allocation_fails_invariants_check() {
+        let mut snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+        // On its own, 0x200 is valid: the routing table ends at 0x1ff. The check should fail only
+        // because the previous value (0x300, passed below) is higher, i.e., this is a decrease.
+        insert_canister_id_allocation_to_snapshot(0x200, &mut snapshot);
+
+        let error = check_canister_id_allocation_invariants(
+            &snapshot,
+            &get_routing_table(&snapshot),
+            /* previous_next_unallocated_canister_index = */ Some(0x300),
+        )
+        .unwrap_err();
+
+        assert!(error.msg.contains("never decrease"), "{}", error.msg);
+    }
+
+    #[test]
+    fn test_undecodable_canister_id_allocation_fails_invariants_check() {
+        let mut snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+        snapshot.insert(
+            make_canister_id_allocation_key().into_bytes(),
+            b"not a protobuf".to_vec(),
+        );
+
+        let error = check_canister_id_allocation_invariants(
+            &snapshot,
+            &get_routing_table(&snapshot),
+            /* previous_next_unallocated_canister_index = */ None,
+        )
+        .unwrap_err();
+
+        assert!(error.msg.contains("Unable to decode"), "{}", error.msg);
+        assert!(error.source.is_some());
+    }
+
+    #[test]
+    fn test_deleting_canister_id_allocation_fails_invariants_check() {
+        let snapshot = new_snapshot_with_routing_table_up_to_0x1ff();
+
+        let error = check_canister_id_allocation_invariants(
+            &snapshot,
+            &get_routing_table(&snapshot),
+            /* previous_next_unallocated_canister_index = */ Some(0x200),
+        )
+        .unwrap_err();
+
+        assert!(error.msg.contains("must not be deleted"), "{}", error.msg);
     }
 }

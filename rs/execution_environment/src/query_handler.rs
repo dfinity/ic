@@ -104,7 +104,7 @@ fn label<T: Into<Label>>(t: T) -> Label {
 }
 
 pub struct InternalHttpQueryHandler {
-    log: ReplicaLogger,
+    log: Arc<ReplicaLogger>,
     hypervisor: Arc<Hypervisor>,
     canister_manager: Arc<CanisterManager>,
     own_subnet_type: SubnetType,
@@ -132,7 +132,7 @@ impl InternalHttpQueryHandler {
         let query_max_expiry_time = config.query_cache_max_expiry_time;
         let query_data_certificate_expiry_time = config.query_cache_data_certificate_expiry_time;
         Self {
-            log,
+            log: Arc::new(log),
             hypervisor,
             canister_manager,
             own_subnet_type,
@@ -282,7 +282,7 @@ impl InternalHttpQueryHandler {
             None => resource_limits.maximum_query_instructions_or(self.max_instructions_per_query),
         };
         let mut context = query_context::QueryContext::new(
-            &self.log,
+            Arc::clone(&self.log),
             Arc::clone(&self.hypervisor),
             Arc::clone(&self.canister_manager),
             self.own_subnet_type,
@@ -427,7 +427,7 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
         self.query_scheduler.push(canister_id, move || {
             let start = std::time::Instant::now();
             if !tx.is_closed() {
-                // We managed to upgrade the weak pointer, so the query was not cancelled.
+                // The caller hasn't dropped the call, so the query was not cancelled.
                 // Canceling the query after this point will have no effect: the query will
                 // be executed anyway. That is fine because the execution will take O(ms).
 
@@ -504,6 +504,7 @@ impl Service<TransformExecutionInput> for HttpQueryHandler {
             query,
             instruction_observation,
             max_instructions,
+            start: transform_start,
         }: TransformExecutionInput,
     ) -> Self::Future {
         let internal = Arc::clone(&self.internal);
@@ -515,10 +516,9 @@ impl Service<TransformExecutionInput> for HttpQueryHandler {
         let enable_query_stats_tracking = self.enable_query_stats_tracking;
         self.query_scheduler.push(canister_id, move || {
             let start = std::time::Instant::now();
-            if !tx.is_closed() {
-                // We managed to upgrade the weak pointer, so the query was not cancelled.
-                // Canceling the query after this point will have no effect: the query will
-                // be executed anyway. That is fine because the execution will take O(ms).
+            if !tx.is_closed() && transform_start.claim() {
+                // The client neither dropped the call nor gave up on the transform, and now it
+                // waits for the transform to finish.
 
                 // Retrieving the state must be done here in the query handler, and should be immediately used.
                 // Otherwise, retrieving the state in the Query service in `http_endpoints` can lead to queries being queued up,

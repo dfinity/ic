@@ -11,19 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::execution_environment::SUBNET_HEAP_DELTA_CAPACITY;
 use crate::flag_status::FlagStatus;
 
-// Defining 100000 globals in a module can result in significant overhead in
-// each message's execution time (about 40x), so set a limit 3 orders of
-// magnitude lower which should still allow for reasonable canisters to be
-// written (current max number of globals on the Alpha network is 7).
-// NOTE. The following constant is contained in the public Interface Specification.
-// Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
-// if you change its value.
-pub const MAX_GLOBALS: usize = 1000;
 // The maximum number of functions allowed in a Wasm module.
 // NOTE. The following constant is contained in the public Interface Specification.
 // Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
 // if you change its value.
-pub(crate) const MAX_FUNCTIONS: usize = 50000;
+pub const MAX_FUNCTIONS: usize = 50000;
 // The maximum number of custom sections allowed in a Wasm module.
 // NOTE. The following constant is contained in the public Interface Specification.
 // Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
@@ -114,11 +106,8 @@ const STABLE_MEMORY_ACCESSED_PAGE_LIMIT_QUERY: NumOsPages =
     NumOsPages::new(GIB / (PAGE_SIZE as u64));
 
 // Maximum number of Wasm heap OS pages (4KiB) that a single message execution
-// is allowed to access. The default equals the maximum heap size, so the limit
-// is never hit; it is lowered through the config once all heap accesses are
-// covered by the limit checks.
-const WASM_MEMORY_ACCESSED_PAGE_LIMIT: NumOsPages =
-    NumOsPages::new(MAX_WASM64_MEMORY_IN_BYTES / (PAGE_SIZE as u64));
+// is allowed to access. The default equals the old maximum heap size.
+const WASM_MEMORY_ACCESSED_PAGE_LIMIT: NumOsPages = NumOsPages::new(6 * GIB / (PAGE_SIZE as u64));
 
 /// The maximum size in bytes for an uncompressed Wasm module. This value is
 /// also used as the maximum size for the Wasm chunk store of each canister.
@@ -141,7 +130,7 @@ impl FeatureFlags {
     const fn const_default() -> Self {
         Self {
             rate_limiting_of_debug_prints: FlagStatus::Enabled,
-            wasm_memory_accessed_page_limit: FlagStatus::Disabled,
+            wasm_memory_accessed_page_limit: FlagStatus::Enabled,
         }
     }
 }
@@ -173,9 +162,6 @@ pub struct MemoryPageLimit {
 pub struct Config {
     /// The number of threads to use for query execution per canister.
     pub query_execution_threads_per_canister: usize,
-
-    /// Maximum number of globals allowed in a Wasm module.
-    pub max_globals: usize,
 
     /// Maximum number of functions allowed in a Wasm module.
     pub max_functions: usize,
@@ -276,7 +262,6 @@ impl Config {
     pub const fn new() -> Self {
         Config {
             query_execution_threads_per_canister: QUERY_EXECUTION_THREADS_PER_CANISTER,
-            max_globals: MAX_GLOBALS,
             max_functions: MAX_FUNCTIONS,
             max_custom_sections: MAX_CUSTOM_SECTIONS,
             max_custom_sections_size: MAX_CUSTOM_SECTIONS_SIZE,

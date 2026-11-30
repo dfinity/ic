@@ -5,11 +5,14 @@ use crate::{
     errors::{ApiError, Details},
     ledger_client::LedgerAccess,
     models::{
-        AccountBalanceRequest, BlockRequest, BlockTransactionRequest, CallRequest, NetworkRequest,
-        ObjectMap, PartialBlockIdentifier, QueryBlockRangeRequest, QueryBlockRangeResponse,
-        SearchTransactionsRequest,
+        AccountBalanceRequest, BlockRequest, BlockTransactionRequest, CallRequest,
+        ConstructionPayloadsRequest, ConstructionPayloadsRequestMetadata, NetworkRequest,
+        ObjectMap, PartialBlockIdentifier, PublicKey, QueryBlockRangeRequest,
+        QueryBlockRangeResponse, SearchTransactionsRequest,
     },
+    request::Request,
     request_handler::RosettaRequestHandler,
+    request_types::{AddHotKey, Follow, PublicKeyOrPrincipal, Stake, StartDissolve},
 };
 use async_trait::async_trait;
 use futures::{FutureExt, TryFutureExt, future::LocalBoxFuture};
@@ -167,6 +170,143 @@ async fn test_network_status_returns_error_during_initial_sync() {
             );
         }
         other => panic!("Expected NotAvailableOffline error, got: {:?}", other),
+    }
+}
+
+pub(super) mod construction {
+    use crate::{
+        ledger_client::LedgerClient,
+        models::{
+            Amount, ConstructionDeriveRequest, Currency, CurveType, NetworkIdentifier, Operation,
+            OperationIdentifier, PublicKey, operation::OperationType,
+        },
+        request_handler::RosettaRequestHandler,
+    };
+    use ic_base_types::CanisterId;
+    use rand_chacha::rand_core::OsRng;
+    use rosetta_core::metrics::RosettaMetrics;
+    use std::{
+        str::FromStr,
+        sync::{Arc, atomic::AtomicBool},
+    };
+    use url::Url;
+
+    pub(crate) fn setup_handler() -> (
+        RosettaRequestHandler,
+        NetworkIdentifier,
+        PublicKey,
+        ic_ed25519::PrivateKey,
+    ) {
+        let key = ic_ed25519::PrivateKey::generate_using_rng(&mut OsRng);
+        let ledger_client = futures::executor::block_on(LedgerClient::new(
+            Url::from_str("http://localhost:1234").unwrap(),
+            CanisterId::from_u64(1),
+            "TKN".into(),
+            CanisterId::from_u64(2),
+            None,
+            None,
+            true,
+            None,
+            false,
+            false, // optimize_search_indexes: disabled for tests
+        ))
+        .unwrap();
+        let mock_canister_id_hex = "00000000000000000101";
+        let initial_sync_complete = AtomicBool::new(true);
+        let handler = RosettaRequestHandler::new(
+            "Internet Computer".into(),
+            ledger_client.into(),
+            RosettaMetrics::new("TKN".into(), mock_canister_id_hex.into()),
+            Arc::new(initial_sync_complete),
+        );
+
+        let network_identifier = handler.network_id();
+        let pub_key = PublicKey {
+            hex_bytes: hex::encode(key.public_key().serialize_raw()),
+            curve_type: CurveType::Edwards25519,
+        };
+
+        (handler, network_identifier, pub_key, key)
+    }
+
+    pub(crate) fn setup_transfer_test() -> (
+        RosettaRequestHandler,
+        NetworkIdentifier,
+        Vec<Operation>,
+        PublicKey,
+        ic_ed25519::PrivateKey,
+    ) {
+        let (handler, network_identifier, pub_key, key) = setup_handler();
+        let currency = Currency {
+            symbol: "TKN".into(),
+            decimals: 8,
+            metadata: None,
+        };
+
+        let account = handler
+            .construction_derive(ConstructionDeriveRequest {
+                network_identifier: network_identifier.clone(),
+                public_key: pub_key.clone(),
+                metadata: None,
+            })
+            .unwrap()
+            .account_identifier;
+
+        let operations = vec![
+            Operation {
+                operation_identifier: OperationIdentifier {
+                    index: 0,
+                    network_index: None,
+                },
+                related_operations: None,
+                type_: OperationType::Transaction.to_string(),
+                status: None,
+                account: account.clone(),
+                amount: Some(Amount {
+                    value: "-100000000".into(),
+                    currency: currency.clone(),
+                    metadata: None,
+                }),
+                coin_change: None,
+                metadata: None,
+            },
+            Operation {
+                operation_identifier: OperationIdentifier {
+                    index: 1,
+                    network_index: None,
+                },
+                related_operations: None,
+                type_: OperationType::Transaction.to_string(),
+                status: None,
+                account: account.clone(),
+                amount: Some(Amount {
+                    value: "100000000".into(),
+                    currency: currency.clone(),
+                    metadata: None,
+                }),
+                coin_change: None,
+                metadata: None,
+            },
+            Operation {
+                operation_identifier: OperationIdentifier {
+                    index: 2,
+                    network_index: None,
+                },
+                related_operations: None,
+                type_: OperationType::Fee.to_string(),
+                status: None,
+                account,
+                amount: Some(Amount {
+                    value: "-1000000".into(),
+                    currency,
+                    metadata: None,
+                }),
+                coin_change: None,
+                metadata: None,
+            },
+        ];
+
+        (handler, network_identifier, operations, pub_key, key)
     }
 }
 
@@ -679,4 +819,469 @@ async fn test_search_transactions_in_pruned_store() {
         vec![9, 8, 7, 6, 5, 0]
     );
     assert_eq!(response.next_offset, None);
+}
+
+const MAX_INGRESS_WINDOW_NANOS: u64 = 24 * 60 * 60 * 1_000_000_000;
+
+fn construction_payloads_with_max_ingress_window(
+    req_handler: &RosettaRequestHandler,
+    requests: &[Request],
+    public_key: PublicKey,
+) -> Result<crate::models::ConstructionPayloadsResponse, ApiError> {
+    let ingress_start = ic_types::time::current_time().as_nanos_since_unix_epoch();
+    let metadata = ConstructionPayloadsRequestMetadata {
+        memo: None,
+        ingress_start: Some(ingress_start),
+        ingress_end: Some(ingress_start + MAX_INGRESS_WINDOW_NANOS),
+        created_at_time: None,
+    };
+    req_handler.construction_payloads(ConstructionPayloadsRequest {
+        network_identifier: req_handler.network_id(),
+        operations: Request::requests_to_operations(requests, "ICP").unwrap(),
+        metadata: Some(metadata.try_into().unwrap()),
+        public_keys: Some(vec![public_key]),
+    })
+}
+
+fn stake_requests(account: AccountIdentifier, count: u64) -> Vec<Request> {
+    (0..count)
+        .map(|neuron_index| {
+            Request::Stake(Stake {
+                account,
+                neuron_index,
+            })
+        })
+        .collect()
+}
+
+fn assert_exceeds_max_signing_payloads(result: Result<impl std::fmt::Debug, ApiError>) {
+    match result {
+        Err(ApiError::InvalidRequest(false, details)) => assert!(
+            format!("{details:?}").contains("must not exceed"),
+            "unexpected error details: {details:?}"
+        ),
+        other => panic!("expected an invalid request error, got {other:?}"),
+    }
+}
+
+/// A request with far more STAKE operations than the limit allows and the
+/// maximum ingress window is rejected without building its signing payloads.
+#[test]
+fn should_reject_request_exceeding_max_signing_payloads() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+
+    let result = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &stake_requests(account, 30_000),
+        public_key,
+    );
+
+    assert_exceeds_max_signing_payloads(result);
+}
+
+/// Just above the limit: 5 requests over the maximum ingress window are
+/// rejected.
+#[test]
+fn should_reject_request_just_above_max_signing_payloads() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+
+    let result = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &stake_requests(account, 5),
+        public_key,
+    );
+
+    assert_exceeds_max_signing_payloads(result);
+}
+
+/// A realistic neuron workflow of 4 requests, the most allowed over the
+/// maximum ingress window.
+fn neuron_workflow(account: AccountIdentifier, hot_key: PrincipalId) -> Vec<Request> {
+    let neuron_index = 0;
+    vec![
+        Request::Transfer(Operation::Transfer {
+            from: account,
+            to: AccountIdentifier::from_hex(
+                "42a3eb61d549dc9fe6429ce2361ec60a569b8befe43eb15a3fc5c88516711bc5",
+            )
+            .unwrap(),
+            spender: None,
+            amount: Tokens::from_e8s(100_000_000),
+            fee: DEFAULT_TRANSFER_FEE,
+        }),
+        Request::Stake(Stake {
+            account,
+            neuron_index,
+        }),
+        Request::AddHotKey(AddHotKey {
+            account,
+            neuron_index,
+            key: PublicKeyOrPrincipal::Principal(hot_key),
+        }),
+        Request::StartDissolve(StartDissolve {
+            account,
+            neuron_index,
+        }),
+    ]
+}
+
+/// A realistic neuron workflow with the maximum ingress window is accepted.
+#[test]
+fn should_accept_neuron_workflow_with_max_ingress_window() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let (_, _, _, hot_key) = ic_rosetta_test_utils::make_user_ed25519(2);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let requests = neuron_workflow(account, hot_key);
+
+    let response =
+        construction_payloads_with_max_ingress_window(&req_handler, &requests, public_key)
+            .expect("a realistic neuron workflow should be accepted");
+
+    // One update and one read state payload per request and ingress expiry.
+    assert_eq!(response.payloads.len(), requests.len() * 720 * 2);
+}
+
+fn follow_request(
+    account: AccountIdentifier,
+    controller: PrincipalId,
+    followees: usize,
+) -> Request {
+    Request::Follow(Follow {
+        account,
+        topic: 0,
+        followees: vec![u64::MAX; followees],
+        controller: Some(controller),
+        neuron_index: u64::MAX,
+    })
+}
+
+fn assert_invalid_request_containing(
+    result: Result<impl std::fmt::Debug, ApiError>,
+    expected: &str,
+) {
+    match result {
+        Err(ApiError::InvalidRequest(false, details)) => assert!(
+            format!("{details:?}").contains(expected),
+            "unexpected error details: {details:?}"
+        ),
+        other => panic!("expected an invalid request error, got {other:?}"),
+    }
+}
+
+/// The largest requests Rosetta builds, governance `manage_neuron` calls such
+/// as a FOLLOW with the maximum number of followees accepted by governance,
+/// are accepted with the maximum ingress window.
+#[test]
+fn should_accept_largest_requests_with_max_ingress_window() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let (_, _, _, hot_key) = ic_rosetta_test_utils::make_user_ed25519(2);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let requests = vec![
+        follow_request(account, hot_key, 15),
+        Request::AddHotKey(AddHotKey {
+            account,
+            neuron_index: u64::MAX,
+            key: PublicKeyOrPrincipal::Principal(hot_key),
+        }),
+    ];
+
+    construction_payloads_with_max_ingress_window(&req_handler, &requests, public_key)
+        .expect("the largest legitimate requests should be accepted");
+}
+
+/// A request whose canister call argument exceeds the size limit is rejected
+/// before its signing payloads are built.
+#[test]
+fn should_reject_request_with_oversized_arg() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let (_, _, _, hot_key) = ic_rosetta_test_utils::make_user_ed25519(2);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+
+    let result = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &[follow_request(account, hot_key, 1_000)],
+        public_key,
+    );
+
+    assert_invalid_request_containing(result, "must not be larger than");
+}
+
+fn construction_combine_with(
+    req_handler: &RosettaRequestHandler,
+    unsigned_transaction: crate::models::UnsignedTransaction,
+    signatures: Vec<crate::models::Signature>,
+) -> Result<crate::models::ConstructionCombineResponse, ApiError> {
+    req_handler.construction_combine(crate::models::ConstructionCombineRequest {
+        network_identifier: req_handler.network_id(),
+        unsigned_transaction: unsigned_transaction.to_string(),
+        signatures,
+    })
+}
+
+/// `/construction/combine` applies the same limits as `/construction/payloads`
+/// to a client-supplied unsigned transaction and its signatures before
+/// building any envelopes.
+#[test]
+fn should_reject_combine_exceeding_limits() {
+    use std::str::FromStr;
+
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let response = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &stake_requests(account, 1),
+        public_key.clone(),
+    )
+    .unwrap();
+    let unsigned_transaction =
+        crate::models::UnsignedTransaction::from_str(&response.unsigned_transaction).unwrap();
+    let ingress_expiry = unsigned_transaction.ingress_expiries[0];
+
+    let mut too_many_pairs = unsigned_transaction.clone();
+    too_many_pairs.ingress_expiries = (0..4 * 720 + 1).collect();
+    assert_exceeds_max_signing_payloads(construction_combine_with(
+        &req_handler,
+        too_many_pairs,
+        vec![],
+    ));
+
+    let mut oversized_arg = unsigned_transaction.clone();
+    oversized_arg.updates[0].1.arg = ic_types::messages::Blob(vec![0; 4 * 1024 + 1]);
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, oversized_arg, vec![]),
+        "must not be larger than",
+    );
+
+    let mut oversized_nonce = unsigned_transaction.clone();
+    oversized_nonce.updates[0].1.nonce = Some(ic_types::messages::Blob(vec![0; 4 * 1024 + 1]));
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, oversized_nonce, vec![]),
+        "must not be larger than",
+    );
+
+    let mut repeated_expiries = unsigned_transaction.clone();
+    repeated_expiries.ingress_expiries = vec![ingress_expiry; 2];
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, repeated_expiries, vec![]),
+        "strictly increasing",
+    );
+
+    let mut repeated_updates = unsigned_transaction.clone();
+    repeated_updates
+        .updates
+        .push(repeated_updates.updates[0].clone());
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, repeated_updates, vec![]),
+        "repeated canister updates",
+    );
+
+    // Combine overwrites the ingress expiry of each update, so updates that
+    // differ only in their ingress expiry are repeated updates too.
+    let mut updates_differing_in_expiry = unsigned_transaction.clone();
+    let mut update = updates_differing_in_expiry.updates[0].clone();
+    update.1.ingress_expiry = ingress_expiry;
+    updates_differing_in_expiry.updates.push(update);
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, updates_differing_in_expiry, vec![]),
+        "repeated canister updates",
+    );
+
+    let mut decreasing_expiries = unsigned_transaction.clone();
+    decreasing_expiries.ingress_expiries = vec![ingress_expiry, ingress_expiry - 1];
+    assert_invalid_request_containing(
+        construction_combine_with(&req_handler, decreasing_expiries, vec![]),
+        "strictly increasing",
+    );
+
+    let signature = crate::models::Signature {
+        signing_payload: response.payloads[0].clone(),
+        public_key: public_key.clone(),
+        signature_type: crate::models::SignatureType::Ed25519,
+        hex_bytes: hex::encode([0_u8; 64]),
+    };
+
+    let mut oversized_signature = signature.clone();
+    oversized_signature.hex_bytes = hex::encode([0_u8; 65]);
+    assert_invalid_request_containing(
+        construction_combine_with(
+            &req_handler,
+            unsigned_transaction.clone(),
+            vec![oversized_signature],
+        ),
+        "signature must not be larger than",
+    );
+
+    let mut oversized_public_key = signature;
+    oversized_public_key.public_key.hex_bytes = hex::encode([0_u8; 66]);
+    assert_invalid_request_containing(
+        construction_combine_with(
+            &req_handler,
+            unsigned_transaction,
+            vec![oversized_public_key],
+        ),
+        "public key must not be larger than",
+    );
+}
+
+/// A transaction with repeated requests is rejected, since the requests would
+/// result in identical canister updates.
+#[test]
+fn should_reject_payloads_with_repeated_requests() {
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ed25519(1);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let stake = Request::Stake(Stake {
+        account,
+        neuron_index: 0,
+    });
+
+    let result = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &[stake.clone(), stake],
+        public_key,
+    );
+
+    assert_invalid_request_containing(result, "repeated canister updates");
+}
+
+/// The combine request for a neuron workflow of 4 requests over the maximum
+/// ingress window, i.e. at the pair limit, signed for every signing payload
+/// with an uncompressed secp256k1 public key (the largest supported key
+/// encoding), fits in the 4 MiB request body limit of the Rosetta server, and
+/// is combined.
+#[test]
+fn should_combine_neuron_workflow_over_max_ingress_window() {
+    const MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+    let (account, _, public_key, _) = ic_rosetta_test_utils::make_user_ecdsa_secp256k1(1);
+    assert_eq!(
+        public_key.hex_bytes.len(),
+        2 * 65,
+        "expected an uncompressed key"
+    );
+    let (_, _, _, hot_key) = ic_rosetta_test_utils::make_user_ed25519(2);
+    let req_handler = RosettaRequestHandler::new_with_default_blockchain(
+        Arc::new(MockLedger::new()),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let response = construction_payloads_with_max_ingress_window(
+        &req_handler,
+        &neuron_workflow(account, hot_key),
+        public_key.clone(),
+    )
+    .unwrap();
+    let signatures: Vec<_> = response
+        .payloads
+        .iter()
+        .map(|payload| crate::models::Signature {
+            signing_payload: payload.clone(),
+            public_key: public_key.clone(),
+            signature_type: crate::models::SignatureType::Ecdsa,
+            hex_bytes: hex::encode([0_u8; 64]),
+        })
+        .collect();
+    let request = crate::models::ConstructionCombineRequest {
+        network_identifier: req_handler.network_id(),
+        unsigned_transaction: response.unsigned_transaction,
+        signatures,
+    };
+
+    let request_len = serde_json::to_vec(&request).unwrap().len();
+    assert!(
+        request_len <= MAX_REQUEST_BODY_BYTES,
+        "combine request of {request_len} bytes exceeds the request body limit"
+    );
+    req_handler
+        .construction_combine(request)
+        .expect("the largest transaction should be combined");
+}
+
+#[tokio::test]
+async fn construction_submit_refuses_a_read_state_call_the_ic_would_reject() {
+    use crate::models::{
+        ConstructionCombineRequest, ConstructionPayloadsRequest, ConstructionSubmitRequest,
+        CurveType, PublicKey, Signature, SignatureType, SignedTransaction,
+    };
+    use ic_types::messages::Blob;
+
+    let (handler, network_identifier, operations, pub_key, key) =
+        construction::setup_transfer_test();
+    let payloads = handler
+        .construction_payloads(ConstructionPayloadsRequest {
+            network_identifier: network_identifier.clone(),
+            operations,
+            metadata: None,
+            public_keys: Some(vec![pub_key]),
+        })
+        .unwrap();
+    let signatures = payloads
+        .payloads
+        .into_iter()
+        .map(|payload| {
+            let bytes = hex::decode(&payload.hex_bytes).unwrap();
+            Signature {
+                signing_payload: payload,
+                public_key: PublicKey::new(
+                    hex::encode(key.public_key().serialize_raw()),
+                    CurveType::Edwards25519,
+                ),
+                signature_type: SignatureType::Ed25519,
+                hex_bytes: hex::encode(key.sign_message(&bytes)),
+            }
+        })
+        .collect();
+    let signed_transaction = handler
+        .construction_combine(ConstructionCombineRequest {
+            network_identifier: network_identifier.clone(),
+            unsigned_transaction: payloads.unsigned_transaction,
+            signatures,
+        })
+        .unwrap()
+        .signed_transaction;
+    let submit = |signed_transaction| {
+        handler.construction_submit(ConstructionSubmitRequest {
+            network_identifier: network_identifier.clone(),
+            signed_transaction,
+        })
+    };
+
+    let err = submit(signed_transaction.clone()).await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::NotAvailableOffline(..)),
+        "expected the offline ledger to be reached, got {err:?}"
+    );
+
+    let mut corrupted = SignedTransaction::from_str(&signed_transaction).unwrap();
+    for (_, envelopes) in &mut corrupted.requests {
+        for envelope in envelopes {
+            envelope.read_state.sender_sig = Some(Blob(vec![0; 64]));
+        }
+    }
+    let err = submit(corrupted.to_string()).await.unwrap_err();
+    assert!(
+        format!("{err:?}").contains("whose read-state call the IC would reject"),
+        "unexpected error: {err:?}"
+    );
 }
