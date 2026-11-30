@@ -15119,6 +15119,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ic-subnet-merging-canister"
+version = "0.9.0"
+dependencies = [
+ "candid",
+ "candid_parser",
+ "hex",
+ "ic-base-types",
+ "ic-cdk",
+ "ic-certification 3.2.0",
+ "ic-dummy-getrandom-for-wasm",
+ "ic-protobuf",
+ "ic-stable-structures 0.7.2",
+ "ic-state-manifest",
+ "ic-test-utilities-consensus",
+ "ic-types",
+ "ic-verify-bls-signature",
+ "pocket-ic",
+ "prost",
+ "serde",
+ "serde_bytes",
+ "serde_cbor",
+]
+
+[[package]]
 name = "ic-subnet-splitting"
 version = "0.9.0"
 dependencies = [
