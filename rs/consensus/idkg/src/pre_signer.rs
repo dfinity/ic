@@ -3,7 +3,10 @@
 use crate::{
     complaints::IDkgTranscriptLoader,
     metrics::{IDkgPreSignerMetrics, timed_call},
-    utils::{IDkgBlockReaderImpl, IDkgSchedule, load_transcripts, transcript_op_summary},
+    utils::{
+        IDkgBlockReaderImpl, IDkgSchedule, is_created_above, load_transcripts,
+        transcript_op_summary,
+    },
 };
 use ic_consensus_utils::crypto::ConsensusCrypto;
 use ic_interfaces::{
@@ -14,7 +17,7 @@ use ic_interfaces::{
 use ic_logger::{ReplicaLogger, warn};
 use ic_metrics::MetricsRegistry;
 use ic_types::{
-    Height, NodeId,
+    Height, NodeId, SubnetId,
     artifact::IDkgMessageId,
     consensus::idkg::{
         IDkgBlockReader, IDkgMessage, IDkgObject, IDkgStats, IDkgTranscriptParamsRef,
@@ -76,6 +79,7 @@ pub(crate) trait IDkgPreSigner: Send {
 /// Pre-Signer subcomponent.
 pub struct IDkgPreSignerImpl {
     pub(crate) node_id: NodeId,
+    subnet_id: SubnetId,
     pub(crate) consensus_block_cache: Arc<dyn ConsensusBlockCache>,
     pub(crate) crypto: Arc<dyn ConsensusCrypto>,
     thread_pool: Arc<ThreadPool>,
@@ -88,6 +92,7 @@ pub struct IDkgPreSignerImpl {
 impl IDkgPreSignerImpl {
     pub(crate) fn new(
         node_id: NodeId,
+        subnet_id: SubnetId,
         consensus_block_cache: Arc<dyn ConsensusBlockCache>,
         crypto: Arc<dyn ConsensusCrypto>,
         thread_pool: Arc<ThreadPool>,
@@ -96,6 +101,7 @@ impl IDkgPreSignerImpl {
     ) -> Self {
         Self {
             node_id,
+            subnet_id,
             consensus_block_cache,
             crypto,
             thread_pool,
@@ -171,6 +177,7 @@ impl IDkgPreSignerImpl {
 
                 match Action::action(
                     block_reader,
+                    &self.subnet_id,
                     &transcript_param_map,
                     &dealing.transcript_id,
                 ) {
@@ -388,6 +395,7 @@ impl IDkgPreSignerImpl {
 
                 match Action::action(
                     block_reader,
+                    &self.subnet_id,
                     &transcript_param_map,
                     &support.transcript_id,
                 ) {
@@ -653,10 +661,6 @@ impl IDkgPreSignerImpl {
             .collect::<BTreeSet<_>>();
 
         let current_height = block_reader.tip_height();
-        let mut target_subnet_xnet_transcripts = BTreeSet::new();
-        for transcript_params_ref in block_reader.target_subnet_xnet_transcripts() {
-            target_subnet_xnet_transcripts.insert(transcript_params_ref.transcript_id);
-        }
 
         // Unvalidated dealings.
         let ret = idkg_pool
@@ -667,7 +671,6 @@ impl IDkgPreSignerImpl {
                     &signed_dealing.idkg_dealing().transcript_id,
                     current_height,
                     &in_progress,
-                    &target_subnet_xnet_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveUnvalidated(id));
@@ -681,7 +684,6 @@ impl IDkgPreSignerImpl {
                     &signed_dealing.idkg_dealing().transcript_id,
                     current_height,
                     &in_progress,
-                    &target_subnet_xnet_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveValidated(id));
@@ -692,12 +694,7 @@ impl IDkgPreSignerImpl {
             .unvalidated()
             .dealing_support()
             .filter(|(_, support)| {
-                self.should_purge(
-                    &support.transcript_id,
-                    current_height,
-                    &in_progress,
-                    &target_subnet_xnet_transcripts,
-                )
+                self.should_purge(&support.transcript_id, current_height, &in_progress)
             })
             .map(|(id, _)| IDkgChangeAction::RemoveUnvalidated(id));
         let ret = ret.chain(action);
@@ -708,12 +705,7 @@ impl IDkgPreSignerImpl {
             .validated()
             .dealing_support()
             .filter(|(_, support)| {
-                self.should_purge(
-                    &support.transcript_id,
-                    current_height,
-                    &in_progress,
-                    &target_subnet_xnet_transcripts,
-                )
+                self.should_purge(&support.transcript_id, current_height, &in_progress)
             })
             // Side-effect: remove from the validated_dealing_supports map
             .map(|(id, support)| {
@@ -727,14 +719,7 @@ impl IDkgPreSignerImpl {
         let action = idkg_pool
             .transcripts()
             .keys()
-            .filter(|transcript_id| {
-                self.should_purge(
-                    transcript_id,
-                    current_height,
-                    &in_progress,
-                    &target_subnet_xnet_transcripts,
-                )
-            })
+            .filter(|transcript_id| self.should_purge(transcript_id, current_height, &in_progress))
             .map(|transcript_id| IDkgChangeAction::RemoveTranscript(*transcript_id));
         let ret = ret.chain(action);
 
@@ -1092,17 +1077,9 @@ impl IDkgPreSignerImpl {
         transcript_id: &IDkgTranscriptId,
         current_height: Height,
         in_progress: &BTreeSet<IDkgTranscriptId>,
-        target_subnet_xnet_transcripts: &BTreeSet<IDkgTranscriptId>,
     ) -> bool {
-        // It is possible the IDKG component runs and tries to purge the initial
-        // dealings before the finalized tip has the next_key_transcript_creation
-        // set up. Avoid this by keeping the initial dealings until the initial
-        // resharing completes.
-        if target_subnet_xnet_transcripts.contains(transcript_id) {
-            return false;
-        }
-
-        transcript_id.source_height() <= current_height && !in_progress.contains(transcript_id)
+        !is_created_above(transcript_id, &self.subnet_id, current_height)
+            && !in_progress.contains(transcript_id)
     }
 
     /// Resolves the IDkgTranscriptParamsRef -> IDkgTranscriptParams.
@@ -1251,6 +1228,7 @@ impl<'a> Action<'a> {
     #[allow(clippy::self_named_constructors)]
     fn action(
         block_reader: &'a dyn IDkgBlockReader,
+        subnet_id: &SubnetId,
         requested_transcripts: &'a BTreeMap<IDkgTranscriptId, &'a IDkgTranscriptParamsRef>,
         msg_transcript_id: &IDkgTranscriptId,
     ) -> Action<'a> {
@@ -1262,7 +1240,7 @@ impl<'a> Action<'a> {
             return Action::Process(transcript_params_ref);
         }
 
-        if msg_transcript_id.source_height() > block_reader.tip_height() {
+        if is_created_above(msg_transcript_id, subnet_id, block_reader.tip_height()) {
             // Message is from a node ahead of us, keep it to be
             // processed later
             return Action::Defer;
@@ -1377,6 +1355,7 @@ mod tests {
     #[test]
     fn test_ecdsa_pre_signer_action() {
         let key_id = fake_ecdsa_idkg_master_public_key_id();
+        let subnet_id = own_subnet_id();
         let (id_1, id_2, id_3, id_4) = (
             create_transcript_id_with_height(1, Height::from(100)),
             create_transcript_id_with_height(2, Height::from(10)),
@@ -1405,7 +1384,7 @@ mod tests {
 
         // Message from a node ahead of us
         assert_eq!(
-            Action::action(&block_reader, &requested, &id_4),
+            Action::action(&block_reader, &subnet_id, &requested, &id_4),
             Action::Defer
         );
 
@@ -1413,6 +1392,7 @@ mod tests {
         assert_eq!(
             Action::action(
                 &block_reader,
+                &subnet_id,
                 &requested,
                 &create_transcript_id_with_height(234, Height::from(100))
             ),
@@ -1421,6 +1401,7 @@ mod tests {
         assert_eq!(
             Action::action(
                 &block_reader,
+                &subnet_id,
                 &requested,
                 &create_transcript_id_with_height(234, Height::from(10))
             ),
@@ -1428,15 +1409,24 @@ mod tests {
         );
 
         // Messages for transcripts currently requested
-        let action = Action::action(&block_reader, &requested, &id_1);
+        let action = Action::action(&block_reader, &subnet_id, &requested, &id_1);
         assert_matches!(action, Action::Process(t) if t.transcript_id == id_1);
 
-        let action = Action::action(&block_reader, &requested, &id_2);
+        let action = Action::action(&block_reader, &subnet_id, &requested, &id_2);
         assert_matches!(action, Action::Process(t) if t.transcript_id == id_2);
 
         // Messages for requested transcripts that were created on another subnet
-        let action = Action::action(&block_reader, &requested, &xnet_id);
+        let action = Action::action(&block_reader, &subnet_id, &requested, &xnet_id);
         assert_matches!(action, Action::Process(t) if t.transcript_id == xnet_id);
+
+        // Messages for transcripts created on another subnet that are not requested
+        for height in [Height::from(10), Height::from(1_000_000)] {
+            let id = IDkgTranscriptId::new(subnet_test_id(1), 6, height);
+            assert_eq!(
+                Action::action(&block_reader, &subnet_id, &requested, &id),
+                Action::Drop
+            );
+        }
     }
 
     // Tests that dealings are sent for new transcripts, and requests already
@@ -1851,9 +1841,11 @@ mod tests {
 
                 artifacts.iter().for_each(|a| idkg_pool.insert(a.clone()));
 
+                // The XNet transcript is not requested here, so its dealing is dropped
                 let change_set = pre_signer.validate_dealings(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert!(is_removed_from_unvalidated(&change_set, msg_id_4));
+                assert!(is_removed_from_unvalidated(&change_set, msg_id_6));
             })
         });
     }
@@ -2822,6 +2814,10 @@ mod tests {
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
                 );
+                let (id_4, id_5) = (
+                    IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
+                );
 
                 // Dealing 1: height <= current_height, in_progress (not purged)
                 let dealing_1 = create_dealing(id_1, NODE_2);
@@ -2848,12 +2844,31 @@ mod tests {
                     timestamp: UNIX_EPOCH,
                 });
 
-                let t = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                // Dealing 4: created on another subnet, in_progress (not purged)
+                let dealing_4 = create_dealing(id_4, NODE_2);
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::Dealing(dealing_4),
+                    peer_id: NODE_2,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                // Dealing 5: created on another subnet, !in_progress (purged)
+                let dealing_5 = create_dealing(id_5, NODE_2);
+                let msg_id_5 = dealing_5.message_id();
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::Dealing(dealing_5),
+                    peer_id: NODE_2,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                let t1 = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t4 = create_transcript_param(&key_id, id_4, &[NODE_2], &[NODE_4]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert!(is_removed_from_unvalidated(&change_set, &msg_id_2));
+                assert!(is_removed_from_unvalidated(&change_set, &msg_id_5));
             })
         })
     }
@@ -2870,7 +2885,7 @@ mod tests {
                     create_transcript_id_with_height(1, Height::from(20)),
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
-                    create_transcript_id_with_height(4, Height::from(20)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
                 );
 
                 // Dealing 1: height <= current_height, in_progress (not purged)
@@ -2883,7 +2898,7 @@ mod tests {
                 // Dealing 3: height > current_height (not purged)
                 let dealing_3 = create_dealing(id_3, NODE_2);
 
-                // Dealing 4: height <= current_height, !in_progress, is target subnet xnet transcript (not purged)
+                // Dealing 4: created on another subnet, in_progress (not purged)
                 let dealing_4 = create_dealing(id_4, NODE_2);
 
                 let change_set = vec![
@@ -2894,11 +2909,10 @@ mod tests {
                 ];
                 idkg_pool.apply(change_set);
 
-                let t = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t1 = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
                 let t4 = create_transcript_param(&key_id, id_4, &[NODE_2], &[NODE_4]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t])
-                        .with_target_subnet_xnet_transcripts(vec![t4.transcript_params_ref]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
                 assert_eq!(change_set.len(), 1);
                 assert!(is_removed_from_validated(&change_set, &msg_id_2));

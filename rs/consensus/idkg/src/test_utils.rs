@@ -375,6 +375,11 @@ pub(crate) fn create_idkg_pool(
     )
 }
 
+/// The subnet of the transcript IDs created by `create_transcript_id_with_height`.
+pub(crate) fn own_subnet_id() -> SubnetId {
+    *create_transcript_id(0).source_subnet()
+}
+
 // Sets up the dependencies and creates the pre signer
 pub(crate) fn create_pre_signer_dependencies_with_crypto(
     pool_config: ArtifactPoolConfig,
@@ -403,6 +408,7 @@ pub(crate) fn create_pre_signer_dependencies_with_crypto_and_threads(
     // need to make sure subnet matches the transcript
     let pre_signer = IDkgPreSignerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         consensus_crypto.unwrap_or(crypto),
         build_thread_pool(threads),
@@ -425,6 +431,7 @@ pub(crate) fn create_pre_signer_dependencies_and_pool(
 
     let pre_signer = IDkgPreSignerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         crypto,
         build_thread_pool(MAX_IDKG_THREADS),
@@ -550,6 +557,7 @@ pub(crate) fn create_complaint_dependencies_with_crypto_and_node_id(
 
     let complaint_handler = IDkgComplaintHandlerImpl::new(
         node_id,
+        own_subnet_id(),
         pool.get_block_cache(),
         consensus_crypto.unwrap_or(crypto),
         state_manager,
@@ -586,6 +594,7 @@ pub(crate) fn create_complaint_dependencies_and_pool(
 
     let complaint_handler = IDkgComplaintHandlerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         crypto,
         state_manager,

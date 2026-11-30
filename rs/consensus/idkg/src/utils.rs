@@ -28,7 +28,7 @@ use ic_types::{
     },
     crypto::canister_threshold_sig::{
         MasterPublicKey,
-        idkg::{IDkgTranscript, IDkgTranscriptOperation, InitialIDkgDealings},
+        idkg::{IDkgTranscript, IDkgTranscriptId, IDkgTranscriptOperation, InitialIDkgDealings},
     },
     registry::RegistryClientError,
 };
@@ -243,6 +243,15 @@ pub(super) fn load_transcripts(
     } else {
         Some(new_complaints)
     }
+}
+
+/// Returns true if the transcript was created on `subnet_id` above `height`.
+pub(super) fn is_created_above(
+    transcript_id: &IDkgTranscriptId,
+    subnet_id: &SubnetId,
+    height: Height,
+) -> bool {
+    transcript_id.source_subnet() == subnet_id && transcript_id.source_height() > height
 }
 
 /// Brief summary of the IDkgTranscriptOperation
