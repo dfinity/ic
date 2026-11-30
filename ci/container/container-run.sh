@@ -76,7 +76,26 @@ if [ -z "${cmd:-}" ]; then
         # The completion itself requires `.bazelversion` to exist.
         # We avoid generating the completion in the container _build_ so that
         # the container itself does not depend on the bazel version.
-        cmd=("/usr/bin/bash" -c "exec bash --rcfile <(echo 'source ~/.bashrc'; bazel completion bash)")
+        # Bazelisk downloads the completion (in Bazel's installer) without the hash check of
+        # ci/scripts/bazelisk/bazel, so it is only sourced if it is the one pinned here: the
+        # bazel-complete.bash in bazel-<.bazelversion>-installer-linux-x86_64.sh, whose signature
+        # is checked like those of the binaries pinned in ci/scripts/bazelisk/bazel.
+        bazel_completion_sha256=ff165c80702fe8c9ff7c99a143412b731051303b9aa4d388c377cbf5a1d5499e
+        # shellcheck disable=SC2016 # the bash in the container expands it
+        cmd=("/usr/bin/bash" -c '
+            exec bash --rcfile <(
+                echo "source ~/.bashrc"
+                completion="$(mktemp)" || exit
+                if ! bazel completion bash >"$completion"; then
+                    echo "container-run.sh: not loading the bash completion of bazel: bazel completion bash failed" >&2
+                elif ! echo "$1  $completion" | sha256sum --check --status; then
+                    echo "container-run.sh: not loading the bash completion of bazel: it is not the one pinned in ci/container/container-run.sh" >&2
+                else
+                    cat "$completion"
+                fi
+                rm -f "$completion"
+            )
+        ' bash "$bazel_completion_sha256")
     else
         cmd=("$USHELL")
     fi
