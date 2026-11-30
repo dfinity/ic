@@ -1504,18 +1504,18 @@ fn reconcile_persisted_manifests(
                     .is_some_and(|metadata| metadata.manifest().is_some())
             })
             .collect();
-        if !orphans.is_empty() {
-            state_layout
-                .remove_manifests(&orphans)
-                .unwrap_or_else(|err| {
-                    fatal!(
-                        log,
-                        "Failed to remove the manifests of {:?}: {}",
-                        orphans,
-                        err
-                    )
-                });
-        }
+        // Even with none, as this also makes durable the removal of the manifest
+        // files of the checkpoints archived at startup.
+        state_layout
+            .remove_manifests(&orphans)
+            .unwrap_or_else(|err| {
+                fatal!(
+                    log,
+                    "Failed to remove the manifests of {:?}: {}",
+                    orphans,
+                    err
+                )
+            });
     }
 }
 
