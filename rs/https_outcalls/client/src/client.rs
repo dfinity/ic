@@ -942,6 +942,13 @@ mod tests {
         }
     }
 
+    /// Turns `request` into one made by a bounded-wait call.
+    fn bounded_wait(mut request: CanisterHttpRequest) -> CanisterHttpRequest {
+        Arc::make_mut(&mut request.context.request).deadline =
+            ic_types::time::CoarseTime::from_secs_since_unix_epoch(u32::MAX);
+        request
+    }
+
     fn build_mock_canister_http_response_reject(
         request_id: u64,
         reject_code: RejectCode,
@@ -1114,7 +1121,7 @@ mod tests {
             no_op_logger(),
         );
 
-        let mut request = build_mock_canister_http_request(420, None);
+        let mut request = bounded_wait(build_mock_canister_http_request(420, None));
         request.context.max_response_bytes = Some(NumBytes::from(
             MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES,
         ));
@@ -1135,6 +1142,52 @@ mod tests {
                 CanisterHttpResponseContent::Reject(reject) => format!("{reject:?}"),
             }
         );
+    }
+
+    /// The client rejects a response above the `max_response_bytes` that the caller asked
+    /// for, even where a bounded-wait call may ask for more.
+    #[tokio::test]
+    async fn test_client_rejects_a_response_above_the_callers_limit() {
+        const MAX_RESPONSE_BYTES: u64 = 1_000;
+        let response = HttpsOutcallResponse {
+            status: 200,
+            headers: vec![],
+            content: vec![0xAB; MAX_RESPONSE_BYTES as usize + 1],
+        };
+        let mock_grpc_channel = setup_adapter_mock(Ok(create_result_from_response(response))).await;
+        let (svc, _handle) = setup_system_query_mock();
+        let mut client = CanisterHttpAdapterClientImpl::new(
+            tokio::runtime::Handle::current(),
+            mock_grpc_channel,
+            svc,
+            100,
+            MetricsRegistry::default(),
+            no_op_logger(),
+        );
+
+        let mut request = bounded_wait(build_mock_canister_http_request(420, None));
+        request.context.max_response_bytes = Some(NumBytes::from(MAX_RESPONSE_BYTES));
+        assert_eq!(client.send(request), Ok(()));
+        let response = loop {
+            match client.try_receive() {
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                Ok((response, _)) => break response,
+            }
+        };
+
+        match response.content {
+            CanisterHttpResponseContent::Reject(CanisterHttpReject {
+                reject_code,
+                message,
+            }) => {
+                assert_eq!(reject_code, RejectCode::SysFatal);
+                assert!(
+                    message.ends_with(&format!("exceeds {MAX_RESPONSE_BYTES}")),
+                    "{message}"
+                );
+            }
+            CanisterHttpResponseContent::Success(_) => panic!("expected a reject"),
+        }
     }
 
     /// Test case where adapter encounters an UNAVAILABLE  error in executing the http request.
