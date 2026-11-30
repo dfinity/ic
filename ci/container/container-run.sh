@@ -76,7 +76,8 @@ if [ -z "${cmd:-}" ]; then
         # The completion itself requires `.bazelversion` to exist.
         # We avoid generating the completion in the container _build_ so that
         # the container itself does not depend on the bazel version.
-        cmd=("/usr/bin/bash" -c "exec bash --rcfile <(echo 'source ~/.bashrc'; bazel completion bash)")
+        # bazel-completion.sh only prints the completion if its SHA-256 is pinned.
+        cmd=("/usr/bin/bash" -c "exec bash --rcfile <(echo 'source ~/.bashrc'; ci/container/bazel-completion.sh)")
     else
         cmd=("$USHELL")
     fi
