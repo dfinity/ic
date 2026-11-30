@@ -238,8 +238,8 @@ pub(crate) const CRITICAL_ERROR_TIP_CANISTERS_FILTERED: &str =
 pub(crate) const CRITICAL_ERROR_TIP_SNAPSHOTS_FILTERED: &str =
     "state_manager_tip_snapshots_filtered";
 
-/// Critical error tracking failures to persist a manifest (see `StateLayout::manifest_file`), after
-/// which a restart has to recompute that manifest.
+/// Critical error tracking failures to persist a manifest (see `StateLayout::manifest_file`),
+/// after which a restart has to recompute that manifest.
 const CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED: &str =
     "state_manager_checkpoint_manifest_not_persisted";
 
@@ -1392,12 +1392,12 @@ struct PopulatedMetadata {
     snapshots_with_checkpoint_layouts: Vec<(Snapshot, CheckpointLayout<ReadOnly>)>,
 }
 
-/// Persists the manifest at `height` (see `StateLayout::manifest_file`) after releasing the
-/// `states` write lock, under which it was published.
+/// Persists the manifest at `height` (see `StateLayout::manifest_file`) after
+/// releasing the `states` write lock, under which it was published.
 ///
-/// `persist_metadata_lock` is taken before the write lock is released and held until the manifest
-/// is persisted, so that waiting for it also waits for the persisting of any manifest seen
-/// published.
+/// `persist_metadata_lock` is taken before the write lock is released and held
+/// until the manifest is persisted, so that waiting for it also waits for the
+/// persisting of any manifest seen published.
 fn release_lock_and_persist_manifest(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
@@ -1419,9 +1419,9 @@ fn release_lock_and_persist_manifest(
     }
 }
 
-/// Persists `manifest`, of the checkpoint at `height` (see `StateLayout::manifest_file`). It only
-/// saves recomputing the manifest after a restart, so a failure is a critical error rather than
-/// fatal.
+/// Persists `manifest`, of the checkpoint at `height`
+/// (see `StateLayout::manifest_file`). It only saves recomputing the manifest
+/// after a restart, so a failure is a critical error rather than fatal.
 fn persist_manifest(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
@@ -1459,13 +1459,14 @@ fn persist_manifest(
     }
 }
 
-/// Makes the persisted manifests (see `StateLayout::manifest_file`) match `states_metadata`, the
-/// metadata loaded at startup, before any checkpoint can be re-created:
-/// * Removes the manifest files of all other heights, so that a checkpoint re-created at such a
-///   height (e.g. an archived one's) never gets one.
-/// * If the manifests were taken from the states metadata left by an earlier release
-///   (`from_states_metadata`), persists them into their own files and then removes the states
-///   metadata.
+/// Makes the persisted manifests (see `StateLayout::manifest_file`) match
+/// `states_metadata`, the metadata loaded at startup, before any checkpoint can
+/// be re-created:
+/// * Removes the manifest files of all other heights, so that a checkpoint
+///   re-created at such a   height (e.g. an archived one's) never gets one.
+/// * If the manifests were taken from the states metadata left by an earlier
+///   release (`from_states_metadata`), persists them into their own files and
+///   then removes the states metadata.
 fn reconcile_persisted_manifests(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
