@@ -10477,8 +10477,8 @@ fn remove_states_below_protects_tip_height_with_optimization() {
     })
 }
 
-/// Replaces the persisted manifests with the states metadata that an earlier release would have
-/// written for them.
+/// Replaces the persisted manifests with the states metadata that an earlier
+/// release would have written for them.
 fn persist_manifests_as_earlier_release(state_layout: &StateLayout) {
     let mut states_metadata = ic_protobuf::state::v1::StatesMetadata::default();
     for height in state_layout.manifest_heights().unwrap() {
@@ -10497,8 +10497,8 @@ fn persist_manifests_as_earlier_release(state_layout: &StateLayout) {
     .unwrap();
 }
 
-/// Commits checkpoints @1 to @`n`, each with one more canister, and returns their hashes once
-/// their manifests are persisted.
+/// Commits checkpoints @1 to @`n`, each with one more canister, and returns
+/// their hashes once their manifests are persisted.
 fn commit_checkpoints(state_manager: &StateManagerImpl, n: u64) -> Vec<CryptoHashOfState> {
     let hashes = (1..=n)
         .map(|i| {
@@ -10512,7 +10512,8 @@ fn commit_checkpoints(state_manager: &StateManagerImpl, n: u64) -> Vec<CryptoHas
     hashes
 }
 
-/// The number of manifest chunks computed (hashed or reused) since `metrics` was created.
+/// The number of manifest chunks computed (hashed or reused) since `metrics`
+/// was created.
 fn manifest_chunk_bytes(metrics: &MetricsRegistry) -> u64 {
     fetch_int_counter_vec(metrics, "state_manager_manifest_chunk_bytes")
         .values()
@@ -10568,14 +10569,16 @@ fn restart_after_an_earlier_release_ignores_the_manifest_files() {
         let stale_manifest =
             std::fs::read(state_manager.state_layout().manifest_file(Height(2))).unwrap();
 
-        // An earlier release, rolled back to, restarts from @1 and re-creates @2 differently...
+        // An earlier release, rolled back to, restarts from @1 and re-creates
+        // @2 differently...
         let state_manager = restart_fn(state_manager, Some(Height(1)));
         let (_, mut state) = state_manager.take_tip();
         insert_dummy_canister(&mut state, canister_test_id(3));
         state_manager.commit_and_certify(state, CertificationScope::Full, None);
         let recreated_hash = wait_for_checkpoint(&state_manager, Height(2));
         state_manager.flush_tip_channel();
-        // ...persisting only its states metadata, next to the old @2's manifest file.
+        // ...persisting only its states metadata, next to the old @2's manifest
+        // file.
         persist_manifests_as_earlier_release(state_manager.state_layout());
         std::fs::write(
             state_manager.state_layout().manifest_file(Height(2)),

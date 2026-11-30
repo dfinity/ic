@@ -1487,8 +1487,8 @@ fn reconcile_persisted_manifests(
                 persist_manifest(log, metrics, state_layout, *height, manifest);
             }
         }
-        // Until removed, every startup takes the manifests from it, even for checkpoints
-        // re-created since.
+        // Until removed, every startup takes the manifests from it, even for
+        // checkpoints re-created since.
         let path = state_layout.states_metadata();
         std::fs::remove_file(&path)
             .and_then(|()| ic_sys::fs::sync_path(state_layout.raw_path()))
@@ -1618,7 +1618,8 @@ impl StateManagerImpl {
             spawn_hash_thread(state_layout.clone(), metrics.clone(), log.clone());
 
         let starting_time = Instant::now();
-        // Left by an earlier release, which persisted the manifests of all checkpoints there.
+        // Left by an earlier release, which persisted the manifests of all
+        // checkpoints there.
         let loaded_states_metadata = state_layout
             .states_metadata()
             .exists()
@@ -2240,8 +2241,9 @@ impl StateManagerImpl {
             certifications_metadata.insert(height, certification);
 
             let bundled_manifest = match &mut loaded_states_metadata {
-                // The earlier release ran after any manifest file was written, so the files may
-                // describe checkpoints that it re-created at their heights.
+                // The earlier release ran after any manifest file was written,
+                // so the files may describe checkpoints that it re-created at
+                // their heights.
                 Some(metadatas) => metadatas
                     .remove(&height)
                     .and_then(|metadata| metadata.bundled_manifest),
@@ -3930,7 +3932,8 @@ impl StateManager for StateManagerImpl {
         // tip if needed.
         states.tip_height = next_tip.0;
         states.tip = Some(next_tip.1);
-        // For `Full` scope, the checkpoint's manifest is persisted when published.
+        // For `Full` scope, the checkpoint's manifest is persisted when
+        // published.
         drop(states);
         for req in follow_up_tip_requests {
             self.tip_channel
@@ -5050,8 +5053,9 @@ mod tests {
             std::fs::write(state_layout.states_metadata(), b"").unwrap();
             std::fs::write(state_layout.manifest_file(Height::new(2)), b"stale").unwrap();
 
-            // Nothing loaded from the states metadata, e.g. for a checkpoint that the earlier
-            // release re-created without persisting its manifest.
+            // Nothing loaded from the states metadata, e.g. for a checkpoint
+            // that the earlier release re-created without persisting its
+            // manifest.
             reconcile_persisted_manifests(
                 &log,
                 &metrics,
