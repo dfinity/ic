@@ -19,8 +19,7 @@ use ic_crypto_sha2::Sha256;
 use ic_logger::replica_logger::no_op_logger;
 use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
-    BIN_FILE, CANISTER_FILE, CHECKPOINT_MANIFEST_FILE, CheckpointLayout, OVERLAY,
-    UNVERIFIED_CHECKPOINT_MARKER,
+    BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, UNVERIFIED_CHECKPOINT_MARKER,
 };
 use ic_test_utilities_tmpdir::tmpdir;
 use ic_types::state_sync::CURRENT_STATE_SYNC_VERSION;
@@ -533,50 +532,6 @@ fn test_manifest_computation_skips_marker_file() {
     .expect("failed to compute manifest");
     // The manifest computation should ignore the marker files and produce identical manifest.
     assert_eq!(manifest_with_marker_present, manifest_with_marker_removed);
-}
-
-#[test]
-fn test_manifest_computation_skips_the_checkpoint_manifest_file_at_the_root() {
-    let metrics_registry = MetricsRegistry::new();
-    let manifest_metrics = ManifestMetrics::new(&metrics_registry);
-    let dir = tempfile::TempDir::new().expect("failed to create a temporary directory");
-
-    let root = dir.path();
-    fs::write(root.join("root.bin"), vec![0_u8; 1000]).expect("failed to create file 'root.bin'");
-    // A file with the same name below the root is part of the checkpoint.
-    let subdir = root.join("subdir");
-    fs::create_dir_all(&subdir).expect("failed to create dir 'subdir'");
-    fs::write(subdir.join(CHECKPOINT_MANIFEST_FILE), vec![1_u8; 100])
-        .expect("failed to create file in 'subdir'");
-
-    let mut thread_pool = scoped_threadpool::Pool::new(1);
-    let mut compute = || {
-        compute_manifest(
-            &mut thread_pool,
-            &manifest_metrics,
-            &no_op_logger(),
-            StateSyncVersion::V1,
-            &CheckpointLayout::new_untracked(root.to_path_buf(), Height::new(0)).unwrap(),
-            4096,
-            None,
-            RehashManifest::No,
-        )
-        .expect("failed to compute manifest")
-    };
-
-    let manifest_without_file = compute();
-    fs::write(root.join(CHECKPOINT_MANIFEST_FILE), vec![2_u8; 100])
-        .expect("failed to create the checkpoint manifest file");
-    let manifest_with_file = compute();
-
-    assert_eq!(manifest_with_file, manifest_without_file);
-    assert!(
-        manifest_without_file
-            .file_table
-            .iter()
-            .any(|file| file.relative_path
-                == std::path::Path::new("subdir").join(CHECKPOINT_MANIFEST_FILE))
-    );
 }
 
 #[test]
