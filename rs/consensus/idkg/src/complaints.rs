@@ -275,6 +275,7 @@ impl IDkgComplaintHandlerImpl {
         active_transcripts: &BTreeMap<IDkgTranscriptId, &IDkgTranscript>,
     ) -> IDkgChangeSet {
         let active_transcripts = active_transcripts.keys().cloned().collect::<BTreeSet<_>>();
+        let requested_transcripts = self.requested_transcripts(block_reader);
 
         let mut ret = Vec::new();
         let current_height = block_reader.tip_height();
@@ -289,6 +290,7 @@ impl IDkgComplaintHandlerImpl {
                     &complaint.idkg_complaint.transcript_id,
                     current_height,
                     &active_transcripts,
+                    &requested_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveUnvalidated(id))
@@ -305,6 +307,7 @@ impl IDkgComplaintHandlerImpl {
                     &complaint.idkg_complaint.transcript_id,
                     current_height,
                     &active_transcripts,
+                    &requested_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveValidated(id))
@@ -321,6 +324,7 @@ impl IDkgComplaintHandlerImpl {
                     &opening.idkg_opening.transcript_id,
                     current_height,
                     &active_transcripts,
+                    &requested_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveUnvalidated(id))
@@ -337,6 +341,7 @@ impl IDkgComplaintHandlerImpl {
                     &opening.idkg_opening.transcript_id,
                     current_height,
                     &active_transcripts,
+                    &requested_transcripts,
                 )
             })
             .map(|(id, _)| IDkgChangeAction::RemoveValidated(id))
@@ -676,9 +681,11 @@ impl IDkgComplaintHandlerImpl {
         transcript_id: &IDkgTranscriptId,
         current_height: Height,
         active_transcripts: &BTreeSet<IDkgTranscriptId>,
+        requested_transcripts: &BTreeSet<IDkgTranscriptId>,
     ) -> bool {
         !is_created_above(transcript_id, &self.subnet_id, current_height)
             && !active_transcripts.contains(transcript_id)
+            && !requested_transcripts.contains(transcript_id)
     }
 
     /// Resolves the active ref -> transcripts
@@ -1988,10 +1995,12 @@ mod tests {
                     create_transcript_id_with_height(2, Height::from(30)),
                     create_transcript_id_with_height(3, Height::from(200)),
                 );
-                let (id_4, id_5) = (
+                let (id_4, id_5, id_6) = (
                     IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
                     IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 6, Height::from(1_000_000)),
                 );
+                let id_7 = create_transcript_id_with_height(7, Height::from(30));
 
                 // Complaint 1: height <= current_height, active transcripts (not purged)
                 let complaint = create_complaint(id_1, NODE_2, NODE_3);
@@ -2035,7 +2044,27 @@ mod tests {
                     timestamp: UNIX_EPOCH,
                 });
 
-                // Only id_1 and id_4 are active
+                // Complaint 6: created on another subnet, non-active but requested transcripts
+                // (not purged)
+                let complaint = create_complaint(id_6, NODE_2, NODE_3);
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::Complaint(complaint),
+                    peer_id: NODE_3,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                // Complaint 7: height <= current_height, non-active but requested transcripts
+                // (not purged)
+                let complaint = create_complaint(id_7, NODE_2, NODE_3);
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::Complaint(complaint),
+                    peer_id: NODE_3,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                // Only id_1 and id_4 are active, id_6 and id_7 are requested
+                let t6 = create_transcript_param(&key_id, id_6, &[NODE_2], &[NODE_3]);
+                let t7 = create_transcript_param(&key_id, id_7, &[NODE_2], &[NODE_3]);
                 let block_reader = TestIDkgBlockReader::for_complainer_test(
                     &key_id,
                     Height::new(100),
@@ -2043,7 +2072,11 @@ mod tests {
                         TranscriptRef::new(Height::new(10), id_1),
                         TranscriptRef::new(Height::new(10), id_4),
                     ],
-                );
+                )
+                .with_requested_transcripts(vec![
+                    t6.transcript_params_ref,
+                    t7.transcript_params_ref,
+                ]);
                 let snapshot = fake_state_with_signature_requests(Height::from(0), []);
                 let active_transcripts =
                     complaint_handler.active_transcripts(&block_reader, &snapshot);

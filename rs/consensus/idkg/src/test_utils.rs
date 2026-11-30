@@ -158,6 +158,11 @@ impl TestIDkgBlockReader {
         }
     }
 
+    pub(crate) fn with_requested_transcripts(mut self, refs: Vec<IDkgTranscriptParamsRef>) -> Self {
+        self.requested_transcripts = refs;
+        self
+    }
+
     pub(crate) fn with_source_subnet_xnet_transcripts(
         mut self,
         refs: Vec<IDkgTranscriptParamsRef>,
