@@ -298,6 +298,75 @@ mod tests {
         assert_eq!(ExecutionMode::Remote(ssh_helper).to_string(), "node ::1");
     }
 
+    /// Paths reach the shell verbatim, whatever characters they contain.
+    #[test]
+    fn path_exists_handles_paths_with_shell_metacharacters() {
+        let root = tempfile::tempdir().expect("Could not create a temp dir");
+        let names = [
+            "plain",
+            "with space",
+            "operator's",
+            "\"double\"",
+            "$HOME",
+            "$(echo injected)",
+            "`echo injected`",
+            "%s %d %%",
+            "back\\slash",
+            "*",
+            "semi;colon && pipe | amp &",
+            "-n",
+            "new\nline",
+            "trailing newline\n",
+            "trailing space ",
+            "ünïcødé",
+        ];
+
+        for name in names {
+            let dir = root.path().join(format!("dir {name}"));
+            let file = dir.join(name);
+            assert!(!ExecutionMode::Local.path_exists(&dir).unwrap(), "{dir:?}");
+            assert!(
+                !ExecutionMode::Local.path_exists(&file).unwrap(),
+                "{file:?}"
+            );
+
+            std::fs::create_dir(&dir).unwrap();
+            assert!(ExecutionMode::Local.path_exists(&dir).unwrap(), "{dir:?}");
+            assert!(
+                !ExecutionMode::Local.path_exists(&file).unwrap(),
+                "{file:?}"
+            );
+
+            std::fs::write(&file, b"").unwrap();
+            assert!(ExecutionMode::Local.path_exists(&file).unwrap(), "{file:?}");
+        }
+
+        // A path does not exist just because a path that differs from it only
+        // in surrounding whitespace does.
+        std::fs::write(root.path().join("file"), b"").unwrap();
+        for name in ["file ", " file", "file\n", "file\t"] {
+            let path = root.path().join(name);
+            assert!(
+                !ExecutionMode::Local.path_exists(&path).unwrap(),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn path_exists_rejects_non_utf8_paths() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let root = tempfile::tempdir().expect("Could not create a temp dir");
+        let path = root.path().join(OsStr::from_bytes(b"non-utf8-\xff"));
+        std::fs::write(&path, b"").unwrap();
+
+        assert!(matches!(
+            ExecutionMode::Local.path_exists(&path),
+            Err(RecoveryError::UnexpectedError(_))
+        ));
+    }
+
     /// The status determined from the markers agrees with the one the state
     /// layout code determines.
     #[test]
