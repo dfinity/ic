@@ -20,7 +20,7 @@ use ic_test_utilities_state::{
     SystemStateBuilder, new_canister_state, new_canister_state_with_execution,
 };
 use ic_test_utilities_types::{
-    ids::{canister_test_id, user_test_id},
+    ids::{canister_test_id, subnet_test_id, user_test_id},
     messages::SignedIngressBuilder,
 };
 use ic_types::{
@@ -719,27 +719,30 @@ fn settle_prepayment_for_unexecuted_response_charges_only_the_base_fee() {
     }
 }
 
-/// A best-effort response from the management canister may be as large as
-/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`; every other response only as
-/// large as `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`. A response within its limit is
+/// A best-effort response may be as large as
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`, whichever subnet's management
+/// canister it came from (the caller may have moved since); a guaranteed response only
+/// as large as `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`. A response within its limit is
 /// refunded what its transmission did not cost; one above it is a critical error.
 #[test]
 fn response_transmission_refund_checks_the_response_size() {
     let cycles_account_manager = cycles_account_manager();
     let config = subnet_cycles_config(CanisterCyclesCostSchedule::Normal);
     let subnet = CanisterId::unchecked_from_principal(cycles_account_manager.get_subnet_id().get());
+    let other_subnet = CanisterId::unchecked_from_principal(subnet_test_id(99).get());
     let canister = canister_test_id(1);
     let best_effort = CoarseTime::from_secs_since_unix_epoch(1);
     let max_size = MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get() as usize;
     let max_subnet_size = MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES.get() as usize;
+    assert_ne!(subnet, other_subnet);
 
     for (respondent, deadline, size, within_limit) in [
         (subnet, best_effort, max_subnet_size, true),
         (subnet, best_effort, max_subnet_size + 1, false),
+        (other_subnet, best_effort, max_subnet_size, true),
         (subnet, NO_DEADLINE, max_size, true),
         (subnet, NO_DEADLINE, max_size + 1, false),
-        (canister, best_effort, max_size, true),
-        (canister, best_effort, max_size + 1, false),
+        (canister, NO_DEADLINE, max_size + 1, false),
     ] {
         let context = format!("{respondent}, {deadline:?}, {size} bytes");
         let response = Response {
