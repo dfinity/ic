@@ -70,9 +70,9 @@ message of its own. As the state of the canister is persisted at each of these
 calls, only the last step changes it, by recording the merge. Each step checks
 that the caller did not change the staged artifacts since `submit_merge` was
 called, and `submit_merge` traps if the caller did. The test
-`records_a_mainnet_sized_merge_within_the_instruction_limit` checks that each
+`records_mainnet_sized_merges_within_the_instruction_limit` checks that each
 step of a merge of mainnet-sized states stays within the instruction limit of a
-message.
+message, and that two such merges are recorded, across an upgrade.
 
 ## Checking a merge
 
@@ -85,6 +85,12 @@ their subnet ID, height, time (`time_nanos`), state hash and registry version
 (the registry version of the DKG summary of the CUP). The parts of the two
 halting CUPs come from their signed contents. For the merged CUP, which is not
 signed, the subnet ID is the destination subnet ID that `submit_merge` was given.
+
+The checks below rely on what `get_merge` returns being what the canister
+recorded, so `get_merge` has to be called in replicated mode, i.e. as an update
+call (e.g. with `dfx canister call --update`), whose response the subnet
+certifies. The response to an ordinary (non-replicated) query comes from a
+single node, which could make it up.
 
 Let `S`, `D` and `M` be the source, destination and merged CUP returned by
 `get_merge`. Then check, in the registry:

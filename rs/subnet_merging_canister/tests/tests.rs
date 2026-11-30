@@ -248,25 +248,35 @@ impl Submission {
             ("canister_states/00000000000000010101/canister.pbuf", b"c1"),
             ("system_metadata.pbuf", b"destination"),
         ]);
-        Self::with_manifests(keys, &source_manifest, &destination_manifest)
+        Self::with_manifests(keys, subnet_id(1), &source_manifest, &destination_manifest)
     }
 
-    /// Like `new`, but for mainnet-sized states with `canisters_per_subnet`
-    /// canisters on each subnet.
-    fn mainnet_sized(keys: &Keys, canisters_per_subnet: u64) -> Self {
-        let destination_manifest = mainnet_sized_manifest(0..canisters_per_subnet, b"destination");
-        let source_manifest =
-            mainnet_sized_manifest(canisters_per_subnet..2 * canisters_per_subnet, b"source");
-        Self::with_manifests(keys, &source_manifest, &destination_manifest)
+    /// Like `new`, but of `source_subnet_id`, for mainnet-sized states with
+    /// the canisters of the given IDs.
+    fn mainnet_sized(
+        keys: &Keys,
+        source_subnet_id: Principal,
+        source_canister_ids: Range<u64>,
+        destination_canister_ids: Range<u64>,
+    ) -> Self {
+        let source_manifest = mainnet_sized_manifest(source_canister_ids, b"source");
+        let destination_manifest = mainnet_sized_manifest(destination_canister_ids, b"destination");
+        Self::with_manifests(
+            keys,
+            source_subnet_id,
+            &source_manifest,
+            &destination_manifest,
+        )
     }
 
-    /// Like `new`, but for states with the given manifests.
+    /// Like `new`, but of `source_subnet_id`, for states with the given
+    /// manifests.
     fn with_manifests(
         keys: &Keys,
+        source_subnet_id: Principal,
         source_manifest: &Manifest,
         destination_manifest: &Manifest,
     ) -> Self {
-        let source_subnet_id = subnet_id(1);
         let destination_subnet_id = subnet_id(2);
         let merged_manifest = merge_manifests(destination_manifest, source_manifest).unwrap();
         let expected = Merge {
@@ -607,7 +617,9 @@ fn rejects_merges_whose_artifacts_change_during_the_validation() {
     let setup = Setup::new(&keys);
     // Large enough for the validation to take more instructions (about 5B) than
     // a round may (4B), i.e. several rounds.
-    let merge = Submission::mainnet_sized(&keys, MAINNET_SIZED_CANISTERS_PER_SUBNET / 5);
+    let canisters = MAINNET_SIZED_CANISTERS_PER_SUBNET / 5;
+    let merge =
+        Submission::mainnet_sized(&keys, subnet_id(1), canisters..2 * canisters, 0..canisters);
     setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
 
     // The artifacts are discarded after the first round of the validation.
@@ -660,6 +672,27 @@ fn rejects_invalid_merges() {
     let other_state_hash = manifest_hash(&manifest(&[("system_metadata.pbuf", b"other")])).to_vec();
     let source_cup = &valid.expected.source_cup;
     let merged_cup = &valid.expected.merged_cup;
+
+    // The merged manifest with an extra `/` in the path of its first file,
+    // which `Manifest` (comparing paths component by component) considers equal
+    // to the merged manifest, although its encoding, and thus its root hash,
+    // differs.
+    let merged_manifest =
+        ic_state_manifest::decode_manifest(&artifact(Artifact::MergedManifest)).unwrap();
+    let mut file_table = merged_manifest.file_table.clone();
+    let path = file_table[0].relative_path.to_str().unwrap().to_string();
+    assert!(path.starts_with("canister_states/"), "{path}");
+    file_table[0].relative_path = PathBuf::from(path.replacen('/', "//", 1));
+    let respelled_merged_manifest = Manifest::new(
+        merged_manifest.version,
+        file_table,
+        merged_manifest.chunk_table.clone(),
+    );
+    assert_eq!(respelled_merged_manifest, merged_manifest);
+    assert_ne!(
+        manifest_hash(&respelled_merged_manifest),
+        manifest_hash(&merged_manifest)
+    );
 
     let cases = vec![
         (
@@ -770,6 +803,26 @@ fn rejects_invalid_merges() {
             "the merged manifest is not the result of merging",
         ),
         (
+            "a merged manifest with a respelled path",
+            valid
+                .clone()
+                .with(
+                    Artifact::MergedCup,
+                    cup(
+                        &CupInfo {
+                            state_hash: manifest_hash(&respelled_merged_manifest).to_vec(),
+                            ..merged_cup.clone()
+                        },
+                        None,
+                    ),
+                )
+                .with(
+                    Artifact::MergedManifest,
+                    encode_manifest(&respelled_merged_manifest),
+                ),
+            "the merged manifest is not the result of merging",
+        ),
+        (
             "a merged CUP for another state",
             valid.clone().with(
                 Artifact::MergedCup,
@@ -834,10 +887,12 @@ fn rejects_invalid_merges() {
 }
 
 #[test]
-fn records_a_mainnet_sized_merge_within_the_instruction_limit() {
+fn records_mainnet_sized_merges_within_the_instruction_limit() {
     let keys = Keys::new();
     let setup = Setup::new(&keys);
-    let merge = Submission::mainnet_sized(&keys, MAINNET_SIZED_CANISTERS_PER_SUBNET);
+    let canisters = MAINNET_SIZED_CANISTERS_PER_SUBNET;
+    let merge =
+        Submission::mainnet_sized(&keys, subnet_id(1), canisters..2 * canisters, 0..canisters);
     for (artifact, bytes) in &merge.artifacts {
         println!("{artifact:?}: {} bytes", bytes.len());
     }
@@ -869,4 +924,26 @@ fn records_a_mainnet_sized_merge_within_the_instruction_limit() {
         "submit_merge took {total} instructions in {} messages",
         steps.len()
     );
+
+    // The merge stays recorded across upgrades.
+    setup.upgrade();
+    assert_eq!(
+        setup.merge(merge.source_subnet_id),
+        Some(merge.expected.clone())
+    );
+
+    // A merge of another subnet into the same subnet is recorded as well.
+    let next_merge = Submission::mainnet_sized(
+        &keys,
+        subnet_id(3),
+        2 * canisters..3 * canisters,
+        0..canisters,
+    );
+    setup.upload_in_chunks(&next_merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
+    setup.submit(&next_merge).unwrap();
+    assert_eq!(
+        setup.merge(next_merge.source_subnet_id),
+        Some(next_merge.expected)
+    );
+    assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
 }

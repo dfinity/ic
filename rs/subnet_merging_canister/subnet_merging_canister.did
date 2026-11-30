@@ -81,6 +81,8 @@ service : (InitArgs) -> {
   // Only for whitelisted principals.
   submit_merge : (SubmitMergeArgs) -> ();
   // The CUPs of the merge of the given source subnet, if that merge is
-  // recorded.
+  // recorded. To rely on the response, call this in replicated mode (as an
+  // update call), as the response to a non-replicated query comes from a
+  // single node.
   get_merge : (principal) -> (opt Merge) query;
 };
