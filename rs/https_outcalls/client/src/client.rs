@@ -6,7 +6,7 @@ use ic_https_outcalls_pricing::{
 };
 use ic_https_outcalls_service::{
     CanisterHttpErrorKind, HttpHeader, HttpMethod, HttpsOutcallRequest, HttpsOutcallResponse,
-    HttpsOutcallResult, MAX_MESSAGE_SIZE_BYTES, https_outcall_result,
+    HttpsOutcallResult, https_outcall_result,
     https_outcalls_service_client::HttpsOutcallsServiceClient,
 };
 use ic_interfaces::execution_environment::{
@@ -145,8 +145,7 @@ impl NonBlockingChannel<CanisterHttpRequest> for CanisterHttpAdapterClientImpl {
         // Tonic clients use &mut self and can only send one request at a time.
         // It is suggested to clone the underlying channel which is cheap.
         // https://docs.rs/tonic/latest/tonic/transport/struct.Channel.html
-        let mut http_adapter_client = HttpsOutcallsServiceClient::new(self.grpc_channel.clone())
-            .max_decoding_message_size(MAX_MESSAGE_SIZE_BYTES);
+        let mut http_adapter_client = HttpsOutcallsServiceClient::new(self.grpc_channel.clone());
         let query_handler = self.query_service.clone();
         let metrics = self.metrics.clone();
         let pricing_factory = self.pricing_factory.clone();
