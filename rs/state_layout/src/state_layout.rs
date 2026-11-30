@@ -61,6 +61,7 @@ mod tests;
 // State layout directory and file names.
 pub const CHECKPOINTS_DIR: &str = "checkpoints";
 pub const CANISTER_STATES_DIR: &str = "canister_states";
+pub const MANIFESTS_DIR: &str = "manifests";
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 pub const SNAPSHOT_FILE: &str = "snapshot.pbuf";
 pub const QUEUES_FILE: &str = "queues.pbuf";
@@ -75,8 +76,6 @@ pub const STATS_FILE: &str = "stats.pbuf";
 pub const WASM_FILE: &str = "software.wasm";
 pub const UNVERIFIED_CHECKPOINT_MARKER: &str = "unverified_checkpoint_marker";
 pub const STATE_SYNC_CHECKPOINT_MARKER: &str = "state_sync_checkpoint_marker";
-/// The directory of the persisted manifests (see `StateLayout::manifest_file`).
-pub const MANIFESTS_DIR: &str = "manifests";
 pub const OVERLAY: &str = "overlay";
 pub const VMEMORY_0: &str = "vmemory_0";
 pub const STABLE_MEMORY: &str = "stable_memory";
@@ -829,27 +828,28 @@ impl StateLayout {
         Ok(())
     }
 
-    /// Returns the path to the states metadata, where earlier releases persisted the manifests of
-    /// all checkpoints.
+    /// Returns the path to the states metadata, where earlier releases persisted
+    /// the manifests of all checkpoints.
     pub fn states_metadata(&self) -> PathBuf {
         self.root.join("states_metadata.pbuf")
     }
 
-    /// Returns the directory holding the persisted manifests, one file per checkpoint (see
-    /// `manifest_file`).
+    /// Returns the directory holding the persisted manifests, one file per
+    /// checkpoint (see `manifest_file`).
     pub fn manifests(&self) -> PathBuf {
         self.root.join(MANIFESTS_DIR)
     }
 
-    /// Returns the path of the manifest persisted for the checkpoint at `height`. Removing or
-    /// moving a checkpoint out of `checkpoints` removes its manifest file too.
+    /// Returns the path of the manifest persisted for the checkpoint at `height`.
+    /// Removing or moving a checkpoint out of `checkpoints` removes its manifest
+    /// file too.
     pub fn manifest_file(&self, height: Height) -> PathBuf {
         self.manifests()
             .join(format!("{}.pbuf", Self::checkpoint_name(height)))
     }
 
-    /// Returns the heights of the persisted manifests (see `manifest_file`), in ascending order.
-    /// Files with other names are ignored.
+    /// Returns the heights of the persisted manifests (see `manifest_file`), in
+    /// ascending order. Files with other names are ignored.
     pub fn manifest_heights(&self) -> Result<Vec<Height>, LayoutError> {
         let names = dir_file_names(&self.manifests()).map_err(|err| LayoutError::IoError {
             path: self.manifests(),
@@ -2988,8 +2988,9 @@ where
     }
 }
 
-/// Removes the manifest file at `path`, if any. A failure is only logged: the state manager never
-/// uses a manifest file without its checkpoint, and removes such files at startup.
+/// Removes the manifest file at `path`, if any. A failure is only logged: the
+/// state manager never uses a manifest file without its checkpoint, and removes
+/// such files at startup.
 fn remove_manifest_file(log: &ReplicaLogger, path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
