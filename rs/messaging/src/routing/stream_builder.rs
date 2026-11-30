@@ -2,6 +2,7 @@ use crate::message_routing::{
     CRITICAL_ERROR_ILLEGAL_ENGINE_MESSAGE, CRITICAL_ERROR_INDUCT_RESPONSE_FAILED, LatencyMetrics,
     MessageRoutingMetrics,
 };
+use crate::routing::reject_response_too_large_for_remote;
 use ic_error_types::RejectCode;
 use ic_logger::{ReplicaLogger, debug, error, warn};
 use ic_metrics::{MetricsRegistry, buckets::decimal_buckets};
@@ -14,7 +15,7 @@ use ic_types::messages::{
     MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MAX_REJECT_MESSAGE_LEN_BYTES, NO_DEADLINE, Payload,
     RejectContext, Request, RequestOrResponse, Response, StreamMessage,
 };
-use ic_types::{CountBytes, SubnetId};
+use ic_types::{CountBytes, NumBytes, SubnetId};
 use ic_types_cycles::{CompoundCycles, Cycles};
 #[cfg(test)]
 use mockall::automock;
@@ -615,49 +616,60 @@ impl StreamBuilderImpl {
                             oversized_requests.push(req);
                         }
 
-                        // Response above the payload size limit, other than a local best-effort
-                        // response, which has no memory reserved for it.
+                        // Response above the payload size limit of its stream.
                         RequestOrResponse::Response(ref mut rep)
-                            if rep.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
-                                && (dst_subnet_id != self.subnet_id
-                                    || rep.deadline == NO_DEADLINE) =>
+                            if rep.payload_size_bytes()
+                                > max_response_payload_size(
+                                    rep,
+                                    is_loopback_stream,
+                                    self.subnet_id,
+                                ) =>
                         {
-                            error!(
-                                self.log,
-                                "{}: Response payload size ({}) exceeds maximum allowed size: {:?}.",
-                                CRITICAL_ERROR_PAYLOAD_TOO_LARGE,
-                                rep.payload_size_bytes(),
-                                rep
-                            );
-                            self.metrics.critical_error_payload_too_large.inc();
                             self.observe_message_type_status(
                                 LABEL_VALUE_TYPE_RESPONSE,
                                 LABEL_VALUE_STATUS_PAYLOAD_TOO_LARGE,
                             );
 
+                            let limit = rep.max_payload_size_bytes(self.subnet_id);
                             let rep = Arc::make_mut(rep);
-                            match &mut rep.response_payload {
-                                // Replace oversized data payloads with reject payloads.
-                                Payload::Data(_) => {
-                                    rep.response_payload = Payload::Reject(RejectContext::new(
-                                        RejectCode::CanisterError,
-                                        format!(
-                                            "Canister {} violated contract: attempted to send a message of size {} exceeding the limit {}",
-                                            rep.respondent,
-                                            rep.payload_size_bytes(),
-                                            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
-                                        ),
-                                    ))
-                                }
-                                // Truncate error messages of oversized reject payloads.
-                                &mut Payload::Reject(ref mut context @ RejectContext { .. }) => {
-                                    rep.response_payload = Payload::Reject(
-                                        RejectContext::new_with_message_length_limit(
-                                            context.code(),
-                                            context.message(),
-                                            MAX_REJECT_MESSAGE_LEN_BYTES,
-                                        ),
-                                    );
+                            if rep.payload_size_bytes() <= limit {
+                                // Only a canister on this subnet may receive this response.
+                                reject_response_too_large_for_remote(rep);
+                            } else {
+                                error!(
+                                    self.log,
+                                    "{}: Response payload size ({}) exceeds maximum allowed size: {:?}.",
+                                    CRITICAL_ERROR_PAYLOAD_TOO_LARGE,
+                                    rep.payload_size_bytes(),
+                                    rep
+                                );
+                                self.metrics.critical_error_payload_too_large.inc();
+
+                                match &mut rep.response_payload {
+                                    // Replace oversized data payloads with reject payloads.
+                                    Payload::Data(_) => {
+                                        rep.response_payload = Payload::Reject(RejectContext::new(
+                                            RejectCode::CanisterError,
+                                            format!(
+                                                "Canister {} violated contract: attempted to send a message of size {} exceeding the limit {}",
+                                                rep.respondent,
+                                                rep.payload_size_bytes(),
+                                                limit
+                                            ),
+                                        ))
+                                    }
+                                    // Truncate error messages of oversized reject payloads.
+                                    &mut Payload::Reject(
+                                        ref mut context @ RejectContext { .. },
+                                    ) => {
+                                        rep.response_payload = Payload::Reject(
+                                            RejectContext::new_with_message_length_limit(
+                                                context.code(),
+                                                context.message(),
+                                                MAX_REJECT_MESSAGE_LEN_BYTES,
+                                            ),
+                                        );
+                                    }
                                 }
                             }
 
@@ -940,6 +952,20 @@ impl StreamBuilderImpl {
 impl StreamBuilder for StreamBuilderImpl {
     fn build_streams(&self, state: ReplicatedState) -> ReplicatedState {
         self.build_streams_impl(state)
+    }
+}
+
+/// Returns the largest payload `rep` may have in a stream of subnet `subnet_id`: only
+/// the loopback stream takes responses above `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`.
+fn max_response_payload_size(
+    rep: &Response,
+    is_loopback_stream: bool,
+    subnet_id: SubnetId,
+) -> NumBytes {
+    if is_loopback_stream {
+        rep.max_payload_size_bytes(subnet_id)
+    } else {
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
     }
 }
 
