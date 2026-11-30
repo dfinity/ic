@@ -32,10 +32,10 @@ pub const UNMATCHED_ENDPOINT_LABEL: &str = "UNMATCHED";
 /// Method label used for requests whose HTTP method is not a standard one.
 pub const OTHER_METHOD_LABEL: &str = "OTHER";
 
-/// Largest request body the axum metrics middleware buffers, which is axum's default `Json` body
-/// limit. The middleware buffers the body before the handler runs, so this cap is what bounds the
-/// memory an unauthenticated request can make the server allocate. Every larger body would be
-/// rejected by the handler's `Json` extractor anyway.
+/// Largest request body the axum metrics middleware buffers. The middleware buffers the body
+/// before the handler runs, so this cap is what bounds the memory an unauthenticated request can
+/// make the server allocate. A server using the middleware should set its handlers' body limit
+/// (`DefaultBodyLimit`) to this same value, so that the two cannot diverge.
 pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maps an HTTP method to a label value from a fixed set, so that the
@@ -385,6 +385,9 @@ where
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
+            // The duration includes reading the body, so that a rejected request is timed too.
+            let start_time = std::time::Instant::now();
+
             // Buffer the body to extract the canister ID, then hand the buffered body on.
             let (parts, body) = req.into_parts();
             let (canister_id, body) = match buffer_body(body).await {
@@ -396,7 +399,8 @@ where
                         format!("Request body exceeds the limit of {MAX_REQUEST_BODY_BYTES} bytes"),
                     )
                         .into_response());
-                    record_result(&default_metrics, &path, method, &result, 0.0);
+                    let duration = start_time.elapsed().as_secs_f64();
+                    record_result(&default_metrics, &path, method, &result, duration);
                     return result;
                 }
             };
@@ -407,7 +411,6 @@ where
                 .unwrap_or(default_metrics);
 
             let req = Request::from_parts(parts, body);
-            let start_time = std::time::Instant::now();
             let result = inner.call(req).await;
             let duration = start_time.elapsed().as_secs_f64();
             record_result(&metrics, &path, method, &result, duration);
