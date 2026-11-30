@@ -394,7 +394,7 @@ impl Step for DownloadStateStep {
             ExecutionMode::Local => {
                 // Unlike the `rsync --delete` of a download, `cp` keeps files
                 // that are only in a stale copy, which would then enter the
-                // recomputed manifest, so the checkpoint is copied afresh.
+                // merged state, so the checkpoint is copied afresh.
                 remove_dir(&self.layout.checkpoint_dir(self.target_subnet, height))?;
                 let data_includes = Recovery::get_ic_state_includes(
                     &self.logger,
@@ -444,8 +444,13 @@ impl Step for DownloadStateStep {
 /// Validates the CUP a subnet halted at, as recorded by [WaitForHaltingCupStep]
 /// from the node's public endpoint, and the state downloaded at its height: the
 /// subnet's public key is taken from the NNS signed state tree, the CUP
-/// signature is verified against it, and the manifest recomputed from the
-/// downloaded state has to match the state hash the CUP names.
+/// signature is verified against it, and the manifest the state manager
+/// persisted for the downloaded checkpoint has to match the state hash the CUP
+/// names.
+///
+/// The files of the downloaded checkpoint are not hashed here. They are covered
+/// by the manifest recomputed from the merged state, which has to match the
+/// manifest expected from the two manifests validated here.
 pub(crate) struct ValidateCupStep {
     pub(crate) subnet_id: SubnetId,
     pub(crate) target_subnet: TargetSubnet,
@@ -464,11 +469,8 @@ impl Step for ValidateCupStep {
     }
 
     fn exec(&self) -> RecoveryResult<()> {
-        // 1. Compute the manifest of the downloaded state. This comes before
-        // getting the state tree: hashing a large state can take longer than
-        // the certificate of the state tree stays fresh, and the validation
-        // below rejects a stale certificate.
-        info!(self.logger, "Computing the state manifest");
+        // 1. Get the manifest of the downloaded state.
+        info!(self.logger, "Reading the state manifest");
         // The checkpoint at the height of the halting CUP, whose state hash the
         // manifest is checked against.
         let height = read_cup_file(&self.layout.halting_cup_file(self.subnet_id))?.height();
@@ -481,7 +483,11 @@ impl Step for ValidateCupStep {
         }
         let manifest_path = self.layout.actual_manifest_file(self.subnet_id);
 
-        state_tool_helper::compute_manifest(&checkpoint_dir, &manifest_path)?;
+        state_tool_helper::read_persisted_manifest(
+            &self.layout.states_metadata_file(self.target_subnet),
+            height,
+            &manifest_path,
+        )?;
 
         // 2. Get the NNS signed State Tree and the subnet's public key.
         info!(self.logger, "Getting the NNS signed State Tree");

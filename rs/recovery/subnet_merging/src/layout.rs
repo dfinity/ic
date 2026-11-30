@@ -3,7 +3,7 @@ use crate::subnet_merging::TargetSubnet;
 use ic_base_types::SubnetId;
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    CHECKPOINTS, IC_STATE, Recovery,
+    CHECKPOINTS, IC_STATE, Recovery, STATES_METADATA,
     error::{RecoveryError, RecoveryResult},
     file_sync_helper::{create_dir, read_file, remove_dir, write_bytes, write_file},
 };
@@ -151,6 +151,12 @@ impl Layout {
 
     pub(crate) fn ic_state_dir(&self, target_subnet: TargetSubnet) -> PathBuf {
         self.data_dir(target_subnet).join(IC_STATE)
+    }
+
+    /// The downloaded `states_metadata.pbuf`, in which the state manager of
+    /// the node persisted the manifests of its checkpoints.
+    pub(crate) fn states_metadata_file(&self, target_subnet: TargetSubnet) -> PathBuf {
+        self.ic_state_dir(target_subnet).join(STATES_METADATA)
     }
 
     pub(crate) fn checkpoints_dir(&self, target_subnet: TargetSubnet) -> PathBuf {

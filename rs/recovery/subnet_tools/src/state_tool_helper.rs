@@ -8,7 +8,7 @@ use ic_recovery::{
 };
 use ic_registry_routing_table::CanisterIdRange;
 use ic_registry_subnet_type::SubnetType;
-use ic_types::Time;
+use ic_types::{Height, Time};
 
 use std::{fs::File, path::Path};
 
@@ -17,6 +17,21 @@ pub fn compute_manifest(dir: &Path, output_path: &Path) -> RecoveryResult<()> {
     ic_state_tool::commands::manifest::compute_manifest(dir)
         .map_err(|err| {
             RecoveryError::StateToolError(format!("Failed to compute the state manifest: {err}"))
+        })
+        .and_then(|manifest| write_file(output_path, manifest))
+}
+
+/// Reads the manifest of the checkpoint at `height` that the state manager
+/// persisted to the `states_metadata.pbuf` file at `states_metadata_path`, and
+/// writes it to `output_path` in the format of [compute_manifest].
+pub fn read_persisted_manifest(
+    states_metadata_path: &Path,
+    height: Height,
+    output_path: &Path,
+) -> RecoveryResult<()> {
+    ic_state_tool::commands::manifest::manifest_from_states_metadata(states_metadata_path, height)
+        .map_err(|err| {
+            RecoveryError::StateToolError(format!("Failed to read the state manifest: {err}"))
         })
         .and_then(|manifest| write_file(output_path, manifest))
 }
