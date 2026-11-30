@@ -284,6 +284,7 @@ pub(crate) fn build_file_group_chunks(manifest: &Manifest) -> FileGroupChunks {
     FileGroupChunks::new(file_group_chunks)
 }
 
+/// Returns the number of chunks of size `max_chunk_size` required to cover a
 /// file of size `size_bytes`.
 fn count_chunks(size_bytes: u64, max_chunk_size: u32) -> usize {
     (size_bytes as usize).div_ceil(max_chunk_size as usize)

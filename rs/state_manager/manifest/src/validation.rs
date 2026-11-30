@@ -80,7 +80,6 @@ pub fn write_chunk_hash(hasher: &mut Sha256, chunk_info: &ChunkInfo, version: St
     chunk_info.hash.update_hash(hasher);
 }
 
-/// Returns the number of chunks of size `max_chunk_size` required to cover a
 /// Validates the internal consistency of the manifest.
 pub fn validate_manifest_internal_consistency(
     manifest: &Manifest,
