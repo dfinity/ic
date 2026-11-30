@@ -22,7 +22,6 @@ use ic_nns_common::pb::v1::{NeuronId, ProposalId};
 use ic_nns_governance_api::NeuronInfo;
 use icp_ledger::{AccountIdentifier, Subaccount};
 use std::{
-    cell::OnceCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::{Debug, Display, Formatter},
     ops::Bound,
@@ -684,7 +683,7 @@ impl NeuronStore {
 
     /// Returns the full neuron if the given principal is authorized - either it can vote for the
     /// given neuron, or it can (directly or indirectly) make ManageNeuron proposals for it (see
-    /// `is_managed_by_any_of`).
+    /// `can_principal_manage_neuron_via_proposals`).
     pub fn get_full_neuron(
         &self,
         neuron_id: NeuronId,
@@ -711,6 +710,29 @@ impl NeuronStore {
                 neuron_id,
             ))
         }
+    }
+
+    fn is_authorized_to_vote(&self, principal_id: PrincipalId, neuron_id: NeuronId) -> bool {
+        self.with_neuron_sections(
+            &neuron_id,
+            NeuronSections {
+                hot_keys: true,
+                ..NeuronSections::NONE
+            },
+            |neuron| neuron.is_authorized_to_vote(&principal_id),
+        )
+        .unwrap_or(false)
+    }
+
+    pub fn can_principal_vote_on_proposals_that_target_neuron(
+        &self,
+        principal_id: PrincipalId,
+        neuron: &Neuron,
+    ) -> bool {
+        neuron
+            .neuron_managers()
+            .into_iter()
+            .any(|manager_neuron_id| self.is_authorized_to_vote(principal_id, manager_neuron_id))
     }
 
     /// Execute a function with a mutable reference to a neuron, returning the result of the function,
@@ -856,8 +878,8 @@ impl NeuronStore {
         })
     }
 
-    /// Returns whether a neuron with the given `managers` (see `Neuron::neuron_managers`) is
-    /// managed, directly or indirectly, by any of `neuron_ids`.
+    /// Returns whether `principal_id` is the controller or a hotkey of a neuron that manages
+    /// `neuron`, directly or indirectly.
     ///
     /// A neuron N is directly managed by neuron M if N follows M on the NeuronManagement topic
     /// (i.e. M is a manager of N), because then M can make, and vote on, ManageNeuron proposals
@@ -866,41 +888,11 @@ impl NeuronStore {
     /// which makes M propose to manage N. Since proposals can be nested only once, there are no
     /// further levels.
     ///
-    /// The direct case is checked first. Only if it fails are the neurons that `neuron_ids`
-    /// directly manage looked up in the following index (one lookup per element of `neuron_ids`;
-    /// no neuron is loaded). They are kept in `neurons_they_directly_manage`, so that checking
-    /// several neurons against the same `neuron_ids` looks them up only once.
-    pub fn is_managed_by_any_of(
-        &self,
-        managers: &[NeuronId],
-        neuron_ids: &BTreeSet<NeuronId>,
-        neurons_they_directly_manage: &OnceCell<BTreeSet<NeuronId>>,
-    ) -> bool {
-        if managers.iter().any(|manager| neuron_ids.contains(manager)) {
-            return true;
-        }
-
-        let neurons_they_directly_manage = neurons_they_directly_manage.get_or_init(|| {
-            neuron_ids
-                .iter()
-                .flat_map(|neuron_id| {
-                    self.get_followers_by_followee_and_topic(*neuron_id, Topic::NeuronManagement)
-                })
-                .collect::<BTreeSet<NeuronId>>()
-        });
-        managers
-            .iter()
-            .any(|manager| neurons_they_directly_manage.contains(manager))
-    }
-
-    /// Returns whether `principal_id` is the controller or a hotkey of a neuron that manages
-    /// `neuron`, directly or indirectly (see `is_managed_by_any_of`).
-    ///
-    /// Unlike `is_managed_by_any_of`, this starts from `neuron`, not from the principal's neurons,
-    /// whose number anyone can inflate by adding the principal as a hotkey. Its cost is bounded
-    /// by the number of managers: it loads the followees of at most `MAX_FOLLOWEES_PER_TOPIC`
-    /// neurons, and does at most `MAX_FOLLOWEES_PER_TOPIC * (1 + MAX_FOLLOWEES_PER_TOPIC)` point
-    /// lookups in the principal index.
+    /// This starts from `neuron`, not from the principal's neurons, whose number anyone can
+    /// inflate by adding the principal as a hotkey. Its cost is bounded by the number of
+    /// managers: it loads the followees of at most `MAX_FOLLOWEES_PER_TOPIC` neurons, and does at
+    /// most `MAX_FOLLOWEES_PER_TOPIC * (1 + MAX_FOLLOWEES_PER_TOPIC)` point lookups in the
+    /// principal index.
     pub fn can_principal_manage_neuron_via_proposals(
         &self,
         principal_id: PrincipalId,
