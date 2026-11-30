@@ -2535,6 +2535,65 @@ fn flexible_responses_over_the_group_limit_are_too_large() {
     });
 }
 
+/// A proposed group whose responses exceed the request's limit in total is invalid, even
+/// where it fits into the payload.
+#[test]
+fn validate_flexible_responses_over_the_group_limit() {
+    let num_nodes = 4;
+    let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
+    let callback_id = CallbackId::from(42);
+    let unbounded_wait = flexible_request_context(committee, 2, 2);
+    // Together, the two responses exceed `MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`, but not
+    // `MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`.
+    let content = vec![0xAB; MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE / 2 + 1000];
+
+    for (context, valid) in [
+        (unbounded_wait.clone(), false),
+        (bounded_wait(unbounded_wait), true),
+    ] {
+        setup_test_with_contexts(
+            num_nodes,
+            vec![(callback_id, context)],
+            |payload_builder, _pool| {
+                let payload = flexible_payload(vec![flexible_group(
+                    callback_id,
+                    num_nodes as u32,
+                    2,
+                    vec![
+                        flexible_response(42, 0, &content),
+                        flexible_response(42, 1, &content),
+                    ],
+                )]);
+
+                let result = payload_builder.validate_payload(
+                    Height::from(1),
+                    &test_proposal_context(&default_validation_context()),
+                    &payload_to_bytes_max_4mb(payload),
+                    &[],
+                );
+                if valid {
+                    assert_matches!(result, Ok(_));
+                } else {
+                    assert_matches!(
+                        result,
+                        Err(ValidationError::InvalidArtifact(
+                            InvalidPayloadReason::InvalidCanisterHttpPayload(
+                                InvalidCanisterHttpPayloadReason::FlexibleResponsesExceedLimit {
+                                    callback_id: reported,
+                                    size,
+                                    limit,
+                                }
+                            )
+                        )) if reported == callback_id
+                            && size > limit
+                            && limit == MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE
+                    );
+                }
+            },
+        );
+    }
+}
+
 /// The responses of a bounded-wait call's flexible outcall must be within
 /// `MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE` instead.
 #[test]

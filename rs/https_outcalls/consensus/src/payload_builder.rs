@@ -786,6 +786,23 @@ impl CanisterHttpPayloadBuilderImpl {
                 );
             }
 
+            // Check that the responses are within the request's limit on their total size.
+            let size: usize = group
+                .responses
+                .iter()
+                .map(|r| FlexibleCanisterHttpResponseWithProof::count_bytes(&r.response, &r.proof))
+                .sum();
+            let limit = context.max_flexible_responses_size();
+            if size > limit {
+                return invalid_artifact(
+                    InvalidCanisterHttpPayloadReason::FlexibleResponsesExceedLimit {
+                        callback_id,
+                        size,
+                        limit,
+                    },
+                );
+            }
+
             let mut seen_signers = HashSet::new();
 
             for response_with_proof in &group.responses {
