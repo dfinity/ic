@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `construction/hash` returns the neuron management hash for a transaction that refreshes voting power instead of rejecting it ([#12301](https://github.com/dfinity/ic/pull/12301)).
 - Limit the number of requests times ingress expiries in `construction/payloads` and `construction/combine` to 2,880, i.e. 4 requests over a 24h ingress window, and the size of each canister update to 4 KiB, and reject repeated canister updates. `construction/combine` also limits the size of signatures and public keys and requires strictly increasing ingress expiries ([#12082](https://github.com/dfinity/ic/pull/12082)).
 - Cap the `limit` of `/search/transactions` requests to the maximum of 10,000 transactions per request ([#11892](https://github.com/dfinity/ic/pull/11892)).
+- Bound the cardinality of HTTP metric labels: requests to unknown paths are recorded under a single `UNMATCHED` endpoint label and non-standard HTTP methods under a single `OTHER` method label ([#12084](https://github.com/dfinity/ic/pull/12084)).
 
 ## [2.1.10] - 2026-07-01
 ### Changed
