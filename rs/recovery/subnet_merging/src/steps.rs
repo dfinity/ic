@@ -13,7 +13,7 @@ use ic_cup_explorer::get_cup;
 use ic_interfaces_registry::RegistryClient;
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    IC_CHECKPOINTS_PATH, IC_DATA_PATH, Recovery,
+    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
@@ -267,12 +267,18 @@ impl WaitForHaltingCupStep {
 
 /// Stops the replica and crypto vault of the node the state of a subnet is
 /// downloaded from, but only once the node holds a finished checkpoint at the
-/// height of the CUP the subnet halts at.
+/// height of the CUP the subnet halts at and has persisted its manifest.
 ///
 /// Holding the halting CUP does not imply holding the checkpoint at its
 /// height: the node may hold the CUP before it has written the checkpoint (e.g.
 /// if it got the CUP from its peers), and a checkpoint stays unverified while
 /// its files are still being written (or state-synced).
+///
+/// Nor does a finished checkpoint imply a persisted manifest: the state manager
+/// computes the manifest of a checkpoint only after verifying it, and persists
+/// it to `states_metadata.pbuf` once computed. [ValidateCupStep] reads the
+/// manifest from there, and a replica stopped before persisting it does not
+/// persist it until it is restarted.
 pub(crate) struct StopReplicaAtHaltingCheckpointStep {
     pub(crate) subnet_id: SubnetId,
     pub(crate) node: ExecutionMode,
@@ -287,7 +293,7 @@ impl Step for StopReplicaAtHaltingCheckpointStep {
     fn descr(&self) -> String {
         format!(
             "Wait until {} holds a finished checkpoint at the height of the CUP subnet {} halts \
-             at, then stop its replica and crypto vault.",
+             at and has persisted its manifest, then stop its replica and crypto vault.",
             self.node, self.subnet_id,
         )
     }
@@ -308,6 +314,23 @@ impl Step for StopReplicaAtHaltingCheckpointStep {
         info!(
             self.logger,
             "{} holds a finished checkpoint at height {height} of subnet {}",
+            self.node,
+            self.subnet_id,
+        );
+
+        wait_for(
+            &format!(
+                "{} persisted the manifest of the checkpoint at height {height} of subnet {}",
+                self.node, self.subnet_id,
+            ),
+            self.timeout,
+            self.poll_interval,
+            &self.logger,
+            || self.check_manifest_persisted(height),
+        )?;
+        info!(
+            self.logger,
+            "{} persisted the manifest of the checkpoint at height {height} of subnet {}",
             self.node,
             self.subnet_id,
         );
@@ -348,6 +371,31 @@ impl StopReplicaAtHaltingCheckpointStep {
                     self.node
                 )))
             }
+        }
+    }
+
+    /// Succeeds if the `states_metadata.pbuf` of the node holds the manifest of
+    /// the checkpoint at `height`. A remote node's file is copied to read it.
+    fn check_manifest_persisted(&self, height: Height) -> RecoveryResult<()> {
+        let states_metadata = PathBuf::from(IC_DATA_PATH)
+            .join(IC_STATE)
+            .join(STATES_METADATA);
+        let readable_states_metadata = match &self.node {
+            ExecutionMode::Local => states_metadata,
+            ExecutionMode::Remote(ssh_helper) => {
+                let copy = self.layout.node_states_metadata_file(self.subnet_id);
+                ssh_helper.rsync(ssh_helper.remote_path(&states_metadata), &copy)?;
+                copy
+            }
+        };
+
+        if state_tool_helper::has_persisted_manifest(&readable_states_metadata, height)? {
+            Ok(())
+        } else {
+            Err(RecoveryError::UnexpectedError(format!(
+                "{} has not persisted the manifest of the checkpoint at height {height} yet",
+                self.node
+            )))
         }
     }
 }

@@ -36,6 +36,16 @@ pub fn read_persisted_manifest(
         .and_then(|manifest| write_file(output_path, manifest))
 }
 
+/// Whether the `states_metadata.pbuf` file at `states_metadata_path` holds a
+/// manifest of the checkpoint at `height`, i.e. whether the state manager has
+/// persisted it yet.
+pub fn has_persisted_manifest(states_metadata_path: &Path, height: Height) -> RecoveryResult<bool> {
+    ic_state_tool::commands::manifest::states_metadata_has_manifest(states_metadata_path, height)
+        .map_err(|err| {
+            RecoveryError::StateToolError(format!("Failed to read the states metadata: {err}"))
+        })
+}
+
 /// Verifies whether the textual representation of a manifest matches its root hash, and
 /// returns the root hash.
 pub fn verify_manifest(manifest_path: &Path) -> RecoveryResult<String> {

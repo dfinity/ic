@@ -37,24 +37,10 @@ pub fn manifest_from_states_metadata(
     states_metadata_path: &Path,
     height: Height,
 ) -> Result<String, String> {
-    let bytes = std::fs::read(states_metadata_path).map_err(|e| {
-        format!(
-            "Failed to read the states metadata at {}: {}",
-            states_metadata_path.display(),
-            e
-        )
-    })?;
-    let states_metadata = pb::StatesMetadata::decode(&bytes[..]).map_err(|e| {
-        format!(
-            "Failed to decode the states metadata at {}: {}",
-            states_metadata_path.display(),
-            e
-        )
-    })?;
-    let manifest = states_metadata
+    let manifest = read_states_metadata(states_metadata_path)?
         .by_height
-        .get(&height.get())
-        .and_then(|metadata| metadata.manifest.clone())
+        .remove(&height.get())
+        .and_then(|metadata| metadata.manifest)
         .ok_or_else(|| {
             format!(
                 "The states metadata at {} holds no manifest of the checkpoint at height {}",
@@ -73,6 +59,42 @@ pub fn manifest_from_states_metadata(
     })?;
 
     Ok(format_manifest(&manifest))
+}
+
+/// Whether the `states_metadata.pbuf` file at `states_metadata_path` holds a
+/// manifest of the checkpoint at `height`.
+///
+/// The state manager persists the manifest of a checkpoint only some time after
+/// the checkpoint is verified, so a verified checkpoint may have no persisted
+/// manifest yet. A missing file holds no manifest.
+pub fn states_metadata_has_manifest(
+    states_metadata_path: &Path,
+    height: Height,
+) -> Result<bool, String> {
+    if !states_metadata_path.exists() {
+        return Ok(false);
+    }
+    Ok(read_states_metadata(states_metadata_path)?
+        .by_height
+        .get(&height.get())
+        .is_some_and(|metadata| metadata.manifest.is_some()))
+}
+
+fn read_states_metadata(states_metadata_path: &Path) -> Result<pb::StatesMetadata, String> {
+    let bytes = std::fs::read(states_metadata_path).map_err(|e| {
+        format!(
+            "Failed to read the states metadata at {}: {}",
+            states_metadata_path.display(),
+            e
+        )
+    })?;
+    pb::StatesMetadata::decode(&bytes[..]).map_err(|e| {
+        format!(
+            "Failed to decode the states metadata at {}: {}",
+            states_metadata_path.display(),
+            e
+        )
+    })
 }
 
 fn format_manifest(manifest: &Manifest) -> String {
@@ -105,5 +127,29 @@ mod tests {
         let err = manifest_from_states_metadata(&state_layout.states_metadata(), Height::new(2))
             .unwrap_err();
         assert!(err.contains("holds no manifest"), "{err}");
+    }
+
+    #[test]
+    fn only_persisted_manifests_are_reported() {
+        let env = StateMachineBuilder::new().build();
+        env.checkpointed_tick();
+        env.state_manager.flush_tip_channel();
+        let states_metadata = env.state_manager.state_layout().states_metadata();
+
+        assert!(states_metadata_has_manifest(&states_metadata, Height::new(1)).unwrap());
+        assert!(!states_metadata_has_manifest(&states_metadata, Height::new(2)).unwrap());
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let missing = tmp.path().join("states_metadata.pbuf");
+        assert!(!states_metadata_has_manifest(&missing, Height::new(1)).unwrap());
+
+        // A metadata entry without a manifest, as for a checkpoint whose
+        // manifest is still being computed.
+        let mut metadata = pb::StatesMetadata::default();
+        metadata
+            .by_height
+            .insert(1, pb::StateMetadata { manifest: None });
+        std::fs::write(&missing, metadata.encode_to_vec()).unwrap();
+        assert!(!states_metadata_has_manifest(&missing, Height::new(1)).unwrap());
     }
 }
