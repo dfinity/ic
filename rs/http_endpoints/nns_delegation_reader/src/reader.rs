@@ -63,10 +63,16 @@ impl NNSDelegationReader {
         Self { receiver }
     }
 
-    /// Returns a snapshot of the most recent NNS delegation known to the replica.
-    /// Consecutive calls might return different delegations.
-    pub fn snapshot(&self) -> NNSDelegationSnapshot {
-        NNSDelegationSnapshot(self.receiver.borrow().clone())
+    /// Returns a snapshot of the most recent NNS delegation known to the replica, which will
+    /// be verified according to `ranges_check` before being served. Consecutive calls might return
+    /// different delegations.
+    pub fn snapshot(&self, ranges_check: CanisterRangesCheck) -> NNSDelegationSnapshot {
+        NNSDelegationSnapshot(
+            self.receiver
+                .borrow()
+                .clone()
+                .map(|builder| (builder, ranges_check)),
+        )
     }
 
     pub async fn wait_until_updated(&mut self) -> Result<(), watch::error::RecvError> {
@@ -74,9 +80,13 @@ impl NNSDelegationReader {
     }
 }
 
-/// An immutable snapshot of the NNS delegation to serve. It holds none on the NNS subnet.
+/// An immutable snapshot of the NNS delegation to serve, together with the
+/// [`CanisterRangesCheck`] it will use to verify the delegation before serving it.
+/// The check also determines which canister ranges the served delegation carries.
+///
+/// It holds no delegation on the NNS subnet.
 #[derive(Clone, Debug)]
-pub struct NNSDelegationSnapshot(Option<Arc<NNSDelegationBuilder>>);
+pub struct NNSDelegationSnapshot(Option<(Arc<NNSDelegationBuilder>, CanisterRangesCheck)>);
 
 impl NNSDelegationSnapshot {
     /// A snapshot holding no delegation, e.g. on the NNS subnet.
@@ -89,25 +99,33 @@ impl NNSDelegationSnapshot {
     /// Returns `Ok(None)` when the snapshot holds no delegation.
     pub fn get_delegation(
         &self,
-        ranges_check: CanisterRangesCheck,
         state: &dyn StateForDelegationVerification,
     ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
-        self.0
-            .as_deref()
-            .map(|builder| builder.build_verified(ranges_check, state))
-            .transpose()
+        let (builder, ranges_check) = match &self.0 {
+            Some((builder, ranges_check)) => (builder, *ranges_check),
+            None => return Ok(None),
+        };
+
+        let delegation = builder.build_verified(ranges_check, state)?;
+        Ok(Some(delegation))
     }
 
     /// Same as [`Self::get_delegation`], but also returns the metadata describing the format of the
     /// returned delegation.
     pub fn get_delegation_with_metadata(
         &self,
-        ranges_check: CanisterRangesCheck,
         state: &dyn StateForDelegationVerification,
     ) -> Result<
         Option<(CertificateDelegation, CertificateDelegationMetadata)>,
         DelegationVerificationError,
     > {
+        let (builder, ranges_check) = match &self.0 {
+            Some((builder, ranges_check)) => (builder, *ranges_check),
+            None => return Ok(None),
+        };
+
+        let delegation = builder.build_verified(ranges_check, state)?;
+
         let metadata = CertificateDelegationMetadata {
             format: match CanisterRangesFilter::from(ranges_check) {
                 CanisterRangesFilter::Flat => CertificateDelegationFormat::Flat,
@@ -116,8 +134,7 @@ impl NNSDelegationSnapshot {
             },
         };
 
-        self.get_delegation(ranges_check, state)
-            .map(|delegation| delegation.map(|delegation| (delegation, metadata)))
+        Ok(Some((delegation, metadata)))
     }
 }
 

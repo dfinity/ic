@@ -22,9 +22,8 @@ use ic_crypto_tree_hash::{Label, LabeledTree, LabeledTree::SubTree, flatmap};
 use ic_cycles_account_manager::CyclesAccountManager;
 use ic_error_types::{ErrorCode, UserError};
 use ic_interfaces::execution_environment::{
-    CanisterRangesCheck, NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput,
-    QueryExecutionResponse, QueryExecutionService, TransformExecutionInput,
-    TransformExecutionService,
+    NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput, QueryExecutionResponse,
+    QueryExecutionService, TransformExecutionInput, TransformExecutionService,
 };
 use ic_interfaces_state_manager::{Labeled, StateReader};
 use ic_logger::ReplicaLogger;
@@ -80,14 +79,9 @@ struct CertifiedStateWithDataCertificate {
 /// Reads the latest certified state and builds the data certificate for the canister
 /// from it, with the NNS delegation held by `nns_delegation`, if any, embedded.
 /// Also returns the metadata of the embedded delegation, if any.
-///
-/// The delegation is only embedded after having been verified (according to
-/// `canister_ranges_check`) to be consistent with the exact certified state which the
-/// data certificate is built from.
 fn get_latest_certified_state_and_data_certificate(
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
     nns_delegation: NNSDelegationSnapshot,
-    canister_ranges_check: CanisterRangesCheck,
     canister_id: CanisterId,
 ) -> Result<CertifiedStateWithDataCertificate, QueryExecutionError> {
     // The path to fetch the data certificate for the canister.
@@ -109,7 +103,7 @@ fn get_latest_certified_state_and_data_certificate(
     // Only embed a delegation which is consistent with the certified state which the
     // data certificate is built from.
     let (certificate_delegation, certificate_delegation_metadata) = nns_delegation
-        .get_delegation_with_metadata(canister_ranges_check, state.as_ref())
+        .get_delegation_with_metadata(state.as_ref())
         .map_err(QueryExecutionError::DelegationInconsistentWithState)?
         .unzip();
 
@@ -437,7 +431,6 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
         QueryExecutionInput {
             query,
             nns_delegation,
-            canister_ranges_check,
         }: QueryExecutionInput,
     ) -> Self::Future {
         let internal = Arc::clone(&self.internal);
@@ -466,7 +459,6 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
                 let result = get_latest_certified_state_and_data_certificate(
                     state_reader,
                     nns_delegation,
-                    canister_ranges_check,
                     query.receiver,
                 )
                 .map(

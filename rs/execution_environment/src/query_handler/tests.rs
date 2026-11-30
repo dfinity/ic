@@ -7,8 +7,7 @@ use ic_config::execution_environment::INSTRUCTION_OVERHEAD_PER_QUERY_CALL;
 use ic_crypto_tree_hash::{LabeledTree, MixedHashTree, lookup_path};
 use ic_error_types::{ErrorCode, UserError};
 use ic_interfaces::execution_environment::{
-    CanisterRangesCheck, CanisterRangesFilter, DelegationVerificationError, NNSDelegationSnapshot,
-    QueryExecutionError,
+    DelegationVerificationError, NNSDelegationSnapshot, QueryExecutionError,
 };
 use ic_interfaces_state_manager::StateReader;
 use ic_interfaces_state_manager_mocks::MockStateManager;
@@ -19,7 +18,9 @@ use ic_management_canister_types_private::{
     CanisterStatusResultV2, CanisterStatusType, FetchCanisterLogsRequest,
     FetchCanisterLogsResponse, ListCanistersResponse, LogVisibilityV2, Payload,
 };
-use ic_nns_delegation_reader::{NNSDelegationBuilder, NNSDelegationReader};
+use ic_nns_delegation_reader::{
+    CanisterRangesCheck, CanisterRangesFilter, NNSDelegationBuilder, NNSDelegationReader,
+};
 use ic_nns_delegation_reader_test_utils::create_fake_certificate_delegation;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_registry_routing_table::{CanisterIdRange as RoutingTableCanisterIdRange, RoutingTable};
@@ -2096,13 +2097,13 @@ fn all_canister_ranges_checks() -> Vec<(CanisterRangesCheck, CertificateDelegati
 }
 
 /// Builds an NNS delegation certifying the given canister ranges for `subnet_id`,
-/// returning a snapshot holding it together with the raw bytes of the certified
+/// returning a reader holding it together with the raw bytes of the certified
 /// `/subnet/<subnet_id>/public_key` leaf, i.e. the public key which a certified
 /// state must assign to the subnet for the delegation to match it.
 fn fake_nns_delegation(
     subnet_id: SubnetId,
     canister_id_ranges: &Vec<(CanisterId, CanisterId)>,
-) -> (NNSDelegationSnapshot, Vec<u8>) {
+) -> (NNSDelegationReader, Vec<u8>) {
     let (delegation, _nns_root_public_key) =
         create_fake_certificate_delegation(canister_id_ranges, subnet_id);
 
@@ -2119,10 +2120,7 @@ fn fake_nns_delegation(
 
     let (_, receiver) = watch::channel(Some(Arc::new(builder)));
 
-    (
-        NNSDelegationReader::new(receiver).snapshot(),
-        certified_public_key,
-    )
+    (NNSDelegationReader::new(receiver), certified_public_key)
 }
 
 /// A state reader whose certified state assigns `public_key` and
@@ -2172,7 +2170,7 @@ fn certified_state_reader_with_subnet_topology(
 fn query_handler_embeds_nns_delegation_matching_the_certified_state() {
     let subnet_id = subnet_test_id(1);
     let ranges = vec![(canister_test_id(0), canister_test_id(10))];
-    let (nns_delegation, certified_public_key) = fake_nns_delegation(subnet_id, &ranges);
+    let (nns_delegation_reader, certified_public_key) = fake_nns_delegation(subnet_id, &ranges);
 
     for (ranges_check, expected_format) in all_canister_ranges_checks() {
         // The certified state assigns the subnet exactly the public key and the
@@ -2185,8 +2183,7 @@ fn query_handler_embeds_nns_delegation_matching_the_certified_state() {
 
         let certified = get_latest_certified_state_and_data_certificate(
             state_reader,
-            nns_delegation.clone(),
-            ranges_check,
+            nns_delegation_reader.snapshot(ranges_check),
             canister_test_id(0),
         )
         .unwrap_or_else(|err| {
@@ -2220,7 +2217,7 @@ fn query_handler_embeds_nns_delegation_matching_the_certified_state() {
 fn query_handler_returns_an_error_when_the_certified_public_key_drifts() {
     let subnet_id = subnet_test_id(1);
     let ranges = vec![(canister_test_id(0), canister_test_id(10))];
-    let (nns_delegation, _certified_public_key) = fake_nns_delegation(subnet_id, &ranges);
+    let (nns_delegation_reader, _certified_public_key) = fake_nns_delegation(subnet_id, &ranges);
 
     for (ranges_check, _expected_format) in all_canister_ranges_checks() {
         // The certified state assigns the subnet a different public key than the
@@ -2230,8 +2227,7 @@ fn query_handler_returns_an_error_when_the_certified_public_key_drifts() {
 
         let result = get_latest_certified_state_and_data_certificate(
             state_reader,
-            nns_delegation.clone(),
-            ranges_check,
+            nns_delegation_reader.snapshot(ranges_check),
             canister_test_id(0),
         )
         .map(|_| ());
@@ -2251,7 +2247,8 @@ fn query_handler_returns_an_error_when_the_certified_public_key_drifts() {
 fn query_handler_returns_an_error_when_the_certified_canister_ranges_drift() {
     let subnet_id = subnet_test_id(1);
     let delegation_ranges = vec![(canister_test_id(0), canister_test_id(10))];
-    let (nns_delegation, certified_public_key) = fake_nns_delegation(subnet_id, &delegation_ranges);
+    let (nns_delegation_reader, certified_public_key) =
+        fake_nns_delegation(subnet_id, &delegation_ranges);
 
     // The certified state no longer assigns the delegation's canister ranges to the
     // subnet; in particular it no longer covers `canister_test_id(0)`.
@@ -2266,8 +2263,7 @@ fn query_handler_returns_an_error_when_the_certified_canister_ranges_drift() {
 
         let result = get_latest_certified_state_and_data_certificate(
             state_reader,
-            nns_delegation.clone(),
-            ranges_check,
+            nns_delegation_reader.snapshot(ranges_check),
             canister_test_id(0),
         )
         .map(|_| ());
@@ -2302,7 +2298,6 @@ fn query_handler_without_nns_delegation_embeds_no_delegation() {
     let certified = get_latest_certified_state_and_data_certificate(
         state_reader,
         NNSDelegationSnapshot::none(),
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
         canister_test_id(0),
     )
     .unwrap_or_else(|err| panic!("Without a delegation there is nothing to verify: {err:?}"));

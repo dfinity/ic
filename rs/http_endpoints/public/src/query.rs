@@ -317,8 +317,7 @@ pub(crate) async fn query(
     };
     let query_execution_input = QueryExecutionInput {
         query: user_query.clone(),
-        nns_delegation: nns_delegation_reader.snapshot(),
-        canister_ranges_check,
+        nns_delegation: nns_delegation_reader.snapshot(canister_ranges_check),
     };
     let query_execution_response = query_execution_service
         .oneshot(query_execution_input)

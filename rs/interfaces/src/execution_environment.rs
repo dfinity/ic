@@ -7,9 +7,7 @@ pub use heap::{Heap, HeapAccessCheck, valid_subslice};
 use ic_base_types::NumBytes;
 use ic_error_types::UserError;
 use ic_management_canister_types_private::MasterPublicKeyId;
-pub use ic_nns_delegation_reader::{
-    CanisterRangesCheck, CanisterRangesFilter, DelegationVerificationError, NNSDelegationSnapshot,
-};
+pub use ic_nns_delegation_reader::{DelegationVerificationError, NNSDelegationSnapshot};
 use ic_registry_provisional_whitelist::ProvisionalWhitelist;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{
@@ -576,13 +574,7 @@ pub type QueryExecutionResponse =
 #[derive(Debug)]
 pub struct QueryExecutionInput {
     pub query: Query,
-    /// Snapshot of the NNS delegation to embed into the data certificate, after verifying it
-    /// against the certified state the certificate is built from. When it holds no
-    /// delegation (e.g. on the NNS subnet), none is embedded.
     pub nns_delegation: NNSDelegationSnapshot,
-    /// What to verify the NNS delegation's canister ranges against. This also determines
-    /// which canister ranges the embedded delegation carries.
-    pub canister_ranges_check: CanisterRangesCheck,
 }
 
 /// Interface for the component to execute queries.

@@ -22,8 +22,8 @@ use ic_execution_environment::ExecutionServices;
 use ic_interfaces::{
     certification::CertificationPool,
     execution_environment::{
-        CanisterRangesCheck, CanisterRangesFilter, IngressHistoryReader, NNSDelegationSnapshot,
-        QueryExecutionError, QueryExecutionInput, QueryExecutionService,
+        IngressHistoryReader, NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput,
+        QueryExecutionService,
     },
     messaging::{MessageRouting, MessageRoutingError},
     time_source::SysTimeSource,
@@ -1010,7 +1010,6 @@ impl Player {
         let input = QueryExecutionInput {
             query,
             nns_delegation: NNSDelegationSnapshot::none(),
-            canister_ranges_check: CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
         };
         match self
             .runtime
@@ -1346,7 +1345,6 @@ impl PerformQuery for Arc<Mutex<QueryExecutionService>> {
         let input = QueryExecutionInput {
             query,
             nns_delegation: NNSDelegationSnapshot::none(),
-            canister_ranges_check: CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
         };
         query_execution_service.oneshot(input).await
     }
