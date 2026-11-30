@@ -308,7 +308,6 @@ struct CheckpointRefData {
 ///
 /// ```text
 /// <root>
-/// ├── states_metadata.pbuf
 /// │
 /// │── tip
 /// │   ├── canister_states
@@ -817,7 +816,8 @@ impl StateLayout {
         Ok(())
     }
 
-    /// Returns the path to the serialized states metadata.
+    /// Returns the path to the states metadata, where earlier releases persisted the manifests of
+    /// all checkpoints.
     pub fn states_metadata(&self) -> PathBuf {
         self.root.join("states_metadata.pbuf")
     }

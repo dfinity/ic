@@ -20,7 +20,9 @@ pub enum Heights {
 /// Otherwise, only listed checkpoints are copied.
 /// Optionally, if the heights are listed explicitly then the copied checkpoints can be given a different height in the destination.
 ///
-/// Apart from copying the checkpoints, the relevant entries are also copied from the `states_metadata.pbuf` file, containing the manifest.
+/// The checkpoints are copied with the manifests persisted into them. For states written by earlier
+/// releases, which persisted manifests into `states_metadata.pbuf`, the relevant entries are also
+/// copied from that file.
 pub fn do_copy(source: PathBuf, destination: PathBuf, heights: Heights) -> Result<(), String> {
     let src_layout = StateLayout::new_no_init(no_op_logger(), source, &MetricsRegistry::new());
     let dst_layout =
@@ -154,12 +156,6 @@ mod tests {
         .unwrap();
 
         assert!(dst_layout.verified_checkpoint_heights().unwrap().is_empty());
-        assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height
-                .is_empty()
-        );
 
         do_copy_with_state_layouts(
             env.state_manager.state_layout(),
@@ -172,19 +168,12 @@ mod tests {
             dst_layout.verified_checkpoint_heights().unwrap(),
             vec![Height::new(1)]
         );
-        assert_eq!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height
-                .len(),
-            1
-        );
         assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
+            dst_layout
+                .checkpoint_verified(Height::new(1))
                 .unwrap()
-                .by_height[&1]
-                .manifest
-                .is_some()
+                .manifest_file()
+                .exists()
         );
 
         env.checkpointed_tick();
@@ -223,12 +212,6 @@ mod tests {
         .unwrap();
 
         assert!(dst_layout.verified_checkpoint_heights().unwrap().is_empty());
-        assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height
-                .is_empty()
-        );
 
         do_copy_with_state_layouts(
             env.state_manager.state_layout(),
@@ -244,26 +227,19 @@ mod tests {
             dst_layout.verified_checkpoint_heights().unwrap(),
             vec![Height::new(1), Height::new(3)]
         );
-        assert_eq!(
-            load_metadata_proto(&dst_layout.states_metadata())
+        assert!(
+            dst_layout
+                .checkpoint_verified(Height::new(1))
                 .unwrap()
-                .by_height
-                .len(),
-            2
+                .manifest_file()
+                .exists()
         );
         assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
+            dst_layout
+                .checkpoint_verified(Height::new(3))
                 .unwrap()
-                .by_height[&1]
-                .manifest
-                .is_some()
-        );
-        assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height[&3]
-                .manifest
-                .is_some()
+                .manifest_file()
+                .exists()
         );
     }
 
@@ -282,12 +258,6 @@ mod tests {
         .unwrap();
 
         assert!(dst_layout.verified_checkpoint_heights().unwrap().is_empty());
-        assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height
-                .is_empty()
-        );
 
         do_copy_with_state_layouts(
             env.state_manager.state_layout(),
@@ -300,19 +270,12 @@ mod tests {
             dst_layout.verified_checkpoint_heights().unwrap(),
             vec![Height::new(4)]
         );
-        assert_eq!(
-            load_metadata_proto(&dst_layout.states_metadata())
-                .unwrap()
-                .by_height
-                .len(),
-            1
-        );
         assert!(
-            load_metadata_proto(&dst_layout.states_metadata())
+            dst_layout
+                .checkpoint_verified(Height::new(4))
                 .unwrap()
-                .by_height[&4]
-                .manifest
-                .is_some()
+                .manifest_file()
+                .exists()
         );
     }
 }

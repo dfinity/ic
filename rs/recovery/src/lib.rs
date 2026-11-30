@@ -438,9 +438,18 @@ impl Recovery {
             "Will download checkpoint {checkpoint_name} at height {checkpoint_height}"
         );
 
+        // Only replicas of earlier releases have one. It holds the checkpoint's manifest, which
+        // spares replaying with such a release recomputing it.
+        let has_states_metadata = execution_mode.path_exists(
+            &PathBuf::from(IC_DATA_PATH)
+                .join(IC_STATE)
+                .join(STATES_METADATA),
+        )?;
+
         Ok(
             Self::get_state_includes_with_given_checkpoint(&checkpoint_name)
-                .iter()
+                .into_iter()
+                .filter(|path| has_states_metadata || path != Path::new(STATES_METADATA))
                 .map(|p| PathBuf::from(IC_STATE).join(p))
                 .collect(),
         )
@@ -1323,14 +1332,20 @@ mod tests {
         assert_eq!(
             includes,
             vec![
-                PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
                     .join("000000000000fd84")
             ]
         );
 
-        // Test: with specified download height, should include the checkpoint at the download height
+        // As left by a replica of an earlier release.
+        let states_metadata = PathBuf::from(IC_DATA_PATH)
+            .join(IC_STATE)
+            .join(STATES_METADATA);
+        std::fs::write(&states_metadata, b"").unwrap();
+
+        // Test: with specified download height, should include the checkpoint at the download
+        // height, and the states metadata
         let includes = Recovery::get_ic_state_includes(
             &logger,
             ExecutionMode::Local,
@@ -1355,6 +1370,7 @@ mod tests {
         );
         assert_matches!(result, Err(RecoveryError::OutputError(e)) if e.contains("does not exist"));
 
+        std::fs::remove_file(&states_metadata).unwrap();
         remove_dir(&ic_checkpoints_path).unwrap();
     }
 
