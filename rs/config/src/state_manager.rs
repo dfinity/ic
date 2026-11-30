@@ -50,7 +50,7 @@ fn file_backed_memory_allocator_default() -> FlagStatus {
 }
 
 fn persist_manifests_into_checkpoints_default() -> FlagStatus {
-    FlagStatus::Disabled
+    FlagStatus::Enabled
 }
 
 pub fn lsmt_config_default() -> LsmtConfig {
