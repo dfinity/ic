@@ -621,7 +621,7 @@ fn spawn_checkpoint_removal_thread(
                             manifest_file,
                         } => {
                             debug_assert_eq!(path.parent().unwrap().file_name().unwrap(), "fs_tmp",);
-                            remove_manifest_file(&log, &manifest_file);
+                            remove_manifest_file(&log, &metrics, &manifest_file);
                             let start = Instant::now();
                             if let Err(err) = std::fs::remove_dir_all(&path) {
                                 error!(
@@ -858,17 +858,39 @@ impl StateLayout {
         })?;
         let mut heights: Vec<_> = names
             .iter()
-            .filter_map(|name| u64::from_str_radix(name.strip_suffix(".pbuf")?, 16).ok())
-            .map(Height::new)
+            .filter_map(|name| {
+                let height =
+                    Height::new(u64::from_str_radix(name.strip_suffix(".pbuf")?, 16).ok()?);
+                (self.manifest_file(height).file_name()? == name.as_str()).then_some(height)
+            })
             .collect();
         heights.sort_unstable();
         Ok(heights)
     }
 
+    /// Removes the manifests persisted for `heights` (see `manifest_file`), durably.
+    pub fn remove_manifests(&self, heights: &[Height]) -> std::io::Result<()> {
+        for height in heights {
+            match std::fs::remove_file(self.manifest_file(*height)) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        }
+        sync_path(self.manifests())
+    }
+
+    /// Removes every file in the manifests directory (see `manifest_file`), durably.
+    pub fn remove_all_manifests(&self) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(self.manifests())? {
+            std::fs::remove_file(entry?.path())?;
+        }
+        sync_path(self.manifests())
+    }
+
     /// Removes the manifest persisted for the checkpoint at `height`, if any (see
     /// `manifest_file`).
     fn remove_manifest_file(&self, height: Height) {
-        remove_manifest_file(&self.log, &self.manifest_file(height));
+        remove_manifest_file(&self.log, &self.metrics, &self.manifest_file(height));
     }
 
     /// Returns scratchpad used during statesync
@@ -1249,6 +1271,7 @@ impl StateLayout {
 
         // Atomically removes the checkpoint by first renaming it into tmp_path, and then deleting tmp_path.
         // This way maintains the invariant that <root>/checkpoints/<height> are always internally consistent.
+        self.remove_manifest_file(height);
         self.rename_to_tmp_path(&cp_path, &tmp_path)
             .map_err(|err| LayoutError::IoError {
                 path: cp_path.clone(),
@@ -1263,7 +1286,6 @@ impl StateLayout {
 
         // Drops drop_after_rename once the checkpoint path is renamed to tmp_path.
         std::mem::drop(drop_after_rename);
-        self.remove_manifest_file(height);
         std::fs::remove_dir_all(&tmp_path).map_err(|err| LayoutError::IoError {
             path: cp_path,
             message: format!(
@@ -1368,9 +1390,9 @@ impl StateLayout {
 
         let dst_path = self.diverged_checkpoints().join(&cp_name);
 
+        self.remove_manifest_file(height);
         match std::fs::rename(&cp_path, dst_path) {
             Ok(()) => {
-                self.remove_manifest_file(height);
                 for path in [&self.checkpoints(), &self.diverged_checkpoints()] {
                     sync_path(path).map_err(|err| LayoutError::IoError {
                         path: path.clone(),
@@ -1512,12 +1534,12 @@ impl StateLayout {
             return self.force_remove_checkpoint(height);
         }
 
+        self.remove_manifest_file(height);
         std::fs::rename(&cp_path, &dst).map_err(|err| LayoutError::IoError {
             path: cp_path,
             message: format!("failed to archive checkpoint {height}"),
             io_err: err,
         })?;
-        self.remove_manifest_file(height);
 
         sync_path(&backups_dir).map_err(|err| LayoutError::IoError {
             path: backups_dir,
@@ -2988,19 +3010,25 @@ where
     }
 }
 
-/// Removes the manifest file at `path`, if any. A failure is only logged: the
-/// state manager never uses a manifest file without its checkpoint, and removes
-/// such files at startup.
-fn remove_manifest_file(log: &ReplicaLogger, path: &Path) {
+/// Removes the manifest file at `path`, if any. A failure is only logged and
+/// counted: the state manager never uses a manifest file without its
+/// checkpoint, and removes such files at startup.
+fn remove_manifest_file(log: &ReplicaLogger, metrics: &StateLayoutMetrics, path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => error!(
-            log,
-            "Failed to remove manifest file {}: {}",
-            path.display(),
-            err
-        ),
+        Err(err) => {
+            error!(
+                log,
+                "Failed to remove manifest file {}: {}",
+                path.display(),
+                err
+            );
+            metrics
+                .state_layout_error_count
+                .with_label_values(&["remove_manifest_file"])
+                .inc();
+        }
     }
 }
 

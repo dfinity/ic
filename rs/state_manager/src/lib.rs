@@ -1460,13 +1460,17 @@ fn persist_manifest(
 }
 
 /// Makes the persisted manifests (see `StateLayout::manifest_file`) match
-/// `states_metadata`, the metadata loaded at startup, before any checkpoint can
-/// be re-created:
-/// * Removes the manifest files of all other heights, so that a checkpoint
-///   re-created at such a   height (e.g. an archived one's) never gets one.
+/// `states_metadata`, the metadata loaded at startup, durably and before any
+/// checkpoint can be re-created. Failing to remove a file is fatal, as a
+/// checkpoint re-created at its height could otherwise get it.
 /// * If the manifests were taken from the states metadata left by an earlier
-///   release (`from_states_metadata`), persists them into their own files and
-///   then removes the states metadata.
+///   release (`from_states_metadata`): removes all manifest files, which were
+///   written before that release ran and may describe checkpoints it
+///   re-created at their heights; persists the loaded manifests into their own
+///   files (a failure only means recomputing that manifest after a restart);
+///   and removes the states metadata.
+/// * Otherwise, removes the manifest files of heights without a loaded
+///   manifest (e.g. of archived checkpoints).
 fn reconcile_persisted_manifests(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
@@ -1474,35 +1478,43 @@ fn reconcile_persisted_manifests(
     states_metadata: &StatesMetadata,
     from_states_metadata: bool,
 ) {
-    let loaded = |height: &Height| {
-        states_metadata
-            .get(height)
-            .is_some_and(|metadata| metadata.manifest().is_some())
-    };
-    match state_layout.manifest_heights() {
-        Ok(heights) => {
-            for height in heights.iter().filter(|height| !loaded(height)) {
-                let path = state_layout.manifest_file(*height);
-                if let Err(err) = std::fs::remove_file(&path) {
-                    error!(log, "Failed to remove {}: {}", path.display(), err);
-                }
-            }
-        }
-        Err(err) => error!(log, "Failed to list the persisted manifests: {}", err),
-    }
-
     if from_states_metadata {
+        state_layout
+            .remove_all_manifests()
+            .unwrap_or_else(|err| fatal!(log, "Failed to remove the persisted manifests: {}", err));
         for (height, metadata) in states_metadata {
             if let Some(manifest) = metadata.manifest() {
                 persist_manifest(log, metrics, state_layout, *height, manifest);
             }
         }
-        // Until removed, the next startup takes the manifests from it again.
+        // Until removed, every startup takes the manifests from it, even for checkpoints
+        // re-created since.
         let path = state_layout.states_metadata();
-        if let Err(err) = std::fs::remove_file(&path)
+        std::fs::remove_file(&path)
             .and_then(|()| ic_sys::fs::sync_path(state_layout.raw_path()))
-        {
-            error!(log, "Failed to remove {}: {}", path.display(), err);
+            .unwrap_or_else(|err| fatal!(log, "Failed to remove {}: {}", path.display(), err));
+    } else {
+        let orphans: Vec<_> = state_layout
+            .manifest_heights()
+            .unwrap_or_else(|err| fatal!(log, "Failed to list the persisted manifests: {}", err))
+            .into_iter()
+            .filter(|height| {
+                !states_metadata
+                    .get(height)
+                    .is_some_and(|metadata| metadata.manifest().is_some())
+            })
+            .collect();
+        if !orphans.is_empty() {
+            state_layout
+                .remove_manifests(&orphans)
+                .unwrap_or_else(|err| {
+                    fatal!(
+                        log,
+                        "Failed to remove the manifests of {:?}: {}",
+                        orphans,
+                        err
+                    )
+                });
         }
     }
 }
@@ -5017,5 +5029,39 @@ pub mod testing {
                 &mut states,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ic_test_utilities_logger::with_test_replica_logger;
+    use ic_test_utilities_tmpdir::tmpdir;
+
+    #[test]
+    fn reconciling_with_the_states_metadata_removes_all_manifest_files() {
+        with_test_replica_logger(|log| {
+            let tmp = tmpdir("state_manager");
+            let metrics_registry = MetricsRegistry::new();
+            let state_layout =
+                StateLayout::try_new(log.clone(), tmp.path().to_path_buf(), &metrics_registry)
+                    .unwrap();
+            let metrics = StateManagerMetrics::new(&metrics_registry, log.clone());
+            std::fs::write(state_layout.states_metadata(), b"").unwrap();
+            std::fs::write(state_layout.manifest_file(Height::new(2)), b"stale").unwrap();
+
+            // Nothing loaded from the states metadata, e.g. for a checkpoint that the earlier
+            // release re-created without persisting its manifest.
+            reconcile_persisted_manifests(
+                &log,
+                &metrics,
+                &state_layout,
+                &StatesMetadata::default(),
+                true,
+            );
+
+            assert!(state_layout.manifest_heights().unwrap().is_empty());
+            assert!(!state_layout.states_metadata().exists());
+        });
     }
 }
