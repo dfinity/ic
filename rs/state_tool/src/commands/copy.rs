@@ -76,18 +76,12 @@ fn do_copy_with_state_layouts(
         }
     }
 
-    // Remove any manifests persisted for the destination heights first, so that an
-    // interrupted copy leaves none rather than another checkpoint's.
-    for (_, dst_height) in heights.iter() {
-        match std::fs::remove_file(dst_layout.manifest_file(*dst_height)) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!(
-                    "Failed to remove the manifest of checkpoint {dst_height}: {err}"
-                ));
-            }
-            _ => {}
-        }
-    }
+    // Remove any manifests persisted for the destination heights first, durably, so
+    // that an interrupted copy leaves none rather than another checkpoint's.
+    let dst_heights: Vec<_> = heights.iter().map(|(_, dst_height)| *dst_height).collect();
+    dst_layout.remove_manifests(&dst_heights).map_err(|e| {
+        format!("Failed to remove the manifests of checkpoints {dst_heights:?}: {e}")
+    })?;
 
     for (src_height, dst_height) in heights {
         dst_layout
