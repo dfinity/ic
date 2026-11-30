@@ -5155,6 +5155,59 @@ fn flexible_error_responses_too_large_valid() {
     });
 }
 
+/// A ResponsesTooLarge error is judged against the request's own limit: responses above
+/// `MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`, but within
+/// `MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE`, are too large only for an
+/// unbounded-wait call.
+#[test]
+fn flexible_error_responses_too_large_is_judged_against_the_request_limit() {
+    let num_nodes = 4;
+    let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
+    let callback_id = CallbackId::from(42);
+    let content_size = (MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE as u32 / 2) + 100_000;
+    let unbounded_wait = flexible_request_context(committee, 2, 4);
+
+    for (context, too_large) in [
+        (unbounded_wait.clone(), true),
+        (bounded_wait(unbounded_wait), false),
+    ] {
+        setup_test_with_contexts(num_nodes, vec![(callback_id, context)], |pb, _pool| {
+            let all_seen_shares: Vec<_> = (0..4)
+                .map(|i| metadata_share_with_content_size(callback_id.get(), i, content_size))
+                .collect();
+            let payload = CanisterHttpPayload {
+                flexible_errors: vec![FlexibleCanisterHttpError::ResponsesTooLarge {
+                    callback_id,
+                    all_seen_shares,
+                    total_requests: 4,
+                    min_responses: 2,
+                }],
+                ..Default::default()
+            };
+
+            let result = pb.validate_payload(
+                Height::new(1),
+                &test_proposal_context(&default_validation_context()),
+                &payload_to_bytes_max_4mb(payload),
+                &[],
+            );
+
+            if too_large {
+                assert_matches!(result, Ok(_));
+            } else {
+                assert_matches!(
+                    result,
+                    Err(ValidationError::InvalidArtifact(
+                        InvalidPayloadReason::InvalidCanisterHttpPayload(
+                            InvalidCanisterHttpPayloadReason::FlexibleResponsesNotTooLarge(id)
+                        )
+                    )) if id == callback_id
+                );
+            }
+        });
+    }
+}
+
 #[test]
 fn flexible_error_responses_too_large_valid_with_unseen_members() {
     let num_nodes = 6;
