@@ -274,7 +274,7 @@ fn standard_methods_keep_their_label() {
 
 mod request_body_limit {
     use super::*;
-    use axum::http::StatusCode;
+    use axum::{body::to_bytes, extract::DefaultBodyLimit, http::StatusCode};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -294,6 +294,9 @@ mod request_body_limit {
                     body.len().to_string()
                 }),
             )
+            // Without a limit of its own, the handler accepts any body that the metrics middleware
+            // hands on, so a rejected body can only have been rejected by the middleware.
+            .layer(DefaultBodyLimit::disable())
             .layer(metrics.metrics_layer())
     }
 

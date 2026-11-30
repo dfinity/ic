@@ -2,13 +2,13 @@ use actix_web::dev::ServiceRequest;
 use actix_web::http::Method as ActixMethod;
 use actix_web_prom::{PrometheusMetrics, PrometheusMetricsBuilder};
 use axum::{
-    body::{Body, to_bytes},
+    body::Body,
     extract::{MatchedPath, Request},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use bytes::Bytes;
-use http_body_util::LengthLimitError;
+use bytes::{Bytes, BytesMut};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use prometheus::{
     Encoder, GaugeVec, HistogramTimer, HistogramVec, IntCounterVec, IntGaugeVec, Registry,
     register_gauge_vec, register_histogram_vec, register_int_counter_vec, register_int_gauge_vec,
@@ -443,17 +443,24 @@ enum BufferedBody {
     Unreadable,
 }
 
+/// Copies each frame of the body into one buffer as it arrives. A frame can be a slice of a much
+/// larger read buffer of the HTTP server, so keeping the frames themselves until the body ends
+/// could hold far more memory than the body's length.
 async fn buffer_body(body: Body) -> BufferedBody {
-    match to_bytes(body, MAX_REQUEST_BODY_BYTES).await {
-        Ok(bytes) => BufferedBody::Complete(bytes),
-        Err(err) => {
-            if err.into_inner().is::<LengthLimitError>() {
-                BufferedBody::TooLarge
-            } else {
-                BufferedBody::Unreadable
+    let mut body = Limited::new(body, MAX_REQUEST_BODY_BYTES);
+    let mut buffer = BytesMut::new();
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if let Some(data) = frame.data_ref() {
+                    buffer.extend_from_slice(data);
+                }
             }
+            Err(err) if err.is::<LengthLimitError>() => return BufferedBody::TooLarge,
+            Err(_) => return BufferedBody::Unreadable,
         }
     }
+    BufferedBody::Complete(buffer.freeze())
 }
 
 /// The only part of a Rosetta request body the metrics middleware reads. Deserializing into it
