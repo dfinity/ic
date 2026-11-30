@@ -14,6 +14,7 @@
 //! early, releasing all of it, if
 //!
 //! * other processes stall on memory;
+//! * it fails to claim memory, as memory is short;
 //! * claimed memory doesn't get accepted, i.e. comes from memory that was already accepted; or
 //! * it takes much longer than expected.
 //!
@@ -122,11 +123,10 @@ fn run(args: &Args) -> Result<()> {
             .map(|id| scope.spawn(move || claim.work(id)))
             .collect();
 
+        // Unless it stopped early, the workers have finished.
         let supervised = supervise(claim, &limits, &baseline, start, &workers);
-        claim.stop.store(true, Ordering::Relaxed);
         if !matches!(supervised, Ok(None)) {
-            // Rather than once the workers have claimed their current chunks.
-            claim.release();
+            claim.stop_and_release();
         }
 
         let mut result = supervised.map(|_| ());
@@ -173,7 +173,7 @@ impl Claim {
         }
         let result = self.claim_chunks(id);
         if result.is_err() {
-            self.stop.store(true, Ordering::Relaxed);
+            self.stop_and_release();
         }
         result
     }
@@ -183,12 +183,16 @@ impl Claim {
             if proc::read_meminfo()?.unaccepted.unwrap_or(0) <= self.floor {
                 return Ok(());
             }
-            let chunk = match LockedChunk::new(self.chunk_size) {
-                Ok(chunk) => chunk,
+            let chunk = match LockedChunk::new(self.chunk_size, &self.stop) {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => return Ok(()),
                 Err(err @ (Errno::ENOMEM | Errno::EAGAIN)) => {
+                    // Memory is short, so the other workers must not claim more of it.
                     log(format!(
-                        "worker {id}: stopping, failed to claim memory: {err}"
+                        "worker {id}: stopping early and releasing all claimed memory: failed to \
+                         claim memory: {err}"
                     ));
+                    self.stop_and_release();
                     return Ok(());
                 }
                 Err(err) => return Err(err).context("failed to claim memory"),
@@ -209,6 +213,13 @@ impl Claim {
     fn release(&self) {
         let chunks = std::mem::take(&mut *self.chunks.lock().unwrap());
         drop(chunks);
+    }
+
+    /// Stops all workers, which then release the chunks they are claiming, and releases all claimed
+    /// chunks right away.
+    fn stop_and_release(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.release();
     }
 }
 
