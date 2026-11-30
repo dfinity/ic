@@ -43,8 +43,8 @@ impl VerifiedDelegationSource {
         certified_state: &ReplicatedState,
     ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
         self.nns_delegation_reader
-            .snapshot()
-            .get_delegation(canister_ranges_check, certified_state)
+            .snapshot(canister_ranges_check)
+            .get_delegation(certified_state)
             .inspect_err(|err| {
                 warn!(
                     every_n_seconds => LOG_EVERY_N_SECONDS,

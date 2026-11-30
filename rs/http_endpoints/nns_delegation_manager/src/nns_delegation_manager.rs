@@ -1267,11 +1267,8 @@ mod tests {
 
         assert!(
             reader
-                .snapshot()
-                .get_delegation(
-                    CanisterRangesCheck::AllSubnetRanges,
-                    &*mutable_state.read().unwrap()
-                )
+                .snapshot(CanisterRangesCheck::AllSubnetRanges)
+                .get_delegation(&*mutable_state.read().unwrap())
                 .expect("Delegation should be valid")
                 .is_none()
         );
@@ -1310,11 +1307,8 @@ mod tests {
             reader.wait_until_updated().await.unwrap();
 
             let delegation = reader
-                .snapshot()
-                .get_delegation(
-                    CanisterRangesCheck::AllSubnetRanges,
-                    &*mutable_state.read().unwrap(),
-                )
+                .snapshot(CanisterRangesCheck::AllSubnetRanges)
+                .get_delegation(&*mutable_state.read().unwrap())
                 .expect("Delegation should be valid")
                 .expect("Should return some delegation on non NNS subnet");
             let parsed_delegation: Certificate = serde_cbor::from_slice(&delegation.certificate)
@@ -1945,10 +1939,9 @@ mod tests {
         .unwrap();
 
         assert_matches!(
-            reader.snapshot().get_delegation(
-                CanisterRangesCheck::AllSubnetRanges,
-                &*mutable_state.read().unwrap()
-            ),
+            reader
+                .snapshot(CanisterRangesCheck::AllSubnetRanges)
+                .get_delegation(&*mutable_state.read().unwrap()),
             // Available, but inconsistent
             Err(DelegationVerificationError::Inconsistent)
         );
