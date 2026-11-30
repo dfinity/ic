@@ -1649,7 +1649,8 @@ fn flexible_error_into_consensus_response(
             let message = format!(
                 "Responses too large: need at least {min_responses} \
                  OK responses to fit within {MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes \
-                 ({MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes for a bounded-wait call), \
+                 ({MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes for a bounded-wait \
+                 call from a canister on the same subnet), \
                  but even the smallest {min_known_ok_needed} \
                  (= {min_responses} min_responses - {num_unseen} unseen) of {num_ok} \
                  OK responses have sizes [{}] bytes \
