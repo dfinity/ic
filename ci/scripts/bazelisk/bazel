@@ -9,7 +9,7 @@
 # platform $p below: download bazel-$v-$p and bazel-$v-$p.sig from
 # https://releases.bazel.build/$v/release/, check the signature with Bazel's release key
 # (fingerprint 71A1 D0EF CFEB 6281 FD04 37C9 3D59 19B4 4845 7EE0) and pin the binary's sha256sum.
-# Also update the pin of Bazel's bash completion in ci/container/container-run.sh.
+# Also update the pin of Bazel's bash completion in ci/container/bazel-completion.sh.
 #
 # POSIX sh: this also runs on macOS.
 
