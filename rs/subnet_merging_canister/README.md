@@ -55,6 +55,25 @@ artifacts staged. Otherwise, it records the artifacts in stable memory, keyed by
 the source subnet ID (which is unique, as the source subnet is deleted after the
 merge), and discards them from the staging area.
 
+To keep `submit_merge` cheap, `append_chunk` computes the root hash of each
+manifest as it is staged, hashing each sub-manifest (1 MiB of its encoding) as
+soon as it is complete. A manifest whose encoding hashes to the state hash of a
+signed CUP is the one the subnet computed, so `submit_merge` does not check that
+the manifests of the two subnets are internally consistent, nor does it decode
+the merged manifest: it compares its encoding with the encoding of the result
+of merging the manifests of the two subnets.
+
+For mainnet-sized states, the checks still take more instructions than a single
+message may. `submit_merge` therefore runs them in steps, calling the canister
+itself (the hidden method `noop`) after each, so that each step runs in a
+message of its own. As the state of the canister is persisted at each of these
+calls, only the last step changes it, by recording the merge. Each step checks
+that the caller did not change the staged artifacts since `submit_merge` was
+called, and `submit_merge` traps if the caller did. The test
+`records_a_mainnet_sized_merge_within_the_instruction_limit` checks that each
+step of a merge of mainnet-sized states stays within the instruction limit of a
+message.
+
 ## Checking a merge
 
 The canister cannot check everything that makes a merge sound: whether the two

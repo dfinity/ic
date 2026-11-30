@@ -1,14 +1,15 @@
 //! Validation of the artifacts of a subnet merge.
 
-use crate::{CupInfo, Merge, MergeArtifacts};
+use crate::CupInfo;
 use candid::Principal;
 use ic_certification::{Certificate, LookupResult};
 use ic_protobuf::types::v1 as pb;
-use ic_state_manifest::{Manifest, decode_manifest, merge::merge_manifests, validate_manifest};
+use ic_state_manifest::{
+    MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest, ManifestValidationError, MetaManifest,
+    decode_manifest, merge::merge_consistent_manifests, meta_manifest_hash,
+};
 use ic_types::{
-    CryptoHashOfState,
-    consensus::catchup::CatchUpContentProtobufBytes,
-    crypto::{CryptoHash, Signable},
+    consensus::catchup::CatchUpContentProtobufBytes, crypto::Signable, state_sync::StateSyncVersion,
 };
 use ic_verify_bls_signature::verify_bls_signature;
 use prost::Message;
@@ -53,58 +54,120 @@ pub(crate) fn parse_der_public_key(der: &[u8]) -> Result<BlsPublicKey, String> {
         })
 }
 
-/// Checks that the artifacts are those of the merge of `source_subnet_id` into
-/// `destination_subnet_id`:
-/// * the CUP of either subnet is signed with the public key of the subnet that
-///   its certificate certifies, and its certificate is signed with `root_key`,
-///   either directly or through a delegation to the subnet itself;
-/// * the root hash of the manifest of either subnet is the state hash of its
-///   CUP;
-/// * the root hash of the merged manifest is the state hash of the merged CUP,
-///   and the merged manifest is the result of merging the manifests of the two
-///   subnets;
-/// * the merged CUP is above the CUPs of the two subnets, in height and in
-///   time, as the merged state is newer than the states it is merged from.
-///
-/// Returns the parts of the three CUPs that users need to check what this does
-/// not, against the registry: that the two subnets halted at their CUPs and were
-/// not recovered since, and that the merged CUP, which is not signed, is the CUP
-/// the NNS recovers the destination subnet from.
-pub(crate) fn validate_merge(
-    root_key: &BlsPublicKey,
+// The checks of a merge, split into steps that `submit_merge` runs in separate
+// messages, as a merge of large states takes more instructions than a single
+// message may. Together, they check that the artifacts are those of the merge
+// of a source subnet into a destination subnet:
+// * the CUP of either subnet is signed with the public key of the subnet that
+//   its certificate certifies, and its certificate is signed with the root key,
+//   either directly or through a delegation to the subnet itself
+//   (`verify_halting_cup`);
+// * the root hash of the manifest of either subnet is the state hash of its CUP
+//   (`decode_manifest_of` and `check_root_hash`);
+// * the root hash of the merged manifest is the state hash of the merged CUP
+//   (`decode_merged_cup` and `check_root_hash`), and the merged manifest is the
+//   result of merging the manifests of the two subnets (`merge` and
+//   `check_merged`);
+// * the merged CUP is above the CUPs of the two subnets, in height and in time,
+//   as the merged state is newer than the states it is merged from
+//   (`check_merged`).
+//
+// The merged CUP is the CUP the destination subnet is recovered from, which is
+// not signed. Users check it, as well as that the two subnets halted at their
+// CUPs and were not recovered since, against the registry instead, using what
+// `Cup::into_info` returns.
+
+/// Checks that the source and destination subnets of a merge differ.
+pub(crate) fn check_distinct_subnets(
     source_subnet_id: Principal,
     destination_subnet_id: Principal,
-    artifacts: &MergeArtifacts,
-) -> Result<Merge, String> {
+) -> Result<(), String> {
     if source_subnet_id == destination_subnet_id {
         return Err(format!(
             "the source and destination subnets are both {source_subnet_id}"
         ));
     }
+    Ok(())
+}
 
-    let (source_cup, source_manifest) = validate_halted_subnet(
-        root_key,
-        source_subnet_id,
-        &artifacts.source_certificate,
-        &artifacts.source_cup,
-        &artifacts.source_manifest,
-    )
-    .map_err(|err| format!("source subnet {source_subnet_id}: {err}"))?;
-    let (destination_cup, destination_manifest) = validate_halted_subnet(
-        root_key,
-        destination_subnet_id,
-        &artifacts.destination_certificate,
-        &artifacts.destination_cup,
-        &artifacts.destination_manifest,
-    )
-    .map_err(|err| format!("destination subnet {destination_subnet_id}: {err}"))?;
+/// Verifies `cup`, the CUP `subnet_id` halted at, against the public key of
+/// `subnet_id` that `certificate` certifies, verifying `certificate` against
+/// `root_key`.
+pub(crate) fn verify_halting_cup(
+    root_key: &BlsPublicKey,
+    subnet_id: Principal,
+    certificate: &[u8],
+    cup: &[u8],
+) -> Result<Cup, String> {
+    let subnet_public_key = verify_subnet_public_key(certificate, subnet_id, root_key)
+        .map_err(|err| format!("certificate: {err}"))?;
+    verify_cup(cup, &subnet_public_key).map_err(|err| format!("CUP: {err}"))
+}
 
-    let (_, merged_cup) =
-        decode_cup(&artifacts.merged_cup).map_err(|err| format!("merged CUP: {err}"))?;
-    let merged_manifest = decode_and_validate_manifest(&artifacts.merged_manifest, &merged_cup)
-        .map_err(|err| format!("merged manifest: {err}"))?;
-    let expected_merged_manifest = merge_manifests(&destination_manifest, &source_manifest)
-        .map_err(|err| format!("failed to merge the manifests: {err}"))?;
+/// Decodes the merged CUP, which is not signed.
+pub(crate) fn decode_merged_cup(bytes: &[u8]) -> Result<Cup, String> {
+    decode_cup(bytes)
+        .map(|(_, cup)| cup)
+        .map_err(|err| format!("merged CUP: {err}"))
+}
+
+/// Decodes a protobuf encoded `state.sync.v1.Manifest`.
+pub(crate) fn decode_manifest_of(bytes: &[u8]) -> Result<Manifest, String> {
+    decode_manifest(bytes).map_err(|err| format!("manifest: {err}"))
+}
+
+/// Checks that the root hash of a manifest, given by `meta_manifest`, the
+/// meta-manifest of its encoding, is the state hash of `cup`.
+///
+/// A manifest whose encoding hashes to the state hash of a CUP is the one the
+/// subnet computed, so it is internally consistent without being checked.
+pub(crate) fn check_root_hash(meta_manifest: &MetaManifest, cup: &Cup) -> Result<(), String> {
+    // From `V2` on, the root hash of a manifest is the hash of its meta-manifest.
+    if meta_manifest.version < StateSyncVersion::V2
+        || meta_manifest.version > MAX_SUPPORTED_STATE_SYNC_VERSION
+    {
+        return Err(format!(
+            "manifest: {}",
+            ManifestValidationError::UnsupportedManifestVersion {
+                manifest_version: meta_manifest.version,
+                max_supported_version: MAX_SUPPORTED_STATE_SYNC_VERSION,
+            }
+        ));
+    }
+    let root_hash = meta_manifest_hash(meta_manifest);
+    if root_hash.as_slice() != cup.state_hash {
+        return Err(format!(
+            "manifest: {}",
+            ManifestValidationError::InvalidRootHash {
+                expected_hash: cup.state_hash.clone(),
+                actual_hash: root_hash.to_vec(),
+            }
+        ));
+    }
+    Ok(())
+}
+
+/// Merges the manifests of the destination and source subnets, which are
+/// internally consistent, as `check_root_hash` checked their root hashes.
+pub(crate) fn merge(
+    destination_manifest: &Manifest,
+    source_manifest: &Manifest,
+) -> Result<Manifest, String> {
+    merge_consistent_manifests(destination_manifest, source_manifest)
+        .map_err(|err| format!("failed to merge the manifests: {err}"))
+}
+
+/// Checks that `merged_manifest`, the encoding of the merged manifest, is
+/// `expected_merged_manifest`, the encoding of the result of merging the
+/// manifests of the source and destination subnets, and that `merged_cup` is
+/// above the CUPs of the two subnets.
+pub(crate) fn check_merged(
+    merged_manifest: &[u8],
+    expected_merged_manifest: &[u8],
+    merged_cup: &Cup,
+    source_cup: &Cup,
+    destination_cup: &Cup,
+) -> Result<(), String> {
     if merged_manifest != expected_merged_manifest {
         return Err(
             "the merged manifest is not the result of merging the manifests of the destination \
@@ -112,8 +175,7 @@ pub(crate) fn validate_merge(
                 .to_string(),
         );
     }
-
-    for (label, cup) in [("source", &source_cup), ("destination", &destination_cup)] {
+    for (label, cup) in [("source", source_cup), ("destination", destination_cup)] {
         if merged_cup.height <= cup.height {
             return Err(format!(
                 "the merged CUP is at height {}, not above the height {} of the CUP of the \
@@ -129,29 +191,7 @@ pub(crate) fn validate_merge(
             ));
         }
     }
-
-    Ok(Merge {
-        source_cup: source_cup.into_info(source_subnet_id),
-        destination_cup: destination_cup.into_info(destination_subnet_id),
-        merged_cup: merged_cup.into_info(destination_subnet_id),
-    })
-}
-
-/// Validates the artifacts of a subnet that halted at a CUP, returning the CUP
-/// and the manifest of the state it halted at.
-fn validate_halted_subnet(
-    root_key: &BlsPublicKey,
-    subnet_id: Principal,
-    certificate: &[u8],
-    cup: &[u8],
-    manifest: &[u8],
-) -> Result<(Cup, Manifest), String> {
-    let subnet_public_key = verify_subnet_public_key(certificate, subnet_id, root_key)
-        .map_err(|err| format!("certificate: {err}"))?;
-    let cup = verify_cup(cup, &subnet_public_key).map_err(|err| format!("CUP: {err}"))?;
-    let manifest =
-        decode_and_validate_manifest(manifest, &cup).map_err(|err| format!("manifest: {err}"))?;
-    Ok((cup, manifest))
+    Ok(())
 }
 
 /// Returns the public key of `subnet_id` that `certificate`, a CBOR encoded
@@ -221,7 +261,7 @@ fn lookup_subnet_public_key(
 }
 
 /// The parts of a CUP that the validation looks at.
-struct Cup {
+pub(crate) struct Cup {
     height: u64,
     /// The batch time of the state the CUP refers to, in nanoseconds since the
     /// Unix epoch.
@@ -232,7 +272,7 @@ struct Cup {
 }
 
 impl Cup {
-    fn into_info(self, subnet_id: Principal) -> CupInfo {
+    pub(crate) fn into_info(self, subnet_id: Principal) -> CupInfo {
         CupInfo {
             subnet_id,
             height: self.height,
@@ -281,13 +321,4 @@ fn verify_cup(bytes: &[u8], subnet_public_key: &BlsPublicKey) -> Result<Cup, Str
     verify_bls_signature(&proto.signature, &message, subnet_public_key)
         .map_err(|()| "the signature of the CUP is invalid".to_string())?;
     Ok(cup)
-}
-
-/// Decodes a protobuf encoded `state.sync.v1.Manifest` and checks that its root
-/// hash is the state hash of `cup`.
-fn decode_and_validate_manifest(bytes: &[u8], cup: &Cup) -> Result<Manifest, String> {
-    let manifest = decode_manifest(bytes)?;
-    let state_hash = CryptoHashOfState::from(CryptoHash(cup.state_hash.clone()));
-    validate_manifest(&manifest, &state_hash).map_err(|err| err.to_string())?;
-    Ok(manifest)
 }

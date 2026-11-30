@@ -7,7 +7,13 @@ use ic_base_types::PrincipalId;
 use ic_certification::{Certificate, Delegation, HashTree, fork, label, leaf};
 use ic_protobuf::types::v1 as pb;
 use ic_state_manifest::{
-    Manifest, builder::ManifestBuilder, encode_manifest, manifest_hash, merge::merge_manifests,
+    ChunkInfo, DEFAULT_CHUNK_SIZE, FileInfo, Manifest,
+    builder::ManifestBuilder,
+    encode_manifest,
+    hash::{ManifestHash, file_hasher},
+    manifest_hash,
+    merge::merge_manifests,
+    write_chunk_hash,
 };
 use ic_subnet_merging_canister::{
     AppendChunkArgs, Artifact, CupInfo, InitArgs, MAINNET_ROOT_KEY_DER, Merge, SubmitMergeArgs,
@@ -26,10 +32,38 @@ use ic_types::{
 use ic_verify_bls_signature::PrivateKey;
 use pocket_ic::{PocketIc, PocketIcBuilder, RejectResponse};
 use prost::Message;
+use std::ops::Range;
+use std::path::PathBuf;
 
 /// The size of the chunks that artifacts are uploaded in, small enough that
 /// every artifact takes several chunks.
 const CHUNK_SIZE: usize = 100;
+
+/// The size of the chunks that the artifacts of a mainnet-sized merge are
+/// uploaded in: as large as an ingress message to an application subnet
+/// (2 MiB) allows, with room for the rest of the message.
+const MAINNET_SIZED_CHUNK_SIZE: usize = 1_900_000;
+
+/// The number of canisters on each of the two subnets of a mainnet-sized merge,
+/// so that the merged subnet hosts about 100k canisters, like the largest
+/// subnets of the ICP mainnet.
+const MAINNET_SIZED_CANISTERS_PER_SUBNET: u64 = 50_000;
+
+/// The files of every canister of a mainnet-sized merge, with their sizes: four
+/// small files of a single chunk and a memory of five chunks, so that the
+/// merged state is about 500 GiB, like the largest states of the ICP mainnet.
+const MAINNET_SIZED_CANISTER_FILES: [(&str, u64); 5] = [
+    ("canister.pbuf", 1_000),
+    ("queues.pbuf", 100),
+    ("software.wasm", 500_000),
+    ("stable_memory.bin", 100_000),
+    ("vmemory_0.bin", 5 * DEFAULT_CHUNK_SIZE as u64),
+];
+
+/// The maximum number of instructions an update call may take on an
+/// application subnet (`MAX_INSTRUCTIONS_PER_MESSAGE` in
+/// `rs/config/src/subnet_config.rs`). System subnets allow more.
+const MAX_INSTRUCTIONS_PER_UPDATE_CALL: u64 = 40_000_000_000;
 
 fn private_key(seed: u8) -> PrivateKey {
     let mut bytes = [0; 32];
@@ -127,6 +161,55 @@ fn manifest(files: &[(&str, &[u8])]) -> Manifest {
     builder.build().unwrap()
 }
 
+/// A file of `size_bytes` at `path`, with its chunks.
+fn file_with_chunks(path: String, size_bytes: u64) -> (FileInfo, Vec<ChunkInfo>) {
+    let chunk_size = DEFAULT_CHUNK_SIZE as u64;
+    let chunks: Vec<_> = (0..size_bytes.div_ceil(chunk_size))
+        .map(|index| {
+            let offset = index * chunk_size;
+            // Any hash will do, as the canister does not see the chunks.
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&index.to_be_bytes());
+            ChunkInfo {
+                // Set by `ManifestBuilder::append`.
+                file_index: 0,
+                size_bytes: chunk_size.min(size_bytes - offset) as u32,
+                offset,
+                hash,
+            }
+        })
+        .collect();
+    let mut hasher = file_hasher();
+    (chunks.len() as u32).update_hash(&mut hasher);
+    for chunk in &chunks {
+        write_chunk_hash(&mut hasher, chunk, CURRENT_STATE_SYNC_VERSION);
+    }
+    let file = FileInfo {
+        relative_path: PathBuf::from(path),
+        size_bytes,
+        hash: hasher.finish(),
+    };
+    (file, chunks)
+}
+
+/// A manifest of a mainnet-sized state, with the canisters of the given IDs,
+/// each with `MAINNET_SIZED_CANISTER_FILES`, and with `system_metadata` as its
+/// system metadata.
+fn mainnet_sized_manifest(canister_ids: Range<u64>, system_metadata: &[u8]) -> Manifest {
+    let mut builder = ManifestBuilder::new(CURRENT_STATE_SYNC_VERSION);
+    for canister_id in canister_ids {
+        for (name, size_bytes) in MAINNET_SIZED_CANISTER_FILES {
+            // Named like the directories of canisters in checkpoints, i.e. by
+            // the hex encoding of the canister ID, in the order of their names.
+            let path = format!("canister_states/{canister_id:016x}0101/{name}");
+            let (file, chunks) = file_with_chunks(path, size_bytes);
+            builder.append(&file, &chunks);
+        }
+    }
+    builder.append_single_chunk_file("system_metadata.pbuf", system_metadata);
+    builder.build().unwrap()
+}
+
 /// The artifacts of a merge, and the CUPs the canister is expected to record
 /// for it.
 #[derive(Clone)]
@@ -157,8 +240,6 @@ impl Submission {
     /// A valid merge, where the certificate of the source subnet is signed with
     /// the root key and the one of the destination subnet through a delegation.
     fn new(keys: &Keys) -> Self {
-        let source_subnet_id = subnet_id(1);
-        let destination_subnet_id = subnet_id(2);
         let source_manifest = manifest(&[
             ("canister_states/00000000001000000101/canister.pbuf", b"c2"),
             ("system_metadata.pbuf", b"source"),
@@ -167,21 +248,41 @@ impl Submission {
             ("canister_states/00000000000000010101/canister.pbuf", b"c1"),
             ("system_metadata.pbuf", b"destination"),
         ]);
-        let merged_manifest = merge_manifests(&destination_manifest, &source_manifest).unwrap();
+        Self::with_manifests(keys, &source_manifest, &destination_manifest)
+    }
+
+    /// Like `new`, but for mainnet-sized states with `canisters_per_subnet`
+    /// canisters on each subnet.
+    fn mainnet_sized(keys: &Keys, canisters_per_subnet: u64) -> Self {
+        let destination_manifest = mainnet_sized_manifest(0..canisters_per_subnet, b"destination");
+        let source_manifest =
+            mainnet_sized_manifest(canisters_per_subnet..2 * canisters_per_subnet, b"source");
+        Self::with_manifests(keys, &source_manifest, &destination_manifest)
+    }
+
+    /// Like `new`, but for states with the given manifests.
+    fn with_manifests(
+        keys: &Keys,
+        source_manifest: &Manifest,
+        destination_manifest: &Manifest,
+    ) -> Self {
+        let source_subnet_id = subnet_id(1);
+        let destination_subnet_id = subnet_id(2);
+        let merged_manifest = merge_manifests(destination_manifest, source_manifest).unwrap();
         let expected = Merge {
             source_cup: CupInfo {
                 subnet_id: source_subnet_id,
                 height: 1_000,
                 time_nanos: 10,
                 registry_version: 100,
-                state_hash: manifest_hash(&source_manifest).to_vec(),
+                state_hash: manifest_hash(source_manifest).to_vec(),
             },
             destination_cup: CupInfo {
                 subnet_id: destination_subnet_id,
                 height: 2_000,
                 time_nanos: 20,
                 registry_version: 101,
-                state_hash: manifest_hash(&destination_manifest).to_vec(),
+                state_hash: manifest_hash(destination_manifest).to_vec(),
             },
             merged_cup: CupInfo {
                 subnet_id: destination_subnet_id,
@@ -205,7 +306,7 @@ impl Submission {
                 Artifact::SourceCup,
                 cup(&expected.source_cup, Some(&keys.source)),
             ),
-            (Artifact::SourceManifest, encode_manifest(&source_manifest)),
+            (Artifact::SourceManifest, encode_manifest(source_manifest)),
             (
                 Artifact::DestinationCertificate,
                 encode_certificate(&delegated_certificate(
@@ -220,7 +321,7 @@ impl Submission {
             ),
             (
                 Artifact::DestinationManifest,
-                encode_manifest(&destination_manifest),
+                encode_manifest(destination_manifest),
             ),
             (Artifact::MergedCup, cup(&expected.merged_cup, None)),
             (Artifact::MergedManifest, encode_manifest(&merged_manifest)),
@@ -299,13 +400,17 @@ impl Setup {
     }
 
     fn upload(&self, artifacts: &[(Artifact, Vec<u8>)]) {
+        self.upload_in_chunks(artifacts, CHUNK_SIZE);
+    }
+
+    fn upload_in_chunks(&self, artifacts: &[(Artifact, Vec<u8>)], chunk_size: usize) {
         for (artifact, bytes) in artifacts {
-            for (index, chunk) in bytes.chunks(CHUNK_SIZE).enumerate() {
+            for (index, chunk) in bytes.chunks(chunk_size).enumerate() {
                 self.append_chunk(
                     self.uploader,
                     &AppendChunkArgs {
                         artifact: *artifact,
-                        offset: (index * CHUNK_SIZE) as u64,
+                        offset: (index * chunk_size) as u64,
                         chunk: chunk.to_vec(),
                     },
                 )
@@ -362,6 +467,25 @@ impl Setup {
             )
             .unwrap();
         Decode!(&reply, Option<Merge>).unwrap()
+    }
+
+    /// The steps of `submit_merge`, each with the number of instructions of the
+    /// message it ran in, as logged by the canister.
+    fn submit_merge_steps(&self) -> Vec<(String, u64)> {
+        let logs = self
+            .pic
+            .fetch_canister_logs(self.canister_id, self.controller)
+            .unwrap();
+        logs.iter()
+            .filter_map(|record| {
+                let message = String::from_utf8_lossy(&record.content);
+                let (step, instructions) = message
+                    .strip_prefix("submit_merge: ")?
+                    .strip_suffix(" instructions.")?
+                    .rsplit_once(" took ")?;
+                Some((step.to_string(), instructions.parse().ok()?))
+            })
+            .collect()
     }
 
     fn upgrade(&self) {
@@ -475,6 +599,44 @@ fn chunks_must_be_appended_in_order() {
 
     setup.clear_staged();
     assert_eq!(setup.staged_sizes(), vec![]);
+}
+
+#[test]
+fn rejects_merges_whose_artifacts_change_during_the_validation() {
+    let keys = Keys::new();
+    let setup = Setup::new(&keys);
+    // Large enough for the validation to take more instructions (about 5B) than
+    // a round may (4B), i.e. several rounds.
+    let merge = Submission::mainnet_sized(&keys, MAINNET_SIZED_CANISTERS_PER_SUBNET / 5);
+    setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
+
+    // The artifacts are discarded after the first round of the validation.
+    let submission = setup
+        .pic
+        .submit_call(
+            setup.canister_id,
+            setup.uploader,
+            "submit_merge",
+            Encode!(&SubmitMergeArgs {
+                source_subnet_id: merge.source_subnet_id,
+                destination_subnet_id: merge.destination_subnet_id,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    setup.pic.tick();
+    setup.clear_staged();
+    let err = setup.pic.await_call(submission).unwrap_err().reject_message;
+    assert!(
+        err.contains("The staged artifacts changed during the validation."),
+        "{err}"
+    );
+    assert_eq!(setup.merge(merge.source_subnet_id), None);
+
+    // Submitting them anew succeeds.
+    setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
+    setup.submit(&merge).unwrap();
+    assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
 }
 
 #[test]
@@ -669,4 +831,42 @@ fn rejects_invalid_merges() {
     setup.clear_staged();
     setup.upload_and_submit(&valid).unwrap();
     assert_eq!(setup.merge(valid.source_subnet_id), Some(valid.expected));
+}
+
+#[test]
+fn records_a_mainnet_sized_merge_within_the_instruction_limit() {
+    let keys = Keys::new();
+    let setup = Setup::new(&keys);
+    let merge = Submission::mainnet_sized(&keys, MAINNET_SIZED_CANISTERS_PER_SUBNET);
+    for (artifact, bytes) in &merge.artifacts {
+        println!("{artifact:?}: {} bytes", bytes.len());
+    }
+
+    setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
+    setup.submit(&merge).unwrap();
+    assert_eq!(
+        setup.merge(merge.source_subnet_id),
+        Some(merge.expected.clone())
+    );
+
+    // `submit_merge` takes more instructions than a single message may, but
+    // none of the messages of its steps does.
+    let steps = setup.submit_merge_steps();
+    for (step, instructions) in &steps {
+        println!(
+            "{step}: {instructions} instructions, {:.1}% of the limit of an update call on an \
+             application subnet",
+            100.0 * *instructions as f64 / MAX_INSTRUCTIONS_PER_UPDATE_CALL as f64
+        );
+        assert!(
+            *instructions <= MAX_INSTRUCTIONS_PER_UPDATE_CALL,
+            "{step} took {instructions} instructions, more than the limit of \
+             {MAX_INSTRUCTIONS_PER_UPDATE_CALL}"
+        );
+    }
+    let total: u64 = steps.iter().map(|(_, instructions)| instructions).sum();
+    println!(
+        "submit_merge took {total} instructions in {} messages",
+        steps.len()
+    );
 }
