@@ -82,8 +82,9 @@ fn do_copy_with_state_layouts(
         }
     }
 
-    // Left by an earlier release, which persisted the manifests of all checkpoints there. It ran
-    // after any manifest file was written, so it takes precedence (as in the state manager).
+    // Left by an earlier release, which persisted the manifests of all
+    // checkpoints there. It ran after any manifest file was written, so it
+    // takes precedence (as in the state manager).
     let src_metadata = load_states_metadata_if_any(src_layout)?;
     // Likewise, it takes precedence over the manifest files at the destination.
     let mut dst_metadata = load_states_metadata_if_any(dst_layout)?;
@@ -137,9 +138,9 @@ fn load_states_metadata_if_any(layout: &StateLayout) -> Result<Option<pb::States
         .map_err(|e| format!("Failed to read metadata: {e}"))
 }
 
-/// Returns the persisted manifest of the source checkpoint at `src_height`, if any: its entry in
-/// `src_metadata` (the source's states metadata, if any), else its manifest file. An undecodable
-/// manifest file counts as none.
+/// Returns the persisted manifest of the source checkpoint at `src_height`, if
+/// any: its entry in `src_metadata` (the source's states metadata, if any),
+/// else its manifest file. An undecodable manifest file counts as none.
 fn source_manifest(
     src_layout: &StateLayout,
     src_height: Height,
@@ -155,8 +156,9 @@ fn source_manifest(
     }
 }
 
-/// Persists `manifest` as that of the destination checkpoint at `dst_height`. Without one,
-/// removes any manifest file there, which would be another checkpoint's.
+/// Persists `manifest` as that of the destination checkpoint at `dst_height`.
+/// Without one, removes any manifest file there, which would be another
+/// checkpoint's.
 fn write_manifest(
     dst_layout: &StateLayout,
     dst_height: Height,
@@ -312,7 +314,8 @@ mod tests {
         let env = StateMachineBuilder::new().build();
         env.checkpointed_tick();
         env.state_manager.flush_tip_channel();
-        // As left by an earlier release: the manifest in the states metadata only.
+        // As left by an earlier release: the manifest in the states metadata
+        // only.
         let src_layout = env.state_manager.state_layout();
         let manifest = std::fs::read(src_layout.manifest_file(Height::new(1))).unwrap();
         let mut states_metadata = pb::StatesMetadata::default();
@@ -365,7 +368,8 @@ mod tests {
             &MetricsRegistry::new(),
         )
         .unwrap();
-        // As left by an earlier release, with an entry for another checkpoint at height 4.
+        // As left by an earlier release, with an entry for another checkpoint
+        // at height 4.
         let mut states_metadata = pb::StatesMetadata::default();
         states_metadata
             .by_height

@@ -463,10 +463,11 @@ impl Recovery {
         ]
     }
 
-    /// Whether `path`, one of `get_state_includes_with_given_checkpoint` (relative to the state
-    /// directory or not), holds persisted manifests. The state manager recomputes them if missing,
-    /// so they are only transferred if present: the checkpoint's manifest file, or the states
-    /// metadata, where earlier releases persisted the manifests of all checkpoints.
+    /// Whether `path`, one of `get_state_includes_with_given_checkpoint`
+    /// (relative to the state directory or not), holds persisted manifests. The
+    /// state manager recomputes them if missing, so they are only transferred
+    /// if present: the checkpoint's manifest file, or the states metadata,
+    /// where earlier releases persisted the manifests of all checkpoints.
     pub fn is_optional_state_include(path: &Path) -> bool {
         let path = path.strip_prefix(IC_STATE).unwrap_or(path);
         path == Path::new(STATES_METADATA) || path.starts_with(MANIFESTS_DIR)
@@ -1357,8 +1358,8 @@ mod tests {
         )
         .unwrap();
 
-        // Test: with specified download height, should include the checkpoint at the download
-        // height, and the persisted manifests
+        // Test: with specified download height, should include the checkpoint
+        // at the download height, and the persisted manifests
         let includes = Recovery::get_ic_state_includes(
             &logger,
             ExecutionMode::Local,

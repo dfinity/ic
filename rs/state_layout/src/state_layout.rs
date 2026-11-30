@@ -591,7 +591,8 @@ impl TipHandler {
 }
 
 enum CheckpointRemovalRequest {
-    /// Removes the checkpoint moved to `checkpoint` (under `fs_tmp`) and its manifest file.
+    /// Removes the checkpoint moved to `checkpoint` (under `fs_tmp`) and its
+    /// manifest file.
     Remove {
         checkpoint: PathBuf,
         manifest_file: PathBuf,
@@ -868,7 +869,8 @@ impl StateLayout {
         Ok(heights)
     }
 
-    /// Removes the manifests persisted for `heights` (see `manifest_file`), durably.
+    /// Removes the manifests persisted for `heights` (see `manifest_file`),
+    /// durably.
     pub fn remove_manifests(&self, heights: &[Height]) -> std::io::Result<()> {
         for height in heights {
             match std::fs::remove_file(self.manifest_file(*height)) {
@@ -879,7 +881,8 @@ impl StateLayout {
         sync_path(self.manifests())
     }
 
-    /// Removes every file in the manifests directory (see `manifest_file`), durably.
+    /// Removes every file in the manifests directory (see `manifest_file`),
+    /// durably.
     pub fn remove_all_manifests(&self) -> std::io::Result<()> {
         for entry in std::fs::read_dir(self.manifests())? {
             std::fs::remove_file(entry?.path())?;
@@ -887,8 +890,8 @@ impl StateLayout {
         sync_path(self.manifests())
     }
 
-    /// Removes the manifest persisted for the checkpoint at `height`, if any (see
-    /// `manifest_file`).
+    /// Removes the manifest persisted for the checkpoint at `height`, if any
+    /// (see `manifest_file`).
     fn remove_manifest_file(&self, height: Height) {
         remove_manifest_file(&self.log, &self.metrics, &self.manifest_file(height));
     }
