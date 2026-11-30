@@ -5,7 +5,7 @@ use crate::{
     checkpoint::validate_and_finalize_checkpoint_and_remove_unverified_marker,
     compute_bundled_manifest,
     manifest::{BaseManifestInfo, RehashManifest},
-    release_lock_and_persist_metadata,
+    release_lock_and_persist_metadata_and_manifest,
     state_sync::types::{
         FILE_GROUP_CHUNK_ID_OFFSET, MANIFEST_CHUNK_ID_OFFSET, MAX_SUPPORTED_STATE_SYNC_VERSION,
     },
@@ -168,6 +168,7 @@ pub(crate) enum TipRequest {
         height: Height,
         states: Arc<parking_lot::RwLock<SharedState>>,
         persist_metadata_guard: Arc<Mutex<()>>,
+        persist_manifest_into_checkpoint: bool,
         manifest_receiver: Receiver<crate::BundledManifest>,
     },
     /// Wait for the message to be executed and notify back via sender.
@@ -605,6 +606,7 @@ pub(crate) fn spawn_tip_thread(
                             height,
                             states,
                             persist_metadata_guard,
+                            persist_manifest_into_checkpoint,
                             manifest_receiver,
                         } => {
                             let _timer = request_timer(&metrics, "wait_for_manifest");
@@ -622,6 +624,7 @@ pub(crate) fn spawn_tip_thread(
                                 &persist_metadata_guard,
                                 height,
                                 bundled_manifest,
+                                persist_manifest_into_checkpoint,
                             );
                             tip_state.latest_checkpoint_state.has_manifest = true;
                         }
@@ -1799,7 +1802,8 @@ fn handle_compute_manifest_request(
 }
 
 /// Publishes a `BundledManifest` (computed asynchronously by the manifest thread)
-/// into `states` and persists the metadata. Called from the tip thread's
+/// into `states` and persists it (also into the checkpoint, if
+/// `persist_manifest_into_checkpoint`). Called from the tip thread's
 /// `WaitForManifest` handler, i.e. after the checkpoint has been verified, so the
 /// manifest only becomes visible to Consensus once the checkpoint is verified.
 fn publish_bundled_manifest(
@@ -1810,6 +1814,7 @@ fn publish_bundled_manifest(
     persist_metadata_guard: &Arc<Mutex<()>>,
     height: Height,
     bundled_manifest: crate::BundledManifest,
+    persist_manifest_into_checkpoint: bool,
 ) {
     match state_layout.checkpoint_status(height) {
         Ok(CheckpointStatus::Verified) => {}
@@ -1831,7 +1836,15 @@ fn publish_bundled_manifest(
     if let Some(metadata) = states.states_metadata.get_mut(&height) {
         metadata.bundled_manifest = Some(bundled_manifest);
     }
-    release_lock_and_persist_metadata(log, metrics, state_layout, states, persist_metadata_guard);
+    release_lock_and_persist_metadata_and_manifest(
+        log,
+        metrics,
+        state_layout,
+        states,
+        persist_metadata_guard,
+        height,
+        persist_manifest_into_checkpoint,
+    );
 }
 
 #[cfg(test)]
@@ -1895,6 +1908,7 @@ mod test {
                 &Arc::new(Mutex::new(())),
                 Height::new(1),
                 bundled_manifest,
+                true,
             );
 
             assert!(states.read().states_metadata.is_empty());

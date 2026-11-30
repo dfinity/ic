@@ -26,8 +26,8 @@ use ic_crypto_sha2::Sha256;
 use ic_logger::{ReplicaLogger, error, fatal, replica_logger::no_op_logger};
 use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
-    BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, QUEUES_FILE, ReadOnly, SNAPSHOT_FILE,
-    STATE_SYNC_CHECKPOINT_MARKER, UNVERIFIED_CHECKPOINT_MARKER, WASM_FILE,
+    BIN_FILE, CANISTER_FILE, CHECKPOINT_MANIFEST_FILE, CheckpointLayout, OVERLAY, QUEUES_FILE,
+    ReadOnly, SNAPSHOT_FILE, STATE_SYNC_CHECKPOINT_MARKER, UNVERIFIED_CHECKPOINT_MARKER, WASM_FILE,
 };
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash, state_sync::StateSyncVersion};
 use ic_utils::thread::parallel_map;
@@ -790,6 +790,7 @@ fn file_with_size_or_dir(
         );
         let unverified_checkpoint_marker = OsStr::new(UNVERIFIED_CHECKPOINT_MARKER);
         let state_sync_checkpoint_marker = OsStr::new(STATE_SYNC_CHECKPOINT_MARKER);
+        let checkpoint_manifest_file = OsStr::new(CHECKPOINT_MANIFEST_FILE);
         let mut children = Vec::new();
         for entry_result in absolute_path
             .read_dir()
@@ -808,6 +809,10 @@ fn file_with_size_or_dir(
             // Skip checkpoint marker files, they are never part of a manifest. Skipping
             // them by name avoids both including them and racing their removal.
             if name == unverified_checkpoint_marker || name == state_sync_checkpoint_marker {
+                continue;
+            }
+            // The manifest persisted at the checkpoint's root describes the other files.
+            if relative_path.as_os_str().is_empty() && name == checkpoint_manifest_file {
                 continue;
             }
             children.push(relative_path.join(name));
