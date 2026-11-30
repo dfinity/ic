@@ -75,6 +75,8 @@ pub const STATS_FILE: &str = "stats.pbuf";
 pub const WASM_FILE: &str = "software.wasm";
 pub const UNVERIFIED_CHECKPOINT_MARKER: &str = "unverified_checkpoint_marker";
 pub const STATE_SYNC_CHECKPOINT_MARKER: &str = "state_sync_checkpoint_marker";
+/// A checkpoint's manifest, persisted into it (see `CheckpointLayout::manifest_file`).
+pub const CHECKPOINT_MANIFEST_FILE: &str = "manifest.pbuf";
 pub const OVERLAY: &str = "overlay";
 pub const VMEMORY_0: &str = "vmemory_0";
 pub const STABLE_MEMORY: &str = "stable_memory";
@@ -348,6 +350,7 @@ struct CheckpointRefData {
 /// │      │           ├── stable_memory.bin
 /// │      │           └── vmemory_0.bin
 /// │      ├── ingress_history.pbuf
+/// │      ├── manifest.pbuf
 /// │      ├── split_from.pbuf
 /// │      ├── subnet_merged.pbuf
 /// │      ├── subnet_queues.pbuf
@@ -1826,6 +1829,14 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
 
     pub fn state_sync_checkpoint_marker(&self) -> PathBuf {
         self.0.root.join(STATE_SYNC_CHECKPOINT_MARKER)
+    }
+
+    /// The checkpoint's manifest, if persisted into the checkpoint (once published). It is not part
+    /// of the manifest (nor of state sync), and a tip reset skips it like all protobufs, so it
+    /// moves and goes away with its checkpoint, and only copies of the checkpoint get it. Anything
+    /// that derives a different checkpoint from this one must leave it out.
+    pub fn manifest_file(&self) -> PathBuf {
+        self.0.root.join(CHECKPOINT_MANIFEST_FILE)
     }
 
     pub fn canister_ids(&self) -> Result<Vec<CanisterId>, LayoutError> {
