@@ -72,12 +72,12 @@
     "sha256": "7a628302f262b2453c11abcbb58ee7d5bcb7c424dc3f3635eef32588720a66ff"
   },
   "governance": {
-    "rev": "1675f59a8247387ff6fa1b42bb6d907402e3a27b",
-    "sha256": "20869d3fb2c538bb56306f083a8cd2470bcf9aeba5f8bda21300206c87525a95"
+    "rev": "3925f1e7e16cda257960604fa89d6470b56f6a05",
+    "sha256": "b2f3010fa4471ca90cfe4f36de2b4d23d56f8d072976899068b3a769e1cc0b3c"
   },
   "governance-canister_test": {
-    "rev": "1675f59a8247387ff6fa1b42bb6d907402e3a27b",
-    "sha256": "10f018b55ac23c23ea0f235e5acaf1a29ff98a08ce58f00f5ebddae159c2c748"
+    "rev": "3925f1e7e16cda257960604fa89d6470b56f6a05",
+    "sha256": "afa8a8f29aeddbcfb26f9953fd6a4d36fd42bc0031ceb99d60c0c7a7b6fdb949"
   },
   "index": {
     "rev": "3ae3649a2366aaca83404b692fc58e4c6e604a25",
