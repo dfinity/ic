@@ -329,9 +329,9 @@ fn demangle_bounds_expanding_symbol() {
 fn demangle_truncates_on_char_boundary() {
     use super::{MAX_BACKTRACE_FUNCTION_NAME_BYTES, demangle};
 
-    // Two bytes per character, starting at an odd offset, so that the bound
-    // falls in the middle of a character.
-    let name = demangle(&format!("a{}", "é".repeat(1_000)));
-    assert!(name.len() <= MAX_BACKTRACE_FUNCTION_NAME_BYTES);
-    assert_eq!(name, format!("a{}...", "é".repeat(254)));
+    // Two bytes per character and an odd number of bytes available before the
+    // truncation marker, so that the bound falls in the middle of a character.
+    let name = demangle(&"é".repeat(1_000));
+    assert_eq!(name.len(), MAX_BACKTRACE_FUNCTION_NAME_BYTES - 1);
+    assert_eq!(name, format!("{}...", "é".repeat(254)));
 }
