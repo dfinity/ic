@@ -8,8 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Assembles the checkpoint at `output` from the checkpoints at `base` and
-/// `source`: it holds everything of `base` but its persisted manifest (see
-/// `CheckpointLayout::manifest_file`), with the canisters and canister
+/// `source`: it holds everything of `base`, with the canisters and canister
 /// snapshots of `source` added to those of `base`, and is marked as the product
 /// of a subnet merge.
 ///
@@ -101,17 +100,6 @@ fn assemble(base: &Path, source: &Path, output: &Path) -> Result<(), String> {
     // the checkpoint, which do not depend on one.
     let layout = CheckpointLayout::<WriteOnly>::new_untracked(output.to_path_buf(), Height::new(0))
         .map_err(|err| format!("failed to create the checkpoint layout: {err:?}"))?;
-    // It describes `base`, not the merged checkpoint.
-    let manifest_file = layout.manifest_file();
-    match fs::remove_file(&manifest_file) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!(
-                "failed to remove {}: {err}",
-                manifest_file.display()
-            ));
-        }
-        _ => {}
-    }
     layout
         .subnet_merged_marker()
         .serialize(pb_metadata::SubnetMerged { merged: true })
@@ -186,8 +174,8 @@ fn read_dir(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
 mod tests {
     use super::*;
     use ic_state_layout::{
-        CANISTER_FILE, CHECKPOINT_MANIFEST_FILE, CompleteCheckpointLayout, SNAPSHOT_FILE,
-        SUBNET_MERGED_FILE, SYSTEM_METADATA_FILE,
+        CANISTER_FILE, CompleteCheckpointLayout, SNAPSHOT_FILE, SUBNET_MERGED_FILE,
+        SYSTEM_METADATA_FILE,
     };
     use std::os::unix::fs::MetadataExt;
     use tempfile::TempDir;
@@ -416,19 +404,5 @@ mod tests {
 
         assert_eq!(entries(&output.join(CANISTER_STATES_DIR)), ["c1", "c2"]);
         assert_eq!(entries(&output.join(SNAPSHOTS_DIR)), ["c1"]);
-    }
-
-    #[test]
-    fn merged_checkpoint_does_not_get_the_base_checkpoints_manifest() {
-        let tmp = TempDir::new().unwrap();
-        let base = checkpoint(tmp.path(), "base", &["c1"]);
-        fs::write(base.join(CHECKPOINT_MANIFEST_FILE), "base manifest").unwrap();
-        let source = checkpoint(tmp.path(), "source", &["c2"]);
-        let output = tmp.path().join("merged");
-
-        do_merge(base.clone(), source, output.clone()).unwrap();
-
-        assert!(!output.join(CHECKPOINT_MANIFEST_FILE).exists());
-        assert!(base.join(CHECKPOINT_MANIFEST_FILE).exists());
     }
 }

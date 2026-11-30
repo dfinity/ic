@@ -75,8 +75,8 @@ pub const STATS_FILE: &str = "stats.pbuf";
 pub const WASM_FILE: &str = "software.wasm";
 pub const UNVERIFIED_CHECKPOINT_MARKER: &str = "unverified_checkpoint_marker";
 pub const STATE_SYNC_CHECKPOINT_MARKER: &str = "state_sync_checkpoint_marker";
-/// A checkpoint's manifest, persisted into it (see `CheckpointLayout::manifest_file`).
-pub const CHECKPOINT_MANIFEST_FILE: &str = "manifest.pbuf";
+/// The directory of the persisted manifests (see `StateLayout::manifest_file`).
+pub const MANIFESTS_DIR: &str = "manifests";
 pub const OVERLAY: &str = "overlay";
 pub const VMEMORY_0: &str = "vmemory_0";
 pub const STABLE_MEMORY: &str = "stable_memory";
@@ -308,7 +308,8 @@ struct CheckpointRefData {
 ///
 /// ```text
 /// <root>
-/// ├── states_metadata.pbuf
+/// ├── manifests
+/// │   └── <hex(round)>.pbuf
 /// │
 /// │── tip
 /// │   ├── canister_states
@@ -350,7 +351,6 @@ struct CheckpointRefData {
 /// │      │           ├── stable_memory.bin
 /// │      │           └── vmemory_0.bin
 /// │      ├── ingress_history.pbuf
-/// │      ├── manifest.pbuf
 /// │      ├── split_from.pbuf
 /// │      ├── subnet_merged.pbuf
 /// │      ├── subnet_queues.pbuf
@@ -592,8 +592,14 @@ impl TipHandler {
 }
 
 enum CheckpointRemovalRequest {
-    Remove(PathBuf),
-    Wait { sender: Sender<()> },
+    /// Removes the checkpoint moved to `checkpoint` (under `fs_tmp`) and its manifest file.
+    Remove {
+        checkpoint: PathBuf,
+        manifest_file: PathBuf,
+    },
+    Wait {
+        sender: Sender<()>,
+    },
 }
 
 fn spawn_checkpoint_removal_thread(
@@ -611,8 +617,12 @@ fn spawn_checkpoint_removal_thread(
             .spawn(move || {
                 while let Ok(req) = checkpoint_removal_receiver.recv() {
                     match req {
-                        CheckpointRemovalRequest::Remove(path) => {
+                        CheckpointRemovalRequest::Remove {
+                            checkpoint: path,
+                            manifest_file,
+                        } => {
                             debug_assert_eq!(path.parent().unwrap().file_name().unwrap(), "fs_tmp",);
+                            remove_manifest_file(&log, &manifest_file);
                             let start = Instant::now();
                             if let Err(err) = std::fs::remove_dir_all(&path) {
                                 error!(
@@ -698,6 +708,7 @@ impl StateLayout {
         WriteOnly::check_dir(&self.checkpoints())?;
         WriteOnly::check_dir(&self.diverged_checkpoints())?;
         WriteOnly::check_dir(&self.diverged_state_markers())?;
+        WriteOnly::check_dir(&self.manifests())?;
         WriteOnly::check_dir(&self.fs_tmp())?;
         WriteOnly::check_dir(&self.tip_path())?;
         WriteOnly::check_dir(&self.tmp())?;
@@ -706,6 +717,7 @@ impl StateLayout {
             &self.checkpoints(),
             &self.diverged_checkpoints(),
             &self.diverged_state_markers(),
+            &self.manifests(),
         ] {
             sync_path(path).map_err(|err| LayoutError::IoError {
                 path: path.clone(),
@@ -817,9 +829,46 @@ impl StateLayout {
         Ok(())
     }
 
-    /// Returns the path to the serialized states metadata.
+    /// Returns the path to the states metadata, where earlier releases persisted the manifests of
+    /// all checkpoints.
     pub fn states_metadata(&self) -> PathBuf {
         self.root.join("states_metadata.pbuf")
+    }
+
+    /// Returns the directory holding the persisted manifests, one file per checkpoint (see
+    /// `manifest_file`).
+    pub fn manifests(&self) -> PathBuf {
+        self.root.join(MANIFESTS_DIR)
+    }
+
+    /// Returns the path of the manifest persisted for the checkpoint at `height`. Removing or
+    /// moving a checkpoint out of `checkpoints` removes its manifest file too.
+    pub fn manifest_file(&self, height: Height) -> PathBuf {
+        self.manifests()
+            .join(format!("{}.pbuf", Self::checkpoint_name(height)))
+    }
+
+    /// Returns the heights of the persisted manifests (see `manifest_file`), in ascending order.
+    /// Files with other names are ignored.
+    pub fn manifest_heights(&self) -> Result<Vec<Height>, LayoutError> {
+        let names = dir_file_names(&self.manifests()).map_err(|err| LayoutError::IoError {
+            path: self.manifests(),
+            message: format!("Failed to list the manifests (err kind: {:?})", err.kind()),
+            io_err: err,
+        })?;
+        let mut heights: Vec<_> = names
+            .iter()
+            .filter_map(|name| u64::from_str_radix(name.strip_suffix(".pbuf")?, 16).ok())
+            .map(Height::new)
+            .collect();
+        heights.sort_unstable();
+        Ok(heights)
+    }
+
+    /// Removes the manifest persisted for the checkpoint at `height`, if any (see
+    /// `manifest_file`).
+    fn remove_manifest_file(&self, height: Height) {
+        remove_manifest_file(&self.log, &self.manifest_file(height));
     }
 
     /// Returns scratchpad used during statesync
@@ -1155,7 +1204,10 @@ impl StateLayout {
             .set(self.checkpoint_removal_sender.len() as i64);
 
         self.checkpoint_removal_sender
-            .send(CheckpointRemovalRequest::Remove(tmp_path))
+            .send(CheckpointRemovalRequest::Remove {
+                checkpoint: tmp_path,
+                manifest_file: self.manifest_file(height),
+            })
             .expect("failed to send checkpoint removal request");
         info!(
             self.log,
@@ -1211,6 +1263,7 @@ impl StateLayout {
 
         // Drops drop_after_rename once the checkpoint path is renamed to tmp_path.
         std::mem::drop(drop_after_rename);
+        self.remove_manifest_file(height);
         std::fs::remove_dir_all(&tmp_path).map_err(|err| LayoutError::IoError {
             path: cp_path,
             message: format!(
@@ -1317,6 +1370,7 @@ impl StateLayout {
 
         match std::fs::rename(&cp_path, dst_path) {
             Ok(()) => {
+                self.remove_manifest_file(height);
                 for path in [&self.checkpoints(), &self.diverged_checkpoints()] {
                     sync_path(path).map_err(|err| LayoutError::IoError {
                         path: path.clone(),
@@ -1463,6 +1517,7 @@ impl StateLayout {
             message: format!("failed to archive checkpoint {height}"),
             io_err: err,
         })?;
+        self.remove_manifest_file(height);
 
         sync_path(&backups_dir).map_err(|err| LayoutError::IoError {
             path: backups_dir,
@@ -1829,14 +1884,6 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
 
     pub fn state_sync_checkpoint_marker(&self) -> PathBuf {
         self.0.root.join(STATE_SYNC_CHECKPOINT_MARKER)
-    }
-
-    /// The checkpoint's manifest, if persisted into the checkpoint (once published). It is not part
-    /// of the manifest (nor of state sync), and a tip reset skips it like all protobufs, so it
-    /// moves and goes away with its checkpoint, and only copies of the checkpoint get it. Anything
-    /// that derives a different checkpoint from this one must leave it out.
-    pub fn manifest_file(&self) -> PathBuf {
-        self.0.root.join(CHECKPOINT_MANIFEST_FILE)
     }
 
     pub fn canister_ids(&self) -> Result<Vec<CanisterId>, LayoutError> {
@@ -2938,6 +2985,21 @@ where
     /// Removes the file if it exists, else does nothing.
     pub fn try_delete_file(&self) -> Result<(), LayoutError> {
         try_remove_file(&self.path)
+    }
+}
+
+/// Removes the manifest file at `path`, if any. A failure is only logged: the state manager never
+/// uses a manifest file without its checkpoint, and removes such files at startup.
+fn remove_manifest_file(log: &ReplicaLogger, path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => error!(
+            log,
+            "Failed to remove manifest file {}: {}",
+            path.display(),
+            err
+        ),
     }
 }
 

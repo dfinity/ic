@@ -607,12 +607,10 @@ fn state_manager_test_with_state_sync_and_verifier_result<
     F: FnOnce(&MetricsRegistry, Arc<StateManagerImpl>, StateSync),
 >(
     should_pass_verification: bool,
-    update_config: impl FnOnce(&mut Config),
     f: F,
 ) {
     let tmp = tmpdir("sm");
-    let mut config = Config::new(tmp.path().into());
-    update_config(&mut config);
+    let config = Config::new(tmp.path().into());
     let metrics_registry = MetricsRegistry::new();
     let own_subnet = subnet_test_id(42);
     let verifier: Arc<dyn Verifier> = if should_pass_verification {
@@ -702,18 +700,7 @@ pub fn state_manager_test_with_state_sync<
 >(
     f: F,
 ) {
-    state_manager_test_with_state_sync_and_verifier_result(true, |_| {}, f)
-}
-
-/// Like `state_manager_test_with_state_sync`, with the state manager's config modified by
-/// `update_config`.
-pub fn state_manager_test_with_state_sync_and_config<
-    F: FnOnce(&MetricsRegistry, Arc<StateManagerImpl>, StateSync),
->(
-    update_config: impl FnOnce(&mut Config),
-    f: F,
-) {
-    state_manager_test_with_state_sync_and_verifier_result(true, update_config, f)
+    state_manager_test_with_state_sync_and_verifier_result(true, f)
 }
 
 pub fn state_manager_restart_test_deleting_metadata<Test>(test: Test)
@@ -753,16 +740,8 @@ where
 
         let restart_fn = Box::new(move |state_manager, starting_height| {
             drop(state_manager);
-            std::fs::remove_file(tmp.path().join("states_metadata.pbuf")).unwrap();
-            // And the manifests persisted into the checkpoints.
-            for checkpoint in std::fs::read_dir(tmp.path().join("checkpoints")).unwrap() {
-                std::fs::remove_file(
-                    checkpoint
-                        .unwrap()
-                        .path()
-                        .join(ic_state_layout::CHECKPOINT_MANIFEST_FILE),
-                )
-                .ok();
+            for file in std::fs::read_dir(tmp.path().join("manifests")).unwrap() {
+                std::fs::remove_file(file.unwrap().path()).unwrap();
             }
             make_state_manager(starting_height)
         });
@@ -795,31 +774,8 @@ where
         >,
     ),
 {
-    state_manager_restart_test_with_lsmt_and_config(lsmt_config, |_| {}, test)
-}
-
-/// Like `state_manager_restart_test_with_lsmt`, with the state managers' config modified by
-/// `update_config`.
-fn state_manager_restart_test_with_lsmt_and_config<Test>(
-    lsmt_config: LsmtConfig,
-    update_config: impl FnOnce(&mut Config),
-    test: Test,
-) where
-    Test: FnOnce(
-        &MetricsRegistry,
-        StateManagerImpl,
-        Box<
-            dyn Fn(
-                StateManagerImpl,
-                Option<Height>,
-                LsmtConfig,
-            ) -> (MetricsRegistry, StateManagerImpl),
-        >,
-    ),
-{
     let tmp = tmpdir("sm");
-    let mut config = Config::new(tmp.path().into());
-    update_config(&mut config);
+    let config = Config::new(tmp.path().into());
     let own_subnet = subnet_test_id(42);
     let verifier: Arc<dyn Verifier> = Arc::new(FakeVerifier::new());
 
@@ -865,24 +821,8 @@ where
         Box<dyn Fn(StateManagerImpl, Option<Height>) -> (MetricsRegistry, StateManagerImpl)>,
     ),
 {
-    state_manager_restart_test_with_config(|_| {}, test)
-}
-
-/// Like `state_manager_restart_test_with_metrics`, with the state managers' config modified by
-/// `update_config`.
-pub fn state_manager_restart_test_with_config<Test>(
-    update_config: impl FnOnce(&mut Config),
-    test: Test,
-) where
-    Test: FnOnce(
-        &MetricsRegistry,
-        StateManagerImpl,
-        Box<dyn Fn(StateManagerImpl, Option<Height>) -> (MetricsRegistry, StateManagerImpl)>,
-    ),
-{
-    state_manager_restart_test_with_lsmt_and_config(
+    state_manager_restart_test_with_lsmt(
         lsmt_config_default(),
-        update_config,
         |metrics, state_manager, restart_fn| {
             let restart_fn_simplified = Box::new(move |state_manager, starting_height| {
                 restart_fn(state_manager, starting_height, lsmt_config_default())

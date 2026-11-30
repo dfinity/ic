@@ -17,11 +17,6 @@ pub struct Config {
     /// A config for LSMT storage.
     #[serde(default = "lsmt_config_default")]
     pub lsmt_config: LsmtConfig,
-    /// Whether to also persist each published manifest into its checkpoint (see
-    /// `CheckpointLayout::manifest_file`). Such files are read at startup and left out of manifests
-    /// either way, so that a replica that wrote them can be rolled back to a release that does not.
-    #[serde(default = "persist_manifests_into_checkpoints_default")]
-    pub persist_manifests_into_checkpoints: FlagStatus,
 }
 
 impl Config {
@@ -30,7 +25,6 @@ impl Config {
             state_root,
             file_backed_memory_allocator: file_backed_memory_allocator_default(),
             lsmt_config: lsmt_config_default(),
-            persist_manifests_into_checkpoints: persist_manifests_into_checkpoints_default(),
         }
     }
 
@@ -46,10 +40,6 @@ impl Config {
 }
 
 fn file_backed_memory_allocator_default() -> FlagStatus {
-    FlagStatus::Disabled
-}
-
-fn persist_manifests_into_checkpoints_default() -> FlagStatus {
     FlagStatus::Disabled
 }
 
