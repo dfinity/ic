@@ -2620,6 +2620,8 @@ fn recomputes_metadata_on_restart_if_missing() {
     state_manager_restart_test(|state_manager, restart_fn| {
         let (_height, state) = state_manager.take_tip();
         state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        // The metadata is persisted once the checkpoint's manifest is published.
+        state_manager.wait_for_latest_checkpoint();
         std::fs::remove_file(state_manager.state_layout().states_metadata())
             .expect("Failed to remove states metadata");
         let cert_hashes = state_manager.list_state_hashes_to_certify();

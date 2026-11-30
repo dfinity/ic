@@ -1574,12 +1574,8 @@ impl StateManagerImpl {
             malicious_flags.clone(),
         );
         let persist_metadata_guard = Arc::new(Mutex::new(()));
-        let (_hash_thread_handle, hash_channel) = spawn_hash_thread(
-            state_layout.clone(),
-            persist_metadata_guard.clone(),
-            metrics.clone(),
-            log.clone(),
-        );
+        let (_hash_thread_handle, hash_channel) =
+            spawn_hash_thread(state_layout.clone(), metrics.clone(), log.clone());
 
         let starting_time = Instant::now();
         let loaded_states_metadata =
@@ -2425,8 +2421,6 @@ impl StateManagerImpl {
 
         let mut states = self.states.write();
 
-        let number_of_checkpoints = states.states_metadata.len();
-
         // We obtain the latest certified state inside the state mutex to avoid race conditions where new certifications might arrive
         let latest_certified_height = self.latest_certified_height();
 
@@ -2614,12 +2608,10 @@ impl StateManagerImpl {
             self.deallocator_thread.send(Box::new(metadata_to_keep));
         }
 
-        if number_of_checkpoints != states.states_metadata.len() {
-            // We removed a checkpoint, so states_metadata needs to be updated on disk
-            self.release_lock_and_persist_metadata(states);
-        } else {
-            drop(states);
-        }
+        // Not persisted: the file keeps the removed checkpoints' entries until the next manifest
+        // is published, and a restart ignores entries whose checkpoint is not on disk. Persisting
+        // here would make Consensus, which calls this, wait for the disk.
+        drop(states);
 
         #[cfg(debug_assertions)]
         {
@@ -3938,7 +3930,6 @@ enum HashRequest {
 
 fn spawn_hash_thread(
     state_layout: StateLayout,
-    persist_metadata_guard: Arc<Mutex<()>>,
     metrics: StateManagerMetrics,
     log: ReplicaLogger,
 ) -> (JoinOnDrop<()>, Sender<HashRequest>) {
@@ -4028,7 +4019,8 @@ fn spawn_hash_thread(
                             // For checkpointing heights, insert `states_metadata` under the same
                             // write lock as `certifications_metadata`, so the two maps are always
                             // consistent. We use `or_insert` so that an existing entry (e.g.
-                            // populated by state sync) is preserved.
+                            // populated by state sync) is preserved. It is persisted once its
+                            // manifest is published: until then, a restart has no use for it.
                             if let Some(state_metadata) = state_metadata {
                                 states
                                     .states_metadata
@@ -4085,19 +4077,6 @@ fn spawn_hash_thread(
                                 }
                             }
 
-                            // For checkpointing heights, persist `states_metadata` to disk while
-                            // still holding (and then releasing) the same write lock used to insert
-                            // the in-memory entry above. This keeps the persisted file in lockstep
-                            // with the in-memory state.
-                            if scope == CertificationScope::Full {
-                                release_lock_and_persist_metadata(
-                                    &log,
-                                    &metrics,
-                                    &state_layout,
-                                    states,
-                                    &persist_metadata_guard,
-                                );
-                            }
                         }
                         HashRequest::Wait { sender } => {
                             sender.send(()).unwrap();
