@@ -93,24 +93,25 @@ pub const CANISTER_HTTP_TIMEOUT_INTERVAL: Duration = Duration::from_secs(60);
 /// limit. Neither do asynchronous receipts, as the response they belong to already did.
 pub const CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK: usize = 500;
 
-/// Maximum number of request bytes for a canister http request made by an
-/// unbounded-wait call.
+/// Maximum number of request bytes for a canister http request, other than one
+/// made by a bounded-wait call from a canister on the same subnet.
 pub const MAX_CANISTER_HTTP_REQUEST_BYTES: u64 = 2_000_000;
 
-/// Maximum number of response bytes for a canister http request made by an
-/// unbounded-wait call, so that the response fits into the memory reserved for it.
+/// Maximum number of response bytes for a canister http request, other than one
+/// made by a bounded-wait call from a canister on the same subnet, so that the
+/// response fits into the memory reserved for an unbounded-wait call.
 pub const MAX_CANISTER_HTTP_RESPONSE_BYTES: u64 = 2_000_000;
 
 /// Maximum number of request bytes for a canister http request made by a
-/// bounded-wait call.
+/// bounded-wait call from a canister on the same subnet.
 pub const MAX_BOUNDED_WAIT_CANISTER_HTTP_REQUEST_BYTES: u64 = 4_000_000;
 
 /// Maximum number of response bytes for a canister http request made by a
-/// bounded-wait call, whose response has no memory reserved for it.
+/// bounded-wait call from a canister on the same subnet, whose response has no
+/// memory reserved for it.
 pub const MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES: u64 = 4_000_000;
 
-/// The number of response bytes of a canister http request that does not set
-/// `max_response_bytes`.
+/// The `max_response_bytes` of a canister http request that does not set it.
 pub const DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES: u64 = 2_000_000;
 
 /// Maximum size of a canister http reject message.
@@ -629,8 +630,8 @@ pub fn validate_http_headers_and_body(
     }
 
     let body_size_bytes = body.len();
-    let request_total_bytes = headers_size_bytes + body_size_bytes;
-    if request_total_bytes as u64 > max_total_bytes {
+    let request_total_bytes = (headers_size_bytes + body_size_bytes) as u64;
+    if request_total_bytes > max_total_bytes {
         return Err(CanisterHttpRequestContextError::TooLargeRequest {
             size: request_total_bytes,
             limit: max_total_bytes,
@@ -989,7 +990,11 @@ pub enum CanisterHttpRequestContextError {
     TooLongHeaderName(usize),
     TooLongHeaderValue(usize),
     TooLargeHeaders(usize),
-    TooLargeRequest { size: usize, limit: u64 },
+    /// The headers and body of a request, or of a response, exceed `limit` bytes.
+    TooLargeRequest {
+        size: u64,
+        limit: u64,
+    },
     NoNodesAvailableForDelegation,
     DeterministicResponseCountRequired,
     InvalidReplicationCounts(String),
@@ -1323,19 +1328,19 @@ impl CountBytes for CanisterHttpPaymentReceipt {
 /// for a single outcall.
 ///
 /// That maximum cost (see the fee formula in `ic-https-outcalls-pricing`) is
-/// reached by a full 2 MB response, downloaded over the 60 s cap, transformed
-/// with the 5 B-instruction query limit, then gossiped as another 2 MB response
-/// to every node of the subnet:
+/// reached by a full 4 MB response of a bounded-wait call, downloaded over the
+/// 60 s cap, transformed with the 5 B-instruction query limit, then gossiped as
+/// another 4 MB response to every node of the subnet:
 ///
 /// ```text
-///     50 cycles/byte * 2_000_000 B                       =        100_000_000  (download)
+///     50 cycles/byte * 4_000_000 B                       =        200_000_000  (download)
 ///   + 300 cycles/ms  * 60_000 ms                         =         18_000_000  (latency)
 ///   + 1/13 cycle/instr * 5_000_000_000 instr             =        384_615_384  (transform)
-///   + 50 cycles/byte/node * 2_000_000 B * N nodes        =    100_000_000 * N  (gossip)
-///                                                        ≈ 5 * 10^8 + 10^8 * N cycles
+///   + 50 cycles/byte/node * 4_000_000 B * N nodes        =    200_000_000 * N  (gossip)
+///                                                        ≈ 6 * 10^8 + 2 * 10^8 * N cycles
 /// ```
 ///
-/// At 10^12 (1 trillion) this bound is not reached for subnets up to ~10_000 nodes. Because
+/// At 10^12 (1 trillion) this bound is not reached for subnets up to ~5_000 nodes. Because
 /// the producer ([`CanisterHttpPaymentReceipt`] creation) and the validators enforce
 /// this same bound, honest shares are never rejected for any choice of the constant;
 /// a too-tight value would only under-report the spend metric, never break validation.

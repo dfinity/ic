@@ -61,8 +61,8 @@ use ic_types::{
         CanisterHttpResponseArtifact, CanisterHttpResponseContent, CanisterHttpResponseDivergence,
         CanisterHttpResponseMetadata, CanisterHttpResponseProof, CanisterHttpResponseReceipt,
         CanisterHttpResponseShare, CanisterHttpResponseSignature,
-        CanisterHttpResponseWithConsensus, MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES,
-        MAX_CANISTER_HTTP_RESPONSE_BYTES, MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES,
+        CanisterHttpResponseWithConsensus, DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES,
+        MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES, MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES,
         PricingVersion, RefundStatus, Replication, canister_http_threshold,
         max_http_outcall_response_size,
     },
@@ -202,7 +202,7 @@ fn response_is_delivered_if_it_fits_into_the_block_once_stripped() {
 ///
 /// - One has insufficient support
 /// - One has wrong registry version
-/// - One is oversized (Larger than 2 MiB)
+/// - One is larger than its request allows
 /// - Two are valid, but one is already in pasts payloads
 ///
 /// Expect:
@@ -944,7 +944,7 @@ fn divergence_oversized_share_rejected() {
         // A share claiming one byte more than the replica could have produced, among an
         // otherwise valid divergence of two equal halves.
         let oversized =
-            (MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
+            (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
         let payload =
             CanisterHttpPayload {
                 divergence_responses: vec![CanisterHttpResponseDivergence {
@@ -7743,7 +7743,8 @@ fn validate_payload_fails_for_out_of_cycles_with_an_oversized_share() {
     let callback_id = CallbackId::from(42);
     let min_responses = 2;
     // One byte more than the largest response the replica could have returned.
-    let oversized = (MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
+    let oversized =
+        (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
     // Two of the four have rejected, which is one short of the three that would
     // prove a `TooManyRejects`, so that cheaper result is out of reach and the two
     // remaining OK responses are the group whose cost decides. Both of them have to
@@ -7922,7 +7923,8 @@ fn validate_payload_fails_for_an_oversized_non_flexible_response() {
     let designated = node_test_id(0);
     let threshold = canister_http_threshold(num_nodes);
     // One byte more than the largest response the replica could have returned.
-    let oversized = (MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as usize + 1;
+    let oversized =
+        (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as usize + 1;
     let (response, metadata) = test_response_and_metadata_with_content(
         cb_id,
         CanisterHttpResponseContent::Success(vec![0; oversized]),
@@ -8245,7 +8247,8 @@ fn validate_payload_fails_for_a_flexible_group_with_an_oversized_share() {
     let num_nodes = 4;
     let callback_id = CallbackId::from(42);
     // One byte more than the largest response the replica could have returned.
-    let oversized = (MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
+    let oversized =
+        (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32 + 1;
     let group = flexible_group_with_extra_shares(
         callback_id,
         num_nodes as u32,

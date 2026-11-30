@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Doc: `HttpRequestArgs::max_response_bytes` and `FlexibleHttpRequestArgs::max_response_bytes` may be up to 4MB for an outcall made by a bounded-wait call from a canister on the same subnet.
+
 ### Added
 
 - Added the `args_hash` field to `CodeDeploymentRecord`, the SHA-256 hash of the init/post-upgrade argument of `install_code`. It is `None` for entries recorded before `args_hash` started being recorded in canister history.

@@ -1199,7 +1199,7 @@ mod tests {
         CanisterId, NumberOfNodes,
         canister_http::{
             CANDID_OVERHEAD_RESERVE_BYTES, CanisterHttpMethod, CanisterHttpPaymentReceipt,
-            CanisterHttpReject, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+            CanisterHttpReject, DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES,
             MAX_HTTP_OUTCALL_SPEND_FREE_SUBNET, MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES,
             PricingVersion, RefundStatus, Replication,
         },
@@ -1339,7 +1339,8 @@ mod tests {
     #[test]
     fn content_size_of_a_successful_response_is_bounded_by_the_response_maximum() {
         let ctx = context(CanisterCyclesCostSchedule::Normal, Cycles::new(100));
-        let limit = (MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32;
+        let limit =
+            (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES) as u32;
         assert!(check_size(limit, /* is_reject = */ false, &ctx).is_ok());
         assert!(matches!(
             check_size(limit + 1, /* is_reject = */ false, &ctx),
@@ -1360,7 +1361,7 @@ mod tests {
         };
         let limit = largest_reject.count_bytes() as u32;
         // Far below what a successful response would be allowed.
-        assert!((limit as u64) < MAX_CANISTER_HTTP_RESPONSE_BYTES);
+        assert!((limit as u64) < DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES);
         assert!(check_size(limit, /* is_reject = */ true, &ctx).is_ok());
         assert!(matches!(
             check_size(limit + 1, /* is_reject = */ true, &ctx),

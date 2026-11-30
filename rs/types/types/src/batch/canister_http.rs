@@ -8,7 +8,7 @@ use crate::{
         CanisterHttpResponseWithConsensus,
     },
     crypto::{BasicSig, BasicSigOf, CryptoHash, CryptoHashOf, Signed},
-    messages::CallbackId,
+    messages::{CallbackId, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64},
     signature::BasicSignature,
 };
 use ic_base_types::{NodeId, PrincipalId};
@@ -26,13 +26,15 @@ use std::{collections::BTreeMap, convert::TryFrom};
 pub const MAX_CANISTER_HTTP_PAYLOAD_SIZE: usize = 4 * 1024 * 1024; // 4 MiB
 
 /// The total [`CountBytes`] up to which the payload builder delivers the responses of a
-/// flexible outcall made by an unbounded-wait call, so that once encoded they fit into the
-/// response memory reserved for the call.
-pub const MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE: usize = 2 * 1024 * 1024 - 64 * 1024;
+/// flexible outcall, other than one made by a bounded-wait call from a canister on the same
+/// subnet, so that once encoded they fit into a response of
+/// `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`.
+pub const MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE: usize =
+    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64 as usize - 64 * 1024;
 
 /// The total [`CountBytes`] up to which the payload builder delivers the responses of a
-/// flexible outcall made by a bounded-wait call, so that the whole group still fits into a
-/// payload once encoded.
+/// flexible outcall made by a bounded-wait call from a canister on the same subnet, so that
+/// the whole group still fits into a payload once encoded.
 pub const MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE: usize =
     MAX_CANISTER_HTTP_PAYLOAD_SIZE - 64 * 1024;
 

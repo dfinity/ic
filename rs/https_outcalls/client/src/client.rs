@@ -790,7 +790,7 @@ mod tests {
     impl BudgetTracker for RecordingTracker {
         fn get_adapter_limits(&self) -> AdapterLimits {
             AdapterLimits {
-                max_response_size: NumBytes::from(MAX_CANISTER_HTTP_RESPONSE_BYTES),
+                max_response_size: NumBytes::from(DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES),
                 max_response_time: self.max_response_time,
             }
         }
@@ -1426,7 +1426,7 @@ mod tests {
             rsp.send_response(Ok((
                 Ok(WasmResult::Reply(vec![
                     0;
-                    (MAX_CANISTER_HTTP_RESPONSE_BYTES
+                    (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES
                         as usize)
                         + 1
                 ])),
@@ -1462,7 +1462,7 @@ mod tests {
                             RejectCode::SysFatal,
                             format!(
                                 "Transformed http response exceeds limit: \
-                                {MAX_CANISTER_HTTP_RESPONSE_BYTES}"
+                                {DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES}"
                             )
                         )
                     );
