@@ -2623,8 +2623,9 @@ fn recomputes_metadata_on_restart_if_missing() {
         |_metrics, state_manager, restart_fn| {
             let (_height, state) = state_manager.take_tip();
             state_manager.commit_and_certify(state, CertificationScope::Full, None);
-            // The metadata is persisted once the checkpoint's manifest is published.
-            state_manager.wait_for_latest_checkpoint();
+            // The metadata is persisted once the checkpoint's manifest is published. And the tip
+            // thread must be done with the checkpoint before a file is removed from it.
+            state_manager.flush_tip_channel();
             std::fs::remove_file(state_manager.state_layout().states_metadata())
                 .expect("Failed to remove states metadata");
             let checkpoint = state_manager
@@ -10598,7 +10599,8 @@ fn restart_falls_back_to_the_states_metadata() {
             let (_height, state) = state_manager.take_tip();
             state_manager.commit_and_certify(state, CertificationScope::Full, None);
             let hash = wait_for_checkpoint(&state_manager, Height(1));
-            state_manager.wait_for_latest_checkpoint();
+            // The tip thread must be done with the checkpoint before a file is removed from it.
+            state_manager.flush_tip_channel();
             let checkpoint = state_manager
                 .state_layout()
                 .checkpoint_verified(Height(1))
@@ -10655,7 +10657,9 @@ fn restart_puts_the_manifests_persisted_into_checkpoints_into_the_states_metadat
             std::fs::remove_file(state_manager.state_layout().states_metadata()).unwrap();
 
             let (_metrics, state_manager) = restart_fn(state_manager, None);
-            // As seen by a release that reads only the states metadata.
+            // As seen by a release that reads only the states metadata. The tip thread must be
+            // done with the checkpoint before a file is removed from it.
+            state_manager.flush_tip_channel();
             let manifest_file = state_manager
                 .state_layout()
                 .checkpoint_verified(Height(1))
