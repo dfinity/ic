@@ -13,7 +13,10 @@ use ic_types::{
     CanisterId, ComputeAllocation, MemoryAllocation, NumBytes, NumInstructions, NumberOfNodes,
     PrincipalId, SubnetId,
     canister_http::{DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES, Replication, ReplicationKind},
-    messages::{MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, Response, SignedIngress},
+    messages::{
+        MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        Response, SignedIngress,
+    },
 };
 use ic_types_cycles::{
     CanisterCreation, CanisterCyclesCostSchedule, CompoundCycles, Cycles,
@@ -977,7 +980,14 @@ impl CyclesAccountManager {
         prepayment_for_response_transmission: CompoundCycles<RequestAndResponseTransmission>,
         subnet_cycles_config: CyclesAccountManagerSubnetConfig,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
-        let max_expected_bytes = response.max_payload_size_bytes(self.own_subnet_id).get();
+        // A best-effort response may come from the management canister of a subnet that
+        // hosted the caller before a subnet split or merge, so its respondent is not checked.
+        let max_expected_bytes = if response.is_best_effort() {
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES
+        } else {
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+        }
+        .get();
         let transmitted_bytes = response.payload_size_bytes().get();
         debug_assert!(transmitted_bytes <= max_expected_bytes);
         if max_expected_bytes < transmitted_bytes {

@@ -3711,6 +3711,74 @@ fn execute_canister_http_request_non_replicated_refund_status() {
     );
 }
 
+/// A bounded-wait call may ask for a 4,000,000-byte response only from a canister on this
+/// subnet; from one on another subnet, it is held to the 2,000,000-byte limit.
+#[test]
+fn bounded_wait_http_request_limits_need_a_caller_on_this_subnet() {
+    use ic_replicated_state::{InputQueueType, testing::ReplicatedStateTesting};
+    use ic_test_utilities_types::messages::RequestBuilder;
+    use ic_types::canister_http::MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES;
+
+    let own_subnet = subnet_test_id(1);
+    let caller_canister = canister_test_id(10);
+    let max_response_bytes = Some(MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES);
+    let http_request = CanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes,
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        is_replicated: None,
+        pricing_version: None,
+    };
+    let flexible_http_request = FlexibleCanisterHttpRequestArgs {
+        max_response_bytes,
+        transform: None,
+        ..flexible_http_request_args(caller_canister)
+    };
+
+    for (method, payload) in [
+        (Method::HttpRequest, http_request.encode()),
+        (Method::FlexibleHttpRequest, flexible_http_request.encode()),
+    ] {
+        for (caller_subnet, admitted) in [(own_subnet, true), (subnet_test_id(2), false)] {
+            let mut test = ExecutionTestBuilder::new()
+                .with_own_subnet_id(own_subnet)
+                .with_caller(caller_subnet, caller_canister)
+                .with_flexible_http_requests_enabled()
+                .build();
+            test.state_mut()
+                .subnet_queues_mut()
+                .push_input(
+                    RequestBuilder::new()
+                        .sender(caller_canister)
+                        .receiver(CanisterId::ic_00())
+                        .method_name(method)
+                        .method_payload(payload.clone())
+                        .payment(Cycles::new(1_000_000_000_000))
+                        .deadline(CoarseTime::from_secs_since_unix_epoch(u32::MAX))
+                        .build()
+                        .into(),
+                    InputQueueType::RemoteSubnet,
+                )
+                .unwrap();
+            test.execute_all();
+
+            let contexts = &test
+                .state()
+                .metadata
+                .subnet_call_context_manager
+                .canister_http_request_contexts;
+            assert_eq!(
+                contexts.len(),
+                usize::from(admitted),
+                "{method} from a canister on {caller_subnet}"
+            );
+        }
+    }
+}
+
 fn flexible_http_request_args(caller_canister: CanisterId) -> FlexibleCanisterHttpRequestArgs {
     FlexibleCanisterHttpRequestArgs {
         url: "https://example.com".to_string(),
