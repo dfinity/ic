@@ -29,6 +29,7 @@ rust_library(
         "//rs/registry/subnet_type",
         "//rs/replicated_state",
         "//rs/state_layout",
+        "//rs/state_manager/manifest",
         "//rs/sys",
         "//rs/tree_deserializer",
         "//rs/types/base_types",
