@@ -89,6 +89,21 @@ fn do_copy_with_state_layouts(
     // Likewise, it takes precedence over the manifest files at the destination.
     let mut dst_metadata = load_states_metadata_if_any(dst_layout)?;
 
+    // Remove any manifests persisted for the destination heights first, so that an
+    // interrupted copy leaves none rather than another checkpoint's.
+    for (_, dst_height) in heights.iter() {
+        write_manifest(dst_layout, *dst_height, None).map_err(|e| {
+            format!("Failed to remove the manifest of checkpoint {dst_height}: {e}")
+        })?;
+        if let Some(dst_metadata) = &mut dst_metadata {
+            dst_metadata.by_height.remove(&dst_height.get());
+        }
+    }
+    if let Some(dst_metadata) = &dst_metadata {
+        write_metadata_proto(&dst_layout.states_metadata(), dst_metadata)
+            .map_err(|e| format!("Failed to write metadata: {e}"))?;
+    }
+
     for (src_height, dst_height) in heights {
         dst_layout
             .copy_and_sync_checkpoint(
@@ -109,11 +124,8 @@ fn do_copy_with_state_layouts(
                 Ok(manifest)
             })
             .map_err(|e| format!("Failed to copy the manifest of checkpoint {src_height}: {e}"))?;
-        if let Some(dst_metadata) = &mut dst_metadata {
-            match manifest {
-                Some(manifest) => dst_metadata.by_height.insert(dst_height.get(), manifest),
-                None => dst_metadata.by_height.remove(&dst_height.get()),
-            };
+        if let (Some(dst_metadata), Some(manifest)) = (&mut dst_metadata, manifest) {
+            dst_metadata.by_height.insert(dst_height.get(), manifest);
         }
     }
 
@@ -389,5 +401,33 @@ mod tests {
 
         let states_metadata = load_metadata_proto(&dst_layout.states_metadata()).unwrap();
         assert_eq!(states_metadata.by_height.get(&4), Some(&manifest));
+    }
+
+    #[test]
+    fn copy_removes_a_stale_manifest_at_the_destination() {
+        let env = StateMachineBuilder::new().build();
+        env.checkpointed_tick();
+        env.state_manager.flush_tip_channel();
+        let src_layout = env.state_manager.state_layout();
+        // A source checkpoint whose manifest was not persisted.
+        std::fs::remove_file(src_layout.manifest_file(Height::new(1))).unwrap();
+
+        let tmp_dir = TempDir::new().unwrap();
+        let dst_layout = StateLayout::try_new(
+            no_op_logger(),
+            tmp_dir.path().to_path_buf(),
+            &MetricsRegistry::new(),
+        )
+        .unwrap();
+        std::fs::write(dst_layout.manifest_file(Height::new(1)), b"stale").unwrap();
+
+        do_copy_with_state_layouts(
+            src_layout,
+            &dst_layout,
+            vec![(Height::new(1), Height::new(1))],
+        )
+        .unwrap();
+
+        assert!(!dst_layout.manifest_file(Height::new(1)).exists());
     }
 }
