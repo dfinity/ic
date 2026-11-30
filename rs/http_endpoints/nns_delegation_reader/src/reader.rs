@@ -116,7 +116,7 @@ impl NNSDelegationSnapshot {
             },
         };
 
-        self.build_verified(ranges_check, state)
+        self.get_delegation(ranges_check, state)
             .map(|delegation| delegation.map(|delegation| (delegation, metadata)))
     }
 }
