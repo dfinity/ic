@@ -376,7 +376,7 @@ fn uses_chunk_size(manifest: &Manifest, max_chunk_size: u32) -> bool {
 const DIRECT_IO_ALIGN: usize = 4096;
 
 // The chunks of the manifests computed in production can be read with
-// `O_DIRECT` (see `build_chunk_table_parallel`).
+// `O_DIRECT` (see `compute_manifest`).
 const _: () = assert!((DEFAULT_CHUNK_SIZE as usize).is_multiple_of(DIRECT_IO_ALIGN));
 
 /// A `DIRECT_IO_ALIGN`-aligned block of an `AlignedBuffer`.
@@ -420,22 +420,17 @@ impl AlignedBuffer {
 /// Computes file_table and chunk_table of a manifest using a parallel algorithm.
 /// All the parallel work is spawned in the specified thread pool.
 ///
-/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN`: most
-/// chunks are read with `O_DIRECT` (see `read_chunk`).
+/// The chunks' offsets must be multiples of `DIRECT_IO_ALIGN`: most chunks are
+/// read with `O_DIRECT` (see `read_chunk`).
 fn build_chunk_table_parallel(
     thread_pool: &mut scoped_threadpool::Pool,
     metrics: &ManifestMetrics,
     log: &ReplicaLogger,
     root: &Path,
     files: Vec<FileWithSize>,
-    max_chunk_size: u32,
     mut chunks: Vec<ChunkToHash>,
     version: StateSyncVersion,
 ) -> (Vec<FileInfo>, Vec<ChunkInfo>) {
-    assert!(
-        (max_chunk_size as usize).is_multiple_of(DIRECT_IO_ALIGN),
-        "chunk size {max_chunk_size} isn't a multiple of {DIRECT_IO_ALIGN}"
-    );
     let mut file_table: Vec<FileInfo> = files
         .into_iter()
         .map(|FileWithSize(relative_path, size_bytes)| FileInfo {
@@ -444,6 +439,11 @@ fn build_chunk_table_parallel(
             hash: [0; 32],
         })
         .collect();
+    let buffer_size = chunks
+        .iter()
+        .map(|chunk| chunk.info.size_bytes as usize)
+        .max()
+        .unwrap_or(0);
 
     // Spans are queued round-robin across files (every file's first span, then
     // every file's second span, and so on), so that concurrent tasks rarely read
@@ -466,7 +466,7 @@ fn build_chunk_table_parallel(
         for _ in 0..tasks {
             let spans = &spans;
             scope.execute(move || {
-                let mut buffer = AlignedBuffer::with_capacity(max_chunk_size as usize);
+                let mut buffer = AlignedBuffer::with_capacity(buffer_size);
                 loop {
                     // Not in a `while let`, which would hold the lock while hashing.
                     let next = spans.lock().unwrap().next();
@@ -478,9 +478,11 @@ fn build_chunk_table_parallel(
             });
         }
     });
-    drop(spans);
 
-    let chunk_table: Vec<ChunkInfo> = chunks.into_iter().map(|chunk| chunk.info).collect();
+    // Not `collect`ed from `chunks.into_iter()`, which would keep the larger
+    // allocation of `chunks` for as long as the manifest is kept.
+    let mut chunk_table = Vec::with_capacity(chunks.len());
+    chunk_table.extend(chunks.into_iter().map(|chunk| chunk.info));
 
     // After we computed all the chunk hashes, we can finally compute file hashes.
     for (file_index, file_info) in file_table.iter_mut().enumerate() {
@@ -499,7 +501,7 @@ fn build_chunk_table_parallel(
 /// A chunk of the manifest being computed: its index in the chunk table, its
 /// entry there (with a blank hash until it is computed or reused), and what to
 /// do with it.
-#[derive(Clone, Eq, PartialEq, Debug)]
+#[derive(Clone)]
 struct ChunkToHash {
     index: usize,
     info: ChunkInfo,
@@ -691,7 +693,7 @@ fn build_chunk_table_sequential(
                 ChunkAction::Recompute => {
                     metrics
                         .chunk_bytes
-                        .with_label_values(&[LABEL_VALUE_REUSED])
+                        .with_label_values(&[LABEL_VALUE_HASHED])
                         .inc_by(chunk_size);
                     recompute_chunk_hash()
                 }
@@ -1001,8 +1003,9 @@ pub enum RehashManifest {
 
 /// Computes manifest for the checkpoint located at `checkpoint_root_path`.
 ///
-/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN` (see
-/// `build_chunk_table_parallel`).
+/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN`: chunk
+/// offsets are multiples of it, and most chunks are read with `O_DIRECT` (see
+/// `read_chunk`).
 pub fn compute_manifest(
     thread_pool: &mut scoped_threadpool::Pool,
     metrics: &ManifestMetrics,
@@ -1013,6 +1016,10 @@ pub fn compute_manifest(
     opt_base_manifest_info: Option<&BaseManifestInfo>,
     rehash: RehashManifest,
 ) -> Result<Manifest, CheckpointError> {
+    assert!(
+        (max_chunk_size as usize).is_multiple_of(DIRECT_IO_ALIGN),
+        "chunk size {max_chunk_size} isn't a multiple of {DIRECT_IO_ALIGN}"
+    );
     let files = {
         let mut files = files_with_sizes(checkpoint.raw_path(), "".into(), thread_pool)?;
         // We sort the table to make sure that the table is the same on all replicas
@@ -1081,7 +1088,6 @@ pub fn compute_manifest(
         log,
         checkpoint.raw_path(),
         files,
-        max_chunk_size,
         chunks,
         version,
     );

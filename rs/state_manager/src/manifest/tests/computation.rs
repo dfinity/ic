@@ -450,7 +450,6 @@ fn test_chunk_actions_follow_their_chunks_over_several_spans() {
         &no_op_logger(),
         root,
         files,
-        SPAN_TEST_CHUNK_SIZE,
         chunks,
         CURRENT_STATE_SYNC_VERSION,
     );
@@ -1136,7 +1135,6 @@ fn test_hash_plan() {
             &no_op_logger(),
             &next_dir,
             files.clone(),
-            max_chunk_size,
             chunks,
             CURRENT_STATE_SYNC_VERSION,
         );
