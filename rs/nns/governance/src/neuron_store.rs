@@ -701,7 +701,7 @@ impl NeuronStore {
         let neuron_clone = self.with_neuron(&neuron_id, |neuron| neuron.clone())?;
 
         let is_readable = neuron_clone.is_authorized_to_vote(&principal_id)
-            || self.can_principal_manage_neuron_via_proposals(principal_id, &neuron_clone);
+            || self.can_principal_manage_neuron_via_proposals(principal_id, &neuron_clone)?;
         if is_readable {
             Ok(neuron_clone)
         } else {
@@ -864,39 +864,43 @@ impl NeuronStore {
     /// by L, because then L can make a ManageNeuron proposal for M whose command is MakeProposal,
     /// which makes M propose to manage N. Since proposals can be nested only once, there are no
     /// further levels.
-    ///
-    /// This starts from `neuron`, not from the principal's neurons, whose number anyone can
-    /// inflate by adding the principal as a hotkey. Its cost is bounded by the number of
-    /// managers: it loads the followees of at most `MAX_FOLLOWEES_PER_TOPIC` neurons, and does at
-    /// most `MAX_FOLLOWEES_PER_TOPIC * (1 + MAX_FOLLOWEES_PER_TOPIC)` point lookups in the
-    /// principal index.
     pub fn can_principal_manage_neuron_via_proposals(
         &self,
         principal_id: PrincipalId,
         neuron: &Neuron,
-    ) -> bool {
+    ) -> Result<bool, NeuronStoreError> {
         let is_neuron_of_principal = |neuron_id: &NeuronId| {
             with_stable_neuron_indexes(|indexes| {
                 indexes.principal().contains_entry(neuron_id, principal_id)
             })
         };
 
+        // Check whether principal_id can directly "touch" neuron
+        // via proposal.
         let managers = neuron.neuron_managers();
         if managers.iter().any(is_neuron_of_principal) {
-            return true;
+            return Ok(true);
         }
 
-        managers.iter().any(|manager_id| {
-            self.with_neuron_sections(
+        // Check whether principal_id can INDIRECTLY "touch" neuron via proposal.
+        for manager_id in &managers {
+            let is_manager_managed_by_principal = self.with_neuron_sections(
                 manager_id,
                 NeuronSections {
                     followees: true,
                     ..NeuronSections::NONE
                 },
                 |manager| manager.neuron_managers().iter().any(is_neuron_of_principal),
-            )
-            .unwrap_or(false)
-        })
+            );
+            match is_manager_managed_by_principal {
+                Ok(true) => return Ok(true),
+                Ok(false) => (),
+                Err(NeuronStoreError::NeuronNotFound { .. }) => (),
+                Err(err) => return Err(err),
+            }
+        }
+
+        Ok(false)
     }
 
     // Gets all neuron ids associated with the given principal id (hot-key or controller).
