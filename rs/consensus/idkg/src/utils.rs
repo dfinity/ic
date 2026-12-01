@@ -28,7 +28,7 @@ use ic_types::{
     },
     crypto::canister_threshold_sig::{
         MasterPublicKey,
-        idkg::{IDkgTranscript, IDkgTranscriptOperation, InitialIDkgDealings},
+        idkg::{IDkgTranscript, IDkgTranscriptId, IDkgTranscriptOperation, InitialIDkgDealings},
     },
     registry::RegistryClientError,
 };
@@ -112,19 +112,6 @@ impl IDkgBlockReader for IDkgBlockReaderImpl {
             .as_idkg()
             .map_or(Box::new(std::iter::empty()), |idkg_payload| {
                 Box::new(idkg_payload.iter_xnet_transcripts_source_subnet())
-            })
-    }
-
-    fn target_subnet_xnet_transcripts(
-        &self,
-    ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
-        self.chain
-            .tip()
-            .payload
-            .as_ref()
-            .as_idkg()
-            .map_or(Box::new(std::iter::empty()), |idkg_payload| {
-                Box::new(idkg_payload.iter_xnet_transcripts_target_subnet())
             })
     }
 
@@ -243,6 +230,16 @@ pub(super) fn load_transcripts(
     } else {
         Some(new_complaints)
     }
+}
+
+/// Returns true if the transcript was created on our own subnet above `height`.
+/// Heights of other subnets can't be compared with ours.
+pub(super) fn is_local_and_above(
+    transcript_id: &IDkgTranscriptId,
+    own_subnet_id: &SubnetId,
+    height: Height,
+) -> bool {
+    transcript_id.source_subnet() == own_subnet_id && transcript_id.source_height() > height
 }
 
 /// Brief summary of the IDkgTranscriptOperation
