@@ -1047,13 +1047,8 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         assert_eq!(error.kind, CanisterHttpErrorKind::Internal as i32);
         assert!(error.message.contains("Failed to parse headers"));
 
-        // Important: check that even though parsing headers failed and the adapter returned an error,
-        // we still report how much data was downloaded (all the headers)
-        let minimum_expected_downloaded_bytes = (INVALID_HEADER_KEY.len()
-            + INVALID_HEADER_VALUE.len()
-            + VALID_HEADER_KEY.len()
-            + VALID_HEADER_VALUE.len()) as u64;
-        assert!(metrics.downloaded_bytes >= minimum_expected_downloaded_bytes);
+        // The body is left unread, so the full response limit counts as downloaded.
+        assert_eq!(metrics.downloaded_bytes, response_limit);
     }
 
     #[tokio::test]
