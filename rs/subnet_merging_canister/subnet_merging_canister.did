@@ -13,8 +13,6 @@ type Artifact = variant {
   SourceManifest;
   DestinationCup;
   DestinationManifest;
-  // The CUP the destination subnet is recovered from.
-  MergedCup;
   // The manifest of the merged state.
   MergedManifest;
 };
@@ -29,9 +27,17 @@ type AppendChunkArgs = record {
 type SubmitMergeArgs = record {
   source_subnet_id : principal;
   destination_subnet_id : principal;
+  // The registry version at which the destination subnet was recovered from
+  // the merged state, i.e. at which its CUP contents were changed for the
+  // recovery. The CUP it was recovered from is the merged CUP.
+  merged_registry_version : nat64;
+  // The registry version at which the source subnet was deleted.
+  source_deletion_registry_version : nat64;
 };
 
-// A CUP of a recorded merge, as read from its content.
+// A CUP of a recorded merge: for the CUPs the source and destination subnets
+// halted at, as read from their signed contents; for the merged CUP, as read
+// from the CUP contents of the destination subnet in the registry.
 type CupInfo = record {
   // The subnet of the CUP.
   subnet_id : principal;
@@ -39,10 +45,10 @@ type CupInfo = record {
   // The batch time of the state the CUP refers to, in nanoseconds since the
   // Unix epoch.
   time_nanos : nat64;
-  // The registry version of the DKG summary of the CUP: the version whose
-  // subnet record decides whether the subnet halts at the CUP or, for a CUP
-  // created from the registry, the version at which the registry got the
-  // contents of the CUP.
+  // For a CUP a subnet halted at, the registry version of the DKG summary of
+  // the CUP, i.e. the version whose subnet record decides whether the subnet
+  // halts at the CUP. For the merged CUP, the version at which the registry got
+  // the contents of the CUP.
   registry_version : nat64;
   state_hash : blob;
 };
@@ -56,6 +62,8 @@ type Merge = record {
   // The CUP the destination subnet is recovered from, which refers to the
   // merged state.
   merged_cup : CupInfo;
+  // The registry version at which the source subnet was deleted.
+  source_deletion_registry_version : nat64;
 };
 
 service : (InitArgs) -> {

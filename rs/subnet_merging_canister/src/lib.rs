@@ -1,13 +1,15 @@
 //! The subnet merging canister records the artifacts of subnet merges, after
-//! checking that they are consistent: for each merge, the CUPs at which the
-//! source and destination subnets halted and the manifests of the states they
-//! halted at, as well as the CUP the destination subnet is recovered from and the
-//! manifest of the merged state that CUP refers to.
+//! checking them against each other and against the registry: for each merge,
+//! the CUPs at which the source and destination subnets halted and the
+//! manifests of the states they halted at, as well as the manifest of the
+//! merged state, which the CUP the destination subnet is recovered from refers
+//! to.
 //!
-//! Everyone can then look up the three CUPs of a recorded merge, to check them
-//! against the registry: that the two subnets halted at their CUPs and were not
-//! recovered since, and that the destination subnet was recovered from the
-//! merged CUP (see the README).
+//! It records a merge only if the two subnets halted at their CUPs, the source
+//! subnet was not recovered until it was deleted, and the destination subnet was
+//! recovered from the merge of the states the two subnets halted at, and from
+//! no other CUP after halting. Everyone can then look up the CUPs of a recorded
+//! merge (see the README).
 
 use candid::{CandidType, Deserialize};
 
@@ -38,10 +40,6 @@ struct MergeArtifacts {
     /// Like `source_manifest`, for the destination subnet.
     #[serde(with = "serde_bytes")]
     destination_manifest: Vec<u8>,
-    /// The CUP the destination subnet is recovered from, which refers to the
-    /// merged state.
-    #[serde(with = "serde_bytes")]
-    merged_cup: Vec<u8>,
     /// The manifest of the merged state.
     #[serde(with = "serde_bytes")]
     merged_manifest: Vec<u8>,
