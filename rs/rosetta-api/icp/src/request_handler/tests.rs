@@ -187,7 +187,7 @@ pub(super) mod construction {
         request_types::Disburse,
     };
     use ic_base_types::CanisterId;
-    use rand_chacha::rand_core::OsRng;
+    use rand::{rand_core::UnwrapErr, rngs::SysRng};
     use rosetta_core::{convert::principal_id_from_public_key, metrics::RosettaMetrics};
     use std::{
         str::FromStr,
@@ -201,7 +201,7 @@ pub(super) mod construction {
         PublicKey,
         ic_ed25519::PrivateKey,
     ) {
-        let key = ic_ed25519::PrivateKey::generate_using_rng(&mut OsRng);
+        let key = ic_ed25519::PrivateKey::generate_using_rng(&mut UnwrapErr(SysRng));
         let ledger_client = futures::executor::block_on(LedgerClient::new(
             Url::from_str("http://localhost:1234").unwrap(),
             CanisterId::from_u64(1),
