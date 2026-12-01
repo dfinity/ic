@@ -17,6 +17,7 @@ axum = { workspace = true }
 bytes = { workspace = true }
 candid = { workspace = true }
 hex = { workspace = true }
+http-body-util = { workspace = true }
 ic-agent = { workspace = true }
 ic-ed25519 = { path = "../../../../packages/ic-ed25519" }
 ic-secp256k1 = { path = "../../../../packages/ic-secp256k1" }
@@ -33,3 +34,6 @@ tokio = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
 icp-ledger = { path = "../../../ledger_suite/icp" }
+
+[dev-dependencies]
+futures = { workspace = true }
