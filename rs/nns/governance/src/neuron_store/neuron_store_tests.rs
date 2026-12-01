@@ -862,7 +862,7 @@ fn test_get_full_neuron_of_indirectly_managed_neuron() {
     // proposals for neuron 2 directly, and for neuron 3 indirectly (via a ManageNeuron proposal for
     // neuron 2 with a MakeProposal command), but not for neuron 4 (that would need two levels of
     // nesting). The same holds for a hotkey of neuron 1.
-    let principal_id = PrincipalId::new_user_test_id(42);
+    let controller_principal_id = PrincipalId::new_user_test_id(42);
     let hot_key_principal_id = PrincipalId::new_user_test_id(44);
     let new_neuron_managed_by = |id: u64, manager_id: NeuronId| {
         simple_neuron_builder(id)
