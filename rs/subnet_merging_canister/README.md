@@ -17,7 +17,7 @@ The init and post-upgrade argument (`InitArgs`) sets `whitelist`, the principals
 allowed to upload and submit artifacts.
 
 The canister looks up the public keys, subnet records and CUP contents of
-subnets in the registry canister (`rrkah-fqaaa-aaaaa-aaaaq-cai`), so it can run
+subnets in the registry canister (`rwlgt-iiaaa-aaaaa-aaaaa-cai`), so it can run
 on any subnet of an IC whose NNS hosts the registry canister under that ID, such
 as the ICP mainnet.
 
