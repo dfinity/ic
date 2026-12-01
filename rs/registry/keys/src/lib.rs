@@ -130,6 +130,12 @@ pub fn make_canister_migrations_record_key() -> String {
     "canister_migrations".to_string()
 }
 
+/// Returns the key of the `CanisterIdAllocation`, which tracks the canister IDs
+/// that have ever been allocated to a subnet (see `CanisterIdAllocation`).
+pub fn make_canister_id_allocation_key() -> String {
+    "canister_id_allocation".to_string()
+}
+
 // TODO: Remove when all subnets are upgraded with IC-1026
 pub fn make_firewall_config_record_key() -> String {
     "firewall_config".to_string()
@@ -397,18 +403,18 @@ pub fn make_canister_ranges_key(range_start: CanisterId) -> String {
 mod tests {
     use super::*;
     use ic_management_canister_types_private::{EcdsaCurve, SchnorrAlgorithm, SchnorrKeyId};
-    use rand::Rng;
+    use rand::RngExt;
     use strum::IntoEnumIterator;
 
     #[test]
     fn should_parse_crypto_node_key() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         for key_purpose in &[
             KeyPurpose::NodeSigning,
             KeyPurpose::DkgDealingEncryption,
             KeyPurpose::CommitteeSigning,
         ] {
-            let n: u64 = rng.r#gen();
+            let n: u64 = rng.random();
             let node_id = NodeId::from(PrincipalId::new_node_test_id(n));
             let crypto_node_key = make_crypto_node_key(node_id, *key_purpose);
             let parsed = maybe_parse_crypto_node_key(&crypto_node_key);

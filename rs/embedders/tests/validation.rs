@@ -2,19 +2,20 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use assert_matches::assert_matches;
-use ic_config::embedders::Config as EmbeddersConfig;
+use ic_config::embedders::{Config as EmbeddersConfig, MAX_FUNCTIONS};
 use ic_embedders::{
     WasmtimeEmbedder,
     wasm_utils::{
         Complexity, WasmImportsDetails, WasmValidationDetails, validate_and_instrument_for_testing,
         validation::{
-            MAX_RAW_CUSTOM_SECTIONS, MAX_WASM_FUNCTION_NAME_LENGTH, MAX_WASM_FUNCTION_NUM_LOCALS,
-            RESERVED_SYMBOLS, extract_custom_section_name,
+            MAX_NUMBER_IMPORTS, MAX_RAW_CUSTOM_SECTIONS, MAX_WASM_FUNCTION_NAME_LENGTH,
+            MAX_WASM_FUNCTION_NUM_LOCALS, RESERVED_SYMBOLS, extract_custom_section_name,
         },
     },
 };
 use ic_interfaces::execution_environment::HypervisorError;
 use ic_logger::replica_logger::no_op_logger;
+use ic_management_canister_types_private::MAX_ALLOWED_GLOBALS_COUNT;
 use ic_wasm_types::{BinaryEncodedWasm, WasmValidationError};
 
 use ic_replicated_state::canister_state::execution_state::{
@@ -593,6 +594,44 @@ fn can_validate_too_many_exported_functions() {
 }
 
 #[test]
+fn reject_too_many_imports() {
+    let num_imports = MAX_NUMBER_IMPORTS + 1;
+    let mut wat = String::from("(module\n");
+    for i in 0..num_imports {
+        wat.push_str(&format!("(import \"env\" \"f{i}\" (func))\n"));
+    }
+    wat.push(')');
+    let wasm = wat2wasm(&wat).unwrap();
+    assert_eq!(
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
+        Err(WasmValidationError::TooManyImports {
+            allowed: MAX_NUMBER_IMPORTS,
+        })
+    );
+}
+
+#[test]
+fn reject_too_many_name_section_entries() {
+    let num_entries = MAX_FUNCTIONS + 1;
+    let mut names = wasm_encoder::NameMap::new();
+    for i in 0..num_entries {
+        names.append(i as u32, "");
+    }
+    let mut name_section = wasm_encoder::NameSection::new();
+    name_section.functions(&names);
+    let mut module = wasm_encoder::Module::new();
+    module.section(&name_section);
+    let wasm = BinaryEncodedWasm::new(module.finish());
+
+    assert_eq!(
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
+        Err(WasmValidationError::TooManyNameSectionEntries {
+            allowed: MAX_FUNCTIONS,
+        })
+    );
+}
+
+#[test]
 fn validating_many_exports_is_fast() {
     const NUM_EXPORTS: usize = 499_999;
     const BUDGET: Duration = Duration::from_secs(10);
@@ -785,29 +824,14 @@ fn reject_wasm_that_imports_global() {
 
 #[test]
 fn can_reject_module_with_too_many_globals() {
-    let wasm = wat2wasm(
-        r#"
-                (module
-                  (global (mut i32) (i32.const 0))
-                  (global (mut i64) (i64.const 1))
-                  (global i64 (i64.const 2))
-                )
-            "#,
-    )
-    .unwrap();
+    let globals = "(global i64 (i64.const 0))".repeat(MAX_ALLOWED_GLOBALS_COUNT + 1);
+    let wasm = wat2wasm(&format!("(module {globals})")).unwrap();
     assert_matches!(
-        validate_wasm_binary(
-            &wasm,
-            &EmbeddersConfig {
-                max_globals: 2,
-                max_functions: 1024,
-                ..Default::default()
-            }
-        ),
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
         Err(WasmValidationError::TooManyGlobals {
-            defined: 3,
-            allowed: 2
-        })
+            defined,
+            allowed: MAX_ALLOWED_GLOBALS_COUNT,
+        }) if defined == MAX_ALLOWED_GLOBALS_COUNT + 1
     );
 }
 
@@ -830,7 +854,6 @@ fn can_reject_module_with_too_many_functions() {
         validate_wasm_binary(
             &wasm,
             &EmbeddersConfig {
-                max_globals: 256,
                 max_functions: 5,
                 ..Default::default()
             }

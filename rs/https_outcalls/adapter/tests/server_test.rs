@@ -14,7 +14,7 @@ mod test {
     use http_body_util::Full;
     use hyper::Request;
     use hyper_util::rt::{TokioExecutor, TokioIo};
-    use ic_https_outcalls_adapter::{Config, IncomingSource};
+    use ic_https_outcalls_adapter::{Config, IncomingSource, POOL_IDLE_TIMEOUT};
     use ic_https_outcalls_service::{
         CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpMethod,
         HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
@@ -23,7 +23,10 @@ mod test {
     use ic_logger::replica_logger::no_op_logger;
     use ic_metrics::MetricsRegistry;
     use rstest::rstest;
-    use rustls::ServerConfig;
+    use rustls::{
+        ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+    };
     use std::{
         convert::TryFrom,
         env,
@@ -39,9 +42,11 @@ mod test {
     use uuid::Uuid;
 
     #[cfg(feature = "http")]
-    use socks5_impl::protocol::{
-        Address, AsyncStreamOperation, AuthMethod, Reply, Request as Socks5Request,
-        Response as Socks5Response, handshake,
+    use socks5_impl::{
+        Address, AsyncStreamOperation,
+        protocol::{
+            AuthMethod, Reply, Request as Socks5Request, Response as Socks5Response, handshake,
+        },
     };
     #[cfg(feature = "http")]
     use std::io;
@@ -212,6 +217,27 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         cert_dir.path().join("key.pem")
     }
 
+    /// Returns the TLS config of a server with the self-signed `localhost` certificate that
+    /// advertises `alpn_protocols`.
+    async fn tls_server_config(alpn_protocols: Vec<Vec<u8>>) -> ServerConfig {
+        let cert_dir = CERT_INIT.get_or_init(generate_certs);
+
+        let cert_file = tokio::fs::read(cert_path(cert_dir)).await.unwrap();
+        let certs = CertificateDer::pem_slice_iter(&cert_file)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        let key_file = tokio::fs::read(key_path(cert_dir)).await.unwrap();
+        let key = PrivateKeyDer::from_pem_slice(&key_file).unwrap();
+
+        let mut server_config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        server_config.alpn_protocols = alpn_protocols;
+        server_config
+    }
+
     /// Spawns a minimal forwarding SOCKS5 server on `bind_addr` in the background.
     /// All requests will be forwarded to `url`, regardless of the destination in the request.
     /// Returns the actual local address that the server ended up binding to.
@@ -276,7 +302,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         let _req = match Socks5Request::retrieve_from_async_stream(&mut stream).await {
             Ok(req) => req,
             Err(e) => {
-                Socks5Response::new(Reply::GeneralFailure, Address::unspecified())
+                Socks5Response::new(Reply::GeneralFailure, Address::unspecified_v4())
                     .write_to_async_stream(&mut stream)
                     .await?;
                 stream.shutdown().await?;
@@ -329,6 +355,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
                 .await
                 .unwrap();
             axum_server::from_tcp_rustls(listener, tls_config)
+                .unwrap()
                 .serve(router().into_make_service())
                 .await
                 .unwrap();
@@ -881,30 +908,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
 
                 let addr = listener.local_addr().unwrap();
 
-                let server_config = {
-                    let cert_dir = CERT_INIT.get_or_init(generate_certs);
-                    let cert_path = cert_path(cert_dir);
-                    let key_path = key_path(cert_dir);
-
-                    let cert_file = tokio::fs::read(cert_path).await.unwrap();
-                    let certs = rustls_pemfile::certs(&mut cert_file.as_ref())
-                        .collect::<Result<Vec<_>, _>>()
-                        .unwrap();
-
-                    let key_file = tokio::fs::read(key_path).await.unwrap();
-                    let key = rustls_pemfile::private_key(&mut key_file.as_ref())
-                        .unwrap()
-                        .unwrap();
-
-                    let mut server_config = ServerConfig::builder()
-                        .with_no_client_auth()
-                        .with_single_cert(certs, key)
-                        .unwrap();
-
-                    server_config.alpn_protocols = server_advertised_alpn_protocols;
-
-                    server_config
-                };
+                let server_config = tls_server_config(server_advertised_alpn_protocols).await;
 
                 // Spawn a server that responds with OK if the HTTP protocol corresponds to the negotiated
                 // ALPN protocol.
@@ -961,6 +965,225 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
 
                 let (http_response, _) = unwrap_response(response);
                 assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+            });
+    }
+
+    /// Spawns a TLS server on 127.0.0.1 that advertises `alpn_protocols`, adds `response_headers` to
+    /// its responses and serves a single connection until the client closes it. Returns the
+    /// server's address and a receiver that completes once that connection is closed.
+    async fn spawn_single_connection_tls_server(
+        alpn_protocols: Vec<Vec<u8>>,
+        response_headers: http::HeaderMap,
+    ) -> (std::net::SocketAddr, tokio::sync::oneshot::Receiver<()>) {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_reuseport(false).unwrap();
+        socket.set_reuseaddr(false).unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(1024).unwrap();
+
+        let addr = listener.local_addr().unwrap();
+
+        let server_config = tls_server_config(alpn_protocols).await;
+
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let service = hyper::service::service_fn(move |_: Request<hyper::body::Incoming>| {
+                let mut response = http::response::Response::new(Full::<Bytes>::from(""));
+                *response.headers_mut() = response_headers.clone();
+                async move { Ok::<_, String>(response) }
+            });
+
+            let (tcp_stream, _) = listener.accept().await.unwrap();
+
+            let tls_stream = TlsAcceptor::from(Arc::new(server_config))
+                .accept(tcp_stream)
+                .await
+                .unwrap();
+
+            // Returns once the client has closed the connection.
+            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(tls_stream), service)
+                .await;
+            let _ = closed_tx.send(());
+        });
+
+        (addr, closed_rx)
+    }
+
+    /// Returns a port on 127.0.0.1 that nothing listens on.
+    #[cfg(feature = "http")]
+    fn closed_local_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[rstest]
+    #[case(vec![b"h2".to_vec()])]
+    #[case(vec![b"http/1.1".to_vec()])]
+    /// Tests that the outcalls adapter closes a connection that has been idle in its pool for a
+    /// while. The test spawns a server that keeps the connection open until the client closes it.
+    fn test_idle_connection_is_closed(#[case] server_advertised_alpn_protocols: Vec<Vec<u8>>) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (addr, closed_rx) = spawn_single_connection_tls_server(
+                    server_advertised_alpn_protocols,
+                    http::HeaderMap::new(),
+                )
+                .await;
+
+                let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+                let server_config = Config {
+                    incoming_source: IncomingSource::Path(path.into()),
+                    ..Default::default()
+                };
+                let mut client = spawn_grpc_server(server_config);
+
+                let request = tonic::Request::new(HttpsOutcallRequest {
+                    url: format!("https://localhost:{}", addr.port()),
+                    headers: Vec::new(),
+                    method: HttpMethod::Get as i32,
+                    body: Vec::new(),
+                    max_response_size_bytes: 512,
+                    ..Default::default()
+                });
+
+                let response = client.https_outcall(request).await.unwrap();
+
+                let (http_response, _) = unwrap_response(response);
+                assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+
+                // The pool closes idle connections between one and two timeouts after their last use.
+                tokio::time::timeout(3 * POOL_IDLE_TIMEOUT, closed_rx)
+                    .await
+                    .expect("Idle connection was not closed")
+                    .unwrap();
+            });
+    }
+
+    #[cfg(feature = "http")]
+    #[rstest]
+    #[case(vec![b"h2".to_vec()])]
+    #[case(vec![b"http/1.1".to_vec()])]
+    /// Tests that the outcalls adapter closes a connection through a SOCKS proxy that has been idle
+    /// in its pool for a while.
+    fn test_idle_socks_connection_is_closed(
+        #[case] server_advertised_alpn_protocols: Vec<Vec<u8>>,
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (addr, closed_rx) = spawn_single_connection_tls_server(
+                    server_advertised_alpn_protocols,
+                    http::HeaderMap::new(),
+                )
+                .await;
+                let socks_addr = spawn_forward_socks5_server("127.0.0.1:0", addr.to_string())
+                    .await
+                    .expect("Failed to bind socks");
+
+                let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+                let server_config = Config {
+                    incoming_source: IncomingSource::Path(path.into()),
+                    ..Default::default()
+                };
+                let mut client = spawn_grpc_server(server_config);
+
+                // The direct connection fails, so the adapter goes through the SOCKS proxy.
+                let request = tonic::Request::new(HttpsOutcallRequest {
+                    url: format!("https://localhost:{}", closed_local_port()),
+                    headers: Vec::new(),
+                    method: HttpMethod::Get as i32,
+                    body: Vec::new(),
+                    max_response_size_bytes: 512,
+                    socks_proxy_addrs: vec![format!("socks5://{socks_addr}")],
+                });
+
+                let response = client.https_outcall(request).await.unwrap();
+
+                let (http_response, _) = unwrap_response(response);
+                assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+
+                // The pool closes idle connections between one and two timeouts after their last use.
+                tokio::time::timeout(3 * POOL_IDLE_TIMEOUT, closed_rx)
+                    .await
+                    .expect("Idle connection was not closed")
+                    .unwrap();
+            });
+    }
+
+    #[cfg(feature = "http")]
+    #[rstest]
+    #[case::direct(false)]
+    #[case::socks(true)]
+    /// Tests that the outcalls adapter accepts HTTP/2 responses with more than hyper's default of
+    /// 16 KiB of headers, both on direct connections and through a SOCKS proxy.
+    fn test_large_http2_response_headers(#[case] through_socks_proxy: bool) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                const NUM_LARGE_HEADERS: usize = 24;
+                let mut response_headers = http::HeaderMap::new();
+                for i in 0..NUM_LARGE_HEADERS {
+                    response_headers.insert(
+                        http::HeaderName::try_from(format!("x-large-header-{i}")).unwrap(),
+                        http::HeaderValue::from_str(&"a".repeat(1_000)).unwrap(),
+                    );
+                }
+                let (addr, _closed_rx) =
+                    spawn_single_connection_tls_server(vec![b"h2".to_vec()], response_headers)
+                        .await;
+
+                let (url, socks_proxy_addrs) = if through_socks_proxy {
+                    let socks_addr = spawn_forward_socks5_server("127.0.0.1:0", addr.to_string())
+                        .await
+                        .expect("Failed to bind socks");
+                    // The direct connection fails, so the adapter goes through the SOCKS proxy.
+                    (
+                        format!("https://localhost:{}", closed_local_port()),
+                        vec![format!("socks5://{socks_addr}")],
+                    )
+                } else {
+                    (format!("https://localhost:{}", addr.port()), Vec::new())
+                };
+
+                let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+                let server_config = Config {
+                    incoming_source: IncomingSource::Path(path.into()),
+                    ..Default::default()
+                };
+                let mut client = spawn_grpc_server(server_config);
+
+                let request = tonic::Request::new(HttpsOutcallRequest {
+                    url,
+                    headers: Vec::new(),
+                    method: HttpMethod::Get as i32,
+                    body: Vec::new(),
+                    max_response_size_bytes: 64 * 1024,
+                    socks_proxy_addrs,
+                });
+
+                let response = client.https_outcall(request).await.unwrap();
+
+                let (http_response, _) = unwrap_response(response);
+                assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+                assert_eq!(
+                    http_response
+                        .headers
+                        .iter()
+                        .filter(|header| header.name.starts_with("x-large-header-"))
+                        .count(),
+                    NUM_LARGE_HEADERS
+                );
             });
     }
 

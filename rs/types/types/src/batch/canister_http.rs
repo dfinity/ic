@@ -21,9 +21,26 @@ use ic_protobuf::{
 };
 use ic_types_cycles::Cycles;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, convert::TryFrom};
+use std::convert::TryFrom;
 
 pub const MAX_CANISTER_HTTP_PAYLOAD_SIZE: usize = 2 * 1024 * 1024; // 2 MiB
+
+/// The total [`CountBytes`] up to which the payload builder delivers a flexible outcall's
+/// responses, so that the whole group still fits into a payload once encoded.
+pub const MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE: usize =
+    MAX_CANISTER_HTTP_PAYLOAD_SIZE - 64 * 1024;
+
+/// The smallest response content that P2P strips from block proposals sent to peers.
+pub const MIN_STRIPPED_CONTENT_BYTES: usize = 64;
+
+/// The bytes that stripping saves on a response with the given content, estimated by the
+/// content's [`CountBytes`]: everything above the largest content that is not stripped, so
+/// that a larger content never counts for less on the wire.
+pub fn stripping_savings(content: &CanisterHttpResponseContent) -> usize {
+    content
+        .count_bytes()
+        .saturating_sub(MIN_STRIPPED_CONTENT_BYTES - 1)
+}
 
 /// Payload that contains CanisterHttpPayload messages.
 #[derive(Clone, Eq, PartialEq, Hash, Debug, Default, Deserialize, Serialize)]
@@ -290,30 +307,6 @@ impl CanisterHttpPayload {
             + async_receipts.len()
     }
 
-    /// Returns the number of responses that count towards
-    /// [`CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK`](crate::canister_http::CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK),
-    /// i.e. all of them except timeouts, which are cheap to validate, and asynchronous
-    /// receipts, as the response they belong to already counted towards it.
-    pub fn num_limited_responses(&self) -> usize {
-        let CanisterHttpPayload {
-            responses,
-            timeouts: _,
-            divergence_responses,
-            out_of_cycles,
-            flexible_responses,
-            flexible_errors,
-            async_receipts: _,
-        } = self;
-        responses.len()
-            + divergence_responses.len()
-            + out_of_cycles.len()
-            + flexible_responses.len()
-            + flexible_errors
-                .iter()
-                .filter(|error| !matches!(error, FlexibleCanisterHttpError::Timeout { .. }))
-                .count()
-    }
-
     /// Returns true, if this is an empty payload
     pub fn is_empty(&self) -> bool {
         self.num_responses() == 0
@@ -384,21 +377,20 @@ impl TryFrom<pb::CanisterHttpResponseWithConsensus> for CanisterHttpResponseWith
             .ok_or(ProxyDecodeError::MissingField("response"))?;
         let id = CanisterHttpRequestId::new(response.id);
 
-        let mut signatures = BTreeMap::new();
-        for signature in payload.signatures {
+        let signatures = crate::decode_map(payload.signatures, |signature| {
             let signer = NodeId::from(PrincipalId::try_from(signature.signer)?);
             let payment_receipt = try_from_option_field(
                 signature.payment_receipt,
                 "CanisterHttpResponseSignature::payment_receipt",
             )?;
-            signatures.insert(
+            Ok((
                 signer,
                 CanisterHttpResponseSignature {
                     payment_receipt,
                     signature: BasicSigOf::new(BasicSig(signature.signature)),
                 },
-            );
-        }
+            ))
+        })?;
 
         Ok(CanisterHttpResponseWithConsensus {
             content: CanisterHttpResponse {
@@ -836,6 +828,29 @@ mod tests {
     use crate::exhaustive::ExhaustiveSet;
     use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
     use ic_types_cycles::Cycles;
+    use std::collections::BTreeMap;
+
+    /// A larger content never counts for less on the wire, also not across the threshold
+    /// for stripping it.
+    #[test]
+    fn wire_size_of_content_never_shrinks() {
+        let wire_size = |size: usize| {
+            let content = CanisterHttpResponseContent::Success(vec![0; size]);
+            content.count_bytes() - stripping_savings(&content)
+        };
+        for size in 0..2 * MIN_STRIPPED_CONTENT_BYTES {
+            assert!(wire_size(size) <= wire_size(size + 1), "size {size}");
+        }
+        // Stripping still saves bytes on contents above the threshold.
+        assert_eq!(
+            wire_size(MIN_STRIPPED_CONTENT_BYTES),
+            MIN_STRIPPED_CONTENT_BYTES - 1
+        );
+        assert_eq!(
+            wire_size(10 * MIN_STRIPPED_CONTENT_BYTES),
+            MIN_STRIPPED_CONTENT_BYTES - 1
+        );
+    }
 
     /// Tests that a roundtrip of protobuf conversions for `CanisterHttpResponse`
     /// works correctly.
@@ -908,6 +923,52 @@ mod tests {
         let new_artifact_without_response =
             CanisterHttpResponseArtifact::try_from(pb_artifact_without_response).unwrap();
         assert_eq!(artifact_without_response, new_artifact_without_response);
+    }
+
+    /// The signers of a response's proof must be distinct.
+    #[test]
+    fn canister_http_response_with_consensus_signers_are_distinct() {
+        let id = CanisterHttpRequestId::new(1);
+        let signer = NodeId::from(PrincipalId::new_node_test_id(1));
+        let response = CanisterHttpResponseWithConsensus {
+            content: CanisterHttpResponse {
+                id,
+                content: CanisterHttpResponseContent::Success(vec![1, 2, 3]),
+            },
+            proof: CanisterHttpResponseProof {
+                metadata: CanisterHttpResponseMetadata {
+                    id,
+                    content_hash: CryptoHashOf::new(CryptoHash(vec![0; 32])),
+                    content_size: 3,
+                    is_reject: false,
+                    replica_version: ReplicaVersion::try_from("test_replica_version").unwrap(),
+                },
+                signatures: BTreeMap::from([(
+                    signer,
+                    CanisterHttpResponseSignature {
+                        payment_receipt: CanisterHttpPaymentReceipt {
+                            spent: Cycles::new(42),
+                        },
+                        signature: BasicSigOf::new(BasicSig(vec![1; 64])),
+                    },
+                )]),
+            },
+            initial_spent: Cycles::new(42),
+        };
+        let mut proto = pb::CanisterHttpResponseWithConsensus::from(response.clone());
+        assert_eq!(
+            CanisterHttpResponseWithConsensus::try_from(proto.clone()).unwrap(),
+            response
+        );
+
+        let mut repeated = proto.signatures[0].clone();
+        repeated.signature = vec![2; 64];
+        proto.signatures.insert(0, repeated);
+
+        assert_matches::assert_matches!(
+            CanisterHttpResponseWithConsensus::try_from(proto),
+            Err(ProxyDecodeError::DuplicateEntry { key, .. }) if key == format!("{signer:?}")
+        );
     }
 
     #[test]

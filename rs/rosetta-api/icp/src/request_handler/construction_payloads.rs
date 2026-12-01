@@ -25,17 +25,42 @@ use ic_nns_governance_api::{
     manage_neuron::{self, NeuronIdOrSubaccount, configure},
 };
 use ic_types::{
-    PrincipalId,
+    CanisterId, PrincipalId,
     messages::{Blob, HttpCanisterUpdate, MessageId},
 };
 use icp_ledger::{Memo, Operation, SendArgs, Tokens};
 use rosetta_core::convert::principal_id_from_public_key;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tracing::log::debug;
 
 /// Maximum permitted ingress window, mirroring the 24-hour bound documented on
 /// `ConstructionPayloadsRequestMetadata`.
 const MAX_INGRESS_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Maximum permitted number of (request, ingress expiry) pairs in
+/// `/construction/payloads` and `/construction/combine`. Each pair is turned
+/// into an update and a read state signing payload, and `/construction/combine`
+/// needs a signature for each of them, i.e. about 1.1 to 1.2 KB of JSON per
+/// pair depending on the key type. It allows 4 requests over the maximum
+/// ingress window (720 ingress expiries), which keeps the combine request for
+/// typical workflows over that window, such as staking a neuron and starting to
+/// dissolve it, within the 4 MiB request body limit. The limit bounds the work
+/// and memory per call, but it doesn't guarantee that every transaction built
+/// here can be combined and submitted, since the request sizes also depend on
+/// the number and size of the updates.
+const MAX_REQUEST_INGRESS_EXPIRY_PAIRS: usize = 4 * 720;
+
+/// Maximum permitted size of a CBOR-encoded canister update in
+/// `/construction/payloads` and `/construction/combine`. Each update is cloned
+/// and hashed for every ingress expiry, so this bounds the work per (request,
+/// ingress expiry) pair. The largest updates that Rosetta builds are
+/// governance `manage_neuron` calls of about 2.3 KB, most of which is the
+/// Candid type table of the argument.
+const MAX_UPDATE_BYTES: usize = 4 * 1024;
 
 /// Validate the caller-provided ingress window before it is expanded into a
 /// list of ingress expiries.
@@ -73,6 +98,59 @@ fn validate_ingress_window(
             "ingress_end must not be more than {} hours in the future.",
             MAX_INGRESS_WINDOW.as_secs() / 3600
         )));
+    }
+    Ok(())
+}
+
+/// Validate the number of (request, ingress expiry) pairs before any signing
+/// payloads are built for them.
+pub(crate) fn validate_request_ingress_expiry_pairs(
+    num_requests: usize,
+    num_ingress_expiries: usize,
+) -> Result<(), ApiError> {
+    let num_pairs = num_requests.saturating_mul(num_ingress_expiries);
+    if num_pairs > MAX_REQUEST_INGRESS_EXPIRY_PAIRS {
+        return Err(ApiError::invalid_request(format!(
+            "The number of requests multiplied by the number of ingress expiries must not exceed {MAX_REQUEST_INGRESS_EXPIRY_PAIRS}: got {num_requests} requests and {num_ingress_expiries} ingress expiries."
+        )));
+    }
+    Ok(())
+}
+
+/// Validate the size of a canister update, including all of its
+/// variable-length fields, before it is cloned for every ingress expiry.
+pub(crate) fn validate_update_size(update: &HttpCanisterUpdate) -> Result<(), ApiError> {
+    let update_len = serde_cbor::to_vec(update)
+        .map_err(|err| {
+            ApiError::internal_error(format!("Serialization of the update failed: {err:?}"))
+        })?
+        .len();
+    if update_len > MAX_UPDATE_BYTES {
+        return Err(ApiError::invalid_request(format!(
+            "A canister update must not be larger than {MAX_UPDATE_BYTES} bytes: got {update_len} bytes."
+        )));
+    }
+    Ok(())
+}
+
+/// Validate that no two updates are identical apart from their ingress expiry.
+///
+/// Identical updates have the same message ID for each ingress expiry, so in
+/// `/construction/combine` they would share signatures and could be expanded
+/// into many envelopes with only two signatures per ingress expiry. They are
+/// never needed, since the IC executes a message with a given ID only once.
+pub(crate) fn validate_unique_updates(
+    updates: &[(RequestType, HttpCanisterUpdate)],
+) -> Result<(), ApiError> {
+    let mut message_ids = HashSet::with_capacity(updates.len());
+    for (_, update) in updates {
+        let mut update = update.clone();
+        update.ingress_expiry = 0;
+        if !message_ids.insert(update.id()) {
+            return Err(ApiError::invalid_request(
+                "A transaction must not contain repeated canister updates.".to_string(),
+            ));
+        }
     }
     Ok(())
 }
@@ -155,6 +233,8 @@ impl RosettaRequestHandler {
             now += interval;
         }
 
+        validate_request_ingress_expiry_pairs(transactions.len(), ingress_expiries.len())?;
+
         let mut updates = vec![];
         let mut payloads = vec![];
 
@@ -189,6 +269,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::NeuronInfo(req) => handle_neuron_info(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -196,6 +277,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::ListNeurons(req) => handle_list_neurons(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -203,6 +285,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::Stake(req) => handle_stake(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -210,6 +293,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::StartDissolve(req) => handle_start_dissolve(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -217,6 +301,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::StopDissolve(req) => handle_stop_dissolve(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -224,6 +309,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::SetDissolveTimestamp(req) => handle_set_dissolve_timestamp(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -231,6 +317,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::ChangeAutoStakeMaturity(req) => handle_change_auto_stake_maturity(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -238,6 +325,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::AddHotKey(req) => handle_add_hotkey(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -245,6 +333,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::RemoveHotKey(req) => handle_remove_hotkey(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -252,6 +341,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::Disburse(req) => handle_disburse(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -259,6 +349,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::DisburseMaturity(req) => handle_disburse_maturity(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -266,6 +357,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::Spawn(req) => handle_spawn(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -273,6 +365,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::RegisterVote(req) => handle_register_vote(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -280,6 +373,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::StakeMaturity(req) => handle_stake_maturity(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -287,6 +381,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::Follow(req) => handle_follow(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -294,6 +389,7 @@ impl RosettaRequestHandler {
                 )?,
                 Request::RefreshVotingPower(req) => handle_refresh_voting_power(
                     req,
+                    self.ledger.governance_canister_id(),
                     &mut payloads,
                     &mut updates,
                     &pks_map,
@@ -301,6 +397,8 @@ impl RosettaRequestHandler {
                 )?,
             }
         }
+
+        validate_unique_updates(&updates)?;
 
         Ok(models::ConstructionPayloadsResponse::new(
             UnsignedTransaction {
@@ -422,7 +520,7 @@ fn handle_transfer_operation(
         &convert::to_model_account_identifier(&from),
         &update,
         SignatureType::from(pk.curve_type),
-    );
+    )?;
     updates.push((RequestType::Send, update));
     Ok(())
 }
@@ -430,6 +528,7 @@ fn handle_transfer_operation(
 /// Handle NEURON_INFO.
 fn handle_neuron_info(
     req: NeuronInfo,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -459,7 +558,7 @@ fn handle_neuron_info(
     // Argument for the method called on the governance canister.
     let args = NeuronIdOrSubaccount::Subaccount(neuron_subaccount.to_vec());
     let update = HttpCanisterUpdate {
-        canister_id: Blob(ic_nns_constants::GOVERNANCE_CANISTER_ID.get().to_vec()),
+        canister_id: Blob(governance_canister_id.get().to_vec()),
         method_name: "get_full_neuron_by_id_or_subaccount".to_string(),
         arg: Blob(Encode!(&args).expect("Serialization failed")),
         nonce: None,
@@ -473,7 +572,7 @@ fn handle_neuron_info(
         &convert::to_model_account_identifier(&account),
         &update,
         SignatureType::from(pk.curve_type),
-    );
+    )?;
     updates.push((
         RequestType::NeuronInfo {
             neuron_index,
@@ -487,6 +586,7 @@ fn handle_neuron_info(
 /// Handle LIST_NEURONS.
 fn handle_list_neurons(
     req: ListNeurons,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -511,17 +611,9 @@ fn handle_list_neurons(
     })?;
 
     // Argument for the method called on the governance canister.
-    let args = ic_nns_governance_api::ListNeurons {
-        neuron_ids: vec![],
-        include_neurons_readable_by_caller: true,
-        include_empty_neurons_readable_by_caller: None,
-        include_public_neurons_in_full_neurons: None,
-        page_number: req.page_number,
-        page_size: None,
-        neuron_subaccounts: None,
-    };
+    let args = crate::signed_target::list_neurons_arg(req.page_number);
     let update = HttpCanisterUpdate {
-        canister_id: Blob(ic_nns_constants::GOVERNANCE_CANISTER_ID.get().to_vec()),
+        canister_id: Blob(governance_canister_id.get().to_vec()),
         method_name: "list_neurons".to_string(),
         arg: Blob(Encode!(&args).expect("Serialization failed")),
         nonce: None,
@@ -535,7 +627,7 @@ fn handle_list_neurons(
         &convert::to_model_account_identifier(&account),
         &update,
         SignatureType::from(pk.curve_type),
-    );
+    )?;
     updates.push((
         RequestType::ListNeurons {
             page_number: req.page_number.unwrap_or_default(),
@@ -548,6 +640,7 @@ fn handle_list_neurons(
 /// Handle DISBURSE.
 fn handle_disburse(
     req: Disburse,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -569,6 +662,7 @@ fn handle_disburse(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -580,6 +674,7 @@ fn handle_disburse(
 /// Handle DISBURSE_MATURITY.
 fn handle_disburse_maturity(
     req: DisburseMaturity,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -599,6 +694,7 @@ fn handle_disburse_maturity(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -610,6 +706,7 @@ fn handle_disburse_maturity(
 /// Handle STAKE.
 fn handle_stake(
     req: Stake,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -630,7 +727,7 @@ fn handle_stake(
     };
 
     let update = HttpCanisterUpdate {
-        canister_id: Blob(ic_nns_constants::GOVERNANCE_CANISTER_ID.get().to_vec()),
+        canister_id: Blob(governance_canister_id.get().to_vec()),
         method_name: "claim_or_refresh_neuron_from_account".to_string(),
         arg: Blob(Encode!(&args).expect("Serialization failed")),
         // TODO work out whether Rosetta will accept us generating a nonce here
@@ -667,7 +764,7 @@ fn handle_stake(
         &to_model_account_identifier(&account),
         &update,
         SignatureType::from(pk.curve_type),
-    );
+    )?;
     updates.push((RequestType::Stake { neuron_index }, update));
     Ok(())
 }
@@ -675,6 +772,7 @@ fn handle_stake(
 /// Handle START_DISSOLVE.
 fn handle_start_dissolve(
     req: StartDissolve,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -693,6 +791,7 @@ fn handle_start_dissolve(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -704,6 +803,7 @@ fn handle_start_dissolve(
 /// Handle STOP_DISSOLVE.
 fn handle_stop_dissolve(
     req: StopDissolve,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -722,6 +822,7 @@ fn handle_stop_dissolve(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -733,6 +834,7 @@ fn handle_stop_dissolve(
 /// Handle SET_DISSOLVE_TIMESTAMP.
 fn handle_set_dissolve_timestamp(
     req: SetDissolveTimestamp,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -754,6 +856,7 @@ fn handle_set_dissolve_timestamp(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -764,6 +867,7 @@ fn handle_set_dissolve_timestamp(
 
 fn handle_change_auto_stake_maturity(
     req: ChangeAutoStakeMaturity,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -785,6 +889,7 @@ fn handle_change_auto_stake_maturity(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -796,6 +901,7 @@ fn handle_change_auto_stake_maturity(
 /// Handle ADD_HOTKEY.
 fn handle_add_hotkey(
     req: AddHotKey,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -826,6 +932,7 @@ fn handle_add_hotkey(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -837,6 +944,7 @@ fn handle_add_hotkey(
 /// Handle REMOVE_HOTKEY.
 fn handle_remove_hotkey(
     req: RemoveHotKey,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -869,6 +977,7 @@ fn handle_remove_hotkey(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -880,6 +989,7 @@ fn handle_remove_hotkey(
 /// Handle SPAWN.
 fn handle_spawn(
     req: Spawn,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -897,6 +1007,7 @@ fn handle_spawn(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -908,6 +1019,7 @@ fn handle_spawn(
 //Handle REGISTER_VOTE
 fn handle_register_vote(
     req: RegisterVote,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -927,6 +1039,7 @@ fn handle_register_vote(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -937,6 +1050,7 @@ fn handle_register_vote(
 
 fn handle_stake_maturity(
     req: StakeMaturity,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -954,6 +1068,7 @@ fn handle_stake_maturity(
         None,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -965,6 +1080,7 @@ fn handle_stake_maturity(
 /// Handle FOLLOW.
 fn handle_follow(
     req: Follow,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -992,6 +1108,7 @@ fn handle_follow(
         controller,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -1002,6 +1119,7 @@ fn handle_follow(
 
 fn handle_refresh_voting_power(
     req: RefreshVotingPower,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -1021,6 +1139,7 @@ fn handle_refresh_voting_power(
         controller,
         neuron_index,
         command,
+        governance_canister_id,
         payloads,
         updates,
         pks_map,
@@ -1034,6 +1153,7 @@ fn add_neuron_management_payload(
     controller: Option<PrincipalId>, // specify with hotkey.
     neuron_index: u64,
     command: ic_nns_governance_api::ManageNeuronCommandRequest,
+    governance_canister_id: &CanisterId,
     payloads: &mut Vec<SigningPayload>,
     updates: &mut Vec<(RequestType, HttpCanisterUpdate)>,
     pks_map: &HashMap<icp_ledger::AccountIdentifier, &PublicKey>,
@@ -1058,7 +1178,7 @@ fn add_neuron_management_payload(
     };
 
     let update = HttpCanisterUpdate {
-        canister_id: Blob(ic_nns_constants::GOVERNANCE_CANISTER_ID.get().to_vec()),
+        canister_id: Blob(governance_canister_id.get().to_vec()),
         method_name: "manage_neuron".to_string(),
         arg: Blob(Encode!(&manage_neuron).expect("Serialization failed")),
         nonce: Some(Blob(
@@ -1086,7 +1206,7 @@ fn add_neuron_management_payload(
         &convert::to_model_account_identifier(&account),
         &update,
         SignatureType::from(pk.curve_type),
-    );
+    )?;
 
     updates.push((request_type, update));
     Ok(())
@@ -1100,7 +1220,8 @@ fn add_payloads(
     account_identifier: &AccountIdentifier,
     update: &HttpCanisterUpdate,
     signature_type: SignatureType,
-) {
+) -> Result<(), ApiError> {
+    validate_update_size(update)?;
     for ingress_expiry in ingress_expiries {
         let mut update = update.clone();
         update.ingress_expiry = *ingress_expiry;
@@ -1122,6 +1243,7 @@ fn add_payloads(
         };
         payloads.push(read_state_payload);
     }
+    Ok(())
 }
 
 // Process the neuron subaccount from controller or hotkey.
@@ -1161,68 +1283,4 @@ fn neuron_subaccount(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ic_types::time::Time;
-
-    const HOUR_NANOS: u64 = 60 * 60 * 1_000_000_000;
-    // A realistic "now" (~2023) that is well away from the u64 boundary.
-    const NOW_NANOS: u64 = 1_700_000_000 * 1_000_000_000;
-
-    fn t(nanos: u64) -> Time {
-        Time::from_nanos_since_unix_epoch(nanos)
-    }
-
-    // A window whose span exceeds the documented 24h bound would make the loop
-    // build a huge list of ingress expiries, so it is rejected before the loop.
-    #[test]
-    fn oversized_ingress_window_is_rejected() {
-        assert!(
-            validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS), t(NOW_NANOS + 48 * HOUR_NANOS))
-                .is_err()
-        );
-    }
-
-    // A near-zero start together with a near-`u64::MAX` end spans almost the
-    // entire u64 range; that enormous span is rejected (it would otherwise
-    // iterate billions of times).
-    #[test]
-    fn unbounded_ingress_span_is_rejected() {
-        assert!(validate_ingress_window(t(NOW_NANOS), t(0), t(u64::MAX)).is_err());
-    }
-
-    // A window ending at (near) `u64::MAX` has a small span but an end far in the
-    // future; without the future bound the loop counter would wrap past
-    // `u64::MAX` and never terminate. The future bound rejects it.
-    #[test]
-    fn near_u64_max_ingress_window_is_rejected() {
-        let start = t(u64::MAX - 50 * 1_000_000_000);
-        assert!(validate_ingress_window(t(NOW_NANOS), start, t(u64::MAX)).is_err());
-    }
-
-    // A reversed or empty window (ingress_end <= ingress_start) is rejected
-    // rather than silently producing an empty set of payloads.
-    #[test]
-    fn reversed_ingress_window_is_rejected() {
-        assert!(validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS + 1), t(NOW_NANOS)).is_err());
-        assert!(validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS), t(NOW_NANOS)).is_err());
-    }
-
-    // Negative control: a realistic window (5 minutes ahead of now) is accepted.
-    #[test]
-    fn valid_ingress_window_is_accepted() {
-        let end = t(NOW_NANOS + 5 * 60 * 1_000_000_000);
-        assert!(validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS), end).is_ok());
-    }
-
-    // Boundary: a window of exactly 24h ending exactly 24h from now is accepted,
-    // one nanosecond more is rejected.
-    #[test]
-    fn ingress_window_boundary_is_inclusive() {
-        let max = MAX_INGRESS_WINDOW.as_nanos() as u64;
-        assert!(validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS), t(NOW_NANOS + max)).is_ok());
-        assert!(
-            validate_ingress_window(t(NOW_NANOS), t(NOW_NANOS), t(NOW_NANOS + max + 1)).is_err()
-        );
-    }
-}
+mod tests;
