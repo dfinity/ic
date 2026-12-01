@@ -2037,7 +2037,10 @@ pub mod test {
         let fork = generate_headers(genesis.block_hash(), genesis.time, 1, &[])[0];
         let fork_hash = fork.block_hash();
         let main_chain = generate_headers(genesis.block_hash(), genesis.time, 2, &[fork_hash]);
-        let main_hashes = main_chain.iter().map(|h| h.block_hash()).collect::<Vec<_>>();
+        let main_hashes = main_chain
+            .iter()
+            .map(|h| h.block_hash())
+            .collect::<Vec<_>>();
         blockchain_manager.blockchain.add_headers(&[fork]).await;
         blockchain_manager.blockchain.add_headers(&main_chain).await;
         blockchain_manager.add_peer(&mut channel, &addr);
