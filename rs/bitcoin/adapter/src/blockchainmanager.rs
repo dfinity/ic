@@ -190,12 +190,18 @@ pub struct BlockchainManager<Network: BlockchainNetwork> {
     /// This queue stores the set of block hashes belonging to blocks that have yet to be synced by the BlockChainManager
     /// and stored into the block cache.
     ///
-    /// A block hash is added when the `GetSuccessors` request is processed. If the block hash cannot be
-    /// found in the `getdata_request_info` field or in the `blockchain`'s block cache, the block hash
-    /// is added to the queue.
+    /// The queue is rebuilt whenever a `GetSuccessors` request is processed, from the headers that
+    /// the request selected for download: first the blocks on the most-work chain, then the blocks
+    /// of the other branches. Blocks that are already in the `getdata_request_info` field or in the
+    /// `blockchain`'s block cache are left out.
     ///
     /// A block hash is removed when it is determined a peer can receive another `getdata` message.
     block_sync_queue: LinkedHashSet<BlockHash>,
+
+    /// Blocks on the most-work chain that were selected for download by the latest `GetSuccessors`
+    /// request. They are never held back by `block_download_failures`, because the canister
+    /// receives blocks in chain order and so cannot make progress without them.
+    most_work_chain_blocks: HashSet<BlockHash>,
 
     /// Tracks blocks whose download failed, so that blocks that repeatedly fail to be downloaded
     /// (e.g., because no peer serves them) do not keep taking up `getdata` request slots.
@@ -232,6 +238,7 @@ where
             getheaders_requests: HashMap::new(),
             catchup_headers: HashSet::new(),
             block_sync_queue: LinkedHashSet::new(),
+            most_work_chain_blocks: HashSet::new(),
             block_download_failures: LinkedHashMap::new(),
             logger,
             metrics,
@@ -246,6 +253,7 @@ where
         self.metrics.idle.inc();
 
         self.block_sync_queue.clear();
+        self.most_work_chain_blocks.clear();
         self.block_download_failures.clear();
         self.getdata_request_info.clear();
         self.peer_info.clear();
@@ -530,9 +538,11 @@ where
     }
 
     fn is_block_download_backing_off(&self, block_hash: &BlockHash) -> bool {
-        self.block_download_failures
-            .get(block_hash)
-            .is_some_and(BlockDownloadFailures::is_backing_off)
+        !self.most_work_chain_blocks.contains(block_hash)
+            && self
+                .block_download_failures
+                .get(block_hash)
+                .is_some_and(BlockDownloadFailures::is_backing_off)
     }
 
     /// This function adds a new peer to `peer_info`
@@ -808,13 +818,22 @@ where
         self.handle_getheaders_timeouts(channel);
     }
 
-    /// Add block hashes to the sync queue that are not already being synced, planned to be synced,
-    /// in the block cache, or held back after repeated download failures.
-    pub fn enqueue_new_blocks_to_download(&mut self, next_headers: Vec<PureHeader>) {
-        for header in next_headers {
+    /// Replaces the sync queue with the given blocks, the blocks on the most-work chain first,
+    /// leaving out blocks that are already being synced, in the block cache, or held back after
+    /// repeated download failures. Blocks on the most-work chain are never held back.
+    pub fn enqueue_new_blocks_to_download(
+        &mut self,
+        most_work_chain_headers: Vec<PureHeader>,
+        other_headers: Vec<PureHeader>,
+    ) {
+        self.most_work_chain_blocks = most_work_chain_headers
+            .iter()
+            .map(|header| header.block_hash())
+            .collect();
+        self.block_sync_queue.clear();
+        for header in most_work_chain_headers.into_iter().chain(other_headers) {
             let hash = header.block_hash();
             if self.blockchain.get_block(&hash).is_none()
-                && !self.block_sync_queue.contains(&hash)
                 && !self.getdata_request_info.contains_key(&hash)
                 && !self.is_block_download_backing_off(&hash)
             {
@@ -1519,7 +1538,7 @@ pub mod test {
             .map(|h| h.block_hash())
             .collect::<Vec<_>>();
 
-        blockchain_manager.enqueue_new_blocks_to_download(next_headers);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], next_headers);
         assert_eq!(blockchain_manager.block_sync_queue.len(), 5);
 
         let enqueued_blocks = blockchain_manager
@@ -1564,7 +1583,7 @@ pub mod test {
                 .await
                 .expect("unable to add block");
         }
-        blockchain_manager.enqueue_new_blocks_to_download(next_headers);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], next_headers);
         assert_eq!(blockchain_manager.block_sync_queue.len(), 3);
 
         let enqueued_blocks = blockchain_manager
@@ -1603,7 +1622,7 @@ pub mod test {
         }
 
         blockchain_manager.add_peer(&mut channel, &addr);
-        blockchain_manager.enqueue_new_blocks_to_download(next_headers);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], next_headers);
 
         // The block sync queue should contain 10 block hashes. Missing block 3 as it is in the cache already.
         assert_eq!(blockchain_manager.block_sync_queue.len(), 10);
@@ -1660,7 +1679,7 @@ pub mod test {
         }
 
         blockchain_manager.add_peer(&mut channel, &addr);
-        blockchain_manager.enqueue_new_blocks_to_download(next_headers);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], next_headers);
 
         // The block sync queue should contain 10 block hashes. Missing block 3 as it is in the cache already.
         assert_eq!(blockchain_manager.block_sync_queue.len(), 10);
@@ -1846,7 +1865,8 @@ pub mod test {
     #[tokio::test]
     async fn test_repeatedly_failing_block_downloads_are_held_back() {
         let addr = SocketAddr::from_str("127.0.0.1:8333").expect("bad address format");
-        let mut channel = TestChannel::new(vec![addr]);
+        let other_addr = SocketAddr::from_str("127.0.0.1:8444").expect("bad address format");
+        let mut channel = TestChannel::new(vec![addr, other_addr]);
         let (genesis, mut blockchain_manager) = create_blockchain_manager(Network::Regtest);
         let fork = generate_headers(genesis.block_hash(), genesis.time, 1, &[])[0];
         let fork_hash = fork.block_hash();
@@ -1855,22 +1875,33 @@ pub mod test {
         blockchain_manager.blockchain.add_headers(&[fork]).await;
         blockchain_manager.blockchain.add_headers(&main_chain).await;
         blockchain_manager.add_peer(&mut channel, &addr);
+        blockchain_manager.add_peer(&mut channel, &other_addr);
 
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![fork]);
+        blockchain_manager.sync_blocks(&mut channel);
+        assert_eq!(last_getdata_hashes(&mut channel), vec![fork_hash]);
+
+        // A timed-out request is retried with the other peer until the block is held back.
         for attempt in 1..=MAX_BLOCK_DOWNLOAD_FAILURES {
-            blockchain_manager.enqueue_new_blocks_to_download(vec![fork]);
-            blockchain_manager.sync_blocks(&mut channel);
-            assert_eq!(last_getdata_hashes(&mut channel), vec![fork_hash]);
-
+            let timed_out_peer = blockchain_manager.getdata_request_info[&fork_hash].socket;
             expire_getdata_request(&mut blockchain_manager, &fork_hash);
             blockchain_manager.sync_blocks(&mut channel);
-            assert!(blockchain_manager.getdata_request_info.is_empty());
             assert_eq!(
                 blockchain_manager.block_download_failures[&fork_hash].count,
                 attempt
             );
+            if attempt < MAX_BLOCK_DOWNLOAD_FAILURES {
+                assert_eq!(last_getdata_hashes(&mut channel), vec![fork_hash]);
+                assert_ne!(
+                    blockchain_manager.getdata_request_info[&fork_hash].socket,
+                    timed_out_peer
+                );
+            } else {
+                assert!(blockchain_manager.getdata_request_info.is_empty());
+            }
         }
 
-        blockchain_manager.enqueue_new_blocks_to_download(vec![fork, main_chain[0]]);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![fork, main_chain[0]]);
         assert_eq!(
             blockchain_manager
                 .block_sync_queue
@@ -1888,7 +1919,7 @@ pub mod test {
             .get_mut(&fork_hash)
             .unwrap()
             .last_failed_at = Instant::now() - BLOCK_DOWNLOAD_BACKOFF - Duration::from_secs(1);
-        blockchain_manager.enqueue_new_blocks_to_download(vec![fork]);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![fork]);
         blockchain_manager.sync_blocks(&mut channel);
         assert_eq!(last_getdata_hashes(&mut channel), vec![fork_hash]);
 
@@ -1900,7 +1931,7 @@ pub mod test {
             .get_mut(&fork_hash)
             .unwrap()
             .last_failed_at = Instant::now() - BLOCK_DOWNLOAD_BACKOFF - Duration::from_secs(1);
-        blockchain_manager.enqueue_new_blocks_to_download(vec![fork]);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![fork]);
         assert!(blockchain_manager.block_sync_queue.is_empty());
     }
 
@@ -1939,7 +1970,7 @@ pub mod test {
         assert!(blockchain_manager.getdata_request_info.is_empty());
         assert_eq!(blockchain_manager.block_download_failures[&hash].count, 1);
 
-        blockchain_manager.enqueue_new_blocks_to_download(vec![header]);
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![header]);
         blockchain_manager.sync_blocks(&mut channel);
         let socket = blockchain_manager.getdata_request_info[&hash].socket;
         let block = block_from_header(header);
@@ -1986,5 +2017,82 @@ pub mod test {
                 .block_download_failures
                 .contains_key(&hashes[2])
         );
+    }
+
+    fn sync_queue_hashes(blockchain_manager: &BlockchainManager<Network>) -> Vec<BlockHash> {
+        blockchain_manager
+            .block_sync_queue
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// Ensures that the sync queue is replaced on every call, with the blocks on the most-work
+    /// chain first, even if blocks of other branches were queued earlier.
+    #[tokio::test]
+    async fn test_most_work_chain_blocks_are_queued_first() {
+        let addr = SocketAddr::from_str("127.0.0.1:8333").expect("bad address format");
+        let mut channel = TestChannel::new(vec![addr]);
+        let (genesis, mut blockchain_manager) = create_blockchain_manager(Network::Regtest);
+        let fork = generate_headers(genesis.block_hash(), genesis.time, 1, &[])[0];
+        let fork_hash = fork.block_hash();
+        let main_chain = generate_headers(genesis.block_hash(), genesis.time, 2, &[fork_hash]);
+        let main_hashes = main_chain.iter().map(|h| h.block_hash()).collect::<Vec<_>>();
+        blockchain_manager.blockchain.add_headers(&[fork]).await;
+        blockchain_manager.blockchain.add_headers(&main_chain).await;
+        blockchain_manager.add_peer(&mut channel, &addr);
+
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![fork]);
+        assert_eq!(sync_queue_hashes(&blockchain_manager), vec![fork_hash]);
+
+        blockchain_manager.enqueue_new_blocks_to_download(main_chain.clone(), vec![fork]);
+        assert_eq!(
+            sync_queue_hashes(&blockchain_manager),
+            vec![main_hashes[0], main_hashes[1], fork_hash]
+        );
+
+        // Blocks that are no longer selected leave the queue.
+        blockchain_manager.enqueue_new_blocks_to_download(main_chain, vec![]);
+        assert_eq!(sync_queue_hashes(&blockchain_manager), main_hashes);
+        blockchain_manager.sync_blocks(&mut channel);
+        assert_eq!(last_getdata_hashes(&mut channel), main_hashes);
+    }
+
+    /// Ensures that a block on the most-work chain keeps being requested however often its
+    /// download fails, and is held back once it is no longer on the most-work chain.
+    #[tokio::test]
+    async fn test_most_work_chain_blocks_are_not_held_back() {
+        let addr = SocketAddr::from_str("127.0.0.1:8333").expect("bad address format");
+        let other_addr = SocketAddr::from_str("127.0.0.1:8444").expect("bad address format");
+        let mut channel = TestChannel::new(vec![addr, other_addr]);
+        let (genesis, mut blockchain_manager) = create_blockchain_manager(Network::Regtest);
+        let header = generate_headers(genesis.block_hash(), genesis.time, 1, &[])[0];
+        let hash = header.block_hash();
+        blockchain_manager.blockchain.add_headers(&[header]).await;
+        blockchain_manager.add_peer(&mut channel, &addr);
+        blockchain_manager.add_peer(&mut channel, &other_addr);
+
+        blockchain_manager.enqueue_new_blocks_to_download(vec![header], vec![]);
+        blockchain_manager.sync_blocks(&mut channel);
+        for attempt in 1..=MAX_BLOCK_DOWNLOAD_FAILURES + 1 {
+            expire_getdata_request(&mut blockchain_manager, &hash);
+            blockchain_manager.sync_blocks(&mut channel);
+            assert_eq!(
+                blockchain_manager.block_download_failures[&hash].count,
+                attempt
+            );
+            assert_eq!(last_getdata_hashes(&mut channel), vec![hash]);
+            assert!(blockchain_manager.getdata_request_info.contains_key(&hash));
+
+            blockchain_manager.enqueue_new_blocks_to_download(vec![header], vec![]);
+            assert!(blockchain_manager.block_sync_queue.is_empty());
+        }
+
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![header]);
+        expire_getdata_request(&mut blockchain_manager, &hash);
+        blockchain_manager.sync_blocks(&mut channel);
+        assert!(blockchain_manager.getdata_request_info.is_empty());
+        blockchain_manager.enqueue_new_blocks_to_download(vec![], vec![header]);
+        assert!(blockchain_manager.block_sync_queue.is_empty());
     }
 }

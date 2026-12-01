@@ -151,7 +151,7 @@ impl<Network: BlockchainNetwork + Send + Sync> GetSuccessorsHandler<Network> {
             );
         }
 
-        let (blocks, next, obsolete_blocks) = {
+        let (blocks, next, most_work_chain_len, obsolete_blocks) = {
             let allow_multiple_blocks = self.network.are_multiple_blocks_allowed(anchor_height);
             let blocks = get_successor_blocks(
                 &self.state,
@@ -168,7 +168,7 @@ impl<Network: BlockchainNetwork + Send + Sync> GetSuccessorsHandler<Network> {
                 })
                 .into_iter()
                 .flatten();
-            let next = get_next_headers(
+            let (next, most_work_chain_len) = get_next_headers(
                 &self.state,
                 &request.anchor,
                 &request.processed_block_hashes,
@@ -187,7 +187,7 @@ impl<Network: BlockchainNetwork + Send + Sync> GetSuccessorsHandler<Network> {
             if blocks.is_empty() && self.state.is_block_cache_full() {
                 obsolete_blocks.extend(self.state.get_cached_blocks())
             }
-            (blocks, next, obsolete_blocks)
+            (blocks, next, most_work_chain_len, obsolete_blocks)
         };
         // Because Dogecoin headers can have variable length, we must choose
         // next headers that can fit within MAX_NEXT_BYTES.
@@ -218,14 +218,16 @@ impl<Network: BlockchainNetwork + Send + Sync> GetSuccessorsHandler<Network> {
             .response_blocks
             .observe(response.blocks.len() as f64);
 
-        if !next.is_empty() {
-            // TODO: better handling of full channel as the receivers are never closed.
-            self.blockchain_manager_tx
-                .try_send(BlockchainManagerRequest::EnqueueNewBlocksToDownload(
-                    next.into_iter().map(|x| x.into_pure_header()).collect(),
-                ))
-                .ok();
-        }
+        // Sent even if `next` is empty, since it replaces the blocks that are queued for download.
+        let mut next: Vec<_> = next.into_iter().map(|x| x.into_pure_header()).collect();
+        let other = next.split_off(most_work_chain_len);
+        // TODO: better handling of full channel as the receivers are never closed.
+        self.blockchain_manager_tx
+            .try_send(BlockchainManagerRequest::EnqueueNewBlocksToDownload {
+                most_work_chain: next,
+                other,
+            })
+            .ok();
         // TODO: better handling of full channel as the receivers are never closed.
         self.blockchain_manager_tx
             .try_send(BlockchainManagerRequest::PruneBlocks(
@@ -397,6 +399,7 @@ impl MostWorkChain {
 /// The headers on the most-work chain above the anchor come first, so that headers of other
 /// branches cannot prevent the blocks of the most-work chain from being downloaded. The
 /// remaining slots are filled with the other headers reachable from the anchor in BFS fashion.
+/// Also returns the number of headers on the most-work chain, i.e., the length of that prefix.
 fn get_next_headers<Network: BlockchainNetwork>(
     state: &BlockchainState<Network>,
     anchor: &BlockHash,
@@ -404,7 +407,7 @@ fn get_next_headers<Network: BlockchainNetwork>(
     blocks: &[(BlockHash, Arc<SerializedBlock>)],
     most_work_chain_above_anchor: impl Iterator<Item = BlockHash>,
     network: &Network,
-) -> Vec<Network::Header> {
+) -> (Vec<Network::Header>, usize) {
     let seen: HashSet<BlockHash> = processed_block_hashes
         .iter()
         .copied()
@@ -428,6 +431,7 @@ fn get_next_headers<Network: BlockchainNetwork>(
         next_headers.push(header_node.data.header);
         selected.insert(block_hash);
     }
+    let most_work_chain_len = next_headers.len();
 
     let mut queue: VecDeque<BlockHash> = state
         .get_cached_header(anchor)
@@ -446,7 +450,7 @@ fn get_next_headers<Network: BlockchainNetwork>(
             queue.extend(header_node.children.iter());
         }
     }
-    next_headers
+    (next_headers, most_work_chain_len)
 }
 
 // TODO(XC-478): add tests for auxpow headers
@@ -953,8 +957,12 @@ mod test {
     ) -> Vec<BlockHash> {
         let mut enqueued = vec![];
         while let Ok(request) = receiver.try_recv() {
-            if let BlockchainManagerRequest::EnqueueNewBlocksToDownload(headers) = request {
-                enqueued.extend(headers.iter().map(|h| h.block_hash()));
+            if let BlockchainManagerRequest::EnqueueNewBlocksToDownload {
+                most_work_chain,
+                other,
+            } = request
+            {
+                enqueued.extend(most_work_chain.iter().chain(&other).map(|h| h.block_hash()));
             }
         }
         enqueued
