@@ -3729,7 +3729,10 @@ fn bounded_wait_http_request_prepays_the_transmission_of_a_larger_response() {
             .universal_canister_with_cycles(Cycles::new(1_000_000_000_000_000))
             .unwrap();
         // The call is only made, never executed, so its argument does not matter.
-        let call_args = call_args().other_side(EmptyBlob.encode());
+        let argument = EmptyBlob.encode();
+        let payload_size =
+            NumBytes::from((Method::HttpRequest.to_string().len() + argument.len()) as u64);
+        let call_args = call_args().other_side(argument);
         let call = if bounded_wait {
             wasm().call_simple_with_cycles_and_best_effort_response(
                 IC_00,
@@ -3751,13 +3754,22 @@ fn bounded_wait_http_request_prepays_the_transmission_of_a_larger_response() {
             .call_context_manager()
             .unwrap();
         let callback = call_context_manager.callbacks().values().next().unwrap();
+        let cycles_account_manager = test.cycles_account_manager();
+        let subnet_cycles_config = test.get_own_subnet_cycles_config();
         assert_eq!(
             callback.prepayment_for_response_transmission,
-            test.cycles_account_manager()
-                .prepayment_for_response_transmission(
-                    max_response_size,
-                    test.get_own_subnet_cycles_config()
-                ),
+            cycles_account_manager
+                .prepayment_for_response_transmission(max_response_size, subnet_cycles_config),
+            "bounded-wait: {bounded_wait}"
+        );
+        // The prepayment for the call transmission includes that for the response.
+        assert_eq!(
+            callback.prepayment_for_call_transmission,
+            cycles_account_manager.xnet_total_transmission_fee(
+                payload_size,
+                max_response_size,
+                subnet_cycles_config
+            ),
             "bounded-wait: {bounded_wait}"
         );
     }
