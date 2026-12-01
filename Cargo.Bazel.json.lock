@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "fb3cbe8f628c13c2a0e91dad74a9711cd843731b2718d7266853ba41ced06ca6",
+  "checksum": "e675251c66efd44532a5f0c41a3217787da16fa18501e14f33ab3d988f91e5f8",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -351,7 +351,7 @@
             "target": "memchr"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -394,7 +394,7 @@
       ],
       "version": "0.5.4"
     },
-    "actix-http 3.22.0": {
+    "actix-http 3.22.2": {
       "common_attrs": {
         "crate_features": [
           "__compress",
@@ -425,7 +425,7 @@
             "target": "brotli"
           },
           {
-            "id": "brotli-decompressor 6.3.2",
+            "id": "brotli-decompressor 6.4.1",
             "target": "brotli_decompressor"
           },
           {
@@ -433,7 +433,7 @@
             "target": "bytes"
           },
           {
-            "id": "bytestring 1.6.0",
+            "id": "bytestring 1.6.1",
             "target": "bytestring"
           },
           {
@@ -485,7 +485,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -505,7 +505,7 @@
             "target": "tracing"
           },
           {
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           }
         ],
@@ -522,8 +522,8 @@
       "package_url": "https://github.com/actix/actix-web",
       "repository": {
         "Http": {
-          "sha256": "50f98f47b03911915aa3f0b856749aa3d3915033afabb295ab6ac5ff3b8bd5c1",
-          "url": "https://static.crates.io/crates/actix-http/3.22.0/download"
+          "sha256": "1bb56a88ae06d379dc904002a12eb4ad131dfb42bfd21ae99e13bdad72aad30e",
+          "url": "https://static.crates.io/crates/actix-http/3.22.2/download"
         }
       },
       "targets": [
@@ -534,7 +534,7 @@
           }
         }
       ],
-      "version": "3.22.0"
+      "version": "3.22.2"
     },
     "actix-macros 0.2.5": {
       "common_attrs": {
@@ -593,7 +593,7 @@
         ],
         "deps": [
           {
-            "id": "bytestring 1.6.0",
+            "id": "bytestring 1.6.1",
             "target": "bytestring"
           },
           {
@@ -774,7 +774,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -813,7 +813,7 @@
             "target": "local_waker"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -862,7 +862,7 @@
             "target": "actix_codec"
           },
           {
-            "id": "actix-http 3.22.0",
+            "id": "actix-http 3.22.2",
             "target": "actix_http"
           },
           {
@@ -890,7 +890,7 @@
             "target": "bytes"
           },
           {
-            "id": "bytestring 1.6.0",
+            "id": "bytestring 1.6.1",
             "target": "bytestring"
           },
           {
@@ -918,7 +918,7 @@
             "target": "futures_util"
           },
           {
-            "id": "impl-more 0.3.10",
+            "id": "impl-more 0.3.11",
             "target": "impl_more"
           },
           {
@@ -942,7 +942,7 @@
             "target": "once_cell"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -1093,7 +1093,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -1567,7 +1567,7 @@
       ],
       "version": "0.11.1"
     },
-    "ahash 0.8.12": {
+    "ahash 0.8.15": {
       "build_script_attrs": {
         "deps": [
           {
@@ -1606,11 +1606,11 @@
               "target": "cfg_if"
             },
             {
-              "id": "getrandom 0.3.4",
+              "id": "getrandom 0.4.3",
               "target": "getrandom"
             },
             {
-              "id": "zerocopy 0.8.63",
+              "id": "zerocopy 0.8.66",
               "target": "zerocopy"
             }
           ],
@@ -1663,8 +1663,8 @@
       "package_url": "https://github.com/tkaitchuck/ahash",
       "repository": {
         "Http": {
-          "sha256": "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75",
-          "url": "https://static.crates.io/crates/ahash/0.8.12/download"
+          "sha256": "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519",
+          "url": "https://static.crates.io/crates/ahash/0.8.15/download"
         }
       },
       "targets": [
@@ -1681,7 +1681,7 @@
           }
         }
       ],
-      "version": "0.8.12"
+      "version": "0.8.15"
     },
     "aho-corasick 1.1.5": {
       "common_attrs": {
@@ -1986,7 +1986,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -2027,7 +2027,7 @@
       ],
       "version": "0.4.0"
     },
-    "allocator-api2 0.2.21": {
+    "allocator-api2 0.2.22": {
       "common_attrs": {
         "crate_features": [
           "alloc"
@@ -2045,8 +2045,8 @@
       "package_url": "https://github.com/zakarumych/allocator-api2",
       "repository": {
         "Http": {
-          "sha256": "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923",
-          "url": "https://static.crates.io/crates/allocator-api2/0.2.21/download"
+          "sha256": "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014",
+          "url": "https://static.crates.io/crates/allocator-api2/0.2.22/download"
         }
       },
       "targets": [
@@ -2057,9 +2057,9 @@
           }
         }
       ],
-      "version": "0.2.21"
+      "version": "0.2.22"
     },
-    "alloy-consensus 2.6.1": {
+    "alloy-consensus 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -2069,7 +2069,7 @@
         ],
         "deps": [
           {
-            "id": "alloy-eips 2.6.1",
+            "id": "alloy-eips 2.7.0",
             "target": "alloy_eips"
           },
           {
@@ -2081,7 +2081,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "alloy-serde 2.6.1",
+            "id": "alloy-serde 2.7.0",
             "target": "alloy_serde"
           },
           {
@@ -2120,7 +2120,7 @@
         "edition": "2021",
         "proc_macro_deps": [
           {
-            "id": "alloy-tx-macros 2.6.1",
+            "id": "alloy-tx-macros 2.7.0",
             "target": "alloy_tx_macros"
           },
           {
@@ -2139,8 +2139,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "14a6f58e6e1920e30ad8caa773640d83b46e6d721130ea8dd3a4b1a73f8e48a0",
-          "url": "https://static.crates.io/crates/alloy-consensus/2.6.1/download"
+          "sha256": "5ab52ed42291916c408cc77fd83400d3b71c906b75aae0728c3f55aa47ecbe6c",
+          "url": "https://static.crates.io/crates/alloy-consensus/2.7.0/download"
         }
       },
       "targets": [
@@ -2151,9 +2151,9 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
-    "alloy-consensus-any 2.6.1": {
+    "alloy-consensus-any 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "serde",
@@ -2161,11 +2161,11 @@
         ],
         "deps": [
           {
-            "id": "alloy-consensus 2.6.1",
+            "id": "alloy-consensus 2.7.0",
             "target": "alloy_consensus"
           },
           {
-            "id": "alloy-eips 2.6.1",
+            "id": "alloy-eips 2.7.0",
             "target": "alloy_eips"
           },
           {
@@ -2177,7 +2177,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "alloy-serde 2.6.1",
+            "id": "alloy-serde 2.7.0",
             "target": "alloy_serde"
           },
           {
@@ -2197,8 +2197,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "72f498f685b5a373871acb617a5c3220b69d7a51ad431570478abef5bc84166e",
-          "url": "https://static.crates.io/crates/alloy-consensus-any/2.6.1/download"
+          "sha256": "6d971602c0b784d55941f70ac2a4991731f959aeb00fd3c62b48f62f1223b78c",
+          "url": "https://static.crates.io/crates/alloy-consensus-any/2.7.0/download"
         }
       },
       "targets": [
@@ -2209,7 +2209,7 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
     "alloy-eip2124 0.2.0": {
       "common_attrs": {
@@ -2471,7 +2471,7 @@
       ],
       "version": "0.2.0"
     },
-    "alloy-eips 2.6.1": {
+    "alloy-eips 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -2511,7 +2511,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "alloy-serde 2.6.1",
+            "id": "alloy-serde 2.7.0",
             "target": "alloy_serde"
           },
           {
@@ -2527,7 +2527,7 @@
             "target": "serde"
           },
           {
-            "id": "serde_with 3.24.0",
+            "id": "serde_with 3.25.0",
             "target": "serde_with"
           },
           {
@@ -2553,8 +2553,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "a015a82258c0f2dc5f1ba674e5097c06c96e8a671c4844ff34d61cccdd56b3b2",
-          "url": "https://static.crates.io/crates/alloy-eips/2.6.1/download"
+          "sha256": "5db131c562f39838fe25e22215c03c8431cca80d7d6780b8950d5d6290dbe3a4",
+          "url": "https://static.crates.io/crates/alloy-eips/2.7.0/download"
         }
       },
       "targets": [
@@ -2565,7 +2565,7 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
     "alloy-json-abi 1.7.3": {
       "common_attrs": {
@@ -2609,7 +2609,7 @@
       ],
       "version": "1.7.3"
     },
-    "alloy-network-primitives 2.6.1": {
+    "alloy-network-primitives 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "serde",
@@ -2617,11 +2617,11 @@
         ],
         "deps": [
           {
-            "id": "alloy-consensus 2.6.1",
+            "id": "alloy-consensus 2.7.0",
             "target": "alloy_consensus"
           },
           {
-            "id": "alloy-eips 2.6.1",
+            "id": "alloy-eips 2.7.0",
             "target": "alloy_eips"
           },
           {
@@ -2629,7 +2629,7 @@
             "target": "alloy_primitives"
           },
           {
-            "id": "alloy-serde 2.6.1",
+            "id": "alloy-serde 2.7.0",
             "target": "alloy_serde"
           },
           {
@@ -2649,8 +2649,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "2d2c72021821b5f0df05355a63808e75f9df5cc7763f50409200addb0310a17e",
-          "url": "https://static.crates.io/crates/alloy-network-primitives/2.6.1/download"
+          "sha256": "b958a7f212cf0c5e76ed3aa1766ce7e1dd6fb067ed4684b02b221e06b28d50ba",
+          "url": "https://static.crates.io/crates/alloy-network-primitives/2.7.0/download"
         }
       },
       "targets": [
@@ -2661,7 +2661,7 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
     "alloy-primitives 1.7.3": {
       "common_attrs": {
@@ -2689,7 +2689,7 @@
           },
           {
             "alias": "hex",
-            "id": "const-hex 1.19.3",
+            "id": "const-hex 1.20.0",
             "target": "const_hex"
           },
           {
@@ -2701,7 +2701,7 @@
             "target": "foldhash"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -2768,7 +2768,7 @@
         ],
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -2850,7 +2850,7 @@
       ],
       "version": "0.3.17"
     },
-    "alloy-rpc-types-eth 2.6.1": {
+    "alloy-rpc-types-eth 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -2859,19 +2859,19 @@
         ],
         "deps": [
           {
-            "id": "alloy-consensus 2.6.1",
+            "id": "alloy-consensus 2.7.0",
             "target": "alloy_consensus"
           },
           {
-            "id": "alloy-consensus-any 2.6.1",
+            "id": "alloy-consensus-any 2.7.0",
             "target": "alloy_consensus_any"
           },
           {
-            "id": "alloy-eips 2.6.1",
+            "id": "alloy-eips 2.7.0",
             "target": "alloy_eips"
           },
           {
-            "id": "alloy-network-primitives 2.6.1",
+            "id": "alloy-network-primitives 2.7.0",
             "target": "alloy_network_primitives"
           },
           {
@@ -2883,7 +2883,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "alloy-serde 2.6.1",
+            "id": "alloy-serde 2.7.0",
             "target": "alloy_serde"
           },
           {
@@ -2919,8 +2919,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "3bdc150392decdc9a86a77783e17574f599e5641f851d758363f08365fac1707",
-          "url": "https://static.crates.io/crates/alloy-rpc-types-eth/2.6.1/download"
+          "sha256": "f86ad9ec4154507ab53704c81c94502feea58bf9ab665a8bf41028e679959ea7",
+          "url": "https://static.crates.io/crates/alloy-rpc-types-eth/2.7.0/download"
         }
       },
       "targets": [
@@ -2931,9 +2931,9 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
-    "alloy-serde 2.6.1": {
+    "alloy-serde 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "std"
@@ -2964,8 +2964,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "0713ee2bdfe6b0cf6cbee80f064cc9568686bb44f4270d276743bc10df913903",
-          "url": "https://static.crates.io/crates/alloy-serde/2.6.1/download"
+          "sha256": "91f8ede21a55491cdc0394efce1917f090db84638d52273546b4433970c76dc2",
+          "url": "https://static.crates.io/crates/alloy-serde/2.7.0/download"
         }
       },
       "targets": [
@@ -2976,7 +2976,7 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
     "alloy-sol-macro 1.7.3": {
       "common_attrs": {
@@ -3041,7 +3041,7 @@
           },
           {
             "alias": "hex",
-            "id": "const-hex 1.19.3",
+            "id": "const-hex 1.20.0",
             "target": "const_hex"
           },
           {
@@ -3108,7 +3108,7 @@
         "deps": [
           {
             "alias": "hex",
-            "id": "const-hex 1.19.3",
+            "id": "const-hex 1.20.0",
             "target": "const_hex"
           },
           {
@@ -3312,14 +3312,14 @@
       ],
       "version": "0.9.9"
     },
-    "alloy-tx-macros 2.6.1": {
+    "alloy-tx-macros 2.7.0": {
       "common_attrs": {
         "crate_features": [
           "serde"
         ],
         "deps": [
           {
-            "id": "darling 0.23.0",
+            "id": "darling 0.24.1",
             "target": "darling"
           },
           {
@@ -3331,7 +3331,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -3347,8 +3347,8 @@
       "package_url": "https://github.com/alloy-rs/alloy",
       "repository": {
         "Http": {
-          "sha256": "a89e6e72b2b5dfe1dada730f328fb19beac35e90955acb3fd2c3f194fff9d69d",
-          "url": "https://static.crates.io/crates/alloy-tx-macros/2.6.1/download"
+          "sha256": "4e937f4b8a5c54091d0f7b4d53a15e14cb6834989f695a91aaa92ad77c29752f",
+          "url": "https://static.crates.io/crates/alloy-tx-macros/2.7.0/download"
         }
       },
       "targets": [
@@ -3359,7 +3359,7 @@
           }
         }
       ],
-      "version": "2.6.1"
+      "version": "2.7.0"
     },
     "android_system_properties 0.1.6": {
       "common_attrs": {
@@ -3648,7 +3648,7 @@
       ],
       "version": "3.0.11"
     },
-    "anyhow 1.0.104": {
+    "anyhow 1.0.105": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -3671,8 +3671,8 @@
       "package_url": "https://github.com/dtolnay/anyhow",
       "repository": {
         "Http": {
-          "sha256": "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470",
-          "url": "https://static.crates.io/crates/anyhow/1.0.104/download"
+          "sha256": "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
+          "url": "https://static.crates.io/crates/anyhow/1.0.105/download"
         }
       },
       "targets": [
@@ -3689,7 +3689,7 @@
           }
         }
       ],
-      "version": "1.0.104"
+      "version": "1.0.105"
     },
     "approx 0.5.1": {
       "common_attrs": {
@@ -4058,7 +4058,7 @@
             "target": "ark_std"
           },
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -4642,7 +4642,7 @@
             "target": "ark_std"
           },
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -4923,6 +4923,35 @@
       ],
       "version": "0.6.0"
     },
+    "array-const-fn-init 0.1.1": {
+      "common_attrs": {
+        "edition": "2018"
+      },
+      "library_target_name": "array_const_fn_init",
+      "license": "MIT/Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "array-const-fn-init",
+      "package_url": "https://github.com/haraldh/array-const-fn-init",
+      "repository": {
+        "Http": {
+          "sha256": "8bcb85e548c05d407fa6faff46b750ba287714ef32afc0f5e15b4641ffd6affb",
+          "url": "https://static.crates.io/crates/array-const-fn-init/0.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "array_const_fn_init",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.1"
+    },
     "array-init 2.1.0": {
       "common_attrs": {
         "edition": "2018"
@@ -4985,7 +5014,7 @@
       ],
       "version": "0.5.2"
     },
-    "arrayvec 0.7.8": {
+    "arrayvec 0.7.9": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -5011,8 +5040,8 @@
       "package_url": "https://github.com/bluss/arrayvec",
       "repository": {
         "Http": {
-          "sha256": "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56",
-          "url": "https://static.crates.io/crates/arrayvec/0.7.8/download"
+          "sha256": "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d",
+          "url": "https://static.crates.io/crates/arrayvec/0.7.9/download"
         }
       },
       "targets": [
@@ -5023,7 +5052,7 @@
           }
         }
       ],
-      "version": "0.7.8"
+      "version": "0.7.9"
     },
     "ascii-canvas 3.0.0": {
       "common_attrs": {
@@ -5504,7 +5533,7 @@
               "target": "anstyle"
             },
             {
-              "id": "bstr 1.13.1",
+              "id": "bstr 1.14.0",
               "target": "bstr"
             },
             {
@@ -5661,7 +5690,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -5692,7 +5721,7 @@
       ],
       "version": "2.5.0"
     },
-    "async-compression 0.4.52": {
+    "async-compression 0.4.54": {
       "common_attrs": {
         "crate_features": [
           "brotli",
@@ -5703,7 +5732,7 @@
         ],
         "deps": [
           {
-            "id": "compression-codecs 0.4.47",
+            "id": "compression-codecs 0.4.49",
             "target": "compression_codecs"
           },
           {
@@ -5711,7 +5740,7 @@
             "target": "compression_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -5732,8 +5761,8 @@
       "package_url": "https://github.com/Nullus157/async-compression",
       "repository": {
         "Http": {
-          "sha256": "6ad47a740fb906fffdd891e8b6d5fde2511600f7bfaebd68939fa08a14999459",
-          "url": "https://static.crates.io/crates/async-compression/0.4.52/download"
+          "sha256": "0c31224bd2c09447484a1143f2fc1d871eb405789859c8e5470a3e7f95f40a18",
+          "url": "https://static.crates.io/crates/async-compression/0.4.54/download"
         }
       },
       "targets": [
@@ -5744,13 +5773,13 @@
           }
         }
       ],
-      "version": "0.4.52"
+      "version": "0.4.54"
     },
     "async-http-codec 0.8.0": {
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -5901,7 +5930,7 @@
             "target": "event_listener_strategy"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -6022,7 +6051,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -6460,7 +6489,7 @@
         "deps": {
           "common": [
             {
-              "id": "cc 1.11.2",
+              "id": "cc 1.12.0",
               "target": "cc"
             },
             {
@@ -6580,7 +6609,7 @@
             "target": "http_body_util"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -6608,7 +6637,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -6723,7 +6752,7 @@
             "target": "mime"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -6819,7 +6848,7 @@
             "target": "mime"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -6926,7 +6955,7 @@
             "target": "opentelemetry_semantic_conventions"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -6995,7 +7024,7 @@
             "target": "http_body"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -7003,7 +7032,7 @@
             "target": "hyper_util"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -7796,7 +7825,7 @@
             "target": "ripemd"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -8184,7 +8213,7 @@
           },
           {
             "alias": "units",
-            "id": "bitcoin-units 0.1.101",
+            "id": "bitcoin-units 0.1.102",
             "target": "bitcoin_units"
           },
           {
@@ -8400,7 +8429,7 @@
       ],
       "version": "0.1.101"
     },
-    "bitcoin-units 0.1.101": {
+    "bitcoin-units 0.1.102": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -8424,8 +8453,8 @@
       "package_url": "https://github.com/rust-bitcoin/rust-bitcoin/",
       "repository": {
         "Http": {
-          "sha256": "9cb95693f371d089a4b5b6fc41c6f3ea6e01ee8c15388335dfac8ea685173b51",
-          "url": "https://static.crates.io/crates/bitcoin-units/0.1.101/download"
+          "sha256": "8d10cadede5bae3ffa1e712637e51ec9a06315bb9e539aef8c798c44694cac6d",
+          "url": "https://static.crates.io/crates/bitcoin-units/0.1.102/download"
         }
       },
       "targets": [
@@ -8436,7 +8465,7 @@
           }
         }
       ],
-      "version": "0.1.101"
+      "version": "0.1.102"
     },
     "bitcoin_hashes 0.10.0": {
       "common_attrs": {
@@ -8913,7 +8942,7 @@
         "deps": {
           "common": [
             {
-              "id": "cc 1.11.2",
+              "id": "cc 1.12.0",
               "target": "cc"
             }
           ],
@@ -9170,7 +9199,7 @@
             "target": "alloc_stdlib"
           },
           {
-            "id": "brotli-decompressor 6.3.2",
+            "id": "brotli-decompressor 6.4.1",
             "target": "brotli_decompressor"
           }
         ],
@@ -9245,7 +9274,7 @@
       ],
       "version": "5.0.3"
     },
-    "brotli-decompressor 6.3.2": {
+    "brotli-decompressor 6.4.1": {
       "common_attrs": {
         "crate_features": [
           "alloc-stdlib",
@@ -9275,8 +9304,8 @@
       "package_url": "https://github.com/dropbox/rust-brotli-decompressor",
       "repository": {
         "Http": {
-          "sha256": "cc031cd87c6529082b0b65c604e86af0ed7744841b17ccfe60b1e31fa606179e",
-          "url": "https://static.crates.io/crates/brotli-decompressor/6.3.2/download"
+          "sha256": "50986a054f56ca3e15382f3c09abee2bf494c00311b238daae118a06bc1c15f1",
+          "url": "https://static.crates.io/crates/brotli-decompressor/6.4.1/download"
         }
       },
       "targets": [
@@ -9287,7 +9316,7 @@
           }
         }
       ],
-      "version": "6.3.2"
+      "version": "6.4.1"
     },
     "bs58 0.5.1": {
       "common_attrs": {
@@ -9331,7 +9360,7 @@
       ],
       "version": "0.5.1"
     },
-    "bstr 1.13.1": {
+    "bstr 1.14.0": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -9362,8 +9391,8 @@
       "package_url": "https://github.com/BurntSushi/bstr",
       "repository": {
         "Http": {
-          "sha256": "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f",
-          "url": "https://static.crates.io/crates/bstr/1.13.1/download"
+          "sha256": "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214",
+          "url": "https://static.crates.io/crates/bstr/1.14.0/download"
         }
       },
       "targets": [
@@ -9374,7 +9403,7 @@
           }
         }
       ],
-      "version": "1.13.1"
+      "version": "1.14.0"
     },
     "build-info 0.0.47": {
       "common_attrs": {
@@ -9431,7 +9460,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -9459,7 +9488,7 @@
             "target": "z85"
           },
           {
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           }
         ],
@@ -9589,7 +9618,7 @@
             "target": "z85"
           },
           {
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           }
         ],
@@ -9630,7 +9659,7 @@
         ],
         "deps": [
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           }
         ],
@@ -9780,7 +9809,7 @@
       ],
       "version": "1.25.2"
     },
-    "byteorder 1.5.0": {
+    "byteorder 1.5.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -9800,8 +9829,8 @@
       "package_url": "https://github.com/BurntSushi/byteorder",
       "repository": {
         "Http": {
-          "sha256": "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b",
-          "url": "https://static.crates.io/crates/byteorder/1.5.0/download"
+          "sha256": "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816",
+          "url": "https://static.crates.io/crates/byteorder/1.5.1/download"
         }
       },
       "targets": [
@@ -9812,7 +9841,7 @@
           }
         }
       ],
-      "version": "1.5.0"
+      "version": "1.5.1"
     },
     "bytes 1.12.2": {
       "common_attrs": {
@@ -9884,8 +9913,11 @@
       ],
       "version": "1.3.3"
     },
-    "bytestring 1.6.0": {
+    "bytestring 1.6.1": {
       "common_attrs": {
+        "crate_features": [
+          "default"
+        ],
         "deps": [
           {
             "id": "bytes 1.12.2",
@@ -9905,8 +9937,8 @@
       "package_url": "https://github.com/actix/actix-net/tree/main/bytestring",
       "repository": {
         "Http": {
-          "sha256": "ca79160522b4aed4a69bab673bee78d3884d44240c78c96cb04b7557d532b4dc",
-          "url": "https://static.crates.io/crates/bytestring/1.6.0/download"
+          "sha256": "07acef387a61fe24ed2ee3924f1fe89ac9f4b862dfd72b110109133158d7f9f8",
+          "url": "https://static.crates.io/crates/bytestring/1.6.1/download"
         }
       },
       "targets": [
@@ -9917,13 +9949,13 @@
           }
         }
       ],
-      "version": "1.6.0"
+      "version": "1.6.1"
     },
     "bzip2-sys 0.1.13+1.0.8": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -9975,7 +10007,7 @@
         "deps": {
           "common": [
             {
-              "id": "cc 1.11.2",
+              "id": "cc 1.12.0",
               "target": "cc"
             }
           ],
@@ -10055,7 +10087,7 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
@@ -10118,7 +10150,7 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
@@ -10387,7 +10419,7 @@
         "deps": {
           "common": [
             {
-              "id": "anyhow 1.0.104",
+              "id": "anyhow 1.0.105",
               "target": "anyhow"
             },
             {
@@ -10395,7 +10427,7 @@
               "target": "binrw"
             },
             {
-              "id": "byteorder 1.5.0",
+              "id": "byteorder 1.5.1",
               "target": "byteorder"
             },
             {
@@ -10561,7 +10593,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -10925,7 +10957,7 @@
       ],
       "version": "0.2.4"
     },
-    "cc 1.11.2": {
+    "cc 1.12.0": {
       "common_attrs": {
         "crate_features": {
           "common": [],
@@ -10947,7 +10979,7 @@
         "deps": {
           "common": [
             {
-              "id": "find-msvc-tools 0.1.15",
+              "id": "find-msvc-tools 0.1.16",
               "target": "find_msvc_tools"
             },
             {
@@ -11011,8 +11043,8 @@
       "package_url": "https://github.com/rust-lang/cc-rs",
       "repository": {
         "Http": {
-          "sha256": "33ef9e3e8154a45c7a95cff4c1299702106ad94062d7bb85fdc5d3a5afd91d45",
-          "url": "https://static.crates.io/crates/cc/1.11.2/download"
+          "sha256": "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66",
+          "url": "https://static.crates.io/crates/cc/1.12.0/download"
         }
       },
       "targets": [
@@ -11023,7 +11055,7 @@
           }
         }
       ],
-      "version": "1.11.2"
+      "version": "1.12.0"
     },
     "cesu8 1.1.0": {
       "common_attrs": {
@@ -11725,7 +11757,7 @@
       ],
       "version": "1.9.1"
     },
-    "clap 4.6.8": {
+    "clap 4.6.10": {
       "common_attrs": {
         "crate_features": [
           "cargo",
@@ -11742,14 +11774,14 @@
         ],
         "deps": [
           {
-            "id": "clap_builder 4.6.7",
+            "id": "clap_builder 4.6.10",
             "target": "clap_builder"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "clap_derive 4.6.8",
+            "id": "clap_derive 4.6.9",
             "target": "clap_derive"
           }
         ]
@@ -11765,8 +11797,8 @@
       "package_url": "https://github.com/clap-rs/clap",
       "repository": {
         "Http": {
-          "sha256": "ac230478587d0269d8d6998b82ae69ea51509d55df66d9e92edd1f986904cd4a",
-          "url": "https://static.crates.io/crates/clap/4.6.8/download"
+          "sha256": "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3",
+          "url": "https://static.crates.io/crates/clap/4.6.10/download"
         }
       },
       "targets": [
@@ -11777,9 +11809,9 @@
           }
         }
       ],
-      "version": "4.6.8"
+      "version": "4.6.10"
     },
-    "clap_builder 4.6.7": {
+    "clap_builder 4.6.10": {
       "common_attrs": {
         "crate_features": [
           "cargo",
@@ -11823,8 +11855,8 @@
       "package_url": "https://github.com/clap-rs/clap",
       "repository": {
         "Http": {
-          "sha256": "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d",
-          "url": "https://static.crates.io/crates/clap_builder/4.6.7/download"
+          "sha256": "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590",
+          "url": "https://static.crates.io/crates/clap_builder/4.6.10/download"
         }
       },
       "targets": [
@@ -11835,9 +11867,9 @@
           }
         }
       ],
-      "version": "4.6.7"
+      "version": "4.6.10"
     },
-    "clap_derive 4.6.8": {
+    "clap_derive 4.6.9": {
       "common_attrs": {
         "crate_features": [
           "default"
@@ -11873,8 +11905,8 @@
       "package_url": "https://github.com/clap-rs/clap",
       "repository": {
         "Http": {
-          "sha256": "895c9d8d2ac2dd8b8a29f3724a14e72aaaa6debcf8c38c82f97305c6a172767a",
-          "url": "https://static.crates.io/crates/clap_derive/4.6.8/download"
+          "sha256": "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7",
+          "url": "https://static.crates.io/crates/clap_derive/4.6.9/download"
         }
       },
       "targets": [
@@ -11885,7 +11917,7 @@
           }
         }
       ],
-      "version": "4.6.8"
+      "version": "4.6.9"
     },
     "clap_lex 1.1.2": {
       "common_attrs": {
@@ -11969,7 +12001,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -12489,7 +12521,7 @@
       ],
       "version": "0.5.6"
     },
-    "compression-codecs 0.4.47": {
+    "compression-codecs 0.4.49": {
       "common_attrs": {
         "crate_features": [
           "brotli",
@@ -12520,11 +12552,11 @@
           },
           {
             "alias": "libzstd",
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           },
           {
-            "id": "zstd-safe 8.3.0",
+            "id": "zstd-safe 8.4.0",
             "target": "zstd_safe"
           }
         ],
@@ -12541,8 +12573,8 @@
       "package_url": "https://github.com/Nullus157/async-compression",
       "repository": {
         "Http": {
-          "sha256": "84f840cff84d10085260e460023934d0af699e71212b09b2a41452e8bd9cda43",
-          "url": "https://static.crates.io/crates/compression-codecs/0.4.47/download"
+          "sha256": "f938fc0d88fbe2c8d6f0e1ba96ba1165d89ff698e98468cd019d92cff2ecd367",
+          "url": "https://static.crates.io/crates/compression-codecs/0.4.49/download"
         }
       },
       "targets": [
@@ -12553,7 +12585,7 @@
           }
         }
       ],
-      "version": "0.4.47"
+      "version": "0.4.49"
     },
     "compression-core 0.4.34": {
       "common_attrs": {
@@ -12668,7 +12700,7 @@
               "target": "libc"
             },
             {
-              "id": "unicode-width 0.2.0",
+              "id": "unicode-width 0.2.3",
               "target": "unicode_width"
             }
           ],
@@ -12711,7 +12743,7 @@
       ],
       "version": "0.16.6"
     },
-    "const-hex 1.19.3": {
+    "const-hex 1.20.0": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -12733,13 +12765,13 @@
           "selects": {
             "cfg(any(target_arch = \"x86\", target_arch = \"x86_64\"))": [
               {
-                "id": "cpufeatures 0.2.17",
+                "id": "cpufeatures 0.3.1",
                 "target": "cpufeatures"
               }
             ]
           }
         },
-        "edition": "2021"
+        "edition": "2024"
       },
       "library_target_name": "const_hex",
       "license": "MIT OR Apache-2.0",
@@ -12752,8 +12784,8 @@
       "package_url": "https://github.com/danipopes/const-hex",
       "repository": {
         "Http": {
-          "sha256": "0e59eef12462b0f9b0a3620219be5d639afd79fe39dff0a42c3997061f9298b4",
-          "url": "https://static.crates.io/crates/const-hex/1.19.3/download"
+          "sha256": "dec64a10a1f3012c9950a1759c99e09444a61087441a9b1ced0039c21365f859",
+          "url": "https://static.crates.io/crates/const-hex/1.20.0/download"
         }
       },
       "targets": [
@@ -12764,7 +12796,7 @@
           }
         }
       ],
-      "version": "1.19.3"
+      "version": "1.20.0"
     },
     "const-oid 0.10.3": {
       "common_attrs": {
@@ -13322,11 +13354,11 @@
       ],
       "version": "0.3.1"
     },
-    "cranelift-assembler-x64 0.135.9": {
+    "cranelift-assembler-x64 0.135.10": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.9",
+            "id": "cranelift-assembler-x64-meta 0.135.10",
             "target": "cranelift_assembler_x64_meta"
           }
         ]
@@ -13345,8 +13377,8 @@
       "name": "cranelift-assembler-x64",
       "repository": {
         "Http": {
-          "sha256": "f4c0cfdaf0fa6d94af39357be9b0c6137b99e57832d68b1ba1110524f4c67138",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.135.9/download"
+          "sha256": "da23f7367f4f5d003249eb1067760b3e6f5df82ad61829d40db22fdf8d41fd22",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.135.10/download"
         }
       },
       "targets": [
@@ -13363,13 +13395,13 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-assembler-x64-meta 0.135.9": {
+    "cranelift-assembler-x64-meta 0.135.10": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-srcgen 0.135.9",
+            "id": "cranelift-srcgen 0.135.10",
             "target": "cranelift_srcgen"
           }
         ],
@@ -13383,8 +13415,8 @@
       "name": "cranelift-assembler-x64-meta",
       "repository": {
         "Http": {
-          "sha256": "c829e4494e4ee099395ebbc10a49343e8d582c3fdb894527967bb256bf937612",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.135.9/download"
+          "sha256": "a8dbd10a21204ce6ae3786f8369860ec4e10a24913e987d5abe4c3cc0c7195d6",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.135.10/download"
         }
       },
       "targets": [
@@ -13395,18 +13427,18 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-bforest 0.135.9": {
+    "cranelift-bforest 0.135.10": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-entity 0.135.9",
+            "id": "cranelift-entity 0.135.10",
             "target": "cranelift_entity"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -13422,8 +13454,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "4955ac604c69b279138b2bd1b46c5f21748910d96e96eca5df23c79ee2a5edcc",
-          "url": "https://static.crates.io/crates/cranelift-bforest/0.135.9/download"
+          "sha256": "4439be9aa2867bcef9effa83a265f550763a37b2cf4ad560c7bc41cbda947a48",
+          "url": "https://static.crates.io/crates/cranelift-bforest/0.135.10/download"
         }
       },
       "targets": [
@@ -13434,9 +13466,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-bitset 0.135.9": {
+    "cranelift-bitset 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "enable-serde"
@@ -13448,7 +13480,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -13469,8 +13501,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "d4be0efebaf985207ba2330083d86c5dd50a03357435e5bdffc97598393b5a19",
-          "url": "https://static.crates.io/crates/cranelift-bitset/0.135.9/download"
+          "sha256": "9913a7776903ccf6a3172633f59a0d6da2b428ec631c4b999a4b7401efdca1a7",
+          "url": "https://static.crates.io/crates/cranelift-bitset/0.135.10/download"
         }
       },
       "targets": [
@@ -13481,17 +13513,17 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-codegen 0.135.9": {
+    "cranelift-codegen 0.135.10": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-codegen-meta 0.135.9",
+            "id": "cranelift-codegen-meta 0.135.10",
             "target": "cranelift_codegen_meta"
           },
           {
-            "id": "cranelift-isle 0.135.9",
+            "id": "cranelift-isle 0.135.10",
             "target": "cranelift_isle"
           }
         ]
@@ -13517,27 +13549,27 @@
             "target": "bumpalo"
           },
           {
-            "id": "cranelift-assembler-x64 0.135.9",
+            "id": "cranelift-assembler-x64 0.135.10",
             "target": "cranelift_assembler_x64"
           },
           {
-            "id": "cranelift-bforest 0.135.9",
+            "id": "cranelift-bforest 0.135.10",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.9",
+            "id": "cranelift-bitset 0.135.10",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.9",
+            "id": "cranelift-codegen-shared 0.135.10",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-control 0.135.9",
+            "id": "cranelift-control 0.135.10",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.9",
+            "id": "cranelift-entity 0.135.10",
             "target": "cranelift_entity"
           },
           {
@@ -13545,7 +13577,7 @@
             "target": "gimli"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -13557,15 +13589,15 @@
             "target": "log"
           },
           {
-            "id": "postcard 1.1.3",
+            "id": "postcard 1.2.0",
             "target": "postcard"
           },
           {
-            "id": "pulley-interpreter 48.0.9",
+            "id": "pulley-interpreter 48.0.10",
             "target": "pulley_interpreter"
           },
           {
-            "id": "regalloc2 0.15.3",
+            "id": "regalloc2 0.15.4",
             "target": "regalloc2"
           },
           {
@@ -13590,7 +13622,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -13615,8 +13647,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "4f463af533c6fad6aa1d54c454569baebd38a11374deee0c4d104a1e4e4da207",
-          "url": "https://static.crates.io/crates/cranelift-codegen/0.135.9/download"
+          "sha256": "ffc88c2b684ca7df2ed79fa42b38a983e4d3632ee9d57bc2a389f69fc7ff9348",
+          "url": "https://static.crates.io/crates/cranelift-codegen/0.135.10/download"
         }
       },
       "targets": [
@@ -13633,24 +13665,24 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-codegen-meta 0.135.9": {
+    "cranelift-codegen-meta 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "pulley"
         ],
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.9",
+            "id": "cranelift-assembler-x64-meta 0.135.10",
             "target": "cranelift_assembler_x64_meta"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.9",
+            "id": "cranelift-codegen-shared 0.135.10",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-srcgen 0.135.9",
+            "id": "cranelift-srcgen 0.135.10",
             "target": "cranelift_srcgen"
           },
           {
@@ -13658,7 +13690,7 @@
             "target": "heck"
           },
           {
-            "id": "pulley-interpreter 48.0.9",
+            "id": "pulley-interpreter 48.0.10",
             "target": "pulley_interpreter"
           }
         ],
@@ -13674,8 +13706,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "b5614f7c37ee06c404c1556b2d54859fb74149774f08594625dbe764963b2f7f",
-          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.135.9/download"
+          "sha256": "df667a6e48506af68c087cebee157bfe69e04d78df83e243025ce6473a538fcd",
+          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.135.10/download"
         }
       },
       "targets": [
@@ -13686,9 +13718,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-codegen-shared 0.135.9": {
+    "cranelift-codegen-shared 0.135.10": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -13702,8 +13734,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "061a4c3049f6b16df98e2a7feca329541da41eabb37b9e42cf8c7671fc17cf56",
-          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.135.9/download"
+          "sha256": "ed3fdd2cd7bcd83a9263a978ea1d66477742a1a92095fa08f8752cb9a79ece11",
+          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.135.10/download"
         }
       },
       "targets": [
@@ -13714,9 +13746,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-control 0.135.9": {
+    "cranelift-control 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "fuzz"
@@ -13739,8 +13771,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "9b267c615bd7d04c5bd7970b35019483824f33a43eb5c26f384246fd53c8b257",
-          "url": "https://static.crates.io/crates/cranelift-control/0.135.9/download"
+          "sha256": "8e1ecc088bd88f5a271f55b1544a8ec60b9d7373f61efe267d54bd2481adf5a3",
+          "url": "https://static.crates.io/crates/cranelift-control/0.135.10/download"
         }
       },
       "targets": [
@@ -13751,9 +13783,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-entity 0.135.9": {
+    "cranelift-entity 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "enable-serde",
@@ -13762,7 +13794,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.9",
+            "id": "cranelift-bitset 0.135.10",
             "target": "cranelift_bitset"
           },
           {
@@ -13771,7 +13803,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -13793,8 +13825,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "3613e5a2b21dde0f6591fb54139cf4dbac8b851ea1e79b08bca6631b98ff4299",
-          "url": "https://static.crates.io/crates/cranelift-entity/0.135.9/download"
+          "sha256": "2e9e591820d13f0671f879602ff29b241ea8b1dd54a386acbcbf4c3787f41af0",
+          "url": "https://static.crates.io/crates/cranelift-entity/0.135.10/download"
         }
       },
       "targets": [
@@ -13805,9 +13837,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-frontend 0.135.9": {
+    "cranelift-frontend 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -13815,11 +13847,11 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.9",
+            "id": "cranelift-codegen 0.135.10",
             "target": "cranelift_codegen"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -13847,8 +13879,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "7d3a784683a03e1e2099f8761d473527cfd8d510ecb83b871eb8ac4e2ef662a9",
-          "url": "https://static.crates.io/crates/cranelift-frontend/0.135.9/download"
+          "sha256": "b00cf9b20096b09b3499d19f82cca658c13c6988ecbc54881caf12a2f01b2f8c",
+          "url": "https://static.crates.io/crates/cranelift-frontend/0.135.10/download"
         }
       },
       "targets": [
@@ -13859,9 +13891,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-isle 0.135.9": {
+    "cranelift-isle 0.135.10": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -13881,8 +13913,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/isle",
       "repository": {
         "Http": {
-          "sha256": "1ad758dbc31c9df814ffda594200a24e78a707baa9a78f292dff2483976b2d8e",
-          "url": "https://static.crates.io/crates/cranelift-isle/0.135.9/download"
+          "sha256": "4c9fc3f2d35b0b5879107b4c83246e3dfb93bf678e0c68f74f7bd9b7001f7a06",
+          "url": "https://static.crates.io/crates/cranelift-isle/0.135.10/download"
         }
       },
       "targets": [
@@ -13899,9 +13931,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-native 0.135.9": {
+    "cranelift-native 0.135.10": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -13910,7 +13942,7 @@
         "deps": {
           "common": [
             {
-              "id": "cranelift-codegen 0.135.9",
+              "id": "cranelift-codegen 0.135.10",
               "target": "cranelift_codegen"
             },
             {
@@ -13939,8 +13971,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "c5174bd94292d2e5507b1ffcdeb9ab8b8c98c5951b8b9077e968ec94a240932c",
-          "url": "https://static.crates.io/crates/cranelift-native/0.135.9/download"
+          "sha256": "3c41c07ce15db19296c5ee3bed3019ec95bf2d773fbb28e73bdcb7fbc6ef9196",
+          "url": "https://static.crates.io/crates/cranelift-native/0.135.10/download"
         }
       },
       "targets": [
@@ -13951,9 +13983,9 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
-    "cranelift-srcgen 0.135.9": {
+    "cranelift-srcgen 0.135.10": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -13966,8 +13998,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "ce9b0f63c753427e6ac84f2a2fe767815cb56de163915ca0655b70294788c1ba",
-          "url": "https://static.crates.io/crates/cranelift-srcgen/0.135.9/download"
+          "sha256": "7ed086d4ea76eb20e03b689abcc9a34bacaec54b1fc3e04269004acbed4587f0",
+          "url": "https://static.crates.io/crates/cranelift-srcgen/0.135.10/download"
         }
       },
       "targets": [
@@ -13978,7 +14010,7 @@
           }
         }
       ],
-      "version": "0.135.9"
+      "version": "0.135.10"
     },
     "crc 3.4.0": {
       "common_attrs": {
@@ -14044,7 +14076,7 @@
       ],
       "version": "2.5.0"
     },
-    "crc32fast 1.5.5": {
+    "crc32fast 1.5.6": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -14073,8 +14105,8 @@
       "package_url": "https://github.com/srijs/rust-crc32fast",
       "repository": {
         "Http": {
-          "sha256": "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64",
-          "url": "https://static.crates.io/crates/crc32fast/1.5.5/download"
+          "sha256": "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945",
+          "url": "https://static.crates.io/crates/crc32fast/1.5.6/download"
         }
       },
       "targets": [
@@ -14091,7 +14123,7 @@
           }
         }
       ],
-      "version": "1.5.5"
+      "version": "1.5.6"
     },
     "criterion 0.8.2": {
       "common_attrs": {
@@ -14119,7 +14151,7 @@
               "target": "ciborium"
             },
             {
-              "id": "clap 4.6.8",
+              "id": "clap 4.6.10",
               "target": "clap"
             },
             {
@@ -14171,7 +14203,7 @@
               "target": "tokio"
             },
             {
-              "id": "walkdir 2.5.0",
+              "id": "walkdir 2.5.1",
               "target": "walkdir"
             }
           ],
@@ -15543,7 +15575,7 @@
         ],
         "deps": [
           {
-            "id": "byteorder 1.5.0",
+            "id": "byteorder 1.5.1",
             "target": "byteorder"
           },
           {
@@ -15638,7 +15670,6 @@
       "common_attrs": {
         "crate_features": [
           "default",
-          "serde",
           "suggestions"
         ],
         "deps": [
@@ -15681,10 +15712,26 @@
     },
     "darling 0.24.1": {
       "common_attrs": {
-        "crate_features": [
-          "default",
-          "suggestions"
-        ],
+        "crate_features": {
+          "common": [
+            "default",
+            "suggestions"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "serde"
+            ],
+            "aarch64-unknown-linux-gnu": [
+              "serde"
+            ],
+            "x86_64-apple-darwin": [
+              "serde"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "serde"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "darling_core 0.24.1",
@@ -15784,7 +15831,6 @@
     "darling_core 0.23.0": {
       "common_attrs": {
         "crate_features": [
-          "serde",
           "strsim",
           "suggestions"
         ],
@@ -15800,10 +15846,6 @@
           {
             "id": "quote 1.0.47",
             "target": "quote"
-          },
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
           },
           {
             "id": "strsim 0.11.1",
@@ -15842,32 +15884,76 @@
     },
     "darling_core 0.24.1": {
       "common_attrs": {
-        "crate_features": [
-          "strsim",
-          "suggestions"
-        ],
-        "deps": [
-          {
-            "id": "ident_case 1.0.1",
-            "target": "ident_case"
-          },
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "strsim 0.11.1",
-            "target": "strsim"
-          },
-          {
-            "id": "syn 3.0.10",
-            "target": "syn"
+        "crate_features": {
+          "common": [
+            "strsim",
+            "suggestions"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "serde"
+            ],
+            "aarch64-unknown-linux-gnu": [
+              "serde"
+            ],
+            "x86_64-apple-darwin": [
+              "serde"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "serde"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "ident_case 1.0.1",
+              "target": "ident_case"
+            },
+            {
+              "id": "proc-macro2 1.0.107",
+              "target": "proc_macro2"
+            },
+            {
+              "id": "quote 1.0.47",
+              "target": "quote"
+            },
+            {
+              "id": "strsim 0.11.1",
+              "target": "strsim"
+            },
+            {
+              "id": "syn 3.0.10",
+              "target": "syn"
+            }
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "id": "serde 1.0.229",
+                "target": "serde"
+              }
+            ],
+            "aarch64-unknown-linux-gnu": [
+              {
+                "id": "serde 1.0.229",
+                "target": "serde"
+              }
+            ],
+            "x86_64-apple-darwin": [
+              {
+                "id": "serde 1.0.229",
+                "target": "serde"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "serde 1.0.229",
+                "target": "serde"
+              }
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "darling_core",
@@ -16269,22 +16355,32 @@
       ],
       "version": "0.9.12"
     },
-    "dbus-secret-service 4.1.0": {
+    "dbus-secret-service 4.2.0": {
       "common_attrs": {
         "crate_features": [
           "vendored"
         ],
-        "deps": [
-          {
-            "id": "dbus 0.9.12",
-            "target": "dbus"
-          },
-          {
-            "id": "zeroize 1.9.2",
-            "target": "zeroize"
+        "deps": {
+          "common": [
+            {
+              "id": "dbus 0.9.12",
+              "target": "dbus"
+            },
+            {
+              "id": "zeroize 1.9.2",
+              "target": "zeroize"
+            }
+          ],
+          "selects": {
+            "cfg(unix)": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ]
           }
-        ],
-        "edition": "2021"
+        },
+        "edition": "2024"
       },
       "library_target_name": "dbus_secret_service",
       "license": "MIT OR Apache-2.0",
@@ -16294,11 +16390,11 @@
         "MIT"
       ],
       "name": "dbus-secret-service",
-      "package_url": "https://github.com/brotskydotcom/dbus-secret-service.git",
+      "package_url": "https://github.com/open-source-cooperative/dbus-secret-service.git",
       "repository": {
         "Http": {
-          "sha256": "708b509edf7889e53d7efb0ffadd994cc6c2345ccb62f55cfd6b0682165e4fa6",
-          "url": "https://static.crates.io/crates/dbus-secret-service/4.1.0/download"
+          "sha256": "f09471353f53b2f583ca422638cfe48a375050cdcb9e46a442b04123e74163f5",
+          "url": "https://static.crates.io/crates/dbus-secret-service/4.2.0/download"
         }
       },
       "targets": [
@@ -16309,7 +16405,7 @@
           }
         }
       ],
-      "version": "4.1.0"
+      "version": "4.2.0"
     },
     "debugid 0.8.0": {
       "common_attrs": {
@@ -17115,7 +17211,7 @@
             "target": "devicemapper_sys"
           },
           {
-            "id": "env_logger 0.11.11",
+            "id": "env_logger 0.11.12",
             "target": "env_logger"
           },
           {
@@ -17131,7 +17227,7 @@
             "target": "rand"
           },
           {
-            "id": "retry 2.2.0",
+            "id": "retry 2.3.0",
             "target": "retry"
           },
           {
@@ -17517,11 +17613,11 @@
             "target": "aide"
           },
           {
-            "id": "alloy-consensus 2.6.1",
+            "id": "alloy-consensus 2.7.0",
             "target": "alloy_consensus"
           },
           {
-            "id": "alloy-eips 2.6.1",
+            "id": "alloy-eips 2.7.0",
             "target": "alloy_eips"
           },
           {
@@ -17529,7 +17625,7 @@
             "target": "alloy_primitives"
           },
           {
-            "id": "alloy-rpc-types-eth 2.6.1",
+            "id": "alloy-rpc-types-eth 2.7.0",
             "target": "alloy_rpc_types_eth"
           },
           {
@@ -17537,7 +17633,7 @@
             "target": "alloy_sol_types"
           },
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -17651,7 +17747,7 @@
             "target": "cargo_metadata"
           },
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -17672,7 +17768,7 @@
             "target": "ciborium"
           },
           {
-            "id": "clap 4.6.8",
+            "id": "clap 4.6.10",
             "target": "clap"
           },
           {
@@ -17688,7 +17784,7 @@
             "target": "configparser"
           },
           {
-            "id": "crc32fast 1.5.5",
+            "id": "crc32fast 1.5.6",
             "target": "crc32fast"
           },
           {
@@ -17816,7 +17912,7 @@
             "target": "hex_literal"
           },
           {
-            "id": "hickory-resolver 0.26.3",
+            "id": "hickory-resolver 0.26.4",
             "target": "hickory_resolver"
           },
           {
@@ -17828,7 +17924,7 @@
             "target": "hmac"
           },
           {
-            "id": "hpke 0.15.1",
+            "id": "hpke 0.15.2",
             "target": "hpke"
           },
           {
@@ -17848,7 +17944,7 @@
             "target": "humantime"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -18029,7 +18125,7 @@
             "target": "intmap"
           },
           {
-            "id": "ipnet 2.12.2",
+            "id": "ipnet 2.12.3",
             "target": "ipnet"
           },
           {
@@ -18096,7 +18192,7 @@
             "target": "loopdev"
           },
           {
-            "id": "lru 0.19.0",
+            "id": "lru 0.19.2",
             "target": "lru"
           },
           {
@@ -18200,7 +18296,7 @@
             "target": "pem"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -18284,7 +18380,7 @@
             "target": "ratatui"
           },
           {
-            "id": "ratatui-textarea 0.9.4",
+            "id": "ratatui-textarea 0.9.5",
             "target": "ratatui_textarea"
           },
           {
@@ -18312,7 +18408,7 @@
             "target": "reqwest"
           },
           {
-            "id": "rexpect 0.7.1",
+            "id": "rexpect 0.7.2",
             "target": "rexpect"
           },
           {
@@ -18424,7 +18520,7 @@
             "target": "serde_regex"
           },
           {
-            "id": "serde_with 3.24.0",
+            "id": "serde_with 3.25.0",
             "target": "serde_with"
           },
           {
@@ -18441,7 +18537,7 @@
             "target": "sha2"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -18693,7 +18789,7 @@
             "target": "vsock"
           },
           {
-            "id": "walkdir 2.5.0",
+            "id": "walkdir 2.5.1",
             "target": "walkdir"
           },
           {
@@ -18717,7 +18813,7 @@
             "target": "wasmprinter"
           },
           {
-            "id": "wasmtime 48.0.9",
+            "id": "wasmtime 48.0.10",
             "target": "wasmtime"
           },
           {
@@ -18741,7 +18837,7 @@
             "target": "wycheproof"
           },
           {
-            "id": "x509-cert 0.3.0",
+            "id": "x509-cert 0.3.1",
             "target": "x509_cert"
           },
           {
@@ -18753,7 +18849,7 @@
             "target": "zeroize"
           },
           {
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           }
         ],
@@ -18943,7 +19039,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.101.0",
                 "target": "windows_sys"
               }
             ]
@@ -19186,7 +19282,7 @@
         ],
         "deps": [
           {
-            "id": "litrs 1.0.1",
+            "id": "litrs 1.1.0",
             "target": "litrs"
           }
         ],
@@ -19841,7 +19937,7 @@
             "target": "ed25519"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -20579,7 +20675,7 @@
       ],
       "version": "4.4.2"
     },
-    "env_filter 2.0.0": {
+    "env_filter 2.1.0": {
       "common_attrs": {
         "crate_features": [
           "regex",
@@ -20595,7 +20691,7 @@
             "target": "regex"
           }
         ],
-        "edition": "2021"
+        "edition": "2024"
       },
       "library_target_name": "env_filter",
       "license": "MIT OR Apache-2.0",
@@ -20608,8 +20704,8 @@
       "package_url": "https://github.com/rust-cli/env_logger",
       "repository": {
         "Http": {
-          "sha256": "900d271a03799a1ee8d1ca9b19893b48ca674a9284fefcfb85f05e74ed314217",
-          "url": "https://static.crates.io/crates/env_filter/2.0.0/download"
+          "sha256": "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31",
+          "url": "https://static.crates.io/crates/env_filter/2.1.0/download"
         }
       },
       "targets": [
@@ -20620,9 +20716,9 @@
           }
         }
       ],
-      "version": "2.0.0"
+      "version": "2.1.0"
     },
-    "env_logger 0.11.11": {
+    "env_logger 0.11.12": {
       "common_attrs": {
         "crate_features": [
           "auto-color",
@@ -20641,11 +20737,11 @@
             "target": "anstyle"
           },
           {
-            "id": "env_filter 2.0.0",
+            "id": "env_filter 2.1.0",
             "target": "env_filter"
           },
           {
-            "id": "jiff 0.2.46",
+            "id": "jiff 1.0.3",
             "target": "jiff"
           },
           {
@@ -20653,7 +20749,7 @@
             "target": "log"
           }
         ],
-        "edition": "2021"
+        "edition": "2024"
       },
       "library_target_name": "env_logger",
       "license": "MIT OR Apache-2.0",
@@ -20666,8 +20762,8 @@
       "package_url": "https://github.com/rust-cli/env_logger",
       "repository": {
         "Http": {
-          "sha256": "de671bd27a75a797dc9ae289ba1e77276e75e2026408aab65185384e2d5cd3f6",
-          "url": "https://static.crates.io/crates/env_logger/0.11.11/download"
+          "sha256": "82bdfc6e01c305a3ea46ed815b06ac0b379d7c5eac588fa4464048d731c4dcdf",
+          "url": "https://static.crates.io/crates/env_logger/0.11.12/download"
         }
       },
       "targets": [
@@ -20678,7 +20774,7 @@
           }
         }
       ],
-      "version": "0.11.11"
+      "version": "0.11.12"
     },
     "equator 0.4.2": {
       "common_attrs": {
@@ -21020,7 +21116,7 @@
         "deps": {
           "common": [
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             }
           ],
@@ -21089,7 +21185,7 @@
             "target": "event_listener"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -21400,7 +21496,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -21444,7 +21540,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -21683,7 +21779,7 @@
       ],
       "version": "0.2.30"
     },
-    "find-msvc-tools 0.1.15": {
+    "find-msvc-tools 0.1.16": {
       "common_attrs": {
         "edition": "2021"
       },
@@ -21698,8 +21794,8 @@
       "package_url": "https://github.com/rust-lang/cc-rs",
       "repository": {
         "Http": {
-          "sha256": "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48",
-          "url": "https://static.crates.io/crates/find-msvc-tools/0.1.15/download"
+          "sha256": "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8",
+          "url": "https://static.crates.io/crates/find-msvc-tools/0.1.16/download"
         }
       },
       "targets": [
@@ -21710,13 +21806,13 @@
           }
         }
       ],
-      "version": "0.1.15"
+      "version": "0.1.16"
     },
     "findshlibs 0.10.2": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -21946,7 +22042,7 @@
         ],
         "deps": [
           {
-            "id": "crc32fast 1.5.5",
+            "id": "crc32fast 1.5.6",
             "target": "crc32fast"
           },
           {
@@ -22756,7 +22852,7 @@
             "target": "parking"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -23018,7 +23114,7 @@
             "target": "memchr"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -23916,7 +24012,7 @@
       ],
       "version": "0.14.0"
     },
-    "h2 0.4.20": {
+    "h2 0.4.21": {
       "common_attrs": {
         "crate_features": [
           "stream"
@@ -23979,8 +24075,8 @@
       "package_url": "https://github.com/hyperium/h2",
       "repository": {
         "Http": {
-          "sha256": "7d29020232d6aa3fb1daca64c1127cf662cf97f254ae16c18c05b8ab635fc118",
-          "url": "https://static.crates.io/crates/h2/0.4.20/download"
+          "sha256": "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8",
+          "url": "https://static.crates.io/crates/h2/0.4.21/download"
         }
       },
       "targets": [
@@ -23991,7 +24087,7 @@
           }
         }
       ],
-      "version": "0.4.20"
+      "version": "0.4.21"
     },
     "half 1.8.3": {
       "common_attrs": {
@@ -24031,7 +24127,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "zerocopy 0.8.63",
+              "id": "zerocopy 0.8.66",
               "target": "zerocopy"
             }
           ],
@@ -24090,7 +24186,7 @@
             "target": "num_order"
           },
           {
-            "id": "pest 2.9.6",
+            "id": "pest 2.9.7",
             "target": "pest"
           },
           {
@@ -24109,7 +24205,7 @@
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "pest_derive 2.9.6",
+            "id": "pest_derive 2.9.7",
             "target": "pest_derive"
           }
         ]
@@ -24178,11 +24274,11 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           }
         ],
@@ -24225,7 +24321,7 @@
         ],
         "deps": [
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           },
           {
@@ -24277,7 +24373,7 @@
         ],
         "deps": [
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           },
           {
@@ -24320,7 +24416,7 @@
       ],
       "version": "0.16.1"
     },
-    "hashbrown 0.17.1": {
+    "hashbrown 0.17.2": {
       "common_attrs": {
         "crate_features": [
           "allocator-api2",
@@ -24333,7 +24429,7 @@
         ],
         "deps": [
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           },
           {
@@ -24362,8 +24458,8 @@
       "package_url": "https://github.com/rust-lang/hashbrown",
       "repository": {
         "Http": {
-          "sha256": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a",
-          "url": "https://static.crates.io/crates/hashbrown/0.17.1/download"
+          "sha256": "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc",
+          "url": "https://static.crates.io/crates/hashbrown/0.17.2/download"
         }
       },
       "targets": [
@@ -24374,13 +24470,13 @@
           }
         }
       ],
-      "version": "0.17.1"
+      "version": "0.17.2"
     },
     "hashlink 0.12.2": {
       "common_attrs": {
         "deps": [
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           }
         ],
@@ -24415,7 +24511,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "byteorder 1.5.0",
+            "id": "byteorder 1.5.1",
             "target": "byteorder"
           },
           {
@@ -24649,7 +24745,7 @@
         ],
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           }
         ],
@@ -24683,7 +24779,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           }
         ],
@@ -24808,7 +24904,7 @@
       ],
       "version": "0.1.1"
     },
-    "hickory-net 0.26.3": {
+    "hickory-net 0.26.4": {
       "common_attrs": {
         "crate_features": [
           "__dnssec",
@@ -24843,6 +24939,10 @@
               "target": "data_encoding"
             },
             {
+              "id": "form_urlencoded 1.2.3",
+              "target": "form_urlencoded"
+            },
+            {
               "id": "futures-channel 0.3.34",
               "target": "futures_channel"
             },
@@ -24855,11 +24955,11 @@
               "target": "futures_util"
             },
             {
-              "id": "h2 0.4.20",
+              "id": "h2 0.4.21",
               "target": "h2"
             },
             {
-              "id": "hickory-proto 0.26.3",
+              "id": "hickory-proto 0.26.4",
               "target": "hickory_proto"
             },
             {
@@ -24871,7 +24971,7 @@
               "target": "idna"
             },
             {
-              "id": "ipnet 2.12.2",
+              "id": "ipnet 2.12.3",
               "target": "ipnet"
             },
             {
@@ -24955,8 +25055,8 @@
       "package_url": "https://github.com/hickory-dns/hickory-dns",
       "repository": {
         "Http": {
-          "sha256": "c480823ed7c2c5d0f09c41020cb6b7c28029ce60ec42dc942158dcf22f8e0a4d",
-          "url": "https://static.crates.io/crates/hickory-net/0.26.3/download"
+          "sha256": "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47",
+          "url": "https://static.crates.io/crates/hickory-net/0.26.4/download"
         }
       },
       "targets": [
@@ -24967,9 +25067,9 @@
           }
         }
       ],
-      "version": "0.26.3"
+      "version": "0.26.4"
     },
-    "hickory-proto 0.26.3": {
+    "hickory-proto 0.26.4": {
       "common_attrs": {
         "crate_features": [
           "__dnssec",
@@ -24997,7 +25097,7 @@
               "target": "idna"
             },
             {
-              "id": "ipnet 2.12.2",
+              "id": "ipnet 2.12.3",
               "target": "ipnet"
             },
             {
@@ -25005,7 +25105,7 @@
               "target": "once_cell"
             },
             {
-              "id": "prefix-trie 0.8.4",
+              "id": "prefix-trie 0.10.2",
               "target": "prefix_trie"
             },
             {
@@ -25059,8 +25159,8 @@
       "package_url": "https://github.com/hickory-dns/hickory-dns",
       "repository": {
         "Http": {
-          "sha256": "12b92608f679a6fa515dd1d15c1ff89443026e391200a2c840c7afcba482893d",
-          "url": "https://static.crates.io/crates/hickory-proto/0.26.3/download"
+          "sha256": "927c672dc4fd1e4b7cfcb7b751fe1d5766638080b8d243b78165ef660c2061e7",
+          "url": "https://static.crates.io/crates/hickory-proto/0.26.4/download"
         }
       },
       "targets": [
@@ -25071,9 +25171,9 @@
           }
         }
       ],
-      "version": "0.26.3"
+      "version": "0.26.4"
     },
-    "hickory-resolver 0.26.3": {
+    "hickory-resolver 0.26.4": {
       "common_attrs": {
         "crate_features": [
           "__dnssec",
@@ -25098,15 +25198,15 @@
               "target": "futures_util"
             },
             {
-              "id": "hickory-net 0.26.3",
+              "id": "hickory-net 0.26.4",
               "target": "hickory_net"
             },
             {
-              "id": "hickory-proto 0.26.3",
+              "id": "hickory-proto 0.26.4",
               "target": "hickory_proto"
             },
             {
-              "id": "ipnet 2.12.2",
+              "id": "ipnet 2.12.3",
               "target": "ipnet"
             },
             {
@@ -25161,13 +25261,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "system-configuration 0.7.0",
+                "id": "system-configuration 0.8.0",
                 "target": "system_configuration"
               }
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "system-configuration 0.7.0",
+                "id": "system-configuration 0.8.0",
                 "target": "system_configuration"
               }
             ]
@@ -25186,8 +25286,8 @@
       "package_url": "https://github.com/hickory-dns/hickory-dns",
       "repository": {
         "Http": {
-          "sha256": "3f3da5255c95d5a716857d54b5b8f4e8d67c3484d3beaaaae2ce25063b3ba981",
-          "url": "https://static.crates.io/crates/hickory-resolver/0.26.3/download"
+          "sha256": "e847eb9a1b4e6bd038c2ff9400aff8ba02b450baa7f691bc56359c9af0418145",
+          "url": "https://static.crates.io/crates/hickory-resolver/0.26.4/download"
         }
       },
       "targets": [
@@ -25198,7 +25298,7 @@
           }
         }
       ],
-      "version": "0.26.3"
+      "version": "0.26.4"
     },
     "hkdf 0.12.4": {
       "common_attrs": {
@@ -25399,7 +25499,7 @@
       ],
       "version": "0.4.2"
     },
-    "hpke 0.15.1": {
+    "hpke 0.15.2": {
       "common_attrs": {
         "crate_features": [
           "aes",
@@ -25441,7 +25541,7 @@
             "target": "rand_core"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -25466,8 +25566,8 @@
       "package_url": "https://github.com/rozbb/rust-hpke",
       "repository": {
         "Http": {
-          "sha256": "8f512e325a1a71bf3273fb9b7fc9e5d96dac136fb4a95d0e6637001b12ea3e09",
-          "url": "https://static.crates.io/crates/hpke/0.15.1/download"
+          "sha256": "34d620bb85b79e01a3447fa82ac496a7b8e1c4e63d961c18593f0a80f2f4741b",
+          "url": "https://static.crates.io/crates/hpke/0.15.2/download"
         }
       },
       "targets": [
@@ -25478,7 +25578,7 @@
           }
         }
       ],
-      "version": "0.15.1"
+      "version": "0.15.2"
     },
     "html5ever 0.40.1": {
       "common_attrs": {
@@ -25670,7 +25770,7 @@
             "target": "http_body"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -25849,7 +25949,7 @@
       ],
       "version": "0.4.15"
     },
-    "hyper 1.12.0": {
+    "hyper 1.13.0": {
       "common_attrs": {
         "crate_features": [
           "client",
@@ -25877,7 +25977,7 @@
             "target": "futures_core"
           },
           {
-            "id": "h2 0.4.20",
+            "id": "h2 0.4.21",
             "target": "h2"
           },
           {
@@ -25901,7 +26001,7 @@
             "target": "itoa"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -25929,8 +26029,8 @@
       "package_url": "https://github.com/hyperium/hyper",
       "repository": {
         "Http": {
-          "sha256": "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c",
-          "url": "https://static.crates.io/crates/hyper/1.12.0/download"
+          "sha256": "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3",
+          "url": "https://static.crates.io/crates/hyper/1.13.0/download"
         }
       },
       "targets": [
@@ -25941,7 +26041,7 @@
           }
         }
       ],
-      "version": "1.12.0"
+      "version": "1.13.0"
     },
     "hyper-rustls 0.27.10": {
       "common_attrs": {
@@ -25963,7 +26063,7 @@
             "target": "http"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -26043,7 +26143,7 @@
             "target": "http"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -26094,7 +26194,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -26102,7 +26202,7 @@
             "target": "hyper_util"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -26191,11 +26291,11 @@
               "target": "httparse"
             },
             {
-              "id": "hyper 1.12.0",
+              "id": "hyper 1.13.0",
               "target": "hyper"
             },
             {
-              "id": "ipnet 2.12.2",
+              "id": "ipnet 2.12.3",
               "target": "ipnet"
             },
             {
@@ -26207,7 +26307,7 @@
               "target": "percent_encoding"
             },
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             },
             {
@@ -26351,7 +26451,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -26506,7 +26606,7 @@
               "target": "rand"
             },
             {
-              "id": "rangemap 1.8.0",
+              "id": "rangemap 1.9.0",
               "target": "rangemap"
             },
             {
@@ -26530,7 +26630,7 @@
               "target": "serde_cbor"
             },
             {
-              "id": "sha2 0.11.1",
+              "id": "sha2 0.11.3",
               "target": "sha2"
             },
             {
@@ -26620,11 +26720,11 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -26632,7 +26732,7 @@
             "target": "arc_swap"
           },
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -26668,7 +26768,7 @@
             "target": "chrono"
           },
           {
-            "id": "clap 4.6.8",
+            "id": "clap 4.6.10",
             "target": "clap"
           },
           {
@@ -26696,11 +26796,11 @@
             "target": "hex"
           },
           {
-            "id": "hickory-proto 0.26.3",
+            "id": "hickory-proto 0.26.4",
             "target": "hickory_proto"
           },
           {
-            "id": "hickory-resolver 0.26.3",
+            "id": "hickory-resolver 0.26.4",
             "target": "hickory_resolver"
           },
           {
@@ -26720,7 +26820,7 @@
             "target": "humantime"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -26748,7 +26848,7 @@
             "target": "instant_acme"
           },
           {
-            "id": "ipnet 2.12.2",
+            "id": "ipnet 2.12.3",
             "target": "ipnet"
           },
           {
@@ -26836,7 +26936,7 @@
             "target": "serde_json"
           },
           {
-            "id": "serde_with 3.24.0",
+            "id": "serde_with 3.25.0",
             "target": "serde_with"
           },
           {
@@ -26848,7 +26948,7 @@
             "target": "sha1"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -26940,7 +27040,7 @@
             "target": "zeroize"
           },
           {
-            "id": "zstd 0.14.4",
+            "id": "zstd 0.14.5",
             "target": "zstd"
           }
         ],
@@ -27269,7 +27369,7 @@
             "target": "ic0"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -27959,11 +28059,11 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -27987,7 +28087,7 @@
             "target": "candid"
           },
           {
-            "id": "clap 4.6.8",
+            "id": "clap 4.6.10",
             "target": "clap"
           },
           {
@@ -28079,7 +28179,7 @@
             "target": "serde_json"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -28345,7 +28445,7 @@
             "target": "pkcs11"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -28932,7 +29032,7 @@
             "target": "serde_cbor"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -29010,7 +29110,7 @@
             "target": "serde_bytes"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -29129,7 +29229,7 @@
             "target": "aes_gcm"
           },
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -29253,7 +29353,7 @@
         ],
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -29265,7 +29365,7 @@
             "target": "candid_parser"
           },
           {
-            "id": "clap 4.6.8",
+            "id": "clap 4.6.10",
             "target": "clap"
           },
           {
@@ -29488,7 +29588,7 @@
             "target": "arbitrary"
           },
           {
-            "id": "crc32fast 1.5.5",
+            "id": "crc32fast 1.5.6",
             "target": "crc32fast"
           },
           {
@@ -29496,7 +29596,7 @@
             "target": "data_encoding"
           },
           {
-            "id": "rangemap 1.8.0",
+            "id": "rangemap 1.9.0",
             "target": "rangemap"
           },
           {
@@ -29542,7 +29642,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -29594,7 +29694,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -30189,7 +30289,7 @@
       ],
       "version": "0.6.0"
     },
-    "impl-more 0.3.10": {
+    "impl-more 0.3.11": {
       "common_attrs": {
         "edition": "2021"
       },
@@ -30203,8 +30303,8 @@
       "package_url": "https://github.com/robjtede/impl-more",
       "repository": {
         "Http": {
-          "sha256": "2d3a73c82a0b0747dba739b380c046a140b5ae747234bf701df3460282da7193",
-          "url": "https://static.crates.io/crates/impl-more/0.3.10/download"
+          "sha256": "a41ae4255f9f994320051d8b3014430cc61d82f44e8704ecbd3e697f05897422",
+          "url": "https://static.crates.io/crates/impl-more/0.3.11/download"
         }
       },
       "targets": [
@@ -30215,7 +30315,7 @@
           }
         }
       ],
-      "version": "0.3.10"
+      "version": "0.3.11"
     },
     "impl-trait-for-tuples 0.2.3": {
       "common_attrs": {
@@ -30324,7 +30424,7 @@
             "target": "equivalent"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -30377,7 +30477,7 @@
               "target": "portable_atomic"
             },
             {
-              "id": "unicode-width 0.2.0",
+              "id": "unicode-width 0.2.3",
               "target": "unicode_width"
             },
             {
@@ -30465,11 +30565,11 @@
         ],
         "deps": [
           {
-            "id": "ahash 0.8.12",
+            "id": "ahash 0.8.15",
             "target": "ahash"
           },
           {
-            "id": "clap 4.6.8",
+            "id": "clap 4.6.10",
             "target": "clap"
           },
           {
@@ -30485,7 +30585,7 @@
             "target": "dashmap"
           },
           {
-            "id": "env_logger 0.11.11",
+            "id": "env_logger 0.11.12",
             "target": "env_logger"
           },
           {
@@ -30856,7 +30956,7 @@
             "target": "httpdate"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -31051,9 +31151,10 @@
       ],
       "version": "0.3.4"
     },
-    "ipnet 2.12.2": {
+    "ipnet 2.12.3": {
       "common_attrs": {
         "crate_features": [
+          "alloc",
           "default",
           "serde",
           "std"
@@ -31077,8 +31178,8 @@
       "package_url": "https://github.com/krisprice/ipnet",
       "repository": {
         "Http": {
-          "sha256": "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0",
-          "url": "https://static.crates.io/crates/ipnet/2.12.2/download"
+          "sha256": "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433",
+          "url": "https://static.crates.io/crates/ipnet/2.12.3/download"
         }
       },
       "targets": [
@@ -31089,7 +31190,7 @@
           }
         }
       ],
-      "version": "2.12.2"
+      "version": "2.12.3"
     },
     "ipnetwork 0.21.1": {
       "common_attrs": {
@@ -31504,10 +31605,6 @@
     },
     "jiff 0.2.46": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "std"
-        ],
         "deps": {
           "common": [
             {
@@ -31567,32 +31664,79 @@
       ],
       "version": "0.2.46"
     },
-    "jiff-core 0.1.8": {
+    "jiff 1.0.3": {
       "common_attrs": {
-        "crate_features": {
+        "crate_features": [
+          "alloc",
+          "std"
+        ],
+        "deps": {
           "common": [
-            "alloc",
-            "std"
+            {
+              "alias": "jcore",
+              "id": "jiff-core 1.0.2",
+              "target": "jiff_core"
+            }
           ],
           "selects": {
-            "aarch64-apple-darwin": [
-              "default",
-              "tz-fat"
-            ],
-            "aarch64-unknown-linux-gnu": [
-              "default",
-              "tz-fat"
-            ],
-            "x86_64-apple-darwin": [
-              "default",
-              "tz-fat"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "default",
-              "tz-fat"
+            "cfg(not(target_has_atomic = \"ptr\"))": [
+              {
+                "id": "portable-atomic 1.15.0",
+                "target": "portable_atomic"
+              },
+              {
+                "id": "portable-atomic-util 0.2.8",
+                "target": "portable_atomic_util"
+              }
             ]
           }
         },
+        "edition": "2024",
+        "proc_macro_deps": {
+          "common": [],
+          "selects": {
+            "cfg(any())": [
+              {
+                "id": "jiff-static 1.0.3",
+                "target": "jiff_static"
+              }
+            ]
+          }
+        }
+      },
+      "library_target_name": "jiff",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f",
+          "url": "https://static.crates.io/crates/jiff/1.0.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.3"
+    },
+    "jiff-core 0.1.8": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "std",
+          "tz-fat"
+        ],
         "edition": "2021"
       },
       "library_target_name": "jiff_core",
@@ -31619,6 +31763,59 @@
         }
       ],
       "version": "0.1.8"
+    },
+    "jiff-core 1.0.2": {
+      "common_attrs": {
+        "crate_features": {
+          "common": [
+            "alloc",
+            "std"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "default",
+              "tz-fat"
+            ],
+            "aarch64-unknown-linux-gnu": [
+              "default",
+              "tz-fat"
+            ],
+            "x86_64-apple-darwin": [
+              "default",
+              "tz-fat"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "default",
+              "tz-fat"
+            ]
+          }
+        },
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_core",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-core",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f",
+          "url": "https://static.crates.io/crates/jiff-core/1.0.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_core",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.2"
     },
     "jiff-static 0.2.46": {
       "common_attrs": {
@@ -31668,6 +31865,54 @@
       ],
       "version": "0.2.46"
     },
+    "jiff-static 1.0.3": {
+      "common_attrs": {
+        "deps": [
+          {
+            "alias": "jcore",
+            "id": "jiff-core 1.0.2",
+            "target": "jiff_core"
+          },
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
+          {
+            "id": "syn 3.0.10",
+            "target": "syn"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_static",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-static",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8",
+          "url": "https://static.crates.io/crates/jiff-static/1.0.3/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "jiff_static",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.3"
+    },
     "jiff-tzdb 0.1.10": {
       "common_attrs": {
         "edition": "2021"
@@ -31696,6 +31941,35 @@
         }
       ],
       "version": "0.1.10"
+    },
+    "jiff-tzdb 1.0.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_tzdb",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-tzdb",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc",
+          "url": "https://static.crates.io/crates/jiff-tzdb/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_tzdb",
+            "crate_root": "lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
     },
     "jiff-tzdb-platform 0.1.3": {
       "common_attrs": {
@@ -31731,6 +32005,41 @@
         }
       ],
       "version": "0.1.3"
+    },
+    "jiff-tzdb-platform 1.0.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "jiff-tzdb 1.0.0",
+            "target": "jiff_tzdb"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_tzdb_platform",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-tzdb-platform",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e",
+          "url": "https://static.crates.io/crates/jiff-tzdb-platform/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_tzdb_platform",
+            "crate_root": "lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
     },
     "jni 0.21.1": {
       "common_attrs": {
@@ -31801,7 +32110,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "walkdir 2.5.0",
+            "id": "walkdir 2.5.1",
             "target": "walkdir"
           }
         ]
@@ -32168,7 +32477,7 @@
             "target": "serde"
           },
           {
-            "id": "ucd-trie 0.1.7",
+            "id": "ucd-trie 0.1.8",
             "target": "ucd_trie"
           }
         ],
@@ -32250,7 +32559,7 @@
         "deps": {
           "common": [
             {
-              "id": "ahash 0.8.12",
+              "id": "ahash 0.8.15",
               "target": "ahash"
             },
             {
@@ -32463,7 +32772,7 @@
             "target": "primeorder"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -32513,7 +32822,7 @@
         ],
         "deps": [
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -32706,11 +33015,11 @@
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "dbus-secret-service 4.1.0",
+                "id": "dbus-secret-service 4.2.0",
                 "target": "dbus_secret_service"
               },
               {
-                "id": "linux-keyutils 0.2.5",
+                "id": "linux-keyutils 0.2.6",
                 "target": "linux_keyutils"
               }
             ],
@@ -32728,11 +33037,11 @@
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "dbus-secret-service 4.1.0",
+                "id": "dbus-secret-service 4.2.0",
                 "target": "dbus_secret_service"
               },
               {
-                "id": "linux-keyutils 0.2.5",
+                "id": "linux-keyutils 0.2.6",
                 "target": "linux_keyutils"
               }
             ]
@@ -32928,7 +33237,7 @@
             "target": "unicode_xid"
           },
           {
-            "id": "walkdir 2.5.0",
+            "id": "walkdir 2.5.1",
             "target": "walkdir"
           }
         ],
@@ -33011,7 +33320,7 @@
             "target": "unicode_xid"
           },
           {
-            "id": "walkdir 2.5.0",
+            "id": "walkdir 2.5.1",
             "target": "walkdir"
           }
         ],
@@ -33456,7 +33765,7 @@
             "target": "bindgen"
           },
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -33512,7 +33821,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -33577,7 +33886,7 @@
             "target": "adler32"
           },
           {
-            "id": "crc32fast 1.5.5",
+            "id": "crc32fast 1.5.6",
             "target": "crc32fast"
           },
           {
@@ -33668,7 +33977,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -33721,7 +34030,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -33943,7 +34252,7 @@
             "target": "bindgen"
           },
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -34004,7 +34313,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -34071,7 +34380,7 @@
         "deps": {
           "common": [
             {
-              "id": "cc 1.11.2",
+              "id": "cc 1.12.0",
               "target": "cc"
             },
             {
@@ -34246,7 +34555,7 @@
         "deps": {
           "common": [
             {
-              "id": "cc 1.11.2",
+              "id": "cc 1.12.0",
               "target": "cc"
             },
             {
@@ -34314,7 +34623,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -34439,7 +34748,7 @@
       ],
       "version": "0.5.6"
     },
-    "linux-keyutils 0.2.5": {
+    "linux-keyutils 0.2.6": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -34459,6 +34768,7 @@
       },
       "library_target_name": "linux_keyutils",
       "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
       "license_ids": [
         "Apache-2.0",
         "MIT"
@@ -34467,8 +34777,8 @@
       "package_url": "https://github.com/landhb/linux-keyutils",
       "repository": {
         "Http": {
-          "sha256": "83270a18e9f90d0707c41e9f35efada77b64c0e6f3f1810e71c8368a864d5590",
-          "url": "https://static.crates.io/crates/linux-keyutils/0.2.5/download"
+          "sha256": "c4d249d0a1e4ca042bc7e1689de82ce7b9756cbea5e75a079e5b3093932816d7",
+          "url": "https://static.crates.io/crates/linux-keyutils/0.2.6/download"
         }
       },
       "targets": [
@@ -34479,7 +34789,7 @@
           }
         }
       ],
-      "version": "0.2.5"
+      "version": "0.2.6"
     },
     "linux-raw-sys 0.12.1": {
       "common_attrs": {
@@ -34590,7 +34900,7 @@
       ],
       "version": "0.8.3"
     },
-    "litrs 1.0.1": {
+    "litrs 1.1.0": {
       "common_attrs": {
         "edition": "2021"
       },
@@ -34605,8 +34915,8 @@
       "package_url": "https://github.com/LukasKalbertodt/litrs",
       "repository": {
         "Http": {
-          "sha256": "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70",
-          "url": "https://static.crates.io/crates/litrs/1.0.1/download"
+          "sha256": "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175",
+          "url": "https://static.crates.io/crates/litrs/1.1.0/download"
         }
       },
       "targets": [
@@ -34617,7 +34927,7 @@
           }
         }
       ],
-      "version": "1.0.1"
+      "version": "1.1.0"
     },
     "lmdb-rkv 0.14.99": {
       "common_attrs": {
@@ -34630,7 +34940,7 @@
             "target": "bitflags"
           },
           {
-            "id": "byteorder 1.5.0",
+            "id": "byteorder 1.5.1",
             "target": "byteorder"
           },
           {
@@ -34682,7 +34992,7 @@
         ],
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -35043,7 +35353,7 @@
         ],
         "deps": [
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           }
         ],
@@ -35073,9 +35383,9 @@
       ],
       "version": "0.18.5"
     },
-    "lru 0.19.0": {
+    "lru 0.19.2": {
       "common_attrs": {
-        "edition": "2015"
+        "edition": "2024"
       },
       "library_target_name": "lru",
       "license": "MIT",
@@ -35087,8 +35397,8 @@
       "package_url": "https://github.com/jeromefroe/lru-rs.git",
       "repository": {
         "Http": {
-          "sha256": "4a9f71e3591c7ec44d3e563e87bf14ddc2bada8519dca046e5b0e560cd004e2d",
-          "url": "https://static.crates.io/crates/lru/0.19.0/download"
+          "sha256": "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba",
+          "url": "https://static.crates.io/crates/lru/0.19.2/download"
         }
       },
       "targets": [
@@ -35099,7 +35409,7 @@
           }
         }
       ],
-      "version": "0.19.0"
+      "version": "0.19.2"
     },
     "lru-cache 0.1.2": {
       "common_attrs": {
@@ -35801,7 +36111,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "byteorder 1.5.0",
+            "id": "byteorder 1.5.1",
             "target": "byteorder"
           },
           {
@@ -36314,7 +36624,7 @@
             "target": "http_body_util"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -36326,7 +36636,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -36593,7 +36903,7 @@
         "deps": {
           "common": [
             {
-              "id": "ipnet 2.12.2",
+              "id": "ipnet 2.12.3",
               "target": "ipnet"
             },
             {
@@ -36618,7 +36928,7 @@
             ],
             "cfg(any(target_os = \"macos\", target_os = \"ios\"))": [
               {
-                "id": "plist 1.10.4",
+                "id": "plist 1.10.5",
                 "target": "plist"
               }
             ],
@@ -36749,7 +37059,7 @@
             "target": "netlink_packet_core"
           },
           {
-            "id": "zerocopy 0.8.63",
+            "id": "zerocopy 0.8.66",
             "target": "zerocopy"
           }
         ],
@@ -37066,7 +37376,6 @@
           "process",
           "signal",
           "socket",
-          "term",
           "uio"
         ],
         "deps": [
@@ -37144,6 +37453,7 @@
           "ptrace",
           "signal",
           "socket",
+          "term",
           "time",
           "uio",
           "user",
@@ -37930,7 +38240,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -38641,11 +38951,11 @@
         },
         "deps": [
           {
-            "id": "crc32fast 1.5.5",
+            "id": "crc32fast 1.5.6",
             "target": "crc32fast"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -39136,7 +39446,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -39180,7 +39490,7 @@
         ],
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -39262,7 +39572,7 @@
               "target": "futures_sink"
             },
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             },
             {
@@ -39728,7 +40038,7 @@
             "target": "primeorder"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           }
         ],
@@ -39859,7 +40169,7 @@
               "target": "primeorder"
             },
             {
-              "id": "sha2 0.11.1",
+              "id": "sha2 0.11.3",
               "target": "sha2"
             }
           ],
@@ -40166,7 +40476,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -40900,7 +41210,7 @@
       ],
       "version": "2.3.2"
     },
-    "pest 2.9.6": {
+    "pest 2.9.7": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -40917,7 +41227,7 @@
             "target": "pest_stack_guard"
           },
           {
-            "id": "ucd-trie 0.1.7",
+            "id": "ucd-trie 0.1.8",
             "target": "ucd_trie"
           }
         ],
@@ -40934,8 +41244,8 @@
       "package_url": "https://github.com/pest-parser/pest",
       "repository": {
         "Http": {
-          "sha256": "5ec53fd1d256900a9a771bf2720d42cef6f8bc91b4e25065fbd291e3e7222576",
-          "url": "https://static.crates.io/crates/pest/2.9.6/download"
+          "sha256": "44cf434b793f79ab490e99ae3b2f9acce4ef02cdac3eee541a69de78c1aadd7c",
+          "url": "https://static.crates.io/crates/pest/2.9.7/download"
         }
       },
       "targets": [
@@ -40946,9 +41256,9 @@
           }
         }
       ],
-      "version": "2.9.6"
+      "version": "2.9.7"
     },
-    "pest_derive 2.9.6": {
+    "pest_derive 2.9.7": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -40956,11 +41266,11 @@
         ],
         "deps": [
           {
-            "id": "pest 2.9.6",
+            "id": "pest 2.9.7",
             "target": "pest"
           },
           {
-            "id": "pest_generator 2.9.6",
+            "id": "pest_generator 2.9.7",
             "target": "pest_generator"
           }
         ],
@@ -40977,8 +41287,8 @@
       "package_url": "https://github.com/pest-parser/pest",
       "repository": {
         "Http": {
-          "sha256": "adcf794fd301ddc20818a6b4de85ed507f4b45300245cec948982e69e12e3bd7",
-          "url": "https://static.crates.io/crates/pest_derive/2.9.6/download"
+          "sha256": "082f5f21b49230a02b9ee78a8a39d5771fd0ed6dc4d88ecc9fd583cb781e5751",
+          "url": "https://static.crates.io/crates/pest_derive/2.9.7/download"
         }
       },
       "targets": [
@@ -40989,20 +41299,20 @@
           }
         }
       ],
-      "version": "2.9.6"
+      "version": "2.9.7"
     },
-    "pest_generator 2.9.6": {
+    "pest_generator 2.9.7": {
       "common_attrs": {
         "crate_features": [
           "std"
         ],
         "deps": [
           {
-            "id": "pest 2.9.6",
+            "id": "pest 2.9.7",
             "target": "pest"
           },
           {
-            "id": "pest_meta 2.9.6",
+            "id": "pest_meta 2.9.7",
             "target": "pest_meta"
           },
           {
@@ -41031,8 +41341,8 @@
       "package_url": "https://github.com/pest-parser/pest",
       "repository": {
         "Http": {
-          "sha256": "c3073afae5db334c25dea9fc3e230a4f191e920c1df080cb9c0b37c9ce1dbb41",
-          "url": "https://static.crates.io/crates/pest_generator/2.9.6/download"
+          "sha256": "5e4725db179c5bc5ea719d3312ce518f4b70d368139d630f4c9309d9117a3ac1",
+          "url": "https://static.crates.io/crates/pest_generator/2.9.7/download"
         }
       },
       "targets": [
@@ -41043,16 +41353,16 @@
           }
         }
       ],
-      "version": "2.9.6"
+      "version": "2.9.7"
     },
-    "pest_meta 2.9.6": {
+    "pest_meta 2.9.7": {
       "common_attrs": {
         "crate_features": [
           "default"
         ],
         "deps": [
           {
-            "id": "pest 2.9.6",
+            "id": "pest 2.9.7",
             "target": "pest"
           }
         ],
@@ -41069,8 +41379,8 @@
       "package_url": "https://github.com/pest-parser/pest",
       "repository": {
         "Http": {
-          "sha256": "7bc7f614b3742541642af1685faaa910bf6333e3cd3729c2cccd118146a57327",
-          "url": "https://static.crates.io/crates/pest_meta/2.9.6/download"
+          "sha256": "8363b5d48f0960fc3db68b1c8aa0bdc1a370d465a8c74287172ed5093a4cf293",
+          "url": "https://static.crates.io/crates/pest_meta/2.9.7/download"
         }
       },
       "targets": [
@@ -41081,7 +41391,7 @@
           }
         }
       ],
-      "version": "2.9.6"
+      "version": "2.9.7"
     },
     "pest_stack_guard 1.0.1": {
       "build_script_attrs": {},
@@ -41548,12 +41858,12 @@
       ],
       "version": "0.5.0"
     },
-    "pin-project 1.1.13": {
+    "pin-project 1.2.0": {
       "common_attrs": {
         "edition": "2021",
         "proc_macro_deps": [
           {
-            "id": "pin-project-internal 1.1.13",
+            "id": "pin-project-internal 1.2.0",
             "target": "pin_project_internal"
           }
         ]
@@ -41569,8 +41879,8 @@
       "package_url": "https://github.com/taiki-e/pin-project",
       "repository": {
         "Http": {
-          "sha256": "2466b2336ed02bcdca6b294417127b90ec92038d1d5c4fbeac971a922e0e0924",
-          "url": "https://static.crates.io/crates/pin-project/1.1.13/download"
+          "sha256": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+          "url": "https://static.crates.io/crates/pin-project/1.2.0/download"
         }
       },
       "targets": [
@@ -41581,9 +41891,9 @@
           }
         }
       ],
-      "version": "1.1.13"
+      "version": "1.2.0"
     },
-    "pin-project-internal 1.1.13": {
+    "pin-project-internal 1.2.0": {
       "common_attrs": {
         "deps": [
           {
@@ -41595,7 +41905,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -41612,8 +41922,8 @@
       "package_url": "https://github.com/taiki-e/pin-project",
       "repository": {
         "Http": {
-          "sha256": "c96395f0a926bc13b1c17622aaddda1ecb55d49c8f1bf9777e4d877800a43f8b",
-          "url": "https://static.crates.io/crates/pin-project-internal/1.1.13/download"
+          "sha256": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+          "url": "https://static.crates.io/crates/pin-project-internal/1.2.0/download"
         }
       },
       "targets": [
@@ -41624,9 +41934,9 @@
           }
         }
       ],
-      "version": "1.1.13"
+      "version": "1.2.0"
     },
-    "pin-project-lite 0.2.17": {
+    "pin-project-lite 0.2.18": {
       "common_attrs": {
         "edition": "2018"
       },
@@ -41641,8 +41951,8 @@
       "package_url": "https://github.com/taiki-e/pin-project-lite",
       "repository": {
         "Http": {
-          "sha256": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
-          "url": "https://static.crates.io/crates/pin-project-lite/0.2.17/download"
+          "sha256": "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752",
+          "url": "https://static.crates.io/crates/pin-project-lite/0.2.18/download"
         }
       },
       "targets": [
@@ -41653,7 +41963,7 @@
           }
         }
       ],
-      "version": "0.2.17"
+      "version": "0.2.18"
     },
     "ping 0.10.0": {
       "common_attrs": {
@@ -42003,7 +42313,7 @@
       ],
       "version": "0.3.34"
     },
-    "plist 1.10.4": {
+    "plist 1.10.5": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -42042,8 +42352,8 @@
       "package_url": "https://github.com/ebarnard/rust-plist/",
       "repository": {
         "Http": {
-          "sha256": "d86a77b7d9cdebd9643c180c158748db7d894b24a3935ed4b5843e698ae086eb",
-          "url": "https://static.crates.io/crates/plist/1.10.4/download"
+          "sha256": "cb7a42747bbcc4374e6922a15040dccacf720e4ce48a77e668f7116b9aa19a0a",
+          "url": "https://static.crates.io/crates/plist/1.10.5/download"
         }
       },
       "targets": [
@@ -42054,7 +42364,7 @@
           }
         }
       ],
-      "version": "1.10.4"
+      "version": "1.10.5"
     },
     "plotters 0.3.7": {
       "common_attrs": {
@@ -42208,7 +42518,7 @@
                 "target": "concurrent_queue"
               },
               {
-                "id": "pin-project-lite 0.2.17",
+                "id": "pin-project-lite 0.2.18",
                 "target": "pin_project_lite"
               },
               {
@@ -42488,7 +42798,7 @@
       ],
       "version": "0.2.8"
     },
-    "postcard 1.1.3": {
+    "postcard 1.2.0": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -42517,8 +42827,8 @@
       "package_url": "https://github.com/jamesmunns/postcard",
       "repository": {
         "Http": {
-          "sha256": "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24",
-          "url": "https://static.crates.io/crates/postcard/1.1.3/download"
+          "sha256": "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
+          "url": "https://static.crates.io/crates/postcard/1.2.0/download"
         }
       },
       "targets": [
@@ -42529,7 +42839,7 @@
           }
         }
       ],
-      "version": "1.1.3"
+      "version": "1.2.0"
     },
     "potential_utf 0.1.6": {
       "common_attrs": {
@@ -42775,7 +43085,7 @@
         ],
         "deps": [
           {
-            "id": "zerocopy 0.8.63",
+            "id": "zerocopy 0.8.66",
             "target": "zerocopy"
           }
         ],
@@ -42948,7 +43258,7 @@
       ],
       "version": "1.0.13"
     },
-    "prefix-trie 0.8.4": {
+    "prefix-trie 0.10.2": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -42960,15 +43270,25 @@
             "target": "either"
           },
           {
-            "id": "ipnet 2.12.2",
+            "id": "ipnet 2.12.3",
             "target": "ipnet"
           },
           {
             "id": "num-traits 0.2.19",
             "target": "num_traits"
+          },
+          {
+            "id": "smallvec 1.16.6",
+            "target": "smallvec"
           }
         ],
-        "edition": "2021"
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "array-const-fn-init 0.1.1",
+            "target": "array_const_fn_init"
+          }
+        ]
       },
       "library_target_name": "prefix_trie",
       "license": "MIT OR Apache-2.0",
@@ -42981,8 +43301,8 @@
       "package_url": "https://github.com/tiborschneider/prefix-trie",
       "repository": {
         "Http": {
-          "sha256": "4cf6e3177f0684016a5c209b00882e15f8bdd3f3bb48f0491df10cd102d0c6e7",
-          "url": "https://static.crates.io/crates/prefix-trie/0.8.4/download"
+          "sha256": "77fe9ec8fb906114b52bc2e9aa142ac11817d0fcd33a32fb2feb94d823ad9a4d",
+          "url": "https://static.crates.io/crates/prefix-trie/0.10.2/download"
         }
       },
       "targets": [
@@ -42993,7 +43313,7 @@
           }
         }
       ],
-      "version": "0.8.4"
+      "version": "0.10.2"
     },
     "pretty 0.12.5": {
       "common_attrs": {
@@ -43007,7 +43327,7 @@
             "target": "typed_arena"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           }
         ],
@@ -43381,7 +43701,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "toml_edit 0.25.19+spec-1.1.0",
+            "id": "toml_edit 0.25.21+spec-1.1.0",
             "target": "toml_edit"
           }
         ],
@@ -44217,7 +44537,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -44398,7 +44718,7 @@
             "target": "ar_archive_writer"
           },
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -44526,7 +44846,7 @@
       ],
       "version": "22.0.3"
     },
-    "pulley-interpreter 48.0.9": {
+    "pulley-interpreter 48.0.10": {
       "common_attrs": {
         "crate_features": [
           "decode",
@@ -44537,7 +44857,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.9",
+            "id": "cranelift-bitset 0.135.10",
             "target": "cranelift_bitset"
           },
           {
@@ -44546,14 +44866,14 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "pulley-macros 48.0.9",
+            "id": "pulley-macros 48.0.10",
             "target": "pulley_macros"
           }
         ]
@@ -44567,8 +44887,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley",
       "repository": {
         "Http": {
-          "sha256": "44e9b1ea52d4951ea364d7a734bf25ebfee814e9ecee22de3457d064de77c0f5",
-          "url": "https://static.crates.io/crates/pulley-interpreter/48.0.9/download"
+          "sha256": "1f153f8d747fe1a04a7323d84963bd99a609f41391357da9d35f1965fb2c58b7",
+          "url": "https://static.crates.io/crates/pulley-interpreter/48.0.10/download"
         }
       },
       "targets": [
@@ -44579,9 +44899,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "pulley-macros 48.0.9": {
+    "pulley-macros 48.0.10": {
       "common_attrs": {
         "deps": [
           {
@@ -44608,8 +44928,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley/macros",
       "repository": {
         "Http": {
-          "sha256": "6cc229737e3a71be7577b54e211106a0dc2a002111d3c09927015053239acd9d",
-          "url": "https://static.crates.io/crates/pulley-macros/48.0.9/download"
+          "sha256": "90dd329c9c89b9d4cea5803db3399f34f122e93d43549058caf46f5a7d4406ec",
+          "url": "https://static.crates.io/crates/pulley-macros/48.0.10/download"
         }
       },
       "targets": [
@@ -44620,7 +44940,7 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
     "punycode 0.4.1": {
       "common_attrs": {
@@ -44875,7 +45195,7 @@
         ],
         "deps": [
           {
-            "id": "env_logger 0.11.11",
+            "id": "env_logger 0.11.12",
             "target": "env_logger"
           },
           {
@@ -44937,7 +45257,7 @@
               "target": "bytes"
             },
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             },
             {
@@ -45919,7 +46239,7 @@
       ],
       "version": "0.5.0"
     },
-    "rangemap 1.8.0": {
+    "rangemap 1.9.0": {
       "common_attrs": {
         "edition": "2018"
       },
@@ -45934,8 +46254,8 @@
       "package_url": "https://github.com/jeffparsons/rangemap",
       "repository": {
         "Http": {
-          "sha256": "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d",
-          "url": "https://static.crates.io/crates/rangemap/1.8.0/download"
+          "sha256": "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08",
+          "url": "https://static.crates.io/crates/rangemap/1.9.0/download"
         }
       },
       "targets": [
@@ -45946,7 +46266,7 @@
           }
         }
       ],
-      "version": "1.8.0"
+      "version": "1.9.0"
     },
     "rapidhash 4.5.1": {
       "common_attrs": {
@@ -46065,7 +46385,7 @@
             "target": "critical_section"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -46097,7 +46417,7 @@
             "target": "unicode_truncate"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           }
         ],
@@ -46219,7 +46539,7 @@
       ],
       "version": "0.7.2"
     },
-    "ratatui-textarea 0.9.4": {
+    "ratatui-textarea 0.9.5": {
       "common_attrs": {
         "crate_features": [
           "crossterm",
@@ -46243,7 +46563,7 @@
             "target": "unicode_segmentation"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           }
         ],
@@ -46259,8 +46579,8 @@
       "package_url": "https://github.com/ratatui/ratatui-textarea",
       "repository": {
         "Http": {
-          "sha256": "6cf7263fbb7f37caa4bcfd00fc604ff1409f70456a833fbdff99282e88fdfe92",
-          "url": "https://static.crates.io/crates/ratatui-textarea/0.9.4/download"
+          "sha256": "81f352556099c227d581a48fc7791c8f8569ad9a472a85fa8e4910c33fe1b19a",
+          "url": "https://static.crates.io/crates/ratatui-textarea/0.9.5/download"
         }
       },
       "targets": [
@@ -46271,7 +46591,7 @@
           }
         }
       ],
-      "version": "0.9.4"
+      "version": "0.9.5"
     },
     "ratatui-widgets 0.3.2": {
       "common_attrs": {
@@ -46287,7 +46607,7 @@
             "target": "bitflags"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -46315,7 +46635,7 @@
             "target": "unicode_segmentation"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           }
         ],
@@ -46857,7 +47177,7 @@
         "deps": {
           "common": [
             {
-              "id": "ahash 0.8.12",
+              "id": "ahash 0.8.15",
               "target": "ahash"
             },
             {
@@ -46916,7 +47236,7 @@
       ],
       "version": "0.38.1"
     },
-    "regalloc2 0.15.3": {
+    "regalloc2 0.15.4": {
       "common_attrs": {
         "crate_features": [
           "checker",
@@ -46927,7 +47247,7 @@
         ],
         "deps": [
           {
-            "id": "allocator-api2 0.2.21",
+            "id": "allocator-api2 0.2.22",
             "target": "allocator_api2"
           },
           {
@@ -46935,7 +47255,7 @@
             "target": "bumpalo"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -46967,8 +47287,8 @@
       "package_url": "https://github.com/bytecodealliance/regalloc2",
       "repository": {
         "Http": {
-          "sha256": "34f923657880712029496c2e68bb40bef163806b2011adde559b28bbcedc82ea",
-          "url": "https://static.crates.io/crates/regalloc2/0.15.3/download"
+          "sha256": "f96f9aafc8017a29aac9910047746450f7379d9e9bb9c7dae1cf6ff925aac4e0",
+          "url": "https://static.crates.io/crates/regalloc2/0.15.4/download"
         }
       },
       "targets": [
@@ -46979,7 +47299,7 @@
           }
         }
       ],
-      "version": "0.15.3"
+      "version": "0.15.4"
     },
     "regex 1.13.2": {
       "common_attrs": {
@@ -47363,11 +47683,11 @@
                 "target": "futures_channel"
               },
               {
-                "id": "h2 0.4.20",
+                "id": "h2 0.4.21",
                 "target": "h2"
               },
               {
-                "id": "hickory-resolver 0.26.3",
+                "id": "hickory-resolver 0.26.4",
                 "target": "hickory_resolver"
               },
               {
@@ -47405,11 +47725,11 @@
                 "target": "futures_channel"
               },
               {
-                "id": "h2 0.4.20",
+                "id": "h2 0.4.21",
                 "target": "h2"
               },
               {
-                "id": "hickory-resolver 0.26.3",
+                "id": "hickory-resolver 0.26.4",
                 "target": "hickory_resolver"
               },
               {
@@ -47469,7 +47789,7 @@
                 "target": "http_body_util"
               },
               {
-                "id": "hyper 1.12.0",
+                "id": "hyper 1.13.0",
                 "target": "hyper"
               },
               {
@@ -47485,7 +47805,7 @@
                 "target": "percent_encoding"
               },
               {
-                "id": "pin-project-lite 0.2.17",
+                "id": "pin-project-lite 0.2.18",
                 "target": "pin_project_lite"
               },
               {
@@ -47517,11 +47837,11 @@
                 "target": "futures_channel"
               },
               {
-                "id": "h2 0.4.20",
+                "id": "h2 0.4.21",
                 "target": "h2"
               },
               {
-                "id": "hickory-resolver 0.26.3",
+                "id": "hickory-resolver 0.26.4",
                 "target": "hickory_resolver"
               },
               {
@@ -47559,11 +47879,11 @@
                 "target": "futures_channel"
               },
               {
-                "id": "h2 0.4.20",
+                "id": "h2 0.4.21",
                 "target": "h2"
               },
               {
-                "id": "hickory-resolver 0.26.3",
+                "id": "hickory-resolver 0.26.4",
                 "target": "hickory_resolver"
               },
               {
@@ -47656,9 +47976,9 @@
       ],
       "version": "0.7.6"
     },
-    "retry 2.2.0": {
+    "retry 2.3.0": {
       "common_attrs": {
-        "edition": "2018"
+        "edition": "2024"
       },
       "library_target_name": "retry",
       "license": "MIT",
@@ -47670,8 +47990,8 @@
       "package_url": "https://github.com/jimmycuadra/retry",
       "repository": {
         "Http": {
-          "sha256": "1cab9bd343c737660e523ee69f788018f3db686d537d2fd0f99c9f747c1bda4f",
-          "url": "https://static.crates.io/crates/retry/2.2.0/download"
+          "sha256": "6dd400c4eba9cb4ba35c5193c527b6fcac9111018e2f99e69773e82e06e79ee8",
+          "url": "https://static.crates.io/crates/retry/2.3.0/download"
         }
       },
       "targets": [
@@ -47682,9 +48002,9 @@
           }
         }
       ],
-      "version": "2.2.0"
+      "version": "2.3.0"
     },
-    "rexpect 0.7.1": {
+    "rexpect 0.7.2": {
       "common_attrs": {
         "crate_features": [
           "default"
@@ -47695,7 +48015,7 @@
             "target": "comma"
           },
           {
-            "id": "nix 0.31.4",
+            "id": "nix 0.32.0",
             "target": "nix"
           },
           {
@@ -47724,8 +48044,8 @@
       "package_url": "https://github.com/rust-cli/rexpect",
       "repository": {
         "Http": {
-          "sha256": "26529f2062f5635acde6f6c1b682945af1529e635726990764cfce7c9b0fdd79",
-          "url": "https://static.crates.io/crates/rexpect/0.7.1/download"
+          "sha256": "c501364bba4c73498a06ee3dad0f5fe24f56072437c15b5d03bcd102af02b4e5",
+          "url": "https://static.crates.io/crates/rexpect/0.7.2/download"
         }
       },
       "targets": [
@@ -47736,7 +48056,7 @@
           }
         }
       ],
-      "version": "0.7.1"
+      "version": "0.7.2"
     },
     "rfc6979 0.4.0": {
       "common_attrs": {
@@ -47865,7 +48185,7 @@
         },
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -48225,7 +48545,7 @@
             "target": "rand_core"
           },
           {
-            "id": "sha2 0.11.1",
+            "id": "sha2 0.11.3",
             "target": "sha2"
           },
           {
@@ -48755,7 +49075,7 @@
         ],
         "deps": [
           {
-            "id": "arrayvec 0.7.8",
+            "id": "arrayvec 0.7.9",
             "target": "arrayvec"
           },
           {
@@ -50883,7 +51203,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -50942,7 +51262,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -50988,7 +51308,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -51339,7 +51659,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "pest 2.9.6",
+            "id": "pest 2.9.7",
             "target": "pest"
           }
         ],
@@ -52085,7 +52405,7 @@
       ],
       "version": "0.7.1"
     },
-    "serde_with 3.24.0": {
+    "serde_with 3.25.0": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -52102,7 +52422,7 @@
         "edition": "2021",
         "proc_macro_deps": [
           {
-            "id": "serde_with_macros 3.24.0",
+            "id": "serde_with_macros 3.25.0",
             "target": "serde_with_macros"
           }
         ]
@@ -52118,8 +52438,8 @@
       "package_url": "https://github.com/jonasbb/serde_with/",
       "repository": {
         "Http": {
-          "sha256": "df9adc193c780ef8f159aee8b61e2d5801aaa555e6eb0947fe45530ec506296f",
-          "url": "https://static.crates.io/crates/serde_with/3.24.0/download"
+          "sha256": "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204",
+          "url": "https://static.crates.io/crates/serde_with/3.25.0/download"
         }
       },
       "targets": [
@@ -52130,9 +52450,9 @@
           }
         }
       ],
-      "version": "3.24.0"
+      "version": "3.25.0"
     },
-    "serde_with_macros 3.24.0": {
+    "serde_with_macros 3.25.0": {
       "common_attrs": {
         "deps": [
           {
@@ -52165,8 +52485,8 @@
       "package_url": "https://github.com/jonasbb/serde_with/",
       "repository": {
         "Http": {
-          "sha256": "3e17bbc68e28663bbbb90df47e058aa7eda4fb445b89fe70457bb94fbccf6e49",
-          "url": "https://static.crates.io/crates/serde_with_macros/3.24.0/download"
+          "sha256": "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f",
+          "url": "https://static.crates.io/crates/serde_with_macros/3.25.0/download"
         }
       },
       "targets": [
@@ -52177,7 +52497,7 @@
           }
         }
       ],
-      "version": "3.24.0"
+      "version": "3.25.0"
     },
     "serde_yaml 0.9.34+deprecated": {
       "common_attrs": {
@@ -52422,7 +52742,7 @@
               "target": "bitflags"
             },
             {
-              "id": "byteorder 1.5.0",
+              "id": "byteorder 1.5.1",
               "target": "byteorder"
             },
             {
@@ -52674,7 +52994,7 @@
       ],
       "version": "0.10.9"
     },
-    "sha2 0.11.1": {
+    "sha2 0.11.3": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -52719,8 +53039,8 @@
       "package_url": "https://github.com/RustCrypto/hashes",
       "repository": {
         "Http": {
-          "sha256": "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19",
-          "url": "https://static.crates.io/crates/sha2/0.11.1/download"
+          "sha256": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+          "url": "https://static.crates.io/crates/sha2/0.11.3/download"
         }
       },
       "targets": [
@@ -52731,7 +53051,7 @@
           }
         }
       ],
-      "version": "0.11.1"
+      "version": "0.11.3"
     },
     "sha2 0.9.9": {
       "common_attrs": {
@@ -52923,7 +53243,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -54671,7 +54991,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -54804,7 +55124,7 @@
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ]
@@ -54921,7 +55241,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           }
         ],
@@ -56330,6 +56650,49 @@
       ],
       "version": "0.7.0"
     },
+    "system-configuration 0.8.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          },
+          {
+            "id": "core-foundation 0.10.1",
+            "target": "core_foundation"
+          },
+          {
+            "id": "system-configuration-sys 0.6.0",
+            "target": "system_configuration_sys"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "system_configuration",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "system-configuration",
+      "package_url": "https://github.com/mullvad/system-configuration-rs",
+      "repository": {
+        "Http": {
+          "sha256": "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa",
+          "url": "https://static.crates.io/crates/system-configuration/0.8.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "system_configuration",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.8.0"
+    },
     "system-configuration-sys 0.6.0": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -56688,7 +57051,7 @@
             "target": "opentelemetry_semantic_conventions"
           },
           {
-            "id": "pin-project 1.1.13",
+            "id": "pin-project 1.2.0",
             "target": "pin_project"
           },
           {
@@ -57502,7 +57865,7 @@
         },
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
@@ -58066,7 +58429,7 @@
               "target": "parking_lot"
             },
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             }
           ],
@@ -58165,7 +58528,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -58255,7 +58618,7 @@
             "target": "futures_util"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -58413,7 +58776,7 @@
             "target": "futures_sink"
           },
           {
-            "id": "pin-project 1.1.13",
+            "id": "pin-project 1.2.0",
             "target": "pin_project"
           },
           {
@@ -58521,7 +58884,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -58747,7 +59110,7 @@
               "target": "hashbrown"
             },
             {
-              "id": "pin-project-lite 0.2.17",
+              "id": "pin-project-lite 0.2.18",
               "target": "pin_project_lite"
             },
             {
@@ -59039,7 +59402,7 @@
       ],
       "version": "0.22.27"
     },
-    "toml_edit 0.25.19+spec-1.1.0": {
+    "toml_edit 0.25.21+spec-1.1.0": {
       "common_attrs": {
         "crate_features": [
           "parse"
@@ -59054,7 +59417,7 @@
             "target": "toml_datetime"
           },
           {
-            "id": "toml_parser 1.1.5+spec-1.1.0",
+            "id": "toml_parser 1.1.7+spec-1.1.0",
             "target": "toml_parser"
           },
           {
@@ -59075,8 +59438,8 @@
       "package_url": "https://github.com/toml-rs/toml",
       "repository": {
         "Http": {
-          "sha256": "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218",
-          "url": "https://static.crates.io/crates/toml_edit/0.25.19+spec-1.1.0/download"
+          "sha256": "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4",
+          "url": "https://static.crates.io/crates/toml_edit/0.25.21+spec-1.1.0/download"
         }
       },
       "targets": [
@@ -59087,9 +59450,9 @@
           }
         }
       ],
-      "version": "0.25.19+spec-1.1.0"
+      "version": "0.25.21+spec-1.1.0"
     },
-    "toml_parser 1.1.5+spec-1.1.0": {
+    "toml_parser 1.1.7+spec-1.1.0": {
       "common_attrs": {
         "crate_features": [
           "alloc",
@@ -59115,8 +59478,8 @@
       "package_url": "https://github.com/toml-rs/toml",
       "repository": {
         "Http": {
-          "sha256": "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c",
-          "url": "https://static.crates.io/crates/toml_parser/1.1.5+spec-1.1.0/download"
+          "sha256": "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a",
+          "url": "https://static.crates.io/crates/toml_parser/1.1.7+spec-1.1.0/download"
         }
       },
       "targets": [
@@ -59127,7 +59490,7 @@
           }
         }
       ],
-      "version": "1.1.5+spec-1.1.0"
+      "version": "1.1.7+spec-1.1.0"
     },
     "tonic 0.14.9": {
       "common_attrs": {
@@ -59154,7 +59517,7 @@
             "target": "bytes"
           },
           {
-            "id": "h2 0.4.20",
+            "id": "h2 0.4.21",
             "target": "h2"
           },
           {
@@ -59170,7 +59533,7 @@
             "target": "http_body_util"
           },
           {
-            "id": "hyper 1.12.0",
+            "id": "hyper 1.13.0",
             "target": "hyper"
           },
           {
@@ -59186,7 +59549,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project 1.1.13",
+            "id": "pin-project 1.2.0",
             "target": "pin_project"
           },
           {
@@ -59506,7 +59869,7 @@
             "target": "indexmap"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -59576,7 +59939,7 @@
         ],
         "deps": [
           {
-            "id": "async-compression 0.4.52",
+            "id": "async-compression 0.4.54",
             "target": "async_compression"
           },
           {
@@ -59608,7 +59971,7 @@
             "target": "http_body_util"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -59686,7 +60049,7 @@
         ],
         "deps": [
           {
-            "id": "async-compression 0.4.52",
+            "id": "async-compression 0.4.54",
             "target": "async_compression"
           },
           {
@@ -59718,7 +60081,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -59840,7 +60203,7 @@
             "target": "futures_util"
           },
           {
-            "id": "pin-project 1.1.13",
+            "id": "pin-project 1.2.0",
             "target": "pin_project"
           },
           {
@@ -59911,7 +60274,7 @@
             "target": "http"
           },
           {
-            "id": "pin-project 1.1.13",
+            "id": "pin-project 1.2.0",
             "target": "pin_project"
           },
           {
@@ -59973,7 +60336,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.17",
+            "id": "pin-project-lite 0.2.18",
             "target": "pin_project_lite"
           },
           {
@@ -60865,7 +61228,7 @@
       ],
       "version": "0.2.2"
     },
-    "ucd-trie 0.1.7": {
+    "ucd-trie 0.1.8": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -60884,8 +61247,8 @@
       "package_url": "https://github.com/BurntSushi/ucd-generate",
       "repository": {
         "Http": {
-          "sha256": "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971",
-          "url": "https://static.crates.io/crates/ucd-trie/0.1.7/download"
+          "sha256": "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6",
+          "url": "https://static.crates.io/crates/ucd-trie/0.1.8/download"
         }
       },
       "targets": [
@@ -60896,13 +61259,13 @@
           }
         }
       ],
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     "uint 0.9.5": {
       "common_attrs": {
         "deps": [
           {
-            "id": "byteorder 1.5.0",
+            "id": "byteorder 1.5.1",
             "target": "byteorder"
           },
           {
@@ -61114,7 +61477,7 @@
             "target": "unicode_segmentation"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           }
         ],
@@ -61178,7 +61541,7 @@
       ],
       "version": "0.1.14"
     },
-    "unicode-width 0.2.0": {
+    "unicode-width 0.2.3": {
       "common_attrs": {
         "crate_features": [
           "cjk",
@@ -61197,8 +61560,8 @@
       "package_url": "https://github.com/unicode-rs/unicode-width",
       "repository": {
         "Http": {
-          "sha256": "1fc81956842c57dac11422a97c3b8195a1ff727f06e85c84ed2e8aa277c9a0fd",
-          "url": "https://static.crates.io/crates/unicode-width/0.2.0/download"
+          "sha256": "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557",
+          "url": "https://static.crates.io/crates/unicode-width/0.2.3/download"
         }
       },
       "targets": [
@@ -61209,7 +61572,7 @@
           }
         }
       ],
-      "version": "0.2.0"
+      "version": "0.2.3"
     },
     "unicode-xid 0.2.6": {
       "common_attrs": {
@@ -61997,7 +62360,7 @@
               "target": "bytes"
             },
             {
-              "id": "bytestring 1.6.0",
+              "id": "bytestring 1.6.1",
               "target": "bytestring"
             },
             {
@@ -62223,7 +62586,7 @@
       ],
       "version": "0.2.1"
     },
-    "walkdir 2.5.0": {
+    "walkdir 2.5.1": {
       "common_attrs": {
         "deps": {
           "common": [
@@ -62254,8 +62617,8 @@
       "package_url": "https://github.com/BurntSushi/walkdir",
       "repository": {
         "Http": {
-          "sha256": "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b",
-          "url": "https://static.crates.io/crates/walkdir/2.5.0/download"
+          "sha256": "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403",
+          "url": "https://static.crates.io/crates/walkdir/2.5.1/download"
         }
       },
       "targets": [
@@ -62266,13 +62629,13 @@
           }
         }
       ],
-      "version": "2.5.0"
+      "version": "2.5.1"
     },
     "walrus 0.26.5": {
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -62337,7 +62700,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -62938,7 +63301,7 @@
         ],
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -63114,7 +63477,7 @@
             "target": "bitflags"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -63175,7 +63538,7 @@
             "target": "bitflags"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -63236,7 +63599,7 @@
             "target": "bitflags"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -63288,7 +63651,7 @@
         ],
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -63327,18 +63690,18 @@
       ],
       "version": "0.254.2"
     },
-    "wasmtime 48.0.9": {
+    "wasmtime 48.0.10": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -63381,11 +63744,11 @@
               "target": "once_cell"
             },
             {
-              "id": "postcard 1.1.3",
+              "id": "postcard 1.2.0",
               "target": "postcard"
             },
             {
-              "id": "pulley-interpreter 48.0.9",
+              "id": "pulley-interpreter 48.0.10",
               "target": "pulley_interpreter"
             },
             {
@@ -63409,27 +63772,27 @@
               "target": "wasmparser"
             },
             {
-              "id": "wasmtime-environ 48.0.9",
+              "id": "wasmtime-environ 48.0.10",
               "target": "wasmtime_environ"
             },
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.9",
+              "id": "wasmtime-internal-core 48.0.10",
               "target": "wasmtime_internal_core"
             },
             {
               "alias": "wasmtime_cranelift",
-              "id": "wasmtime-internal-cranelift 48.0.9",
+              "id": "wasmtime-internal-cranelift 48.0.10",
               "target": "wasmtime_internal_cranelift"
             },
             {
               "alias": "wasmtime_jit_icache_coherence",
-              "id": "wasmtime-internal-jit-icache-coherence 48.0.9",
+              "id": "wasmtime-internal-jit-icache-coherence 48.0.10",
               "target": "wasmtime_internal_jit_icache_coherence"
             },
             {
               "alias": "wasmtime_unwinder",
-              "id": "wasmtime-internal-unwinder 48.0.9",
+              "id": "wasmtime-internal-unwinder 48.0.10",
               "target": "wasmtime_internal_unwinder"
             }
           ],
@@ -63491,7 +63854,7 @@
           },
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ],
@@ -63529,8 +63892,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "71cab574d3d3805d7ee7a791d4172fabab13fdee199101d51abc9c1c0d634018",
-          "url": "https://static.crates.io/crates/wasmtime/48.0.9/download"
+          "sha256": "8f47e5ae0d077a8415d626b028a1701fd4d4b3ed4d57e21a0b5daefe99ae81f1",
+          "url": "https://static.crates.io/crates/wasmtime/48.0.10/download"
         }
       },
       "targets": [
@@ -63547,9 +63910,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-environ 48.0.9": {
+    "wasmtime-environ 48.0.10": {
       "common_attrs": {
         "crate_features": [
           "compile",
@@ -63564,19 +63927,19 @@
         ],
         "deps": [
           {
-            "id": "anyhow 1.0.104",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
-            "id": "cranelift-bforest 0.135.9",
+            "id": "cranelift-bforest 0.135.10",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.9",
+            "id": "cranelift-bitset 0.135.10",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-entity 0.135.9",
+            "id": "cranelift-entity 0.135.10",
             "target": "cranelift_entity"
           },
           {
@@ -63584,7 +63947,7 @@
             "target": "gimli"
           },
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -63600,7 +63963,7 @@
             "target": "object"
           },
           {
-            "id": "postcard 1.1.3",
+            "id": "postcard 1.2.0",
             "target": "postcard"
           },
           {
@@ -63637,12 +64000,12 @@
           },
           {
             "alias": "wasmtime_component_util",
-            "id": "wasmtime-internal-component-util 48.0.9",
+            "id": "wasmtime-internal-component-util 48.0.10",
             "target": "wasmtime_internal_component_util"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -63664,8 +64027,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "c2de96dabe6eb1af4d667c097714b54b8299d8e7203f2a04cccaadb636224cec",
-          "url": "https://static.crates.io/crates/wasmtime-environ/48.0.9/download"
+          "sha256": "956c03e93a68f39d8fb93b5b72885e327b38249272b14cac7a968804f5bad49f",
+          "url": "https://static.crates.io/crates/wasmtime-environ/48.0.10/download"
         }
       },
       "targets": [
@@ -63676,9 +64039,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-component-util 48.0.9": {
+    "wasmtime-internal-component-util 48.0.10": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -63691,8 +64054,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "6715ed8e8381e91c34f047266a3028c7a6b9acb9de5a5d82ecbad67d89a8cbe0",
-          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/48.0.9/download"
+          "sha256": "59133f8e0df9cb35ed819c3aad45ca3c5984267ec0a38e9c463d2bfadea01988",
+          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/48.0.10/download"
         }
       },
       "targets": [
@@ -63703,9 +64066,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-core 48.0.9": {
+    "wasmtime-internal-core 48.0.10": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -63714,7 +64077,7 @@
         ],
         "deps": [
           {
-            "id": "hashbrown 0.17.1",
+            "id": "hashbrown 0.17.2",
             "target": "hashbrown"
           },
           {
@@ -63739,8 +64102,8 @@
       "name": "wasmtime-internal-core",
       "repository": {
         "Http": {
-          "sha256": "7ac2afa85c34ec0dda7b5a6e549e818d25acdb97e0bf5e1571e59dd9b3e0b968",
-          "url": "https://static.crates.io/crates/wasmtime-internal-core/48.0.9/download"
+          "sha256": "1463b7c70e14ab1db19709f29f298affc1f0ea50ea59b519d8aec8a6f5a56453",
+          "url": "https://static.crates.io/crates/wasmtime-internal-core/48.0.10/download"
         }
       },
       "targets": [
@@ -63757,9 +64120,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-cranelift 48.0.9": {
+    "wasmtime-internal-cranelift 48.0.10": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -63767,23 +64130,23 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.9",
+            "id": "cranelift-codegen 0.135.10",
             "target": "cranelift_codegen"
           },
           {
-            "id": "cranelift-control 0.135.9",
+            "id": "cranelift-control 0.135.10",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.9",
+            "id": "cranelift-entity 0.135.10",
             "target": "cranelift_entity"
           },
           {
-            "id": "cranelift-frontend 0.135.9",
+            "id": "cranelift-frontend 0.135.10",
             "target": "cranelift_frontend"
           },
           {
-            "id": "cranelift-native 0.135.9",
+            "id": "cranelift-native 0.135.10",
             "target": "cranelift_native"
           },
           {
@@ -63803,7 +64166,7 @@
             "target": "object"
           },
           {
-            "id": "pulley-interpreter 48.0.9",
+            "id": "pulley-interpreter 48.0.10",
             "target": "pulley_interpreter"
           },
           {
@@ -63823,17 +64186,17 @@
             "target": "wasmparser"
           },
           {
-            "id": "wasmtime-environ 48.0.9",
+            "id": "wasmtime-environ 48.0.10",
             "target": "wasmtime_environ"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.9",
+            "id": "wasmtime-internal-core 48.0.10",
             "target": "wasmtime_internal_core"
           },
           {
             "alias": "wasmtime_unwinder",
-            "id": "wasmtime-internal-unwinder 48.0.9",
+            "id": "wasmtime-internal-unwinder 48.0.10",
             "target": "wasmtime_internal_unwinder"
           }
         ],
@@ -63844,7 +64207,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -63859,8 +64222,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "508aa40c412e3cada03c54dbe4da2d280d1bc9af15c5e86e5bdc739521214fb0",
-          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/48.0.9/download"
+          "sha256": "1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb",
+          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/48.0.10/download"
         }
       },
       "targets": [
@@ -63877,20 +64240,20 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-fiber 48.0.9": {
+    "wasmtime-internal-fiber 48.0.10": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -63899,7 +64262,7 @@
         "deps": {
           "common": [
             {
-              "id": "wasmtime-environ 48.0.9",
+              "id": "wasmtime-environ 48.0.10",
               "target": "wasmtime_environ"
             }
           ],
@@ -63929,7 +64292,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -63944,8 +64307,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "5c0ef6ad920446541d063ebd8846fd4f0ee9b59506edd30a7a94151426983d95",
-          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/48.0.9/download"
+          "sha256": "cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291",
+          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/48.0.10/download"
         }
       },
       "targets": [
@@ -63962,20 +64325,20 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-jit-debug 48.0.9": {
+    "wasmtime-internal-jit-debug 48.0.10": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           }
         ],
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -63988,7 +64351,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.9",
+            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -64002,8 +64365,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f18e112230931045f9706c0fcc994ffabc9cea949395cfd33e56dee45b0cdcb4",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/48.0.9/download"
+          "sha256": "4e380afb5a32fdb509c2eecd8ab55e8203db6487770738ef96c216fef5ff76aa",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/48.0.10/download"
         }
       },
       "targets": [
@@ -64020,15 +64383,15 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-jit-icache-coherence 48.0.9": {
+    "wasmtime-internal-jit-icache-coherence 48.0.10": {
       "common_attrs": {
         "deps": {
           "common": [
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.9",
+              "id": "wasmtime-internal-core 48.0.10",
               "target": "wasmtime_internal_core"
             }
           ],
@@ -64058,8 +64421,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "478063f032370a018377a63f15cf63826b77a4031032e203ee1ff3b99c083061",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/48.0.9/download"
+          "sha256": "6e944d8cec74d9e20db5a874cbc82e1174bf78d1dc092dbf6d79048ff41abfdf",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/48.0.10/download"
         }
       },
       "targets": [
@@ -64070,9 +64433,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-unwinder 48.0.9": {
+    "wasmtime-internal-unwinder 48.0.10": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -64081,7 +64444,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.9",
+            "id": "cranelift-codegen 0.135.10",
             "target": "cranelift_codegen"
           },
           {
@@ -64093,7 +64456,7 @@
             "target": "object"
           },
           {
-            "id": "wasmtime-environ 48.0.9",
+            "id": "wasmtime-environ 48.0.10",
             "target": "wasmtime_environ"
           }
         ],
@@ -64112,8 +64475,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "ccfa4fcf8dacea9f0f6b842acb4b601c81127eecd6610bd2a8ae47c3746cd9c9",
-          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/48.0.9/download"
+          "sha256": "9ef8cc822d036e5366d9e458cc918f75e08d2faa24115c75ac5f791b45f1c36d",
+          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/48.0.10/download"
         }
       },
       "targets": [
@@ -64130,9 +64493,9 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
-    "wasmtime-internal-versioned-export-macros 48.0.9": {
+    "wasmtime-internal-versioned-export-macros 48.0.10": {
       "common_attrs": {
         "deps": [
           {
@@ -64159,8 +64522,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f17c62600dd754f9de8efc31e8f52b17d7a78adca36ccb8ba844d3279b2e1e89",
-          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/48.0.9/download"
+          "sha256": "fb0a732411dc5a84d071df6f8d773cb84338e4c4cb2dbd21bcc4ccd70754df30",
+          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/48.0.10/download"
         }
       },
       "targets": [
@@ -64171,7 +64534,7 @@
           }
         }
       ],
-      "version": "48.0.9"
+      "version": "48.0.10"
     },
     "wast 254.0.2": {
       "common_attrs": {
@@ -64194,7 +64557,7 @@
             "target": "memchr"
           },
           {
-            "id": "unicode-width 0.2.0",
+            "id": "unicode-width 0.2.3",
             "target": "unicode_width"
           },
           {
@@ -64873,6 +65236,35 @@
       ],
       "version": "0.59.3"
     },
+    "windows-link 0.101.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "library_target_name": "windows_link",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-link",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+          "url": "https://static.crates.io/crates/windows-link/0.101.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_link",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.101.0"
+    },
     "windows-link 0.2.1": {
       "common_attrs": {
         "edition": "2021"
@@ -65014,6 +65406,41 @@
         }
       ],
       "version": "0.5.1"
+    },
+    "windows-sys 0.101.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "windows-link 0.101.0",
+            "target": "windows_link"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "windows_sys",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-sys",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c",
+          "url": "https://static.crates.io/crates/windows-sys/0.101.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_sys",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.101.0"
     },
     "windows-sys 0.45.0": {
       "common_attrs": {
@@ -66803,7 +67230,7 @@
       ],
       "version": "0.2.5"
     },
-    "x509-cert 0.3.0": {
+    "x509-cert 0.3.1": {
       "common_attrs": {
         "crate_features": [
           "builder",
@@ -66847,8 +67274,8 @@
       "package_url": "https://github.com/RustCrypto/formats",
       "repository": {
         "Http": {
-          "sha256": "105ef4642d9cb137ef83d623d0e4bf08b8adf69e9918ca904a174adb6d3d038b",
-          "url": "https://static.crates.io/crates/x509-cert/0.3.0/download"
+          "sha256": "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417",
+          "url": "https://static.crates.io/crates/x509-cert/0.3.1/download"
         }
       },
       "targets": [
@@ -66859,7 +67286,7 @@
           }
         }
       ],
-      "version": "0.3.0"
+      "version": "0.3.1"
     },
     "x509-parser 0.18.1": {
       "common_attrs": {
@@ -67217,7 +67644,7 @@
       ],
       "version": "3.0.7"
     },
-    "zerocopy 0.8.63": {
+    "zerocopy 0.8.66": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -67231,7 +67658,7 @@
         ],
         "proc_macro_deps": [
           {
-            "id": "zerocopy-derive 0.8.63",
+            "id": "zerocopy-derive 0.8.66",
             "target": "zerocopy_derive"
           }
         ]
@@ -67248,8 +67675,8 @@
       "package_url": "https://github.com/google/zerocopy",
       "repository": {
         "Http": {
-          "sha256": "e5fe1f8f1b06191a00962174c61aa5005e0bb391a6d80d07e24d115c01a92ed8",
-          "url": "https://static.crates.io/crates/zerocopy/0.8.63/download"
+          "sha256": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+          "url": "https://static.crates.io/crates/zerocopy/0.8.66/download"
         }
       },
       "targets": [
@@ -67266,9 +67693,9 @@
           }
         }
       ],
-      "version": "0.8.63"
+      "version": "0.8.66"
     },
-    "zerocopy-derive 0.8.63": {
+    "zerocopy-derive 0.8.66": {
       "common_attrs": {
         "deps": [
           {
@@ -67298,8 +67725,8 @@
       "package_url": "https://github.com/google/zerocopy",
       "repository": {
         "Http": {
-          "sha256": "863ad3ac83293fb4d740aedbfdc9240dd8d1a50c1099acd76ce80ce7c7230c7f",
-          "url": "https://static.crates.io/crates/zerocopy-derive/0.8.63/download"
+          "sha256": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94",
+          "url": "https://static.crates.io/crates/zerocopy-derive/0.8.66/download"
         }
       },
       "targets": [
@@ -67310,7 +67737,7 @@
           }
         }
       ],
-      "version": "0.8.63"
+      "version": "0.8.66"
     },
     "zerofrom 0.1.8": {
       "common_attrs": {
@@ -67617,7 +68044,7 @@
       ],
       "version": "0.11.7"
     },
-    "zlib-rs 0.6.8": {
+    "zlib-rs 0.6.9": {
       "common_attrs": {
         "edition": "2021"
       },
@@ -67631,8 +68058,8 @@
       "package_url": "https://github.com/trifectatechfoundation/zlib-rs",
       "repository": {
         "Http": {
-          "sha256": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112",
-          "url": "https://static.crates.io/crates/zlib-rs/0.6.8/download"
+          "sha256": "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac",
+          "url": "https://static.crates.io/crates/zlib-rs/0.6.9/download"
         }
       },
       "targets": [
@@ -67643,7 +68070,7 @@
           }
         }
       ],
-      "version": "0.6.8"
+      "version": "0.6.9"
     },
     "zmij 1.0.23": {
       "build_script_attrs": {},
@@ -67683,7 +68110,7 @@
       ],
       "version": "1.0.23"
     },
-    "zstd 0.14.4": {
+    "zstd 0.14.5": {
       "common_attrs": {
         "crate_features": [
           "arrays",
@@ -67693,7 +68120,7 @@
         ],
         "deps": [
           {
-            "id": "zstd-safe 8.3.0",
+            "id": "zstd-safe 8.4.0",
             "target": "zstd_safe"
           }
         ],
@@ -67709,8 +68136,8 @@
       "package_url": "https://github.com/gyscos/zstd-rs",
       "repository": {
         "Http": {
-          "sha256": "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3",
-          "url": "https://static.crates.io/crates/zstd/0.14.4/download"
+          "sha256": "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80",
+          "url": "https://static.crates.io/crates/zstd/0.14.5/download"
         }
       },
       "targets": [
@@ -67721,13 +68148,13 @@
           }
         }
       ],
-      "version": "0.14.4"
+      "version": "0.14.5"
     },
-    "zstd-safe 8.3.0": {
+    "zstd-safe 8.4.0": {
       "build_script_attrs": {
         "link_deps": [
           {
-            "id": "zstd-sys 2.1.3+zstd.1.5.7",
+            "id": "zstd-sys 2.2.0+zstd.1.6.0",
             "target": "zstd_sys"
           }
         ]
@@ -67742,7 +68169,7 @@
         ],
         "deps": [
           {
-            "id": "zstd-sys 2.1.3+zstd.1.5.7",
+            "id": "zstd-sys 2.2.0+zstd.1.6.0",
             "target": "zstd_sys"
           }
         ],
@@ -67761,8 +68188,8 @@
       "package_url": "https://github.com/gyscos/zstd-rs",
       "repository": {
         "Http": {
-          "sha256": "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d",
-          "url": "https://static.crates.io/crates/zstd-safe/8.3.0/download"
+          "sha256": "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793",
+          "url": "https://static.crates.io/crates/zstd-safe/8.4.0/download"
         }
       },
       "targets": [
@@ -67779,13 +68206,13 @@
           }
         }
       ],
-      "version": "8.3.0"
+      "version": "8.4.0"
     },
-    "zstd-sys 2.1.3+zstd.1.5.7": {
+    "zstd-sys 2.2.0+zstd.1.6.0": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cc 1.11.2",
+            "id": "cc 1.12.0",
             "target": "cc"
           },
           {
@@ -67817,8 +68244,8 @@
       "package_url": "https://github.com/gyscos/zstd-rs",
       "repository": {
         "Http": {
-          "sha256": "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d",
-          "url": "https://static.crates.io/crates/zstd-sys/2.1.3+zstd.1.5.7/download"
+          "sha256": "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160",
+          "url": "https://static.crates.io/crates/zstd-sys/2.2.0+zstd.1.6.0/download"
         }
       },
       "targets": [
@@ -67835,7 +68262,7 @@
           }
         }
       ],
-      "version": "2.1.3+zstd.1.5.7"
+      "version": "2.2.0+zstd.1.6.0"
     }
   },
   "direct_deps": [
@@ -67844,12 +68271,12 @@
     "actix-web-prom 0.10.0",
     "aes-gcm 0.10.3",
     "aide 0.14.2",
-    "alloy-consensus 2.6.1",
-    "alloy-eips 2.6.1",
+    "alloy-consensus 2.7.0",
+    "alloy-eips 2.7.0",
     "alloy-primitives 1.7.3",
-    "alloy-rpc-types-eth 2.6.1",
+    "alloy-rpc-types-eth 2.7.0",
     "alloy-sol-types 1.7.3",
-    "anyhow 1.0.104",
+    "anyhow 1.0.105",
     "arbitrary 1.5.0",
     "arc-swap 1.9.5",
     "argon2 0.4.1",
@@ -67878,16 +68305,16 @@
     "candid 0.10.41",
     "candid_parser 0.4.2",
     "cargo_metadata 0.23.1",
-    "cc 1.11.2",
+    "cc 1.12.0",
     "cfg-if 1.0.5",
     "chrono 0.4.44",
     "chrono 0.4.45",
     "ciborium 0.2.2",
-    "clap 4.6.8",
+    "clap 4.6.10",
     "colored 3.1.1",
     "comparable 0.5.6",
     "configparser 3.3.0",
-    "crc32fast 1.5.5",
+    "crc32fast 1.5.6",
     "criterion 0.8.2",
     "crossbeam-channel 0.5.17",
     "crossbeam-utils 0.8.23",
@@ -67920,15 +68347,15 @@
     "hashlink 0.12.2",
     "hex 0.4.3",
     "hex-literal 1.1.0",
-    "hickory-resolver 0.26.3",
+    "hickory-resolver 0.26.4",
     "hkdf 0.13.0",
     "hmac 0.13.0",
-    "hpke 0.15.1",
+    "hpke 0.15.2",
     "http 1.5.0",
     "http-body 1.1.0",
     "http-body-util 0.1.5",
     "humantime 2.4.0",
-    "hyper 1.12.0",
+    "hyper 1.13.0",
     "hyper-rustls 0.27.10",
     "hyper-socks2 0.9.1",
     "hyper-util 0.1.21",
@@ -67974,7 +68401,7 @@
     "inotify 0.11.5",
     "insta 1.49.0",
     "intmap 3.1.3",
-    "ipnet 2.12.2",
+    "ipnet 2.12.3",
     "itertools 0.15.0",
     "json5 1.3.8",
     "jsonrpc 0.21.1",
@@ -67990,7 +68417,7 @@
     "lmdb-rkv 0.14.99",
     "lmdb-rkv-sys 0.11.99",
     "loopdev-3 0.5.3",
-    "lru 0.19.0",
+    "lru 0.19.2",
     "macaddr 1.0.1",
     "maplit 1.0.2",
     "maxminddb 0.32.0",
@@ -68017,7 +68444,7 @@
     "parking_lot 0.12.5",
     "paste 1.0.15",
     "pem 4.0.0",
-    "pin-project-lite 0.2.17",
+    "pin-project-lite 0.2.18",
     "ping 0.10.0",
     "pprof 0.15.0",
     "predicates 3.1.4",
@@ -68039,14 +68466,14 @@
     "rand_chacha 0.10.0",
     "rand_distr 0.6.0",
     "ratatui 0.30.2",
-    "ratatui-textarea 0.9.4",
+    "ratatui-textarea 0.9.5",
     "ratelimit 0.10.1",
     "rayon 1.12.0",
     "rcgen 0.14.10",
     "regex 1.13.2",
     "regex-lite 0.1.9",
     "reqwest 0.13.5",
-    "rexpect 0.7.1",
+    "rexpect 0.7.2",
     "rgb 0.8.53",
     "ripemd 0.2.0",
     "rlp 0.6.1",
@@ -68075,11 +68502,11 @@
     "serde_cbor 0.11.2",
     "serde_json 1.0.154",
     "serde_regex 1.2.0",
-    "serde_with 3.24.0",
+    "serde_with 3.25.0",
     "serde_yaml 0.9.34+deprecated",
     "sev 9.0.0",
     "sha2 0.10.9",
-    "sha2 0.11.1",
+    "sha2 0.11.3",
     "sha3 0.10.9",
     "signal-hook 0.4.6",
     "signature 3.0.0",
@@ -68144,22 +68571,22 @@
     "uuid 1.29.3",
     "virt 0.4.3",
     "vsock 0.5.5",
-    "walkdir 2.5.0",
+    "walkdir 2.5.1",
     "walrus 0.28.0",
     "wasm-encoder 0.254.2",
     "wasm-smith 0.254.2",
     "wasmparser 0.254.2",
     "wasmprinter 0.254.2",
-    "wasmtime 48.0.9",
+    "wasmtime 48.0.10",
     "wast 254.0.2",
     "wat 1.254.2",
     "webpki-roots 1.0.12",
     "wirm 5.2.0",
     "wycheproof 0.7.0",
-    "x509-cert 0.3.0",
+    "x509-cert 0.3.1",
     "x509-parser 0.18.1",
     "zeroize 1.9.2",
-    "zstd 0.14.4"
+    "zstd 0.14.5"
   ],
   "direct_dev_deps": [],
   "workspace_members": {
