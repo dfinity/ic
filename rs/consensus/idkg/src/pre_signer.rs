@@ -2868,11 +2868,14 @@ mod tests {
                 let key_id = fake_ecdsa_idkg_master_public_key_id();
                 let (mut idkg_pool, pre_signer) =
                     create_pre_signer_dependencies(pool_config, logger);
-                let (id_1, id_2, id_3, id_4) = (
+                let (id_1, id_2, id_3) = (
                     create_transcript_id_with_height(1, Height::from(20)),
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
+                );
+                let (id_4, id_5) = (
                     IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
                 );
 
                 // Dealing 1: height <= current_height, in_progress (not purged)
@@ -2888,11 +2891,16 @@ mod tests {
                 // Dealing 4: created on another subnet, in_progress (not purged)
                 let dealing_4 = create_dealing(id_4, NODE_2);
 
+                // Dealing 5: created on another subnet, !in_progress (purged)
+                let dealing_5 = create_dealing(id_5, NODE_2);
+                let msg_id_5 = dealing_5.message_id();
+
                 let change_set = vec![
                     IDkgChangeAction::AddToValidated(IDkgMessage::Dealing(dealing_1)),
                     IDkgChangeAction::AddToValidated(IDkgMessage::Dealing(dealing_2)),
                     IDkgChangeAction::AddToValidated(IDkgMessage::Dealing(dealing_3)),
                     IDkgChangeAction::AddToValidated(IDkgMessage::Dealing(dealing_4)),
+                    IDkgChangeAction::AddToValidated(IDkgMessage::Dealing(dealing_5)),
                 ];
                 idkg_pool.apply(change_set);
 
@@ -2901,8 +2909,9 @@ mod tests {
                 let block_reader =
                     TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert!(is_removed_from_validated(&change_set, &msg_id_2));
+                assert!(is_removed_from_validated(&change_set, &msg_id_5));
             })
         })
     }
@@ -2920,6 +2929,10 @@ mod tests {
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
                 );
+                let (id_4, id_5) = (
+                    IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
+                );
 
                 // Support 1: height <= current_height, in_progress (not purged)
                 let (_, support_1) = create_support(id_1, NODE_2, NODE_3);
@@ -2929,7 +2942,7 @@ mod tests {
                     timestamp: UNIX_EPOCH,
                 });
 
-                // Dealing 2: height <= current_height, !in_progress (purged)
+                // Support 2: height <= current_height, !in_progress (purged)
                 let (_, support_2) = create_support(id_2, NODE_2, NODE_3);
                 let msg_id_2 = support_2.message_id();
                 idkg_pool.insert(UnvalidatedArtifact {
@@ -2938,7 +2951,7 @@ mod tests {
                     timestamp: UNIX_EPOCH,
                 });
 
-                // Dealing 3: height > current_height (not purged)
+                // Support 3: height > current_height (not purged)
                 let (_, support_3) = create_support(id_3, NODE_2, NODE_3);
                 idkg_pool.insert(UnvalidatedArtifact {
                     message: IDkgMessage::DealingSupport(support_3),
@@ -2946,12 +2959,31 @@ mod tests {
                     timestamp: UNIX_EPOCH,
                 });
 
-                let t = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                // Support 4: created on another subnet, in_progress (not purged)
+                let (_, support_4) = create_support(id_4, NODE_2, NODE_3);
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::DealingSupport(support_4),
+                    peer_id: NODE_2,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                // Support 5: created on another subnet, !in_progress (purged)
+                let (_, support_5) = create_support(id_5, NODE_2, NODE_3);
+                let msg_id_5 = support_5.message_id();
+                idkg_pool.insert(UnvalidatedArtifact {
+                    message: IDkgMessage::DealingSupport(support_5),
+                    peer_id: NODE_2,
+                    timestamp: UNIX_EPOCH,
+                });
+
+                let t1 = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t4 = create_transcript_param(&key_id, id_4, &[NODE_2], &[NODE_4]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert!(is_removed_from_unvalidated(&change_set, &msg_id_2));
+                assert!(is_removed_from_unvalidated(&change_set, &msg_id_5));
             })
         })
     }
@@ -2969,63 +3001,76 @@ mod tests {
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
                 );
+                let (id_4, id_5) = (
+                    IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
+                );
 
                 // Support 1: height <= current_height, in_progress (not purged)
                 let (_, support_1) = create_support(id_1, NODE_2, NODE_3);
                 let validated_id_1 = IDkgValidatedDealingSupportIdentifier::from(&support_1);
 
-                // Dealing 2: height <= current_height, !in_progress (purged)
+                // Support 2: height <= current_height, !in_progress (purged)
                 let (_, support_2) = create_support(id_2, NODE_2, NODE_3);
                 let msg_id_2 = support_2.message_id();
                 let validated_id_2 = IDkgValidatedDealingSupportIdentifier::from(&support_2);
 
-                // Dealing 3: height > current_height (not purged)
+                // Support 3: height > current_height (not purged)
                 let (_, support_3) = create_support(id_3, NODE_2, NODE_3);
                 let validated_id_3 = IDkgValidatedDealingSupportIdentifier::from(&support_3);
+
+                // Support 4: created on another subnet, in_progress (not purged)
+                let (_, support_4) = create_support(id_4, NODE_2, NODE_3);
+                let validated_id_4 = IDkgValidatedDealingSupportIdentifier::from(&support_4);
+
+                // Support 5: created on another subnet, !in_progress (purged)
+                let (_, support_5) = create_support(id_5, NODE_2, NODE_3);
+                let msg_id_5 = support_5.message_id();
+                let validated_id_5 = IDkgValidatedDealingSupportIdentifier::from(&support_5);
 
                 {
                     let mut valid_dealing_supports =
                         pre_signer.validated_dealing_supports.write().unwrap();
-                    valid_dealing_supports
-                        .entry(validated_id_1.clone())
-                        .or_default()
-                        .insert(support_1.sig_share.signer);
-                    valid_dealing_supports
-                        .entry(validated_id_2.clone())
-                        .or_default()
-                        .insert(support_2.sig_share.signer);
-                    valid_dealing_supports
-                        .entry(validated_id_3.clone())
-                        .or_default()
-                        .insert(support_3.sig_share.signer);
+                    for (validated_id, support) in [
+                        (&validated_id_1, &support_1),
+                        (&validated_id_2, &support_2),
+                        (&validated_id_3, &support_3),
+                        (&validated_id_4, &support_4),
+                        (&validated_id_5, &support_5),
+                    ] {
+                        valid_dealing_supports
+                            .entry(validated_id.clone())
+                            .or_default()
+                            .insert(support.sig_share.signer);
+                    }
                 }
                 let change_set = vec![
                     IDkgChangeAction::AddToValidated(IDkgMessage::DealingSupport(support_1)),
                     IDkgChangeAction::AddToValidated(IDkgMessage::DealingSupport(support_2)),
                     IDkgChangeAction::AddToValidated(IDkgMessage::DealingSupport(support_3)),
+                    IDkgChangeAction::AddToValidated(IDkgMessage::DealingSupport(support_4)),
+                    IDkgChangeAction::AddToValidated(IDkgMessage::DealingSupport(support_5)),
                 ];
                 idkg_pool.apply(change_set);
 
-                let t = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t1 = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t4 = create_transcript_param(&key_id, id_4, &[NODE_2], &[NODE_4]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert!(is_removed_from_validated(&change_set, &msg_id_2));
+                assert!(is_removed_from_validated(&change_set, &msg_id_5));
 
-                assert_eq!(pre_signer.validated_dealing_supports().len(), 2);
-                assert!(
-                    pre_signer
-                        .validated_dealing_supports()
-                        .get(&validated_id_1)
-                        .is_some_and(|signers| *signers == BTreeSet::from([NODE_3]))
-                );
-                assert!(
-                    pre_signer
-                        .validated_dealing_supports()
-                        .get(&validated_id_3)
-                        .is_some_and(|signers| *signers == BTreeSet::from([NODE_3]))
-                );
+                assert_eq!(pre_signer.validated_dealing_supports().len(), 3);
+                for validated_id in [&validated_id_1, &validated_id_3, &validated_id_4] {
+                    assert!(
+                        pre_signer
+                            .validated_dealing_supports()
+                            .get(validated_id)
+                            .is_some_and(|signers| *signers == BTreeSet::from([NODE_3]))
+                    );
+                }
             })
         })
     }
@@ -3043,6 +3088,10 @@ mod tests {
                     create_transcript_id_with_height(2, Height::from(20)),
                     create_transcript_id_with_height(3, Height::from(200)),
                 );
+                let (id_4, id_5) = (
+                    IDkgTranscriptId::new(subnet_test_id(1), 4, Height::from(1_000_000)),
+                    IDkgTranscriptId::new(subnet_test_id(1), 5, Height::from(1_000_000)),
+                );
 
                 // Transcript 1: height <= current_height, in_progress (not purged)
                 let transcript_1 = create_transcript(&key_id, id_1, &[NODE_2, NODE_4]);
@@ -3056,25 +3105,36 @@ mod tests {
                 let transcript_3 = create_transcript(&key_id, id_3, &[NODE_2, NODE_4]);
                 idkg_pool.apply(vec![IDkgChangeAction::AddTranscript(transcript_3)]);
 
-                // Before purge: three transcripts in the pool
-                assert_eq!(idkg_pool.transcripts().len(), 3);
-                assert!(idkg_pool.transcripts().contains_key(&id_1));
-                assert!(idkg_pool.transcripts().contains_key(&id_2));
-                assert!(idkg_pool.transcripts().contains_key(&id_3));
+                // Transcript 4: created on another subnet, in_progress (not purged)
+                let transcript_4 = create_transcript(&key_id, id_4, &[NODE_2, NODE_4]);
+                idkg_pool.apply(vec![IDkgChangeAction::AddTranscript(transcript_4)]);
 
-                let t = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                // Transcript 5: created on another subnet, !in_progress (purged)
+                let transcript_5 = create_transcript(&key_id, id_5, &[NODE_2, NODE_4]);
+                idkg_pool.apply(vec![IDkgChangeAction::AddTranscript(transcript_5)]);
+
+                // Before purge: five transcripts in the pool
+                assert_eq!(idkg_pool.transcripts().len(), 5);
+                for id in [id_1, id_2, id_3, id_4, id_5] {
+                    assert!(idkg_pool.transcripts().contains_key(&id));
+                }
+
+                let t1 = create_transcript_param(&key_id, id_1, &[NODE_2], &[NODE_4]);
+                let t4 = create_transcript_param(&key_id, id_4, &[NODE_2], &[NODE_4]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1, t4]);
                 let change_set = pre_signer.purge_artifacts(&idkg_pool, &block_reader);
-                assert_eq!(change_set.len(), 1);
+                assert_eq!(change_set.len(), 2);
                 assert_matches!(&change_set[0], &IDkgChangeAction::RemoveTranscript(id) if id == id_2);
+                assert_matches!(&change_set[1], &IDkgChangeAction::RemoveTranscript(id) if id == id_5);
 
                 idkg_pool.apply(change_set);
 
-                // After purge: transcript_2 removed, transcript_1 and transcript_3 remain; validated still empty
-                assert_eq!(idkg_pool.transcripts().len(), 2);
-                assert!(idkg_pool.transcripts().contains_key(&id_1));
-                assert!(idkg_pool.transcripts().contains_key(&id_3));
+                // After purge: transcript_2 and transcript_5 removed, the others remain
+                assert_eq!(idkg_pool.transcripts().len(), 3);
+                for id in [id_1, id_3, id_4] {
+                    assert!(idkg_pool.transcripts().contains_key(&id));
+                }
             })
         })
     }
