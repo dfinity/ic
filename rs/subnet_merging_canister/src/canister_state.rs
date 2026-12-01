@@ -4,7 +4,6 @@
 //! configuration is set anew on every upgrade, and an upgrade discards
 //! everything staged. The recorded merges are kept in stable memory.
 
-use crate::validation::BlsPublicKey;
 use crate::{Artifact, Merge, MergeArtifacts};
 use candid::{Decode, Encode, Principal};
 use ic_stable_structures::{
@@ -22,7 +21,6 @@ type Memory = VirtualMemory<DefaultMemoryImpl>;
 
 struct Config {
     whitelist: BTreeSet<Principal>,
-    root_key: BlsPublicKey,
 }
 
 /// The artifacts a principal has staged.
@@ -85,10 +83,9 @@ thread_local! {
         ));
 }
 
-pub(crate) fn set_config(whitelist: Vec<Principal>, root_key: BlsPublicKey) {
+pub(crate) fn set_config(whitelist: Vec<Principal>) {
     CONFIG.set(Some(Config {
         whitelist: whitelist.into_iter().collect(),
-        root_key,
     }));
 }
 
@@ -97,15 +94,6 @@ pub(crate) fn is_whitelisted(principal: &Principal) -> bool {
         config
             .as_ref()
             .is_some_and(|config| config.whitelist.contains(principal))
-    })
-}
-
-pub(crate) fn root_key() -> BlsPublicKey {
-    CONFIG.with_borrow(|config| {
-        config
-            .as_ref()
-            .expect("the configuration is set on init and post-upgrade")
-            .root_key
     })
 }
 
@@ -211,10 +199,8 @@ pub(crate) fn take_staged(caller: Principal) -> Result<MergeArtifacts, String> {
             .ok_or_else(|| format!("{artifact:?} is not staged."))
     };
     Ok(MergeArtifacts {
-        source_certificate: take(Artifact::SourceCertificate)?,
         source_cup: take(Artifact::SourceCup)?,
         source_manifest: take(Artifact::SourceManifest)?,
-        destination_certificate: take(Artifact::DestinationCertificate)?,
         destination_cup: take(Artifact::DestinationCup)?,
         destination_manifest: take(Artifact::DestinationManifest)?,
         merged_cup: take(Artifact::MergedCup)?,

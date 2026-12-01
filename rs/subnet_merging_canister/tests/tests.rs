@@ -1,11 +1,18 @@
 //! Integration tests of the subnet merging canister, with the artifacts of
-//! merges (certificates, CUPs and manifests) produced by the tests themselves,
-//! certified by a root key of the tests.
+//! merges (CUPs and manifests) produced by the tests themselves, signed with
+//! keys of the tests, which the tests add to the registry canister.
 
 use candid::{CandidType, Decode, Encode, Principal};
-use ic_base_types::PrincipalId;
-use ic_certification::{Certificate, Delegation, HashTree, fork, label, leaf};
+use ic_base_types::{PrincipalId, SubnetId};
+use ic_nns_constants::{GOVERNANCE_CANISTER_ID, REGISTRY_CANISTER_ID};
+use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
 use ic_protobuf::types::v1 as pb;
+use ic_registry_keys::make_crypto_threshold_signing_pubkey_key;
+use ic_registry_transport::{
+    delete, deserialize_atomic_mutate_response, deserialize_get_latest_version_response, insert,
+    pb::v1::{RegistryAtomicMutateRequest, RegistryMutation},
+    update, upsert,
+};
 use ic_state_manifest::{
     ChunkInfo, DEFAULT_CHUNK_SIZE, FileInfo, Manifest,
     builder::ManifestBuilder,
@@ -16,7 +23,7 @@ use ic_state_manifest::{
     write_chunk_hash,
 };
 use ic_subnet_merging_canister::{
-    AppendChunkArgs, Artifact, CupInfo, InitArgs, MAINNET_ROOT_KEY_DER, Merge, SubmitMergeArgs,
+    AppendChunkArgs, Artifact, CupInfo, InitArgs, Merge, SubmitMergeArgs,
 };
 use ic_test_utilities_consensus::{fake::Fake, make_genesis};
 use ic_types::{
@@ -30,6 +37,7 @@ use ic_types::{
     state_sync::CURRENT_STATE_SYNC_VERSION,
 };
 use ic_verify_bls_signature::PrivateKey;
+use pocket_ic::common::rest::{IcpFeatures, IcpFeaturesConfig};
 use pocket_ic::{PocketIc, PocketIcBuilder, RejectResponse};
 use prost::Message;
 use std::ops::Range;
@@ -65,64 +73,45 @@ const MAINNET_SIZED_CANISTER_FILES: [(&str, u64); 5] = [
 /// `rs/config/src/subnet_config.rs`). System subnets allow more.
 const MAX_INSTRUCTIONS_PER_UPDATE_CALL: u64 = 40_000_000_000;
 
+/// The registry version at which the registry canister gets the public keys of
+/// the subnets of the tests, below the registry versions of the CUPs of the
+/// merges, and above the registry versions PocketIC sets up its subnets at.
+const KEYS_REGISTRY_VERSION: u64 = 90;
+
+/// The registry version at which the destination subnet gets a new key in the
+/// registry canister, as when a subnet is recovered with a new key, above the
+/// registry versions of the CUPs of the merges.
+const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
+
+/// The registry version at which the registry canister deletes the public keys
+/// of the source subnets, as when they are deleted after their merges.
+const SOURCE_KEYS_DELETED_REGISTRY_VERSION: u64 = 106;
+
 fn private_key(seed: u8) -> PrivateKey {
     let mut bytes = [0; 32];
     bytes[31] = seed;
     PrivateKey::deserialize(&bytes).unwrap()
 }
 
-/// The DER encoding of the public key of `key`.
-fn der_public_key(key: &PrivateKey) -> Vec<u8> {
-    let der_prefix = &MAINNET_ROOT_KEY_DER[..MAINNET_ROOT_KEY_DER.len() - 96];
-    [der_prefix, key.public_key().serialize().as_slice()].concat()
-}
-
 fn subnet_id(id: u64) -> Principal {
     PrincipalId::new_subnet_test_id(id).0
 }
 
-/// A certificate signed by `key`, holding the public key of `subnet_id`.
-fn certificate(
-    subnet_id: Principal,
-    subnet_public_key: &PrivateKey,
-    key: &PrivateKey,
-    delegation: Option<Delegation>,
-) -> Certificate {
-    // The labels of a tree are sorted.
-    let tree: HashTree = fork(
-        label(
-            "subnet",
-            label(
-                subnet_id.as_slice().to_vec(),
-                label("public_key", leaf(der_public_key(subnet_public_key))),
-            ),
-        ),
-        label("time", leaf(vec![0])),
-    );
-    let message = [b"\x0Dic-state-root".as_slice(), &tree.digest()].concat();
-    Certificate {
-        tree,
-        signature: key.sign(&message).serialize().to_vec(),
-        delegation,
+/// The registry key of the public key of `subnet_id`.
+fn public_key_registry_key(subnet_id: Principal) -> String {
+    make_crypto_threshold_signing_pubkey_key(SubnetId::from(PrincipalId(subnet_id)))
+}
+
+/// The registry value of the public key of `key`.
+fn public_key_registry_value(key: &PrivateKey) -> Vec<u8> {
+    PublicKeyProto {
+        version: 0,
+        algorithm: AlgorithmId::ThresBls12381 as i32,
+        key_value: key.public_key().serialize().to_vec(),
+        proof_data: None,
+        timestamp: None,
     }
-}
-
-fn encode_certificate(certificate: &Certificate) -> Vec<u8> {
-    serde_cbor::to_vec(certificate).unwrap()
-}
-
-/// A certificate of `subnet_id` for its own public key, delegated by
-/// `root_key`.
-fn delegated_certificate(
-    subnet_id: Principal,
-    subnet_key: &PrivateKey,
-    root_key: &PrivateKey,
-) -> Certificate {
-    let delegation = Delegation {
-        subnet_id: subnet_id.as_slice().to_vec(),
-        certificate: encode_certificate(&certificate(subnet_id, subnet_key, root_key, None)),
-    };
-    certificate(subnet_id, subnet_key, subnet_key, Some(delegation))
+    .encode_to_vec()
 }
 
 /// A CUP with the height, time, registry version and state hash of `info`,
@@ -220,25 +209,72 @@ struct Submission {
     expected: Merge,
 }
 
+/// The keys of the subnets, which the tests add to the registry canister, see
+/// `Keys::registry_mutations`.
 struct Keys {
-    root: PrivateKey,
+    /// The key of the source subnets `subnet_id(1)` and `subnet_id(3)`.
     source: PrivateKey,
+    /// The key of the destination subnet `subnet_id(2)`, up to
+    /// `NEW_DESTINATION_KEY_REGISTRY_VERSION`.
     destination: PrivateKey,
+    /// The key of the destination subnet from
+    /// `NEW_DESTINATION_KEY_REGISTRY_VERSION` on.
+    new_destination: PrivateKey,
 }
 
 impl Keys {
     fn new() -> Self {
         Self {
-            root: private_key(1),
-            source: private_key(2),
-            destination: private_key(3),
+            source: private_key(1),
+            destination: private_key(2),
+            new_destination: private_key(3),
+        }
+    }
+
+    /// The mutations of the registry canister at `version`, so that it holds
+    /// the keys of the subnets from `KEYS_REGISTRY_VERSION` on, a new key of the
+    /// destination subnet from `NEW_DESTINATION_KEY_REGISTRY_VERSION` on, and
+    /// the keys of the source subnets until
+    /// `SOURCE_KEYS_DELETED_REGISTRY_VERSION`. The other versions change a key
+    /// of their own, as every registry version changes something.
+    fn registry_mutations(&self, version: u64) -> Vec<RegistryMutation> {
+        let source_subnet_ids = [subnet_id(1), subnet_id(3)];
+        let destination_key = public_key_registry_key(subnet_id(2));
+        match version {
+            KEYS_REGISTRY_VERSION => source_subnet_ids
+                .iter()
+                .map(|subnet_id| {
+                    insert(
+                        public_key_registry_key(*subnet_id),
+                        public_key_registry_value(&self.source),
+                    )
+                })
+                .chain([insert(
+                    &destination_key,
+                    public_key_registry_value(&self.destination),
+                )])
+                .collect(),
+            NEW_DESTINATION_KEY_REGISTRY_VERSION => vec![update(
+                &destination_key,
+                public_key_registry_value(&self.new_destination),
+            )],
+            SOURCE_KEYS_DELETED_REGISTRY_VERSION => source_subnet_ids
+                .iter()
+                .map(|subnet_id| delete(public_key_registry_key(*subnet_id)))
+                .collect(),
+            _ => vec![upsert(
+                "subnet_merging_canister_test",
+                version.to_be_bytes(),
+            )],
         }
     }
 }
 
 impl Submission {
-    /// A valid merge, where the certificate of the source subnet is signed with
-    /// the root key and the one of the destination subnet through a delegation.
+    /// A valid merge. The registry no longer holds the key of its source
+    /// subnet, and holds a new key of its destination subnet, so the CUPs of
+    /// the two subnets verify only against the keys the registry held at their
+    /// registry versions.
     fn new(keys: &Keys) -> Self {
         let source_manifest = manifest(&[
             ("canister_states/00000000001000000101/canister.pbuf", b"c2"),
@@ -304,27 +340,10 @@ impl Submission {
         };
         let artifacts = vec![
             (
-                Artifact::SourceCertificate,
-                encode_certificate(&certificate(
-                    source_subnet_id,
-                    &keys.source,
-                    &keys.root,
-                    None,
-                )),
-            ),
-            (
                 Artifact::SourceCup,
                 cup(&expected.source_cup, Some(&keys.source)),
             ),
             (Artifact::SourceManifest, encode_manifest(source_manifest)),
-            (
-                Artifact::DestinationCertificate,
-                encode_certificate(&delegated_certificate(
-                    destination_subnet_id,
-                    &keys.destination,
-                    &keys.root,
-                )),
-            ),
             (
                 Artifact::DestinationCup,
                 cup(&expected.destination_cup, Some(&keys.destination)),
@@ -368,15 +387,36 @@ struct Setup {
 }
 
 impl Setup {
+    /// Installs the subnet merging canister on an application subnet, next to
+    /// an NNS subnet with the registry canister, which then gets the keys of
+    /// `keys` (see `Keys::registry_mutations`).
     fn new(keys: &Keys) -> Self {
-        let pic = PocketIcBuilder::new().with_application_subnet().build();
+        let pic = PocketIcBuilder::new()
+            .with_icp_features(IcpFeatures {
+                registry: Some(IcpFeaturesConfig::DefaultConfig),
+                ..Default::default()
+            })
+            .with_application_subnet()
+            .build();
         let controller = Principal::self_authenticating(b"controller");
         let uploader = Principal::self_authenticating(b"uploader");
-        let canister_id = pic.create_canister_with_settings(Some(controller), None);
+
+        let first_version = latest_registry_version(&pic) + 1;
+        assert!(
+            first_version <= KEYS_REGISTRY_VERSION,
+            "PocketIC set up the registry at version {}, not below KEYS_REGISTRY_VERSION",
+            first_version - 1
+        );
+        for version in first_version..=SOURCE_KEYS_DELETED_REGISTRY_VERSION {
+            mutate_registry(&pic, keys.registry_mutations(version));
+            assert_eq!(latest_registry_version(&pic), version);
+        }
+
+        let application_subnet = pic.topology().get_app_subnets()[0];
+        let canister_id = pic.create_canister_on_subnet(Some(controller), None, application_subnet);
         pic.add_cycles(canister_id, 100_000_000_000_000);
         let init_args = InitArgs {
             whitelist: vec![uploader],
-            root_key: Some(der_public_key(&keys.root)),
         };
         pic.install_canister(
             canister_id,
@@ -514,6 +554,35 @@ fn wasm() -> Vec<u8> {
     let path = std::env::var("SUBNET_MERGING_CANISTER_WASM_PATH")
         .expect("SUBNET_MERGING_CANISTER_WASM_PATH is not set");
     std::fs::read(path).unwrap()
+}
+
+fn latest_registry_version(pic: &PocketIc) -> u64 {
+    let reply = pic
+        .query_call(
+            REGISTRY_CANISTER_ID.get().0,
+            Principal::anonymous(),
+            "get_latest_version",
+            vec![],
+        )
+        .unwrap();
+    deserialize_get_latest_version_response(reply).unwrap()
+}
+
+/// Applies `mutations` to the registry canister, as the governance canister.
+fn mutate_registry(pic: &PocketIc, mutations: Vec<RegistryMutation>) {
+    let request = RegistryAtomicMutateRequest {
+        mutations,
+        preconditions: vec![],
+    };
+    let reply = pic
+        .update_call(
+            REGISTRY_CANISTER_ID.get().0,
+            GOVERNANCE_CANISTER_ID.get().0,
+            "atomic_mutate",
+            request.encode_to_vec(),
+        )
+        .unwrap();
+    deserialize_atomic_mutate_response(reply).unwrap();
 }
 
 #[test]
@@ -671,6 +740,7 @@ fn rejects_invalid_merges() {
         ic_state_manifest::decode_manifest(&artifact(Artifact::DestinationManifest)).unwrap();
     let other_state_hash = manifest_hash(&manifest(&[("system_metadata.pbuf", b"other")])).to_vec();
     let source_cup = &valid.expected.source_cup;
+    let destination_cup = &valid.expected.destination_cup;
     let merged_cup = &valid.expected.merged_cup;
 
     // The merged manifest with an extra `/` in the path of its first file,
@@ -709,50 +779,41 @@ fn rejects_invalid_merges() {
             "the source and destination subnets are both",
         ),
         (
-            "a certificate signed with another root key",
-            valid.clone().with(
-                Artifact::SourceCertificate,
-                encode_certificate(&certificate(
-                    valid.source_subnet_id,
-                    &keys.source,
-                    &other_key,
-                    None,
-                )),
-            ),
-            "the signature of the certificate is invalid",
+            "a subnet whose key the registry does not hold",
+            Submission {
+                source_subnet_id: subnet_id(4),
+                ..valid.clone()
+            },
+            "the registry holds no public key of the subnet",
         ),
         (
-            "a certificate for another subnet",
+            "a CUP of a registry version before the registry held the key of the subnet",
             valid.clone().with(
-                Artifact::SourceCertificate,
-                encode_certificate(&certificate(
-                    valid.destination_subnet_id,
-                    &keys.source,
-                    &keys.root,
-                    None,
-                )),
+                Artifact::SourceCup,
+                cup(
+                    &CupInfo {
+                        registry_version: KEYS_REGISTRY_VERSION - 1,
+                        ..source_cup.clone()
+                    },
+                    Some(&keys.source),
+                ),
             ),
-            "the certificate does not contain the public key of subnet",
+            "the registry holds no public key of the subnet",
         ),
         (
-            "a certificate delegated to another subnet",
-            valid.clone().with(
-                Artifact::SourceCertificate,
-                artifact(Artifact::DestinationCertificate),
-            ),
-            "the certificate is delegated to subnet",
+            "a CUP of the destination subnet as the CUP of the source subnet",
+            valid
+                .clone()
+                .with(Artifact::SourceCup, artifact(Artifact::DestinationCup)),
+            "the signature of the CUP is invalid",
         ),
         (
-            "a delegation signed with another root key",
+            "a CUP signed with a key the subnet got after the registry version of the CUP",
             valid.clone().with(
-                Artifact::DestinationCertificate,
-                encode_certificate(&delegated_certificate(
-                    valid.destination_subnet_id,
-                    &keys.destination,
-                    &other_key,
-                )),
+                Artifact::DestinationCup,
+                cup(destination_cup, Some(&keys.new_destination)),
             ),
-            "delegation: the signature of the certificate is invalid",
+            "the signature of the CUP is invalid",
         ),
         (
             "a CUP signed with another key",

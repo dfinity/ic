@@ -40,10 +40,11 @@ Runbook::
    the replica runs at or above the height of the merged checkpoint. `D` is
    unhalted by then, so the replica may have created newer checkpoints.
 5. Install the subnet merging canister on the System subnet, upload the
-   artifacts of the merge to it (the certificates of the public keys of `S` and
-   `D`, the CUPs they halted at and the manifests of their states, as left by
-   the tool on the node of `D`, and the recovery CUP of `D` with the manifest of
-   the merged state) and submit them. Check that its query `get_merge` returns
+   artifacts of the merge to it (the CUPs `S` and `D` halted at and the
+   manifests of their states, as left by the tool on the node of `D`, and the
+   recovery CUP of `D` with the manifest of the merged state) and submit them,
+   so that it verifies the halting CUPs against the public keys the registry
+   held for `S` and `D`, although `S` is deleted by then. Check that its query `get_merge` returns
    the halting CUPs and the recovery CUP, and check them against the registry
    as its users would: both subnets halted at their CUPs, `D` was recovered
    from the recovery CUP and from no other CUP since it halted, and `S` was not
@@ -566,20 +567,12 @@ fn check_subnet_merging_canister(
     let (s, d) = (s_subnet_id, d_subnet_id);
     let artifacts = [
         (
-            Artifact::SourceCertificate,
-            read(fetch(format!("{s}.pruned_state_tree.cbor"))),
-        ),
-        (
             Artifact::SourceCup,
             read(fetch(format!("halting_cup_{s}.pb"))),
         ),
         (
             Artifact::SourceManifest,
             manifest(fetch(format!("{s}.manifest"))),
-        ),
-        (
-            Artifact::DestinationCertificate,
-            read(fetch(format!("{d}.pruned_state_tree.cbor"))),
         ),
         (
             Artifact::DestinationCup,
@@ -612,11 +605,8 @@ fn check_subnet_merging_canister(
     let merge = runtime.block_on(async {
         let agent = assert_create_agent(nns_node.get_public_url().as_str()).await;
         let canister_id = create_canister(&agent, nns_node.effective_canister_id()).await;
-        // The agent has fetched the root key of the IC under test, which the
-        // certificates of the public keys of `S` and `D` are delegated from.
         let init_args = InitArgs {
             whitelist: vec![agent.get_principal().unwrap()],
-            root_key: Some(agent.read_root_key()),
         };
         install_canister(&agent, canister_id, &wasm, Encode!(&init_args).unwrap()).await;
         info!(

@@ -1,10 +1,11 @@
 //! Unit tests
 
-use crate::MAINNET_ROOT_KEY_DER;
 use crate::subnet_merging_canister::*;
-use crate::validation::{DER_PREFIX, parse_der_public_key};
+use crate::validation::parse_subnet_public_key;
 use candid::Principal;
 use candid_parser::utils::{CandidSource, service_equal};
+use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
+use prost::Message;
 
 #[test]
 fn test_implemented_interface_matches_declared_interface_exactly() {
@@ -21,20 +22,40 @@ fn test_implemented_interface_matches_declared_interface_exactly() {
 }
 
 #[test]
-fn parses_the_mainnet_root_key() {
-    let key = parse_der_public_key(MAINNET_ROOT_KEY_DER).unwrap();
-    assert_eq!(&MAINNET_ROOT_KEY_DER[DER_PREFIX.len()..], key.as_slice());
-}
+fn parses_subnet_public_keys() {
+    let public_key = |algorithm: AlgorithmId, key_value: Vec<u8>| {
+        PublicKeyProto {
+            version: 0,
+            algorithm: algorithm as i32,
+            key_value,
+            proof_data: None,
+            timestamp: None,
+        }
+        .encode_to_vec()
+    };
+    let key = [1; 96];
+    assert_eq!(
+        parse_subnet_public_key(&public_key(AlgorithmId::ThresBls12381, key.to_vec())),
+        Ok(key)
+    );
 
-#[test]
-fn rejects_malformed_der_public_keys() {
-    let der = [DER_PREFIX.as_slice(), &[1; 96]].concat();
-    assert!(parse_der_public_key(&der).is_ok());
-
-    // Too short, too long, and with a different prefix.
-    assert!(parse_der_public_key(&der[..der.len() - 1]).is_err());
-    assert!(parse_der_public_key(&[der.as_slice(), &[1]].concat()).is_err());
-    let mut wrong_prefix = der.clone();
-    wrong_prefix[0] ^= 1;
-    assert!(parse_der_public_key(&wrong_prefix).is_err());
+    // Too short, too long, of another algorithm, and not a public key.
+    for (value, expected_error) in [
+        (
+            public_key(AlgorithmId::ThresBls12381, key[1..].to_vec()),
+            "95 bytes long",
+        ),
+        (
+            public_key(AlgorithmId::ThresBls12381, [key.as_slice(), &[1]].concat()),
+            "97 bytes long",
+        ),
+        (
+            public_key(AlgorithmId::Ed25519, key.to_vec()),
+            "not a BLS12-381 threshold public key",
+        ),
+        (vec![0xff], "failed to decode the public key"),
+    ] {
+        let err = parse_subnet_public_key(&value).unwrap_err();
+        assert!(err.contains(expected_error), "{err}");
+    }
 }

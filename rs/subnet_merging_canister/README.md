@@ -12,11 +12,12 @@ a recovery CUP. The source subnet is deleted afterwards.
 
 ## Configuration
 
-The init and post-upgrade argument (`InitArgs`) sets
+The init and post-upgrade argument (`InitArgs`) sets `whitelist`, the principals
+allowed to upload and submit artifacts.
 
-* `whitelist`: the principals allowed to upload and submit artifacts;
-* `root_key`: the DER encoded root key that certificates are verified against,
-  which defaults to the root key of the ICP mainnet.
+The canister looks up the public keys of subnets in the registry canister
+(`rrkah-fqaaa-aaaaa-aaaaq-cai`), so it can run on any subnet of an IC whose NNS
+hosts the registry canister under that ID, such as the ICP mainnet.
 
 ## Recording a merge
 
@@ -25,7 +26,6 @@ chunks through `append_chunk`, as messages are too small for whole manifests:
 
 | Artifact | Encoding |
 |---|---|
-| `SourceCertificate`, `DestinationCertificate` | CBOR encoded certificate whose tree contains `/subnet/<subnet ID>/public_key`, e.g. of a `read_state` response for this path |
 | `SourceCup`, `DestinationCup` | the CUP the subnet halted at, as a protobuf encoded `types.v1.CatchUpPackage` |
 | `SourceManifest`, `DestinationManifest` | the manifest of the state the subnet halted at, as a protobuf encoded `state.sync.v1.Manifest` |
 | `MergedCup` | the recovery CUP of the destination subnet, as a protobuf encoded `types.v1.CatchUpPackage` |
@@ -40,10 +40,11 @@ Staged artifacts are kept on the heap and discarded by upgrades.
 `submit_merge` then checks that the staged artifacts are those of the merge of
 `source_subnet_id` into `destination_subnet_id`:
 
-* the certificate of each subnet is signed with the root key, either directly
-  (e.g. a certificate of the NNS subnet) or through a delegation from the NNS
-  subnet to the subnet itself, and certifies the public key of the subnet;
-* the CUP of each subnet is signed with the public key of the subnet;
+* the CUP of each subnet is signed with the threshold signing public key that
+  the registry holds for the subnet at the registry version of the CUP. This is
+  the key the subnet signed the CUP with, and the registry keeps it at that
+  version even after the source subnet is deleted, or after the destination
+  subnet gets a new key when it is recovered;
 * the root hash of the manifest of each subnet is the state hash of its CUP;
 * the root hash of the merged manifest is the state hash of the merged CUP, and
   the merged manifest is the result of merging the manifests of the two subnets

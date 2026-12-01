@@ -1,10 +1,10 @@
 //! The public interface of the subnet merging canister.
 
-use crate::MAINNET_ROOT_KEY_DER;
 use crate::canister_state;
+use crate::registry;
 use crate::validation::{
     Cup, check_distinct_subnets, check_merged, check_root_hash, decode_manifest_of,
-    decode_merged_cup, merge, parse_der_public_key, verify_halting_cup,
+    decode_merged_cup, halting_cup_registry_version, merge, verify_halting_cup,
 };
 use candid::{CandidType, Deserialize, Principal};
 use ic_cdk::{
@@ -19,18 +19,13 @@ use ic_types::state_sync::StateSyncVersion;
 pub struct InitArgs {
     /// The principals allowed to upload and submit the artifacts of merges.
     pub whitelist: Vec<Principal>,
-    /// The DER encoded root key that certificates are verified against.
-    /// Defaults to the root key of the ICP mainnet.
-    pub root_key: Option<Vec<u8>>,
 }
 
 /// An artifact of a subnet merge, see `MergeArtifacts` for its encoding.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, CandidType, Deserialize)]
 pub enum Artifact {
-    SourceCertificate,
     SourceCup,
     SourceManifest,
-    DestinationCertificate,
     DestinationCup,
     DestinationManifest,
     MergedCup,
@@ -93,15 +88,8 @@ fn post_upgrade(args: InitArgs) {
     configure(args);
 }
 
-fn configure(
-    InitArgs {
-        whitelist,
-        root_key,
-    }: InitArgs,
-) {
-    let root_key = parse_der_public_key(root_key.as_deref().unwrap_or(MAINNET_ROOT_KEY_DER))
-        .unwrap_or_else(|err| trap(format!("Invalid root key: {err}")));
-    canister_state::set_config(whitelist, root_key);
+fn configure(InitArgs { whitelist }: InitArgs) {
+    canister_state::set_config(whitelist);
 }
 
 /// Traps unless the caller is whitelisted, and returns the caller otherwise.
@@ -165,33 +153,24 @@ async fn submit_merge(
     let Some(stamp) = canister_state::staging_stamp(caller) else {
         trap("Nothing is staged.");
     };
-    let root_key = canister_state::root_key();
     let source = |err: String| format!("source subnet {source_subnet_id}: {err}");
     let destination = |err: String| format!("destination subnet {destination_subnet_id}: {err}");
     let merged = |err: String| format!("merged {err}");
 
     check_distinct_subnets(source_subnet_id, destination_subnet_id).unwrap_or_else(invalid);
-    let source_cup = with_staged(caller, stamp, Artifact::SourceCertificate, |certificate| {
-        Ok(with_staged(caller, stamp, Artifact::SourceCup, |cup| {
-            verify_halting_cup(&root_key, source_subnet_id, certificate, cup).map_err(source)
-        }))
-    });
-    let destination_cup = with_staged(
+    let source_cup = verified_halting_cup(caller, stamp, Artifact::SourceCup, source_subnet_id)
+        .await
+        .map_err(source)
+        .unwrap_or_else(invalid);
+    let destination_cup = verified_halting_cup(
         caller,
         stamp,
-        Artifact::DestinationCertificate,
-        |certificate| {
-            Ok(with_staged(
-                caller,
-                stamp,
-                Artifact::DestinationCup,
-                |cup| {
-                    verify_halting_cup(&root_key, destination_subnet_id, certificate, cup)
-                        .map_err(destination)
-                },
-            ))
-        },
-    );
+        Artifact::DestinationCup,
+        destination_subnet_id,
+    )
+    .await
+    .map_err(destination)
+    .unwrap_or_else(invalid);
     let merged_cup = with_staged(caller, stamp, Artifact::MergedCup, decode_merged_cup);
     end_step("verifying the CUPs").await;
 
@@ -264,6 +243,28 @@ fn check_not_recorded(source_subnet_id: Principal) {
             "A merge of source subnet {source_subnet_id} is already recorded."
         ));
     }
+}
+
+/// Verifies `cup`, the CUP artifact of `subnet_id` that `caller` has staged,
+/// against the public key that the registry holds for `subnet_id` at the
+/// registry version of `cup`, trapping if the staging of `caller` changed since
+/// it had `stamp`.
+///
+/// The registry holds the public key at that version even if `subnet_id` was
+/// deleted or got a new key since, e.g. when it was recovered.
+async fn verified_halting_cup(
+    caller: Principal,
+    stamp: u64,
+    cup: Artifact,
+    subnet_id: Principal,
+) -> Result<Cup, String> {
+    let registry_version = with_staged(caller, stamp, cup, |bytes| {
+        Ok(halting_cup_registry_version(bytes))
+    })?;
+    let subnet_public_key = registry::subnet_public_key(subnet_id, registry_version).await?;
+    with_staged(caller, stamp, cup, |bytes| {
+        Ok(verify_halting_cup(bytes, &subnet_public_key))
+    })
 }
 
 /// Decodes `manifest`, a manifest artifact `caller` has staged, and checks that
