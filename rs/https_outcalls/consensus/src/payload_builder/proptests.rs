@@ -7,7 +7,7 @@ use ic_interfaces::batch_payload::{BatchPayloadBuilder, PastPayload};
 use ic_test_utilities_types::ids::{node_test_id, test_replica_version};
 use ic_types::{
     CountBytes, Height, NodeId, NumBytes, RegistryVersion, Time,
-    batch::ValidationContext,
+    batch::{MAX_CANISTER_HTTP_PAYLOAD_SIZE, ValidationContext},
     canister_http::{
         CANISTER_HTTP_TIMEOUT_INTERVAL, CanisterHttpReject, CanisterHttpRequestContext,
         CanisterHttpResponse, CanisterHttpResponseContent, CanisterHttpResponseMetadata,
@@ -27,6 +27,7 @@ use std::{
 const SUBNET_SIZE: usize = 13;
 const MAX_PAYLOAD_SIZE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 4_000;
+const NUMBER_OF_ROUNDS: usize = 10;
 
 /// Validation context time used by the proptest
 /// - a request timestamped at `UNIX_EPOCH` is considered timed out, since
@@ -47,10 +48,11 @@ proptest! {
     })]
 
     /// For arbitrary randomized pool/state content, building a payload must
-    /// always produce a payload that passes validation, across multiple rounds
-    /// (so that the past-payload dedup logic is exercised too) and for all
-    /// three replication modes (`FullyReplicated`, `NonReplicated`, `Flexible`)
-    /// as well as timed-out requests.
+    /// always produce a payload that passes validation and counts for no more
+    /// than the block space it is given, across multiple rounds (so that the
+    /// past-payload dedup logic is exercised too) and for all three replication
+    /// modes (`FullyReplicated`, `NonReplicated`, `Flexible`) as well as
+    /// timed-out requests.
     #[test]
     fn proptest_payload_build_validate_roundtrip(
         (scenarios, random_shares) in prop_artifacts(
@@ -59,9 +61,10 @@ proptest! {
             /*max_divergence_groups=*/ 500,
             MAX_RESPONSE_BODY_BYTES,
             SUBNET_SIZE,
-        )
+        ),
+        max_sizes in proptest::collection::vec(prop_max_size(), NUMBER_OF_ROUNDS),
     ) {
-        run_proptest(10, scenarios, random_shares);
+        run_proptest(max_sizes, scenarios, random_shares);
     }
 }
 
@@ -127,7 +130,7 @@ struct Scenario {
 }
 
 fn run_proptest(
-    number_of_rounds: u64,
+    max_sizes: Vec<NumBytes>,
     scenario_inputs: Vec<ScenarioInput>,
     extra_random_shares: Vec<CanisterHttpResponseShare>,
 ) {
@@ -174,7 +177,7 @@ fn run_proptest(
 
             let mut past_payloads: Vec<Vec<u8>> = vec![];
 
-            for height in 1..=number_of_rounds {
+            for (height, max_size) in (1..).zip(max_sizes) {
                 let pp = past_payloads
                     .iter()
                     .enumerate()
@@ -187,14 +190,10 @@ fn run_proptest(
                     .collect::<Vec<_>>();
 
                 // Build a payload
-                let payload = payload_builder.build_payload(
-                    Height::new(height),
-                    NumBytes::new(MAX_PAYLOAD_SIZE_BYTES as u64),
-                    &pp,
-                    &context,
-                );
+                let payload =
+                    payload_builder.build_payload(Height::new(height), max_size, &pp, &context);
 
-                assert!(payload.len() <= MAX_PAYLOAD_SIZE_BYTES);
+                assert!(payload.len() <= MAX_CANISTER_HTTP_PAYLOAD_SIZE);
 
                 let validation_result = payload_builder.validate_payload(
                     Height::new(height),
@@ -202,9 +201,10 @@ fn run_proptest(
                     &payload,
                     &pp,
                 );
+                let size = validation_result.expect("built payload failed validation");
                 assert!(
-                    validation_result.is_ok(),
-                    "built payload failed validation: {validation_result:?}",
+                    size <= max_size,
+                    "built payload counts for {size} of the {max_size} it was given",
                 );
 
                 past_payloads.push(payload);
@@ -369,6 +369,18 @@ fn make_metadata(response: &CanisterHttpResponse) -> CanisterHttpResponseMetadat
         is_reject: response.content.is_reject(),
         replica_version: test_replica_version(),
     }
+}
+
+/// The block space left to a payload: all of a block or any part of it, where
+/// small parts are as likely as large ones.
+fn prop_max_size() -> impl Strategy<Value = NumBytes> {
+    prop_oneof![
+        Just(MAX_PAYLOAD_SIZE_BYTES),
+        0..2_000_usize,
+        0..200_000_usize,
+        0..MAX_PAYLOAD_SIZE_BYTES,
+    ]
+    .prop_map(|max_size| NumBytes::new(max_size as u64))
 }
 
 /// Generates a pool/state blueprint: a list of [`ScenarioInput`]s (one per
