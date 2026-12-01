@@ -753,7 +753,10 @@ fn response_transmission_refund_checks_the_response_size() {
             response_payload: ResponsePayload::Data(vec![0; size]),
             deadline,
         };
-        let prepaid = cycles_account_manager.prepayment_for_response_transmission(config);
+        let prepaid = cycles_account_manager.prepayment_for_response_transmission(
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+            config,
+        );
         let error_counter: IntCounter = IntCounter::new("errors", "errors").unwrap();
 
         let refund = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -814,8 +817,10 @@ fn response_transmission_refund_never_exceeds_the_prepayment() {
 
                 // The canister prepaid for transmitting a response of the maximum
                 // size under the cost schedule in effect when it performed the call.
-                let prepaid =
-                    cycles_account_manager.prepayment_for_response_transmission(config_at_call);
+                let prepaid = cycles_account_manager.prepayment_for_response_transmission(
+                    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+                    config_at_call,
+                );
                 let mut system_state = SystemStateBuilder::new()
                     .initial_cycles(prepaid.real())
                     .build();

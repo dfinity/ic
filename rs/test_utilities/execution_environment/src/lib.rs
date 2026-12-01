@@ -2486,7 +2486,10 @@ impl ExecutionTest {
         let no_op_counter: IntCounter = IntCounter::new("no_op", "no_op").unwrap();
         let prepayment_for_response_transmission = self
             .cycles_account_manager
-            .prepayment_for_response_transmission(self.get_own_subnet_cycles_config());
+            .prepayment_for_response_transmission(
+                MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+                self.get_own_subnet_cycles_config(),
+            );
         let response = Response {
             originator: CanisterId::ic_00(),
             respondent: CanisterId::ic_00(),
