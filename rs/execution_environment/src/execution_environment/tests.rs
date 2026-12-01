@@ -3711,6 +3711,58 @@ fn execute_canister_http_request_non_replicated_refund_status() {
     );
 }
 
+/// A bounded-wait call to `http_request` prepays the transmission of a response of up to
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`, an unbounded-wait one only that of
+/// a response of up to `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`.
+#[test]
+fn bounded_wait_http_request_prepays_the_transmission_of_a_larger_response() {
+    use ic_types::messages::{
+        MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+    };
+
+    for (bounded_wait, max_response_size) in [
+        (true, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES),
+        (false, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES),
+    ] {
+        let mut test = ExecutionTestBuilder::new().with_manual_execution().build();
+        let canister = test
+            .universal_canister_with_cycles(Cycles::new(1_000_000_000_000_000))
+            .unwrap();
+        // The call is only made, never executed, so its argument does not matter.
+        let call_args = call_args().other_side(EmptyBlob.encode());
+        let call = if bounded_wait {
+            wasm().call_simple_with_cycles_and_best_effort_response(
+                IC_00,
+                Method::HttpRequest,
+                call_args,
+                Cycles::zero(),
+                60,
+            )
+        } else {
+            wasm().call_simple(IC_00, Method::HttpRequest, call_args)
+        }
+        .build();
+        test.ingress_raw(canister, "update", call);
+        test.execute_message(canister);
+
+        let call_context_manager = test
+            .canister_state(canister)
+            .system_state
+            .call_context_manager()
+            .unwrap();
+        let callback = call_context_manager.callbacks().values().next().unwrap();
+        assert_eq!(
+            callback.prepayment_for_response_transmission,
+            test.cycles_account_manager()
+                .prepayment_for_response_transmission(
+                    max_response_size,
+                    test.get_own_subnet_cycles_config()
+                ),
+            "bounded-wait: {bounded_wait}"
+        );
+    }
+}
+
 /// A bounded-wait call may ask for a 4,000,000-byte response only from a canister on this
 /// subnet; from one on another subnet, it is held to the 2,000,000-byte limit.
 #[test]

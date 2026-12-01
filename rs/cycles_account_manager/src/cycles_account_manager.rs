@@ -812,22 +812,25 @@ impl CyclesAccountManager {
         Ok(())
     }
 
-    /// The total amount for an xnet call transmission. Includes response transmission, but
-    /// excludes the response execution.
+    /// The total amount for an xnet call transmission, for a response of up to
+    /// `max_response_size`. Includes response transmission, but excludes the response
+    /// execution.
     pub fn xnet_total_transmission_fee(
         &self,
         payload_size: NumBytes,
+        max_response_size: NumBytes,
         subnet_cycles_config: CyclesAccountManagerSubnetConfig,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
         self.xnet_call_performed_fee(subnet_cycles_config)
             + self.xnet_call_bytes_transmitted_fee(payload_size, subnet_cycles_config)
-            + self.prepayment_for_response_transmission(subnet_cycles_config)
+            + self.prepayment_for_response_transmission(max_response_size, subnet_cycles_config)
     }
 
     /// The total fee for an xnet call, including payload size, transmission (both ways)
     /// and the reservation for the response execution. Corresponds to the amount of
     /// cycles above the freezing threshold a canister must be for ic0.call_perform to
-    /// succeed.
+    /// succeed, unless the call is a bounded-wait HTTP outcall, which prepays the
+    /// transmission of a larger response.
     pub fn xnet_call_total_fee(
         &self,
         payload_size: NumBytes,
@@ -837,8 +840,12 @@ impl CyclesAccountManager {
         // response execution might be free depending on cost_schedule
         let prepayment_for_response_execution =
             self.prepayment_for_response_execution(subnet_cycles_config, execution_mode);
-        self.xnet_total_transmission_fee(payload_size, subnet_cycles_config)
-            .real()
+        self.xnet_total_transmission_fee(
+            payload_size,
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+            subnet_cycles_config,
+        )
+        .real()
             + prepayment_for_response_execution.real()
     }
 
@@ -958,14 +965,15 @@ impl CyclesAccountManager {
         );
     }
 
-    /// Returns the amount of cycles required for transmitting the largest
-    /// response message.
+    /// Returns the amount of cycles required for transmitting a response with a
+    /// payload of up to `max_response_size`.
     pub fn prepayment_for_response_transmission(
         &self,
+        max_response_size: NumBytes,
         subnet_cycles_config: CyclesAccountManagerSubnetConfig,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
         self.scale_cost(
-            self.config.xnet_byte_transmission_fee * MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get(),
+            self.config.xnet_byte_transmission_fee * max_response_size.get(),
             subnet_cycles_config,
         )
     }

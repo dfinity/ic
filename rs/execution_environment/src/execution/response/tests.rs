@@ -18,7 +18,7 @@ use ic_test_utilities_in_memory_logger::assertions::LogEntriesAssert;
 use ic_test_utilities_metrics::fetch_int_counter;
 use ic_test_utilities_types::messages::ResponseBuilder;
 use ic_types::NumInstructions;
-use ic_types::messages::NO_DEADLINE;
+use ic_types::messages::{MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, NO_DEADLINE};
 use ic_types::{
     CanisterId, Time,
     ingress::{IngressState, IngressStatus, WasmResult},
@@ -170,8 +170,10 @@ fn execute_response_refunds_cycles() {
         // the execution cost refund and the refunded transmission fee.
         // Compute the response transmission refund.
         let mgr = test.cycles_account_manager();
-        let prepayment_for_response_transmission =
-            mgr.prepayment_for_response_transmission(test.get_own_subnet_cycles_config());
+        let prepayment_for_response_transmission = mgr.prepayment_for_response_transmission(
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+            test.get_own_subnet_cycles_config(),
+        );
         let actual_response_transmission_fee = mgr.xnet_call_bytes_transmitted_fee(
             NumBytes::from(b_callback.len() as u64),
             test.get_own_subnet_cycles_config(),

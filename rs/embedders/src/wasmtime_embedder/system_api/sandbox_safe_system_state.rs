@@ -27,7 +27,10 @@ use ic_replicated_state::{
 use ic_types::canister_log::CanisterLogMetrics;
 use ic_types::{
     CanisterLog, CanisterTimer, ComputeAllocation, MemoryAllocation, Time,
-    messages::{CallContextId, NO_DEADLINE, RejectContext, RequestMetadata},
+    messages::{
+        CallContextId, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, NO_DEADLINE, RejectContext, RequestMetadata,
+    },
     time::CoarseTime,
 };
 use ic_types_cycles::{
@@ -1264,19 +1267,49 @@ impl SandboxSafeSystemState {
             )
     }
 
+    /// Returns the largest response payload that a call to `callee`'s `method_name`
+    /// may get: an HTTP outcall made by a bounded-wait call may get a larger one than
+    /// any other call.
+    pub fn max_response_size(
+        &self,
+        callee: PrincipalId,
+        method_name: &str,
+        is_bounded_wait: bool,
+    ) -> NumBytes {
+        let is_management_canister = callee == IC_00.get()
+            || self
+                .network_topology
+                .subnets()
+                .contains_key(&SubnetId::new(callee));
+        let is_http_outcall = matches!(
+            Ic00Method::from_str(method_name),
+            Ok(Ic00Method::HttpRequest | Ic00Method::FlexibleHttpRequest)
+        );
+        if is_bounded_wait && is_management_canister && is_http_outcall {
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES
+        } else {
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+        }
+    }
+
     pub fn prepayment_for_response_transmission(
         &self,
+        max_response_size: NumBytes,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
         self.cycles_account_manager
-            .prepayment_for_response_transmission(self.subnet_cycles_config)
+            .prepayment_for_response_transmission(max_response_size, self.subnet_cycles_config)
     }
 
     pub fn xnet_total_transmission_fee(
         &self,
         payload_size: NumBytes,
+        max_response_size: NumBytes,
     ) -> CompoundCycles<RequestAndResponseTransmission> {
-        self.cycles_account_manager
-            .xnet_total_transmission_fee(payload_size, self.subnet_cycles_config)
+        self.cycles_account_manager.xnet_total_transmission_fee(
+            payload_size,
+            max_response_size,
+            self.subnet_cycles_config,
+        )
     }
 
     pub(super) fn withdraw_cycles_for_transfer(

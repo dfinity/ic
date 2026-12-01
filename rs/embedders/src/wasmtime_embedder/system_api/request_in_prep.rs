@@ -225,12 +225,17 @@ pub(crate) fn into_output_request(
         }
     }
 
+    let max_response_size = sandbox_safe_system_state.max_response_size(
+        callee,
+        &method_name,
+        timeout_seconds.is_some(),
+    );
     let prepayment_for_response_execution =
         sandbox_safe_system_state.prepayment_for_response_execution();
     let prepayment_for_response_transmission =
-        sandbox_safe_system_state.prepayment_for_response_transmission();
-    let prepayment_for_call_transmission =
-        sandbox_safe_system_state.xnet_total_transmission_fee(NumBytes::from(payload_size));
+        sandbox_safe_system_state.prepayment_for_response_transmission(max_response_size);
+    let prepayment_for_call_transmission = sandbox_safe_system_state
+        .xnet_total_transmission_fee(NumBytes::from(payload_size), max_response_size);
 
     let deadline = if let Some(timeout_seconds) = timeout_seconds {
         match time.checked_add(Duration::from_secs(timeout_seconds.into())) {
