@@ -8,10 +8,12 @@ version.workspace = true
 
 [dependencies]
 candid = { workspace = true }
-hex = { workspace = true }
+ic-base-types = { path = "../types/base_types" }
 ic-cdk = { workspace = true }
-ic-certification = { workspace = true }
+ic-nns-constants = { path = "../nns/constants" }
 ic-protobuf = { path = "../protobuf" }
+ic-registry-keys = { path = "../registry/keys" }
+ic-registry-transport = { path = "../registry/transport" }
 ic-stable-structures = "0.7.0"
 ic-state-manifest = { path = "../state_manager/manifest" }
 ic-types = { path = "../types/types" }
@@ -21,13 +23,11 @@ ic-verify-bls-signature = { version = "0.6", default-features = false, features 
 prost = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ic-dummy-getrandom-for-wasm = { path = "../../packages/ic-dummy-getrandom-for-wasm" }
 
 [dev-dependencies]
 candid_parser = { workspace = true }
-ic-base-types = { path = "../types/base_types" }
 ic-test-utilities-consensus = { path = "../test_utilities/consensus" }
 pocket-ic = { path = "../../packages/pocket-ic" }

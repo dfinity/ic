@@ -14,9 +14,8 @@ use candid::{CandidType, Deserialize};
 pub use crate::subnet_merging_canister::{
     AppendChunkArgs, Artifact, CupInfo, InitArgs, Merge, SubmitMergeArgs,
 };
-pub use crate::validation::MAINNET_ROOT_KEY_DER;
-
 mod canister_state;
+mod registry;
 mod subnet_merging_canister;
 #[cfg(test)]
 mod tests;
@@ -25,11 +24,6 @@ mod validation;
 /// The artifacts of a subnet merge, as uploaded.
 #[derive(Clone, CandidType, Deserialize)]
 struct MergeArtifacts {
-    /// A certificate for the public key of the source subnet, i.e. a CBOR
-    /// encoded `Certificate` whose tree contains
-    /// `/subnet/<source subnet ID>/public_key`.
-    #[serde(with = "serde_bytes")]
-    source_certificate: Vec<u8>,
     /// The CUP the source subnet halted at, as a protobuf encoded
     /// `types.v1.CatchUpPackage`.
     #[serde(with = "serde_bytes")]
@@ -38,9 +32,6 @@ struct MergeArtifacts {
     /// encoded `state.sync.v1.Manifest`.
     #[serde(with = "serde_bytes")]
     source_manifest: Vec<u8>,
-    /// Like `source_certificate`, for the destination subnet.
-    #[serde(with = "serde_bytes")]
-    destination_certificate: Vec<u8>,
     /// Like `source_cup`, for the destination subnet.
     #[serde(with = "serde_bytes")]
     destination_cup: Vec<u8>,

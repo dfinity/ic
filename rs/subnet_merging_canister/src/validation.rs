@@ -2,7 +2,7 @@
 
 use crate::CupInfo;
 use candid::Principal;
-use ic_certification::{Certificate, LookupResult};
+use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
 use ic_protobuf::types::v1 as pb;
 use ic_state_manifest::{
     MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest, ManifestValidationError, MetaManifest,
@@ -17,51 +17,34 @@ use prost::Message;
 /// A BLS12-381 threshold public key, i.e. a compressed G2 point.
 pub(crate) type BlsPublicKey = [u8; 96];
 
-/// The DER encoding of the root key of the ICP mainnet.
-pub const MAINNET_ROOT_KEY_DER: &[u8] = &[
-    0x30, 0x81, 0x82, 0x30, 0x1d, 0x06, 0x0d, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xdc, 0x7c, 0x05,
-    0x03, 0x01, 0x02, 0x01, 0x06, 0x0c, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xdc, 0x7c, 0x05, 0x03,
-    0x02, 0x01, 0x03, 0x61, 0x00, 0x81, 0x4c, 0x0e, 0x6e, 0xc7, 0x1f, 0xab, 0x58, 0x3b, 0x08, 0xbd,
-    0x81, 0x37, 0x3c, 0x25, 0x5c, 0x3c, 0x37, 0x1b, 0x2e, 0x84, 0x86, 0x3c, 0x98, 0xa4, 0xf1, 0xe0,
-    0x8b, 0x74, 0x23, 0x5d, 0x14, 0xfb, 0x5d, 0x9c, 0x0c, 0xd5, 0x46, 0xd9, 0x68, 0x5f, 0x91, 0x3a,
-    0x0c, 0x0b, 0x2c, 0xc5, 0x34, 0x15, 0x83, 0xbf, 0x4b, 0x43, 0x92, 0xe4, 0x67, 0xdb, 0x96, 0xd6,
-    0x5b, 0x9b, 0xb4, 0xcb, 0x71, 0x71, 0x12, 0xf8, 0x47, 0x2e, 0x0d, 0x5a, 0x4d, 0x14, 0x50, 0x5f,
-    0xfd, 0x74, 0x84, 0xb0, 0x12, 0x91, 0x09, 0x1c, 0x5f, 0x87, 0xb9, 0x88, 0x83, 0x46, 0x3f, 0x98,
-    0x09, 0x1a, 0x0b, 0xaa, 0xae,
-];
-
-/// The DER encoding of a BLS12-381 threshold public key is this prefix followed
-/// by the key.
-pub(crate) const DER_PREFIX: [u8; 37] = [
-    0x30, 0x81, 0x82, 0x30, 0x1d, 0x06, 0x0d, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xdc, 0x7c, 0x05,
-    0x03, 0x01, 0x02, 0x01, 0x06, 0x0c, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xdc, 0x7c, 0x05, 0x03,
-    0x02, 0x01, 0x03, 0x61, 0x00,
-];
-
-/// The domain separator of the signature of a certificate, which signs the
-/// root hash of its tree.
-const IC_STATE_ROOT_DOMAIN_SEPARATOR: &[u8] = b"\x0Dic-state-root";
-
-/// Parses the DER encoding of a BLS12-381 threshold public key.
-pub(crate) fn parse_der_public_key(der: &[u8]) -> Result<BlsPublicKey, String> {
-    der.strip_prefix(DER_PREFIX.as_slice())
-        .and_then(|key| BlsPublicKey::try_from(key).ok())
-        .ok_or_else(|| {
-            format!(
-                "{} is not the DER encoding of a BLS12-381 threshold public key",
-                hex::encode(der)
-            )
-        })
+/// Parses the value of the registry record of the threshold signing public key
+/// of a subnet, a protobuf encoded `registry.crypto.v1.PublicKey`.
+pub(crate) fn parse_subnet_public_key(value: &[u8]) -> Result<BlsPublicKey, String> {
+    let public_key = PublicKeyProto::decode(value)
+        .map_err(|err| format!("failed to decode the public key: {err}"))?;
+    if public_key.algorithm != AlgorithmId::ThresBls12381 as i32 {
+        return Err(format!(
+            "the public key is of algorithm {}, not a BLS12-381 threshold public key",
+            public_key.algorithm
+        ));
+    }
+    BlsPublicKey::try_from(public_key.key_value.as_slice()).map_err(|_| {
+        format!(
+            "the public key is {} bytes long, not {}",
+            public_key.key_value.len(),
+            std::mem::size_of::<BlsPublicKey>()
+        )
+    })
 }
 
 // The checks of a merge, split into steps that `submit_merge` runs in separate
 // messages, as a merge of large states takes more instructions than a single
 // message may. Together, they check that the artifacts are those of the merge
 // of a source subnet into a destination subnet:
-// * the CUP of either subnet is signed with the public key of the subnet that
-//   its certificate certifies, and its certificate is signed with the root key,
-//   either directly or through a delegation to the subnet itself
-//   (`verify_halting_cup`);
+// * the CUP of either subnet is signed with the public key that the registry
+//   holds for the subnet at the registry version of the CUP
+//   (`halting_cup_registry_version`, `crate::registry::subnet_public_key` and
+//   `verify_halting_cup`);
 // * the root hash of the manifest of either subnet is the state hash of its CUP
 //   (`decode_manifest_of` and `check_root_hash`);
 // * the root hash of the merged manifest is the state hash of the merged CUP
@@ -90,18 +73,21 @@ pub(crate) fn check_distinct_subnets(
     Ok(())
 }
 
-/// Verifies `cup`, the CUP `subnet_id` halted at, against the public key of
-/// `subnet_id` that `certificate` certifies, verifying `certificate` against
-/// `root_key`.
+/// The registry version of `cup`, the CUP a subnet halted at, i.e. the version
+/// at which the registry holds the public key that `cup` is signed with.
+pub(crate) fn halting_cup_registry_version(cup: &[u8]) -> Result<u64, String> {
+    decode_cup(cup)
+        .map(|(_, cup)| cup.registry_version)
+        .map_err(|err| format!("CUP: {err}"))
+}
+
+/// Verifies `cup`, the CUP a subnet halted at, against `subnet_public_key`, the
+/// public key of the subnet.
 pub(crate) fn verify_halting_cup(
-    root_key: &BlsPublicKey,
-    subnet_id: Principal,
-    certificate: &[u8],
     cup: &[u8],
+    subnet_public_key: &BlsPublicKey,
 ) -> Result<Cup, String> {
-    let subnet_public_key = verify_subnet_public_key(certificate, subnet_id, root_key)
-        .map_err(|err| format!("certificate: {err}"))?;
-    verify_cup(cup, &subnet_public_key).map_err(|err| format!("CUP: {err}"))
+    verify_cup(cup, subnet_public_key).map_err(|err| format!("CUP: {err}"))
 }
 
 /// Decodes the merged CUP, which is not signed.
@@ -192,72 +178,6 @@ pub(crate) fn check_merged(
         }
     }
     Ok(())
-}
-
-/// Returns the public key of `subnet_id` that `certificate`, a CBOR encoded
-/// certificate (e.g. of a `read_state` response for
-/// `/subnet/<subnet_id>/public_key`), certifies. The certificate must be signed
-/// with `root_key`, or by `subnet_id` itself with a delegation signed with
-/// `root_key`.
-pub(crate) fn verify_subnet_public_key(
-    certificate: &[u8],
-    subnet_id: Principal,
-    root_key: &BlsPublicKey,
-) -> Result<BlsPublicKey, String> {
-    let certificate = decode_certificate(certificate)?;
-    let Some(delegation) = &certificate.delegation else {
-        verify_certificate_signature(&certificate, root_key)?;
-        return lookup_subnet_public_key(&certificate, subnet_id);
-    };
-
-    if delegation.subnet_id != subnet_id.as_slice() {
-        return Err(format!(
-            "the certificate is delegated to subnet {} rather than to subnet {subnet_id}",
-            Principal::try_from_slice(&delegation.subnet_id)
-                .map(|id| id.to_string())
-                .unwrap_or_else(|_| hex::encode(&delegation.subnet_id))
-        ));
-    }
-    let delegation_certificate =
-        decode_certificate(&delegation.certificate).map_err(|err| format!("delegation: {err}"))?;
-    if delegation_certificate.delegation.is_some() {
-        return Err("the delegation is delegated itself".to_string());
-    }
-    verify_certificate_signature(&delegation_certificate, root_key)
-        .map_err(|err| format!("delegation: {err}"))?;
-    let subnet_public_key = lookup_subnet_public_key(&delegation_certificate, subnet_id)
-        .map_err(|err| format!("delegation: {err}"))?;
-    verify_certificate_signature(&certificate, &subnet_public_key)?;
-    Ok(subnet_public_key)
-}
-
-fn decode_certificate(bytes: &[u8]) -> Result<Certificate, String> {
-    serde_cbor::from_slice(bytes).map_err(|err| format!("failed to decode the certificate: {err}"))
-}
-
-fn verify_certificate_signature(
-    certificate: &Certificate,
-    key: &BlsPublicKey,
-) -> Result<(), String> {
-    let mut message = IC_STATE_ROOT_DOMAIN_SEPARATOR.to_vec();
-    message.extend_from_slice(&certificate.tree.digest());
-    verify_bls_signature(&certificate.signature, &message, key)
-        .map_err(|()| "the signature of the certificate is invalid".to_string())
-}
-
-fn lookup_subnet_public_key(
-    certificate: &Certificate,
-    subnet_id: Principal,
-) -> Result<BlsPublicKey, String> {
-    match certificate
-        .tree
-        .lookup_path([b"subnet".as_slice(), subnet_id.as_slice(), b"public_key"])
-    {
-        LookupResult::Found(der) => parse_der_public_key(der),
-        _ => Err(format!(
-            "the certificate does not contain the public key of subnet {subnet_id}"
-        )),
-    }
 }
 
 /// The parts of a CUP that the validation looks at.

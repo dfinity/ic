@@ -1,22 +1,16 @@
 type InitArgs = record {
   // The principals allowed to upload and submit the artifacts of merges.
   whitelist : vec principal;
-  // The DER encoded root key that certificates are verified against.
-  // Defaults to the root key of the ICP mainnet.
-  root_key : opt blob;
 };
 
 // An artifact of a subnet merge.
 type Artifact = variant {
-  // A CBOR encoded certificate for `/subnet/<source subnet ID>/public_key`.
-  SourceCertificate;
   // The CUP the source subnet halted at, as a protobuf encoded
   // `types.v1.CatchUpPackage`.
   SourceCup;
   // The manifest of the state the source subnet halted at, as a protobuf
   // encoded `state.sync.v1.Manifest`.
   SourceManifest;
-  DestinationCertificate;
   DestinationCup;
   DestinationManifest;
   // The CUP the destination subnet is recovered from.
