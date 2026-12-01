@@ -182,6 +182,29 @@ pub async fn update_balance<R: CanisterRuntime>(
     .await?
     .utxos;
 
+    // After a Bitcoin reorg, a known outpoint can be reported at a different height.
+    // Use the record the minter already has, so that the UTXO is recognized as known.
+    let (utxos, height_changed) =
+        read_state(|s| s.replace_with_known_utxos(utxos, &caller_account));
+    if !height_changed.is_empty() {
+        log!(
+            Priority::Info,
+            "Found {} known UTXOs at a different height, likely due to a Bitcoin reorg: {}",
+            height_changed.len(),
+            height_changed
+                .iter()
+                .map(|(known, reported)| format!(
+                    "{} (known height {}, reported height {})",
+                    DisplayOutpoint(&known.outpoint),
+                    known.height,
+                    reported.height
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        mutate_state(|s| s.utxo_height_changed_count += height_changed.len() as u64);
+    }
+
     let now = Timestamp::from(runtime.time());
     let (processable_utxos, suspended_utxos) =
         state::read_state(|s| s.processable_utxos_for_account(utxos, &caller_account, &now));

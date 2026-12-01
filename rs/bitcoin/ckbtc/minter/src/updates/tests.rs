@@ -1206,6 +1206,166 @@ mod update_balance {
         })
     }
 
+    #[tokio::test]
+    async fn should_not_mint_known_utxo_reported_at_different_height() {
+        init_state_with_ecdsa_public_key();
+        let account = ledger_account();
+        let mut runtime = MockCanisterRuntime::new();
+        use_ckbtc_event_logger(&mut runtime);
+        mock_increasing_time(&mut runtime, NOW, Duration::from_secs(1));
+
+        let known_utxo = utxo();
+        mutate_state(|s| audit::add_utxos(s, None, account, vec![known_utxo.clone()], &runtime));
+        // After a reorg, the Bitcoin canister reports the same outpoint at a different height.
+        let reorged_utxo = Utxo {
+            height: known_utxo.height + 1,
+            ..known_utxo.clone()
+        };
+        let new_utxo = Utxo {
+            outpoint: OutPoint {
+                vout: known_utxo.outpoint.vout + 1,
+                ..known_utxo.outpoint.clone()
+            },
+            ..known_utxo.clone()
+        };
+        let minted_amount = new_utxo.value - read_state(|s| s.check_fee);
+
+        mock_derive_user_address(&mut runtime, account);
+        mock_get_utxos_for_account(
+            &mut runtime,
+            account,
+            vec![reorged_utxo.clone(), new_utxo.clone()],
+        );
+        expect_check_transaction_returning(
+            &mut runtime,
+            new_utxo.clone(),
+            CheckTransactionResponse::Passed,
+        );
+        runtime
+            .expect_mint_ckbtc()
+            .times(1)
+            .withf(move |amount_, account_, _memo| {
+                amount_ == &minted_amount && account_ == &account
+            })
+            .return_const(Ok(1));
+        mock_schedule_now_process_logic(&mut runtime);
+
+        let result = update_balance(
+            UpdateBalanceArgs {
+                owner: Some(account.owner),
+                subaccount: account.subaccount,
+            },
+            &runtime,
+        )
+        .await;
+
+        assert_eq!(
+            result,
+            Ok(vec![UtxoStatus::Minted {
+                block_index: 1,
+                minted_amount,
+                utxo: new_utxo.clone(),
+            }])
+        );
+        read_state(|s| {
+            assert_eq!(s.duplicated_outpoints, btreeset! {});
+            assert_eq!(s.utxo_height_changed_count, 1);
+            assert_eq!(
+                s.utxos_state_addresses.get(&account),
+                Some(&btreeset! {known_utxo, new_utxo})
+            );
+        });
+    }
+
+    #[tokio::test]
+    async fn should_keep_retry_delay_of_suspended_utxo_reported_at_different_height() {
+        for reason in [
+            SuspendedReason::ValueTooSmall,
+            SuspendedReason::Quarantined,
+            SuspendedReason::Unchecked,
+        ] {
+            init_state_with_ecdsa_public_key();
+            let account = ledger_account();
+            let suspended = match reason {
+                SuspendedReason::ValueTooSmall => ignored_utxo(),
+                _ => quarantined_utxo(),
+            };
+            let last_time_checked = NOW.checked_sub(reason.retry_delay()).unwrap();
+            let mut runtime = MockCanisterRuntime::new();
+            use_ckbtc_event_logger(&mut runtime);
+            mock_constant_time(
+                &mut runtime,
+                NOW.checked_sub(Duration::from_secs(1)).unwrap(),
+                8,
+            );
+            match reason {
+                SuspendedReason::ValueTooSmall => mutate_state(|s| {
+                    audit::ignore_utxo(s, suspended.clone(), account, last_time_checked, &runtime)
+                }),
+                SuspendedReason::Quarantined => mutate_state(|s| {
+                    audit::quarantine_utxo(
+                        s,
+                        suspended.clone(),
+                        account,
+                        last_time_checked,
+                        &runtime,
+                    )
+                }),
+                SuspendedReason::Unchecked => mutate_state(|s| {
+                    audit::suspend_unchecked_utxo(
+                        s,
+                        suspended.clone(),
+                        account,
+                        last_time_checked,
+                        &runtime,
+                    )
+                }),
+            };
+            let events_before: Vec<_> = events().map(|event| event.payload).collect();
+            let reorged_utxo = Utxo {
+                height: suspended.height + 1,
+                ..suspended.clone()
+            };
+
+            mock_derive_user_address(&mut runtime, account);
+            mock_get_utxos_for_account(&mut runtime, account, vec![reorged_utxo]);
+
+            let result = update_balance(
+                UpdateBalanceArgs {
+                    owner: Some(account.owner),
+                    subaccount: account.subaccount,
+                },
+                &runtime,
+            )
+            .await;
+
+            assert_eq!(
+                result,
+                Err(UpdateBalanceError::NoNewUtxos {
+                    current_confirmations: None,
+                    required_confirmations: 6,
+                    pending_utxos: Some(vec![]),
+                    suspended_utxos: Some(vec![SuspendedUtxo {
+                        utxo: suspended.clone(),
+                        reason,
+                        earliest_retry: NOW.as_nanos_since_unix_epoch(),
+                    }]),
+                }),
+                "{reason:?}"
+            );
+            assert_has_no_new_events(&events_before);
+            read_state(|s| {
+                assert_eq!(
+                    s.suspended_utxos.iter().collect::<Vec<_>>(),
+                    vec![(&suspended, &reason)],
+                    "{reason:?}"
+                );
+                assert_eq!(s.utxo_height_changed_count, 1, "{reason:?}");
+                assert_eq!(s.duplicated_outpoints, btreeset! {}, "{reason:?}");
+            });
+        }
+    }
+
     async fn test_suspended_utxo_last_time_checked_timestamp(utxo: Utxo, reason: SuspendedReason) {
         init_state_with_ecdsa_public_key();
         let account = ledger_account();

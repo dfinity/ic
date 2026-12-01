@@ -332,6 +332,12 @@ pub fn encode_metrics(
         "Total number of outpoints found to be duplicated during update_balance.",
     )?;
 
+    metrics.encode_counter(
+        "ckbtc_minter_utxo_height_changed_count",
+        state::read_state(|s| s.utxo_height_changed_count) as f64,
+        "Number of known UTXOs reported again at a different height (e.g. after a Bitcoin reorg) since the last upgrade.",
+    )?;
+
     metrics.encode_gauge(
         "ckbtc_minter_concurrent_update_balance_count",
         state::read_state(|s| s.update_balance_accounts.len()) as f64,
