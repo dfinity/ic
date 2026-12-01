@@ -419,13 +419,10 @@ pub struct OverlayFile {
 }
 
 impl OverlayFile {
-    /// The overlay's pages in index order: each one's index in the `PageMap` and
-    /// position in the file. The file holds them in that order, back to back
-    /// (see `check_correctness`), so the positions count up from 0.
-    fn file_index_iter(&self) -> impl Iterator<Item = (PageIndex, FileIndex)> {
+    /// The indices of the overlay's pages in the `PageMap`, in ascending order.
+    fn iter_page_indices(&self) -> impl Iterator<Item = PageIndex> {
         self.index_iter()
             .flat_map(|range| (range.start_page.get()..range.end_page.get()).map(PageIndex::new))
-            .zip((0..).map(FileIndex::new))
     }
 
     /// Get the page at `page_index`.
@@ -1452,18 +1449,18 @@ impl MergeCandidate {
             .enumerate()
             .map(|(priority, overlay)| {
                 let file = overlay.mapping.file();
-                Box::new(
-                    overlay
-                        .file_index_iter()
-                        .map(move |(page_index, file_index)| PageWithPriority {
-                            page_index,
-                            source: PageSource::Input {
-                                file,
-                                offset: file_index.get() * PAGE_SIZE as u64,
-                            },
-                            priority,
-                        }),
-                ) as Box<dyn Iterator<Item = PageWithPriority>>
+                // The file holds the pages back to back, in index order (see
+                // `check_correctness`).
+                Box::new(overlay.iter_page_indices().enumerate().map(
+                    move |(position, page_index)| PageWithPriority {
+                        page_index,
+                        source: PageSource::Input {
+                            file,
+                            offset: (position * PAGE_SIZE) as u64,
+                        },
+                        priority,
+                    },
+                )) as Box<dyn Iterator<Item = PageWithPriority>>
             })
             .chain(existing_base.as_ref().and_then(|base| {
                 // An empty base file has no mapping, and no pages either.

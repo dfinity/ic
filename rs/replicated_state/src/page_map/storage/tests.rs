@@ -133,7 +133,7 @@ fn verify_overlays(
     }
     // Check the overlay is sharded properly.
     for (shard, overlay_file) in existing_shards {
-        for (page_index, _) in overlay_file.file_index_iter() {
+        for page_index in overlay_file.iter_page_indices() {
             assert!(page_index.get() >= shard.get() * lsmt_config.shard_num_pages);
             assert!(page_index.get() < (shard.get() + 1) * lsmt_config.shard_num_pages);
             assert!(page_index.get() <= expected.max_page_index().unwrap().get());
