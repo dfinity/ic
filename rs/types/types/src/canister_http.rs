@@ -1591,7 +1591,10 @@ mod tests {
     #[test]
     fn decoding_bounds_match_limits() {
         assert_eq!(HTTP_URL_MAX_SIZE, MAX_CANISTER_HTTP_URL_SIZE);
-        assert_eq!(HTTP_BODY_MAX_SIZE as u64, MAX_CANISTER_HTTP_REQUEST_BYTES);
+        assert_eq!(
+            HTTP_BODY_MAX_SIZE as u64,
+            MAX_BOUNDED_WAIT_CANISTER_HTTP_REQUEST_BYTES
+        );
     }
 
     #[test]
