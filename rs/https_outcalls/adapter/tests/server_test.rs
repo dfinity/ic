@@ -11,6 +11,7 @@ mod test {
     };
     use axum_server::tls_rustls::RustlsConfig;
     use bytes::Bytes;
+    use futures::StreamExt;
     use http_body_util::Full;
     use hyper::Request;
     use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -174,6 +175,21 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         vec![0_u8; size]
     }
 
+    /// Sends a body of the requested size in chunks of 256 bytes, then fails the body.
+    async fn handle_body_error(body: String) -> Body {
+        let size = body.parse::<usize>().unwrap();
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![0_u8; size]
+            .chunks(256)
+            .map(|chunk| Ok(Bytes::copy_from_slice(chunk)))
+            .collect();
+        let error = futures::stream::once(async {
+            // Let the chunks reach the client before the body fails.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            Err(std::io::Error::other("body error"))
+        });
+        Body::from_stream(futures::stream::iter(chunks).chain(error))
+    }
+
     async fn handle_delay(body: String) -> StatusCode {
         let delay = body.parse::<u64>().unwrap();
         tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
@@ -202,6 +218,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             .route("/get", get(handle_get))
             .route("/invalid", get(handle_invalid))
             .route("/size", get(handle_size))
+            .route("/body_error", get(handle_body_error))
             .route("/delay", get(handle_delay))
             .route("/head", head(handle_head))
             .route("/put", put(handle_put))
@@ -736,6 +753,37 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         let response = client.https_outcall(request).await.unwrap();
         let (http_response, _) = unwrap_response(response);
         assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+    }
+
+    #[tokio::test]
+    async fn test_body_error_reports_received_bytes() {
+        let body_size: u64 = 1024;
+        let response_limit: u64 = 4 * body_size;
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        let server_config = Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            ..Default::default()
+        };
+
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(server_config);
+
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url: format!("https://{url}/body_error"),
+            headers: Vec::new(),
+            method: HttpMethod::Get as i32,
+            body: format!("{body_size}").as_bytes().to_vec(),
+            max_response_size_bytes: response_limit,
+            ..Default::default()
+        });
+
+        let response = client.https_outcall(request).await.unwrap();
+        let (error, metrics) = unwrap_error(response);
+
+        assert_eq!(error.kind, CanisterHttpErrorKind::Connection as i32);
+        // The body bytes received before the error count as downloaded.
+        assert!(metrics.downloaded_bytes >= body_size);
+        assert!(metrics.downloaded_bytes < response_limit);
     }
 
     #[tokio::test]
