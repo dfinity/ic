@@ -70,7 +70,6 @@ impl Registry {
         caller_id: PrincipalId,
         now: SystemTime,
     ) -> Result<NodeId, String> {
-        let is_sent_by_node = payload.node_operator.is_some();
         let node_operator_id = try_get_node_operator_id_for_add_node(&payload, caller_id, now)
             .map_err(|err| format!("{LOG_PREFIX}do_add_node: Aborting node addition: {err}"))?;
 
@@ -257,9 +256,9 @@ impl Registry {
         // Check invariants and then apply mutations
         self.maybe_apply_mutation_internal(mutations);
 
-        if is_sent_by_node {
-            remove_node_registration_approval(node_operator_id, node_id);
-        }
+        // An approval is used up once the node is added, whoever sent the
+        // request.
+        remove_node_registration_approval(node_operator_id, node_id);
 
         println!("{LOG_PREFIX}do_add_node finished: {payload:?}");
 
@@ -1808,6 +1807,28 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("has not approved"), "{error}");
         assert!(registry.get_node(node_id).is_none());
+    }
+
+    #[test]
+    fn should_use_up_approval_when_node_operator_adds_approved_node() {
+        // Arrange: the node operator approves the node, but then sends
+        // add_node itself, without naming a node operator in the payload.
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        payload.node_operator = None;
+        let now = now_system_time();
+        approve_node_registration(now, node_operator_id, node_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_operator_id, now);
+
+        // Assert
+        assert_eq!(result, Ok(node_id));
+        assert_eq!(
+            get_node_registration_approval_expiration(node_operator_id, node_id),
+            None
+        );
     }
 
     #[test]
