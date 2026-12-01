@@ -3247,10 +3247,13 @@ impl StateManager for StateManagerImpl {
                     }
 
                     // Clone the checkpoint if it is verified.
-                    match self
-                        .state_layout
-                        .clone_checkpoint(checkpoint_height, height)
-                    {
+                    let mut thread_pool =
+                        scoped_threadpool::Pool::new(NUMBER_OF_CHECKPOINT_THREADS);
+                    match self.state_layout.clone_checkpoint(
+                        checkpoint_height,
+                        height,
+                        Some(&mut thread_pool),
+                    ) {
                         Ok(_) => {
                             let (state, cp_layout) = load_checkpoint(
                                 &self.state_layout,
