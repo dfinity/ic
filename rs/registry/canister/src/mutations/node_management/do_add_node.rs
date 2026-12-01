@@ -30,6 +30,9 @@ use crate::mutations::node_management::{
     },
     do_remove_node_directly::RemoveNodeDirectlyPayload,
 };
+use crate::node_registration_approvals::{
+    get_node_registration_approval_expiration, remove_node_registration_approval,
+};
 use crate::rate_limits::{commit_add_node_capacity, try_reserve_add_node_capacity};
 use ic_nervous_system_time_helpers::now_system_time;
 use ic_registry_canister_api::{AddNodePayload, NodeRegistrationAttestationCustomData};
@@ -67,11 +70,15 @@ impl Registry {
         caller_id: PrincipalId,
         now: SystemTime,
     ) -> Result<NodeId, String> {
-        let node_operator_record = get_node_operator_record(self, caller_id)
+        let is_sent_by_node = payload.node_operator.is_some();
+        let node_operator_id = try_get_node_operator_id_for_add_node(&payload, caller_id, now)
+            .map_err(|err| format!("{LOG_PREFIX}do_add_node: Aborting node addition: {err}"))?;
+
+        let node_operator_record = get_node_operator_record(self, node_operator_id)
             .map_err(|err| format!("{LOG_PREFIX}do_add_node: Aborting node addition: {err}"))?;
 
         let reservation =
-            self.try_reserve_capacity_for_node_operator_operation(now, caller_id, 1)?;
+            self.try_reserve_capacity_for_node_operator_operation(now, node_operator_id, 1)?;
 
         // Validate keys and get the node id
         let (node_id, valid_pks) = valid_keys_from_payload(&payload)
@@ -120,7 +127,7 @@ impl Registry {
                     RemoveNodeDirectlyPayload {
                         node_id: nodes_with_same_ip[0],
                     },
-                    caller_id,
+                    node_operator_id,
                     Some(node_id),
                 );
             } else {
@@ -134,7 +141,7 @@ impl Registry {
                         RemoveNodeDirectlyPayload {
                             node_id: previous_node_id,
                         },
-                        caller_id,
+                        node_operator_id,
                         // If there are multiple nodes with the same IP, then each of them could in principle be in a (different) subnet.
                         // In that case replacing all different node ids with the same new node isn't an option.
                         // To cover for this corner case, we don't replace the node id but just remove the node and potentially fail.
@@ -170,7 +177,7 @@ impl Registry {
                     .ok_or(format!("{LOG_PREFIX}do_add_node: Node Operator does not have rewardable nodes for {node_reward_type}"))?
             };
 
-            let num_in_registry_same_type = get_node_operator_nodes(self, caller_id)
+            let num_in_registry_same_type = get_node_operator_nodes(self, node_operator_id)
                 .into_iter()
                 .filter_map(|node| node.node_reward_type)
                 .filter(|t| t == &(node_reward_type as i32))
@@ -231,7 +238,7 @@ impl Registry {
         let node_record = NodeRecord {
             xnet: Some(connection_endpoint_from_string(&payload.xnet_endpoint)),
             http: Some(connection_endpoint_from_string(&payload.http_endpoint)),
-            node_operator_id: caller_id.into_vec(),
+            node_operator_id: node_operator_id.into_vec(),
             hostos_version_id: None,
             chip_id,
             public_ipv4_config: ipv4_intf_config,
@@ -249,6 +256,10 @@ impl Registry {
 
         // Check invariants and then apply mutations
         self.maybe_apply_mutation_internal(mutations);
+
+        if is_sent_by_node {
+            remove_node_registration_approval(node_operator_id, node_id);
+        }
 
         println!("{LOG_PREFIX}do_add_node finished: {payload:?}");
 
@@ -373,6 +384,65 @@ pub fn connection_endpoint_from_string(endpoint: &str) -> ConnectionEndpoint {
     }
 }
 
+/// Returns the node operator that a node is added for, after checking that the
+/// caller may add it.
+///
+/// There are two ways to call `add_node`:
+///
+/// - Without `payload.node_operator`, the caller is a node operator, and the
+///   node is added for it. (Whether the caller really is a node operator is
+///   checked later, when its record is looked up.)
+///
+/// - With `payload.node_operator`, the request must be signed with the node
+///   signing key in the payload, i.e. the caller must be the node itself. The
+///   named node operator must have approved the node using `approve_add_node`,
+///   and the node is added for that node operator.
+///
+/// This only derives the node ID from `payload.node_signing_pk`. Validating all
+/// the keys is expensive, so that happens later, once the caller is known to
+/// be allowed to add the node.
+fn try_get_node_operator_id_for_add_node(
+    payload: &AddNodePayload,
+    caller_id: PrincipalId,
+    now: SystemTime,
+) -> Result<PrincipalId, String> {
+    let Some(node_operator_id) = payload.node_operator else {
+        return Ok(caller_id);
+    };
+
+    let node_id = try_derive_node_id_from_payload(payload)?;
+    if caller_id != node_id.get() {
+        return Err(format!(
+            "The payload names node operator {node_operator_id}, so the request must be \
+             signed by the node {node_id} itself, but it was sent by {caller_id}."
+        ));
+    }
+
+    let Some(expiration) = get_node_registration_approval_expiration(node_operator_id, node_id)
+    else {
+        return Err(format!(
+            "Node operator {node_operator_id} has not approved node {node_id}. The node \
+             operator must call approve_add_node first."
+        ));
+    };
+    if expiration <= now {
+        return Err(format!(
+            "The approval of node {node_id} by node operator {node_operator_id} expired at \
+             {expiration:?}. The node operator must call approve_add_node again."
+        ));
+    }
+
+    Ok(node_operator_id)
+}
+
+fn try_derive_node_id_from_payload(payload: &AddNodePayload) -> Result<NodeId, String> {
+    let node_signing_pk = PublicKey::decode(&payload.node_signing_pk[..])
+        .map_err(|e| format!("node_signing_pk is not in the expected format: {e:?}"))?;
+
+    crypto_basicsig_conversions::derive_node_id(&node_signing_pk)
+        .map_err(|e| format!("node signing public key couldn't be converted to a NodeId: {e:?}"))
+}
+
 /// Validates the payload and extracts node's public keys
 fn valid_keys_from_payload(
     payload: &AddNodePayload,
@@ -454,6 +524,7 @@ mod tests {
         invariant_compliant_registry, prepare_registry_with_nodes,
         registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
     };
+    use crate::node_registration_approvals::{APPROVAL_LIFETIME, approve_node_registration};
     use crate::rate_limits::get_available_add_node_capacity;
     use attestation::{LAUNCH_MEASUREMENT_LEN, SevAttestationPackage};
     use attestation_testing::attestation_package::ParsedSevAttestationPackageBuilder;
@@ -514,6 +585,7 @@ mod tests {
             p2p_flow_endpoints: Default::default(),
             prometheus_metrics_endpoint: Default::default(),
             node_reward_type: Some(node_reward_type.to_string()),
+            node_operator: None,
         };
 
         (payload, node_public_keys)
@@ -553,6 +625,7 @@ mod tests {
             p2p_flow_endpoints: Default::default(),
             prometheus_metrics_endpoint: Default::default(),
             node_reward_type: None,
+            node_operator: None,
         };
     }
 
@@ -1630,5 +1703,158 @@ mod tests {
             err.contains("Attestation verification failed"),
             "Expected attestation verification error, got: {err}"
         );
+    }
+
+    // --- Nodes that register themselves ---
+
+    fn registry_with_type1_node_operator(node_operator_id: PrincipalId) -> Registry {
+        let mut registry = invariant_compliant_registry(0);
+        let node_operator_record = NodeOperatorRecord {
+            max_rewardable_nodes: btreemap! { "type1".to_string() => 1 },
+            ..Default::default()
+        };
+        registry.maybe_apply_mutation_internal(vec![insert(
+            make_node_operator_record_key(node_operator_id),
+            node_operator_record.encode_to_vec(),
+        )]);
+        registry
+    }
+
+    /// Returns a payload that names `node_operator_id`, and the ID of the node
+    /// that must send it.
+    fn prepare_node_signed_add_node_payload(
+        node_operator_id: PrincipalId,
+    ) -> (AddNodePayload, NodeId) {
+        let (mut payload, _) = prepare_add_node_payload(1, NodeRewardType::Type1);
+        payload.node_operator = Some(node_operator_id);
+        let node_id = try_derive_node_id_from_payload(&payload).unwrap();
+        (payload, node_id)
+    }
+
+    #[test]
+    fn should_succeed_for_approved_node_adding_itself() {
+        // Arrange
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let now = now_system_time();
+        approve_node_registration(now, node_operator_id, node_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_id.get(), now);
+
+        // Assert: the node is added for the approving node operator, and the
+        // approval is used up.
+        assert_eq!(result, Ok(node_id));
+        let node_record = registry.get_node_or_panic(node_id);
+        assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
+        assert_eq!(
+            get_node_registration_approval_expiration(node_operator_id, node_id),
+            None
+        );
+    }
+
+    #[test]
+    fn should_fail_for_node_adding_itself_without_approval() {
+        // Arrange
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_id.get(), now_system_time());
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.contains("has not approved"), "{error}");
+        assert!(error.contains(&node_id.to_string()), "{error}");
+        assert!(registry.get_node(node_id).is_none());
+    }
+
+    #[test]
+    fn should_fail_for_node_adding_itself_with_expired_approval() {
+        // Arrange
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let approval_time = now_system_time();
+        approve_node_registration(approval_time, node_operator_id, node_id);
+
+        // Act
+        let result =
+            registry.do_add_node_(payload, node_id.get(), approval_time + APPROVAL_LIFETIME);
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.contains("expired"), "{error}");
+        assert!(registry.get_node(node_id).is_none());
+    }
+
+    #[test]
+    fn should_fail_for_node_adding_itself_with_approval_by_other_node_operator() {
+        // Arrange: another node operator approves the node, but the payload
+        // names node_operator_id.
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let other_node_operator_id = PrincipalId::new_user_test_id(1);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let now = now_system_time();
+        approve_node_registration(now, other_node_operator_id, node_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_id.get(), now);
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.contains("has not approved"), "{error}");
+        assert!(registry.get_node(node_id).is_none());
+    }
+
+    #[test]
+    fn should_fail_if_node_operator_is_named_but_node_does_not_send_request() {
+        // Arrange: the node operator sends the request, but names itself in
+        // the payload, which is reserved for requests sent by the node.
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let now = now_system_time();
+        approve_node_registration(now, node_operator_id, node_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_operator_id, now);
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.contains("must be signed by the node"), "{error}");
+        assert!(registry.get_node(node_id).is_none());
+        assert_eq!(
+            get_node_registration_approval_expiration(node_operator_id, node_id),
+            Some(now + APPROVAL_LIFETIME)
+        );
+    }
+
+    #[test]
+    fn should_succeed_for_approved_node_adding_itself_with_valid_sev_attestation() {
+        // Arrange
+        let node_operator_id = PrincipalId::new_user_test_id(0);
+        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        add_elected_measurement_to_registry(&mut registry, &SEV_TEST_MEASUREMENT);
+        let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        payload.node_registration_attestation = Some(create_mock_sev_attestation_package(
+            &payload.node_signing_pk,
+            SEV_TEST_MEASUREMENT,
+            SEV_TEST_CHIP_ID,
+        ));
+        let now = now_system_time();
+        approve_node_registration(now, node_operator_id, node_id);
+
+        // Act
+        let result = registry.do_add_node_(payload, node_id.get(), now);
+
+        // Assert
+        assert_eq!(result, Ok(node_id));
+        let node_record = registry.get_node_or_panic(node_id);
+        assert_eq!(node_record.chip_id, Some(SEV_TEST_CHIP_ID.to_vec()));
+        assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
     }
 }
