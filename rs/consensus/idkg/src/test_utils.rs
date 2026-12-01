@@ -106,7 +106,6 @@ pub(crate) struct TestIDkgBlockReader {
     height: Height,
     requested_transcripts: Vec<IDkgTranscriptParamsRef>,
     source_subnet_xnet_transcripts: Vec<IDkgTranscriptParamsRef>,
-    target_subnet_xnet_transcripts: Vec<IDkgTranscriptParamsRef>,
     idkg_transcripts: BTreeMap<TranscriptRef, IDkgTranscript>,
     idkg_payloads: BTreeMap<Height, IDkgPayload>,
     fail_to_resolve: bool,
@@ -171,14 +170,6 @@ impl TestIDkgBlockReader {
         self
     }
 
-    pub(crate) fn with_target_subnet_xnet_transcripts(
-        mut self,
-        refs: Vec<IDkgTranscriptParamsRef>,
-    ) -> Self {
-        self.target_subnet_xnet_transcripts = refs;
-        self
-    }
-
     pub(crate) fn with_fail_to_resolve(mut self) -> Self {
         self.fail_to_resolve = true;
         self
@@ -216,12 +207,6 @@ impl IDkgBlockReader for TestIDkgBlockReader {
         &self,
     ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
         Box::new(self.source_subnet_xnet_transcripts.iter())
-    }
-
-    fn target_subnet_xnet_transcripts(
-        &self,
-    ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
-        Box::new(self.target_subnet_xnet_transcripts.iter())
     }
 
     fn transcript_as_ref(

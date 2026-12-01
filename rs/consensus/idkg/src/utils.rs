@@ -115,19 +115,6 @@ impl IDkgBlockReader for IDkgBlockReaderImpl {
             })
     }
 
-    fn target_subnet_xnet_transcripts(
-        &self,
-    ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
-        self.chain
-            .tip()
-            .payload
-            .as_ref()
-            .as_idkg()
-            .map_or(Box::new(std::iter::empty()), |idkg_payload| {
-                Box::new(idkg_payload.iter_xnet_transcripts_target_subnet())
-            })
-    }
-
     fn transcript_as_ref(
         &self,
         transcript_ref: &TranscriptRef,

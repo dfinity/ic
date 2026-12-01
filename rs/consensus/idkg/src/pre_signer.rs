@@ -120,11 +120,6 @@ impl IDkgPreSignerImpl {
         transcript_loader: &dyn IDkgTranscriptLoader,
         block_reader: &dyn IDkgBlockReader,
     ) -> IDkgChangeSet {
-        let mut target_subnet_xnet_transcripts = BTreeSet::new();
-        for transcript_params_ref in block_reader.target_subnet_xnet_transcripts() {
-            target_subnet_xnet_transcripts.insert(transcript_params_ref.transcript_id);
-        }
-
         let requested = block_reader.requested_transcripts().collect::<Vec<_>>();
 
         self.thread_pool.install(|| {
@@ -144,7 +139,7 @@ impl IDkgPreSignerImpl {
                     self.resolve_ref(transcript_params_ref, block_reader, "send_dealings")
                 })
                 .flat_map(|transcript_params| {
-                    if target_subnet_xnet_transcripts.contains(&transcript_params.transcript_id()) {
+                    if transcript_params.transcript_id().source_subnet() != &self.subnet_id {
                         self.metrics
                             .pre_sign_errors_inc("create_dealing_for_xnet_transcript");
                         warn!(
@@ -1580,8 +1575,7 @@ mod tests {
                 // transcript 1 has NODE_1 as a dealer
                 let t1 = create_transcript_param(&key_id, id_1, &[NODE_1], &[NODE_1]);
                 let block_reader =
-                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1.clone()])
-                        .with_target_subnet_xnet_transcripts(vec![t1.transcript_params_ref]);
+                    TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t1]);
                 let transcript_loader: TestIDkgTranscriptLoader = Default::default();
 
                 let change_set =
@@ -2289,10 +2283,8 @@ mod tests {
         // The block requests transcripts 2, 3
         let t2 = create_transcript_param(&key_id, id_2, &[NODE_2], &[NODE_3]);
         let t3 = create_transcript_param(&key_id, id_3, &[NODE_2], &[NODE_3]);
-        let block_reader = TestIDkgBlockReader::for_pre_signer_test(
-            Height::from(100),
-            vec![t2.clone(), t3.clone()],
-        );
+        let block_reader =
+            TestIDkgBlockReader::for_pre_signer_test(Height::from(100), vec![t2.clone(), t3]);
 
         // A dealing for a transcript that is requested by finalized block,
         // and we already have the dealing(share accepted)
@@ -2427,8 +2419,7 @@ mod tests {
 
                 let block_reader = block_reader
                     .clone()
-                    .with_source_subnet_xnet_transcripts(vec![t2.transcript_params_ref])
-                    .with_target_subnet_xnet_transcripts(vec![t3.transcript_params_ref]);
+                    .with_source_subnet_xnet_transcripts(vec![t2.transcript_params_ref]);
                 let change_set = pre_signer.validate_dealing_support(&idkg_pool, &block_reader);
                 assert_eq!(change_set.len(), 3);
                 assert!(is_handle_invalid(
