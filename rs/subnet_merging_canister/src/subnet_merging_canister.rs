@@ -3,8 +3,9 @@
 use crate::canister_state;
 use crate::registry;
 use crate::validation::{
-    Cup, check_distinct_subnets, check_merged, check_root_hash, decode_manifest_of,
-    decode_merged_cup, halting_cup_registry_version, merge, verify_halting_cup,
+    Cup, check_distinct_subnets, check_halts, check_merged, check_root_hash, check_source_deleted,
+    decode_manifest_of, halting_cup_registry_version, merge, merged_cup_from_registry,
+    verify_halting_cup,
 };
 use candid::{CandidType, Deserialize, Principal};
 use ic_cdk::{
@@ -28,7 +29,6 @@ pub enum Artifact {
     SourceManifest,
     DestinationCup,
     DestinationManifest,
-    MergedCup,
     MergedManifest,
 }
 
@@ -46,9 +46,17 @@ pub struct AppendChunkArgs {
 pub struct SubmitMergeArgs {
     pub source_subnet_id: Principal,
     pub destination_subnet_id: Principal,
+    /// The registry version at which the destination subnet was recovered from
+    /// the merged state, i.e. at which its CUP contents were changed for the
+    /// recovery. The CUP it was recovered from is the merged CUP.
+    pub merged_registry_version: u64,
+    /// The registry version at which the source subnet was deleted.
+    pub source_deletion_registry_version: u64,
 }
 
-/// A CUP of a recorded merge, as read from its content.
+/// A CUP of a recorded merge: for the CUPs the source and destination subnets
+/// halted at, as read from their signed contents; for the merged CUP, as read
+/// from the CUP contents of the destination subnet in the registry.
 #[derive(Clone, Debug, Eq, PartialEq, CandidType, Deserialize)]
 pub struct CupInfo {
     /// The subnet of the CUP.
@@ -57,10 +65,10 @@ pub struct CupInfo {
     /// The batch time of the state the CUP refers to, in nanoseconds since the
     /// Unix epoch.
     pub time_nanos: u64,
-    /// The registry version of the DKG summary of the CUP: the version whose
-    /// subnet record decides whether the subnet halts at the CUP or, for a CUP
-    /// created from the registry, the version at which the registry got the
-    /// contents of the CUP.
+    /// For a CUP a subnet halted at, the registry version of the DKG summary of
+    /// the CUP, i.e. the version whose subnet record decides whether the subnet
+    /// halts at the CUP. For the merged CUP, the version at which the registry
+    /// got the contents of the CUP.
     pub registry_version: u64,
     #[serde(with = "serde_bytes")]
     pub state_hash: Vec<u8>,
@@ -76,6 +84,8 @@ pub struct Merge {
     /// The CUP the destination subnet is recovered from, which refers to the
     /// merged state.
     pub merged_cup: CupInfo,
+    /// The registry version at which the source subnet was deleted.
+    pub source_deletion_registry_version: u64,
 }
 
 #[init]
@@ -146,6 +156,8 @@ async fn submit_merge(
     SubmitMergeArgs {
         source_subnet_id,
         destination_subnet_id,
+        merged_registry_version,
+        source_deletion_registry_version,
     }: SubmitMergeArgs,
 ) {
     let caller = whitelisted_caller();
@@ -171,8 +183,23 @@ async fn submit_merge(
     .await
     .map_err(destination)
     .unwrap_or_else(invalid);
-    let merged_cup = with_staged(caller, stamp, Artifact::MergedCup, decode_merged_cup);
-    end_step("verifying the CUPs").await;
+    let merged_cup = recovery_cup(
+        destination_subnet_id,
+        merged_registry_version,
+        &destination_cup,
+    )
+    .await
+    .map_err(destination)
+    .unwrap_or_else(invalid);
+    check_not_recovered_until_deleted(
+        source_subnet_id,
+        source_deletion_registry_version,
+        &source_cup,
+    )
+    .await
+    .map_err(source)
+    .unwrap_or_else(invalid);
+    end_step("checking the CUPs against the registry").await;
 
     let source_manifest = validated_manifest(caller, stamp, Artifact::SourceManifest, &source_cup)
         .map_err(source)
@@ -228,6 +255,7 @@ async fn submit_merge(
         source_cup: source_cup.into_info(source_subnet_id),
         destination_cup: destination_cup.into_info(destination_subnet_id),
         merged_cup: merged_cup.into_info(destination_subnet_id),
+        source_deletion_registry_version,
     };
     canister_state::record_merge(source_subnet_id, merge, artifacts);
     log_step("checking the merged manifest and recording the merge");
@@ -247,8 +275,8 @@ fn check_not_recorded(source_subnet_id: Principal) {
 
 /// Verifies `cup`, the CUP artifact of `subnet_id` that `caller` has staged,
 /// against the public key that the registry holds for `subnet_id` at the
-/// registry version of `cup`, trapping if the staging of `caller` changed since
-/// it had `stamp`.
+/// registry version of `cup`, and checks that `subnet_id` halts at `cup`,
+/// trapping if the staging of `caller` changed since it had `stamp`.
 ///
 /// The registry holds the public key at that version even if `subnet_id` was
 /// deleted or got a new key since, e.g. when it was recovered.
@@ -262,9 +290,58 @@ async fn verified_halting_cup(
         Ok(halting_cup_registry_version(bytes))
     })?;
     let subnet_public_key = registry::subnet_public_key(subnet_id, registry_version).await?;
-    with_staged(caller, stamp, cup, |bytes| {
+    let verified_cup = with_staged(caller, stamp, cup, |bytes| {
         Ok(verify_halting_cup(bytes, &subnet_public_key))
-    })
+    })?;
+    let subnet_record = registry::subnet_record(subnet_id, registry_version).await?;
+    check_halts(&subnet_record, &verified_cup)?;
+    Ok(verified_cup)
+}
+
+/// The CUP that `destination_subnet_id` was recovered from at registry version
+/// `merged_registry_version`, checking that it was recovered from no other CUP
+/// after halting at `destination_cup` (see `merged_cup_from_registry`).
+async fn recovery_cup(
+    destination_subnet_id: Principal,
+    merged_registry_version: u64,
+    destination_cup: &Cup,
+) -> Result<Cup, String> {
+    let recovery = registry::cup_contents(destination_subnet_id, merged_registry_version).await?;
+    let previous_version = registry::cup_contents(
+        destination_subnet_id,
+        merged_registry_version.saturating_sub(1),
+    )
+    .await?
+    .map(|previous| previous.version);
+    merged_cup_from_registry(
+        merged_registry_version,
+        recovery,
+        previous_version,
+        destination_cup,
+    )
+}
+
+/// Checks that `source_subnet_id` was deleted at registry version
+/// `deletion_registry_version` and not recovered after halting at `source_cup`
+/// (see `check_source_deleted`).
+async fn check_not_recovered_until_deleted(
+    source_subnet_id: Principal,
+    deletion_registry_version: u64,
+    source_cup: &Cup,
+) -> Result<(), String> {
+    let at_deletion = registry::cup_contents(source_subnet_id, deletion_registry_version).await?;
+    let before_deletion_version = registry::cup_contents(
+        source_subnet_id,
+        deletion_registry_version.saturating_sub(1),
+    )
+    .await?
+    .map(|before_deletion| before_deletion.version);
+    check_source_deleted(
+        deletion_registry_version,
+        at_deletion,
+        before_deletion_version,
+        source_cup,
+    )
 }
 
 /// Decodes `manifest`, a manifest artifact `caller` has staged, and checks that

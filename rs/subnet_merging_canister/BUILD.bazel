@@ -22,10 +22,16 @@ DEPENDENCIES = [
     "@crate_index//:serde_bytes",
 ]
 
+MACRO_DEPENDENCIES = [
+    # Keep sorted.
+    "@crate_index//:async-trait",
+]
+
 rust_library(
     name = "subnet_merging_canister",
     srcs = glob(["src/**/*.rs"]),
     crate_name = "ic_subnet_merging_canister",
+    proc_macro_deps = MACRO_DEPENDENCIES,
     deps = DEPENDENCIES,
 )
 
@@ -34,6 +40,7 @@ rust_canister(
     srcs = glob(["src/**/*.rs"]),
     crate_name = "ic_subnet_merging_canister",
     crate_root = "src/lib.rs",
+    proc_macro_deps = MACRO_DEPENDENCIES,
     service_file = ":subnet_merging_canister.did",
     deps = DEPENDENCIES,
 )
@@ -43,6 +50,7 @@ rust_test(
     srcs = glob(["src/**/*.rs"]),
     compile_data = [":subnet_merging_canister.did"],
     crate_name = "ic_subnet_merging_canister",
+    proc_macro_deps = MACRO_DEPENDENCIES,
     deps = DEPENDENCIES + [
         "@crate_index//:candid_parser",
     ],

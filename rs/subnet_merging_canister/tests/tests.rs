@@ -6,8 +6,15 @@ use candid::{CandidType, Decode, Encode, Principal};
 use ic_base_types::{PrincipalId, SubnetId};
 use ic_nns_constants::{GOVERNANCE_CANISTER_ID, REGISTRY_CANISTER_ID};
 use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
+use ic_protobuf::registry::subnet::v1::{
+    CatchUpPackageContents, GenesisArgs, RecoveryArgs, SubnetRecord,
+    catch_up_package_contents::CupType,
+};
 use ic_protobuf::types::v1 as pb;
-use ic_registry_keys::make_crypto_threshold_signing_pubkey_key;
+use ic_registry_keys::{
+    make_catch_up_package_contents_key, make_crypto_threshold_signing_pubkey_key,
+    make_subnet_record_key,
+};
 use ic_registry_transport::{
     delete, deserialize_atomic_mutate_response, deserialize_get_latest_version_response, insert,
     pb::v1::{RegistryAtomicMutateRequest, RegistryMutation},
@@ -40,6 +47,7 @@ use ic_verify_bls_signature::PrivateKey;
 use pocket_ic::common::rest::{IcpFeatures, IcpFeaturesConfig};
 use pocket_ic::{PocketIc, PocketIcBuilder, RejectResponse};
 use prost::Message;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -73,19 +81,22 @@ const MAINNET_SIZED_CANISTER_FILES: [(&str, u64); 5] = [
 /// `rs/config/src/subnet_config.rs`). System subnets allow more.
 const MAX_INSTRUCTIONS_PER_UPDATE_CALL: u64 = 40_000_000_000;
 
-/// The registry version at which the registry canister gets the public keys of
-/// the subnets of the tests, below the registry versions of the CUPs of the
-/// merges, and above the registry versions PocketIC sets up its subnets at.
-const KEYS_REGISTRY_VERSION: u64 = 90;
+/// The registry version at which the registry canister gets the records of the
+/// subnets of the tests (their public keys, subnet records and CUP contents),
+/// above the registry versions PocketIC sets up its own subnets at.
+const SUBNETS_REGISTRY_VERSION: u64 = 90;
+
+/// The registry version from which on the subnets of the tests halt at their
+/// next CUP, below the registry versions of the CUPs of the merges.
+const HALT_REGISTRY_VERSION: u64 = 95;
 
 /// The registry version at which the destination subnet gets a new key in the
-/// registry canister, as when a subnet is recovered with a new key, above the
-/// registry versions of the CUPs of the merges.
+/// registry canister, as when a subnet is recovered with a new key.
 const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
 
-/// The registry version at which the registry canister deletes the public keys
-/// of the source subnets, as when they are deleted after their merges.
-const SOURCE_KEYS_DELETED_REGISTRY_VERSION: u64 = 106;
+/// The registry version of the CUP of the source subnet of `Submission::new`.
+/// The other registry versions of the merge follow it, see `Submission`.
+const MERGE_REGISTRY_VERSION: u64 = 100;
 
 fn private_key(seed: u8) -> PrivateKey {
     let mut bytes = [0; 32];
@@ -100,6 +111,45 @@ fn subnet_id(id: u64) -> Principal {
 /// The registry key of the public key of `subnet_id`.
 fn public_key_registry_key(subnet_id: Principal) -> String {
     make_crypto_threshold_signing_pubkey_key(SubnetId::from(PrincipalId(subnet_id)))
+}
+
+/// The registry key of the subnet record of `subnet_id`.
+fn subnet_record_registry_key(subnet_id: Principal) -> String {
+    make_subnet_record_key(SubnetId::from(PrincipalId(subnet_id)))
+}
+
+/// The registry key of the CUP contents of `subnet_id`.
+fn cup_contents_registry_key(subnet_id: Principal) -> String {
+    make_catch_up_package_contents_key(SubnetId::from(PrincipalId(subnet_id)))
+}
+
+/// The registry value of a subnet record, which makes the subnet halt at its
+/// next CUP if `halt_at_cup_height` is set.
+fn subnet_record_registry_value(halt_at_cup_height: bool) -> Vec<u8> {
+    SubnetRecord {
+        halt_at_cup_height,
+        ..Default::default()
+    }
+    .encode_to_vec()
+}
+
+/// The registry value of the CUP contents of a subnet: the genesis CUP if
+/// `recovery` is `None`, and otherwise the CUP the subnet is recovered from,
+/// with the height, time and state hash of `recovery`.
+fn cup_contents_registry_value(recovery: Option<&CupInfo>) -> Vec<u8> {
+    let cup_type = match recovery {
+        None => CupType::Genesis(GenesisArgs {}),
+        Some(cup) => CupType::Recovery(RecoveryArgs {
+            height: cup.height,
+            time: cup.time_nanos,
+            state_hash: cup.state_hash.clone(),
+        }),
+    };
+    CatchUpPackageContents {
+        cup_type: Some(cup_type),
+        ..Default::default()
+    }
+    .encode_to_vec()
 }
 
 /// The registry value of the public key of `key`.
@@ -199,18 +249,25 @@ fn mainnet_sized_manifest(canister_ids: Range<u64>, system_metadata: &[u8]) -> M
     builder.build().unwrap()
 }
 
-/// The artifacts of a merge, and the CUPs the canister is expected to record
-/// for it.
+/// The artifacts of a merge and the registry versions it is submitted with, and
+/// the merge the canister is expected to record for it.
+///
+/// The registry versions of a merge are consecutive: the CUP of the source
+/// subnet, the CUP of the destination subnet, the recovery of the destination
+/// subnet from the merged state (`merged_registry_version`) and the deletion of
+/// the source subnet (`source_deletion_registry_version`), which
+/// `TestRegistry::with_merge` adds to the registry.
 #[derive(Clone)]
 struct Submission {
     source_subnet_id: Principal,
     destination_subnet_id: Principal,
+    merged_registry_version: u64,
+    source_deletion_registry_version: u64,
     artifacts: Vec<(Artifact, Vec<u8>)>,
     expected: Merge,
 }
 
-/// The keys of the subnets, which the tests add to the registry canister, see
-/// `Keys::registry_mutations`.
+/// The keys of the subnets, which `TestRegistry` adds to the registry canister.
 struct Keys {
     /// The key of the source subnets `subnet_id(1)` and `subnet_id(3)`.
     source: PrivateKey,
@@ -231,50 +288,150 @@ impl Keys {
         }
     }
 
-    /// The mutations of the registry canister at `version`, so that it holds
-    /// the keys of the subnets from `KEYS_REGISTRY_VERSION` on, a new key of the
-    /// destination subnet from `NEW_DESTINATION_KEY_REGISTRY_VERSION` on, and
-    /// the keys of the source subnets until
-    /// `SOURCE_KEYS_DELETED_REGISTRY_VERSION`. The other versions change a key
-    /// of their own, as every registry version changes something.
-    fn registry_mutations(&self, version: u64) -> Vec<RegistryMutation> {
-        let source_subnet_ids = [subnet_id(1), subnet_id(3)];
-        let destination_key = public_key_registry_key(subnet_id(2));
-        match version {
-            KEYS_REGISTRY_VERSION => source_subnet_ids
-                .iter()
-                .map(|subnet_id| {
+    /// The key of the destination subnet at registry version `version`.
+    fn destination_at(&self, version: u64) -> &PrivateKey {
+        if version < NEW_DESTINATION_KEY_REGISTRY_VERSION {
+            &self.destination
+        } else {
+            &self.new_destination
+        }
+    }
+}
+
+/// The mutations that the tests apply to the registry canister, by registry
+/// version.
+struct TestRegistry {
+    mutations: BTreeMap<u64, Vec<RegistryMutation>>,
+}
+
+impl TestRegistry {
+    /// A registry with the source subnets `subnet_id(1)` and `subnet_id(3)` and
+    /// the destination subnet `subnet_id(2)` from `SUBNETS_REGISTRY_VERSION` on,
+    /// which halt at their next CUP from `HALT_REGISTRY_VERSION` on, with the
+    /// keys of `keys`.
+    ///
+    /// The subnets are not in the subnet list, so that the registry canister
+    /// does not check the invariants of subnets for them (e.g. that they have
+    /// nodes).
+    fn new(keys: &Keys) -> Self {
+        let mut registry = Self {
+            mutations: BTreeMap::new(),
+        };
+        for (subnet_id, key) in [
+            (subnet_id(1), &keys.source),
+            (subnet_id(2), &keys.destination),
+            (subnet_id(3), &keys.source),
+        ] {
+            registry.add(
+                SUBNETS_REGISTRY_VERSION,
+                [
                     insert(
-                        public_key_registry_key(*subnet_id),
-                        public_key_registry_value(&self.source),
-                    )
-                })
-                .chain([insert(
-                    &destination_key,
-                    public_key_registry_value(&self.destination),
-                )])
-                .collect(),
-            NEW_DESTINATION_KEY_REGISTRY_VERSION => vec![update(
-                &destination_key,
-                public_key_registry_value(&self.new_destination),
+                        public_key_registry_key(subnet_id),
+                        public_key_registry_value(key),
+                    ),
+                    insert(
+                        subnet_record_registry_key(subnet_id),
+                        subnet_record_registry_value(false),
+                    ),
+                    insert(
+                        cup_contents_registry_key(subnet_id),
+                        cup_contents_registry_value(None),
+                    ),
+                ],
+            );
+            registry.add(
+                HALT_REGISTRY_VERSION,
+                [update(
+                    subnet_record_registry_key(subnet_id),
+                    subnet_record_registry_value(true),
+                )],
+            );
+        }
+        registry.add(
+            NEW_DESTINATION_KEY_REGISTRY_VERSION,
+            [update(
+                public_key_registry_key(subnet_id(2)),
+                public_key_registry_value(&keys.new_destination),
             )],
-            SOURCE_KEYS_DELETED_REGISTRY_VERSION => source_subnet_ids
-                .iter()
-                .map(|subnet_id| delete(public_key_registry_key(*subnet_id)))
-                .collect(),
-            _ => vec![upsert(
-                "subnet_merging_canister_test",
-                version.to_be_bytes(),
+        );
+        registry
+    }
+
+    /// Adds the recovery of the destination subnet of `merge` from its merged
+    /// CUP and the deletion of its source subnet.
+    fn with_merge(self, merge: &Submission) -> Self {
+        self.with_recovery(
+            merge.destination_subnet_id,
+            merge.merged_registry_version,
+            &merge.expected.merged_cup,
+        )
+        .with_deletion(
+            merge.source_subnet_id,
+            merge.source_deletion_registry_version,
+        )
+    }
+
+    /// Adds the recovery of `subnet_id` at registry version `version` from the
+    /// CUP with the height, time and state hash of `cup`.
+    fn with_recovery(mut self, subnet_id: Principal, version: u64, cup: &CupInfo) -> Self {
+        self.add(
+            version,
+            [update(
+                cup_contents_registry_key(subnet_id),
+                cup_contents_registry_value(Some(cup)),
             )],
+        );
+        self
+    }
+
+    /// Adds the deletion of `subnet_id` at registry version `version`, which
+    /// deletes its records, like `do_delete_subnet` of the registry canister.
+    fn with_deletion(mut self, subnet_id: Principal, version: u64) -> Self {
+        self.add(
+            version,
+            [
+                delete(public_key_registry_key(subnet_id)),
+                delete(subnet_record_registry_key(subnet_id)),
+                delete(cup_contents_registry_key(subnet_id)),
+            ],
+        );
+        self
+    }
+
+    fn add(&mut self, version: u64, mutations: impl IntoIterator<Item = RegistryMutation>) {
+        self.mutations.entry(version).or_default().extend(mutations);
+    }
+
+    /// Applies the mutations to the registry canister of `pic`, each at its
+    /// registry version, filling the registry versions in between with
+    /// mutations of a key of their own.
+    fn apply(&self, pic: &PocketIc) {
+        let first_version = latest_registry_version(pic) + 1;
+        let last_version = *self.mutations.keys().last().unwrap();
+        assert!(
+            first_version <= *self.mutations.keys().next().unwrap(),
+            "PocketIC set up the registry at version {}, not below the versions of the tests",
+            first_version - 1
+        );
+        for version in first_version..=last_version {
+            let mutations = self.mutations.get(&version).cloned().unwrap_or_else(|| {
+                vec![upsert(
+                    "subnet_merging_canister_test",
+                    version.to_be_bytes(),
+                )]
+            });
+            mutate_registry(pic, mutations);
+            assert_eq!(latest_registry_version(pic), version);
         }
     }
 }
 
 impl Submission {
-    /// A valid merge. The registry no longer holds the key of its source
-    /// subnet, and holds a new key of its destination subnet, so the CUPs of
-    /// the two subnets verify only against the keys the registry held at their
-    /// registry versions.
+    /// A valid merge of `subnet_id(1)` into `subnet_id(2)`, at registry versions
+    /// from `MERGE_REGISTRY_VERSION` on. The registry no longer holds the key of
+    /// its source subnet, which is deleted, and holds a new key of its
+    /// destination subnet, so the CUPs of the two subnets verify only against
+    /// the keys the registry held at their registry versions.
     fn new(keys: &Keys) -> Self {
         let source_manifest = manifest(&[
             ("canister_states/00000000001000000101/canister.pbuf", b"c2"),
@@ -284,14 +441,22 @@ impl Submission {
             ("canister_states/00000000000000010101/canister.pbuf", b"c1"),
             ("system_metadata.pbuf", b"destination"),
         ]);
-        Self::with_manifests(keys, subnet_id(1), &source_manifest, &destination_manifest)
+        Self::with_manifests(
+            keys,
+            subnet_id(1),
+            MERGE_REGISTRY_VERSION,
+            &source_manifest,
+            &destination_manifest,
+        )
     }
 
-    /// Like `new`, but of `source_subnet_id`, for mainnet-sized states with
-    /// the canisters of the given IDs.
+    /// Like `new`, but of `source_subnet_id`, at registry versions from
+    /// `registry_version` on, for mainnet-sized states with the canisters of
+    /// the given IDs.
     fn mainnet_sized(
         keys: &Keys,
         source_subnet_id: Principal,
+        registry_version: u64,
         source_canister_ids: Range<u64>,
         destination_canister_ids: Range<u64>,
     ) -> Self {
@@ -300,44 +465,50 @@ impl Submission {
         Self::with_manifests(
             keys,
             source_subnet_id,
+            registry_version,
             &source_manifest,
             &destination_manifest,
         )
     }
 
-    /// Like `new`, but of `source_subnet_id`, for states with the given
-    /// manifests.
+    /// Like `new`, but of `source_subnet_id`, at registry versions from
+    /// `registry_version` on, for states with the given manifests.
     fn with_manifests(
         keys: &Keys,
         source_subnet_id: Principal,
+        registry_version: u64,
         source_manifest: &Manifest,
         destination_manifest: &Manifest,
     ) -> Self {
         let destination_subnet_id = subnet_id(2);
         let merged_manifest = merge_manifests(destination_manifest, source_manifest).unwrap();
+        let merged_registry_version = registry_version + 2;
+        let source_deletion_registry_version = registry_version + 3;
         let expected = Merge {
             source_cup: CupInfo {
                 subnet_id: source_subnet_id,
                 height: 1_000,
                 time_nanos: 10,
-                registry_version: 100,
+                registry_version,
                 state_hash: manifest_hash(source_manifest).to_vec(),
             },
             destination_cup: CupInfo {
                 subnet_id: destination_subnet_id,
                 height: 2_000,
                 time_nanos: 20,
-                registry_version: 101,
+                registry_version: registry_version + 1,
                 state_hash: manifest_hash(destination_manifest).to_vec(),
             },
             merged_cup: CupInfo {
                 subnet_id: destination_subnet_id,
                 height: 2_100,
                 time_nanos: 30,
-                registry_version: 102,
+                registry_version: merged_registry_version,
                 state_hash: manifest_hash(&merged_manifest).to_vec(),
             },
+            source_deletion_registry_version,
         };
+        let destination_key = keys.destination_at(expected.destination_cup.registry_version);
         let artifacts = vec![
             (
                 Artifact::SourceCup,
@@ -346,18 +517,19 @@ impl Submission {
             (Artifact::SourceManifest, encode_manifest(source_manifest)),
             (
                 Artifact::DestinationCup,
-                cup(&expected.destination_cup, Some(&keys.destination)),
+                cup(&expected.destination_cup, Some(destination_key)),
             ),
             (
                 Artifact::DestinationManifest,
                 encode_manifest(destination_manifest),
             ),
-            (Artifact::MergedCup, cup(&expected.merged_cup, None)),
             (Artifact::MergedManifest, encode_manifest(&merged_manifest)),
         ];
         Self {
             source_subnet_id,
             destination_subnet_id,
+            merged_registry_version,
+            source_deletion_registry_version,
             artifacts,
             expected,
         }
@@ -376,6 +548,15 @@ impl Submission {
         self.artifacts.retain(|(a, _)| *a != artifact);
         self
     }
+
+    fn args(&self) -> SubmitMergeArgs {
+        SubmitMergeArgs {
+            source_subnet_id: self.source_subnet_id,
+            destination_subnet_id: self.destination_subnet_id,
+            merged_registry_version: self.merged_registry_version,
+            source_deletion_registry_version: self.source_deletion_registry_version,
+        }
+    }
 }
 
 struct Setup {
@@ -388,9 +569,9 @@ struct Setup {
 
 impl Setup {
     /// Installs the subnet merging canister on an application subnet, next to
-    /// an NNS subnet with the registry canister, which then gets the keys of
-    /// `keys` (see `Keys::registry_mutations`).
-    fn new(keys: &Keys) -> Self {
+    /// an NNS subnet with the registry canister, to which `registry` is
+    /// applied.
+    fn new(registry: &TestRegistry) -> Self {
         let pic = PocketIcBuilder::new()
             .with_icp_features(IcpFeatures {
                 registry: Some(IcpFeaturesConfig::DefaultConfig),
@@ -401,16 +582,7 @@ impl Setup {
         let controller = Principal::self_authenticating(b"controller");
         let uploader = Principal::self_authenticating(b"uploader");
 
-        let first_version = latest_registry_version(&pic) + 1;
-        assert!(
-            first_version <= KEYS_REGISTRY_VERSION,
-            "PocketIC set up the registry at version {}, not below KEYS_REGISTRY_VERSION",
-            first_version - 1
-        );
-        for version in first_version..=SOURCE_KEYS_DELETED_REGISTRY_VERSION {
-            mutate_registry(&pic, keys.registry_mutations(version));
-            assert_eq!(latest_registry_version(&pic), version);
-        }
+        registry.apply(&pic);
 
         let application_subnet = pic.topology().get_app_subnets()[0];
         let canister_id = pic.create_canister_on_subnet(Some(controller), None, application_subnet);
@@ -488,16 +660,9 @@ impl Setup {
     }
 
     fn submit(&self, merge: &Submission) -> Result<(), String> {
-        self.update(
-            self.uploader,
-            "submit_merge",
-            &SubmitMergeArgs {
-                source_subnet_id: merge.source_subnet_id,
-                destination_subnet_id: merge.destination_subnet_id,
-            },
-        )
-        .map(|reply| Decode!(&reply, ()).unwrap())
-        .map_err(|err| err.reject_message)
+        self.update(self.uploader, "submit_merge", &merge.args())
+            .map(|reply| Decode!(&reply, ()).unwrap())
+            .map_err(|err| err.reject_message)
     }
 
     fn upload_and_submit(&self, merge: &Submission) -> Result<(), String> {
@@ -588,8 +753,8 @@ fn mutate_registry(pic: &PocketIc, mutations: Vec<RegistryMutation>) {
 #[test]
 fn records_a_valid_merge() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
     let merge = Submission::new(&keys);
+    let setup = Setup::new(&TestRegistry::new(&keys).with_merge(&merge));
 
     setup.upload(&merge.artifacts);
     let expected_sizes: Vec<_> = merge
@@ -623,8 +788,8 @@ fn records_a_valid_merge() {
 #[test]
 fn only_whitelisted_principals_can_upload_and_submit() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
     let merge = Submission::new(&keys);
+    let setup = Setup::new(&TestRegistry::new(&keys).with_merge(&merge));
     let stranger = Principal::self_authenticating(b"stranger");
 
     let err = setup
@@ -641,14 +806,7 @@ fn only_whitelisted_principals_can_upload_and_submit() {
 
     setup.upload(&merge.artifacts);
     let err = setup
-        .update(
-            stranger,
-            "submit_merge",
-            &SubmitMergeArgs {
-                source_subnet_id: merge.source_subnet_id,
-                destination_subnet_id: merge.destination_subnet_id,
-            },
-        )
+        .update(stranger, "submit_merge", &merge.args())
         .unwrap_err()
         .reject_message;
     assert!(err.contains("is not whitelisted"), "{err}");
@@ -658,7 +816,7 @@ fn only_whitelisted_principals_can_upload_and_submit() {
 #[test]
 fn chunks_must_be_appended_in_order() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
+    let setup = Setup::new(&TestRegistry::new(&keys));
     let args = |offset: u64| AppendChunkArgs {
         artifact: Artifact::SourceCup,
         offset,
@@ -683,12 +841,17 @@ fn chunks_must_be_appended_in_order() {
 #[test]
 fn rejects_merges_whose_artifacts_change_during_the_validation() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
     // Large enough for the validation to take more instructions (about 5B) than
     // a round may (4B), i.e. several rounds.
     let canisters = MAINNET_SIZED_CANISTERS_PER_SUBNET / 5;
-    let merge =
-        Submission::mainnet_sized(&keys, subnet_id(1), canisters..2 * canisters, 0..canisters);
+    let merge = Submission::mainnet_sized(
+        &keys,
+        subnet_id(1),
+        MERGE_REGISTRY_VERSION,
+        canisters..2 * canisters,
+        0..canisters,
+    );
+    let setup = Setup::new(&TestRegistry::new(&keys).with_merge(&merge));
     setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
 
     // The artifacts are discarded after the first round of the validation.
@@ -698,11 +861,7 @@ fn rejects_merges_whose_artifacts_change_during_the_validation() {
             setup.canister_id,
             setup.uploader,
             "submit_merge",
-            Encode!(&SubmitMergeArgs {
-                source_subnet_id: merge.source_subnet_id,
-                destination_subnet_id: merge.destination_subnet_id,
-            })
-            .unwrap(),
+            Encode!(&merge.args()).unwrap(),
         )
         .unwrap();
     setup.pic.tick();
@@ -723,9 +882,35 @@ fn rejects_merges_whose_artifacts_change_during_the_validation() {
 #[test]
 fn rejects_invalid_merges() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
     let valid = Submission::new(&keys);
     let other_key = private_key(4);
+    let other_state_hash = manifest_hash(&manifest(&[("system_metadata.pbuf", b"other")])).to_vec();
+    let source_cup = &valid.expected.source_cup;
+    let destination_cup = &valid.expected.destination_cup;
+    let merged_cup = &valid.expected.merged_cup;
+
+    // Besides the valid merge, the registry holds a later recovery of its
+    // destination subnet to another state, and a recovery of `subnet_id(3)`
+    // after the registry version of the CUP of the source subnet, before
+    // `subnet_id(3)` is deleted.
+    let later_recovery_version = valid.source_deletion_registry_version + 1;
+    let later_recovery = CupInfo {
+        height: merged_cup.height + 100,
+        time_nanos: merged_cup.time_nanos + 10,
+        state_hash: other_state_hash.clone(),
+        ..merged_cup.clone()
+    };
+    let recovered_source_deletion_version = later_recovery_version + 2;
+    let registry = TestRegistry::new(&keys)
+        .with_merge(&valid)
+        .with_recovery(
+            valid.destination_subnet_id,
+            later_recovery_version,
+            &later_recovery,
+        )
+        .with_recovery(subnet_id(3), later_recovery_version, &later_recovery)
+        .with_deletion(subnet_id(3), recovered_source_deletion_version);
+    let setup = Setup::new(&registry);
 
     let artifact = |artifact: Artifact| {
         valid
@@ -738,10 +923,6 @@ fn rejects_invalid_merges() {
     };
     let destination_manifest =
         ic_state_manifest::decode_manifest(&artifact(Artifact::DestinationManifest)).unwrap();
-    let other_state_hash = manifest_hash(&manifest(&[("system_metadata.pbuf", b"other")])).to_vec();
-    let source_cup = &valid.expected.source_cup;
-    let destination_cup = &valid.expected.destination_cup;
-    let merged_cup = &valid.expected.merged_cup;
 
     // The merged manifest with an extra `/` in the path of its first file,
     // which `Manifest` (comparing paths component by component) considers equal
@@ -792,13 +973,27 @@ fn rejects_invalid_merges() {
                 Artifact::SourceCup,
                 cup(
                     &CupInfo {
-                        registry_version: KEYS_REGISTRY_VERSION - 1,
+                        registry_version: SUBNETS_REGISTRY_VERSION - 1,
                         ..source_cup.clone()
                     },
                     Some(&keys.source),
                 ),
             ),
             "the registry holds no public key of the subnet",
+        ),
+        (
+            "a CUP of a registry version at which the subnet does not halt at its next CUP",
+            valid.clone().with(
+                Artifact::SourceCup,
+                cup(
+                    &CupInfo {
+                        registry_version: HALT_REGISTRY_VERSION - 1,
+                        ..source_cup.clone()
+                    },
+                    Some(&keys.source),
+                ),
+            ),
+            "the subnet does not halt at its CUP",
         ),
         (
             "a CUP of the destination subnet as the CUP of the source subnet",
@@ -845,54 +1040,58 @@ fn rejects_invalid_merges() {
         ),
         (
             "a merged manifest that is not the merge of the two manifests",
-            valid
-                .clone()
-                .with(
-                    Artifact::MergedCup,
-                    cup(
-                        &CupInfo {
-                            state_hash: manifest_hash(&destination_manifest).to_vec(),
-                            ..merged_cup.clone()
-                        },
-                        None,
-                    ),
-                )
-                .with(
-                    Artifact::MergedManifest,
-                    encode_manifest(&destination_manifest),
-                ),
+            valid.clone().with(
+                Artifact::MergedManifest,
+                encode_manifest(&destination_manifest),
+            ),
             "the merged manifest is not the result of merging",
         ),
         (
             "a merged manifest with a respelled path",
-            valid
-                .clone()
-                .with(
-                    Artifact::MergedCup,
-                    cup(
-                        &CupInfo {
-                            state_hash: manifest_hash(&respelled_merged_manifest).to_vec(),
-                            ..merged_cup.clone()
-                        },
-                        None,
-                    ),
-                )
-                .with(
-                    Artifact::MergedManifest,
-                    encode_manifest(&respelled_merged_manifest),
-                ),
+            valid.clone().with(
+                Artifact::MergedManifest,
+                encode_manifest(&respelled_merged_manifest),
+            ),
             "the merged manifest is not the result of merging",
         ),
         (
-            "a merged CUP for another state",
-            valid.clone().with(
-                Artifact::MergedCup,
+            "a merged registry version at which the destination subnet was not recovered",
+            Submission {
+                merged_registry_version: valid.merged_registry_version + 1,
+                ..valid.clone()
+            },
+            "were not changed at the merged registry version",
+        ),
+        (
+            "a merged registry version not above the CUP of the destination subnet",
+            Submission {
+                merged_registry_version: destination_cup.registry_version,
+                ..valid.clone()
+            },
+            "the merged registry version 101 is not above",
+        ),
+        (
+            "a destination subnet recovered from another CUP after halting",
+            Submission {
+                merged_registry_version: later_recovery_version,
+                ..valid.clone()
+            },
+            "were changed at version 102, after the registry version 101 of its CUP",
+        ),
+        (
+            "a recovery of the destination subnet to another state",
+            Submission {
+                merged_registry_version: later_recovery_version,
+                ..valid.clone()
+            }
+            .with(
+                Artifact::DestinationCup,
                 cup(
                     &CupInfo {
-                        state_hash: other_state_hash.clone(),
-                        ..merged_cup.clone()
+                        registry_version: later_recovery_version - 1,
+                        ..destination_cup.clone()
                     },
-                    None,
+                    Some(&keys.destination),
                 ),
             ),
             "merged manifest: manifest root hash mismatch",
@@ -900,30 +1099,63 @@ fn rejects_invalid_merges() {
         (
             "a merged CUP below the CUP of the destination subnet",
             valid.clone().with(
-                Artifact::MergedCup,
+                Artifact::DestinationCup,
                 cup(
                     &CupInfo {
-                        height: valid.expected.destination_cup.height,
-                        ..merged_cup.clone()
+                        height: merged_cup.height,
+                        ..destination_cup.clone()
                     },
-                    None,
+                    Some(&keys.destination),
                 ),
             ),
-            "not above the height 2000 of the CUP of the destination subnet",
+            "not above the height 2100 of the CUP of the destination subnet",
         ),
         (
             "a merged CUP before the CUP of the source subnet",
             valid.clone().with(
-                Artifact::MergedCup,
+                Artifact::SourceCup,
                 cup(
                     &CupInfo {
-                        time_nanos: source_cup.time_nanos,
-                        ..merged_cup.clone()
+                        time_nanos: merged_cup.time_nanos,
+                        ..source_cup.clone()
                     },
-                    None,
+                    Some(&keys.source),
                 ),
             ),
             "of the CUP of the source subnet",
+        ),
+        (
+            "a deletion registry version before the source subnet was deleted",
+            Submission {
+                source_deletion_registry_version: valid.source_deletion_registry_version - 1,
+                ..valid.clone()
+            },
+            "the registry holds its CUP contents",
+        ),
+        (
+            "a deletion registry version after the source subnet was deleted",
+            Submission {
+                source_deletion_registry_version: valid.source_deletion_registry_version + 1,
+                ..valid.clone()
+            },
+            "the registry holds no CUP contents of the subnet",
+        ),
+        (
+            "a deletion registry version not above the CUP of the source subnet",
+            Submission {
+                source_deletion_registry_version: source_cup.registry_version,
+                ..valid.clone()
+            },
+            "the deletion registry version 100 is not above",
+        ),
+        (
+            "a source subnet recovered after halting",
+            Submission {
+                source_subnet_id: subnet_id(3),
+                source_deletion_registry_version: recovered_source_deletion_version,
+                ..valid.clone()
+            },
+            "were changed at version 104, after the registry version 100 of its CUP",
         ),
     ];
 
@@ -950,10 +1182,28 @@ fn rejects_invalid_merges() {
 #[test]
 fn records_mainnet_sized_merges_within_the_instruction_limit() {
     let keys = Keys::new();
-    let setup = Setup::new(&keys);
     let canisters = MAINNET_SIZED_CANISTERS_PER_SUBNET;
-    let merge =
-        Submission::mainnet_sized(&keys, subnet_id(1), canisters..2 * canisters, 0..canisters);
+    let merge = Submission::mainnet_sized(
+        &keys,
+        subnet_id(1),
+        MERGE_REGISTRY_VERSION,
+        canisters..2 * canisters,
+        0..canisters,
+    );
+    // A merge of another subnet into the same subnet, after the destination
+    // subnet got a new key.
+    let next_merge = Submission::mainnet_sized(
+        &keys,
+        subnet_id(3),
+        NEW_DESTINATION_KEY_REGISTRY_VERSION + 1,
+        2 * canisters..3 * canisters,
+        0..canisters,
+    );
+    let setup = Setup::new(
+        &TestRegistry::new(&keys)
+            .with_merge(&merge)
+            .with_merge(&next_merge),
+    );
     for (artifact, bytes) in &merge.artifacts {
         println!("{artifact:?}: {} bytes", bytes.len());
     }
@@ -994,12 +1244,6 @@ fn records_mainnet_sized_merges_within_the_instruction_limit() {
     );
 
     // A merge of another subnet into the same subnet is recorded as well.
-    let next_merge = Submission::mainnet_sized(
-        &keys,
-        subnet_id(3),
-        2 * canisters..3 * canisters,
-        0..canisters,
-    );
     setup.upload_in_chunks(&next_merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
     setup.submit(&next_merge).unwrap();
     assert_eq!(

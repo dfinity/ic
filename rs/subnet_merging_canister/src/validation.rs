@@ -1,8 +1,12 @@
 //! Validation of the artifacts of a subnet merge.
 
 use crate::CupInfo;
+use crate::registry::VersionedValue;
 use candid::Principal;
 use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
+use ic_protobuf::registry::subnet::v1::{
+    CatchUpPackageContents, SubnetRecord, catch_up_package_contents::CupType,
+};
 use ic_protobuf::types::v1 as pb;
 use ic_state_manifest::{
     MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest, ManifestValidationError, MetaManifest,
@@ -39,26 +43,34 @@ pub(crate) fn parse_subnet_public_key(value: &[u8]) -> Result<BlsPublicKey, Stri
 
 // The checks of a merge, split into steps that `submit_merge` runs in separate
 // messages, as a merge of large states takes more instructions than a single
-// message may. Together, they check that the artifacts are those of the merge
-// of a source subnet into a destination subnet:
+// message may. The records of the registry that they look at are looked up in
+// the registry canister (see `crate::registry`). Together, they check that the
+// artifacts are those of the merge of a source subnet into a destination
+// subnet, and that the destination subnet was recovered from the merged state:
 // * the CUP of either subnet is signed with the public key that the registry
 //   holds for the subnet at the registry version of the CUP
-//   (`halting_cup_registry_version`, `crate::registry::subnet_public_key` and
-//   `verify_halting_cup`);
+//   (`halting_cup_registry_version` and `verify_halting_cup`);
+// * either subnet halted at its CUP, as its subnet record at the registry
+//   version of the CUP has `halt_at_cup_height` set (`check_halts`): consensus
+//   decides whether a subnet halts at a CUP from its subnet record at the
+//   registry version of the CUP, so the subnet produces no block above the CUP,
+//   whatever later registry versions say, until it is recovered;
+// * the destination subnet was recovered from the merged CUP, and from no other
+//   CUP after halting: its CUP contents were changed for a recovery at the
+//   given registry version, which the merged CUP is read from, and before that,
+//   last changed at or before the registry version of its CUP
+//   (`merged_cup_from_registry`);
+// * the source subnet was not recovered after halting: its CUP contents were
+//   not changed after the registry version of its CUP until they were deleted,
+//   with the subnet, at the given registry version (`check_source_deleted`);
 // * the root hash of the manifest of either subnet is the state hash of its CUP
 //   (`decode_manifest_of` and `check_root_hash`);
 // * the root hash of the merged manifest is the state hash of the merged CUP
-//   (`decode_merged_cup` and `check_root_hash`), and the merged manifest is the
-//   result of merging the manifests of the two subnets (`merge` and
-//   `check_merged`);
+//   (`check_root_hash`), and the merged manifest is the result of merging the
+//   manifests of the two subnets (`merge` and `check_merged`);
 // * the merged CUP is above the CUPs of the two subnets, in height and in time,
 //   as the merged state is newer than the states it is merged from
 //   (`check_merged`).
-//
-// The merged CUP is the CUP the destination subnet is recovered from, which is
-// not signed. Users check it, as well as that the two subnets halted at their
-// CUPs and were not recovered since, against the registry instead, using what
-// `Cup::into_info` returns.
 
 /// Checks that the source and destination subnets of a merge differ.
 pub(crate) fn check_distinct_subnets(
@@ -90,11 +102,130 @@ pub(crate) fn verify_halting_cup(
     verify_cup(cup, subnet_public_key).map_err(|err| format!("CUP: {err}"))
 }
 
-/// Decodes the merged CUP, which is not signed.
-pub(crate) fn decode_merged_cup(bytes: &[u8]) -> Result<Cup, String> {
-    decode_cup(bytes)
-        .map(|(_, cup)| cup)
-        .map_err(|err| format!("merged CUP: {err}"))
+/// Checks that `subnet_record`, the subnet record of a subnet at the registry
+/// version of the CUP the subnet halted at, makes the subnet halt at that CUP.
+pub(crate) fn check_halts(subnet_record: &SubnetRecord, cup: &Cup) -> Result<(), String> {
+    if !subnet_record.halt_at_cup_height {
+        return Err(format!(
+            "the subnet does not halt at its CUP, as its subnet record at the registry version \
+             {} of the CUP does not have halt_at_cup_height set",
+            cup.registry_version
+        ));
+    }
+    Ok(())
+}
+
+/// The CUP the destination subnet was recovered from at registry version
+/// `merged_registry_version`, read from `recovery`, the CUP contents of the
+/// destination subnet at that version.
+///
+/// Checks that the CUP contents were changed for a recovery at that version,
+/// after the registry version of `destination_cup`, the CUP the destination
+/// subnet halted at, and that, before that, they were last changed at
+/// `previous_version` (as looked up at `merged_registry_version - 1`), at or
+/// before the registry version of `destination_cup`, i.e. that the destination
+/// subnet was not recovered from another CUP after halting.
+pub(crate) fn merged_cup_from_registry(
+    merged_registry_version: u64,
+    recovery: Option<VersionedValue<CatchUpPackageContents>>,
+    previous_version: Option<u64>,
+    destination_cup: &Cup,
+) -> Result<Cup, String> {
+    if merged_registry_version <= destination_cup.registry_version {
+        return Err(format!(
+            "the merged registry version {merged_registry_version} is not above the registry \
+             version {} of the CUP of the subnet",
+            destination_cup.registry_version
+        ));
+    }
+    let Some(recovery) = recovery else {
+        return Err(format!(
+            "the registry holds no CUP contents of the subnet at the merged registry version \
+             {merged_registry_version}"
+        ));
+    };
+    if recovery.version != merged_registry_version {
+        return Err(format!(
+            "the CUP contents of the subnet were not changed at the merged registry version \
+             {merged_registry_version}, but last at version {}",
+            recovery.version
+        ));
+    }
+    let Some(CupType::Recovery(recovery_args)) = recovery.value.cup_type else {
+        return Err(format!(
+            "the CUP contents of the subnet at the merged registry version \
+             {merged_registry_version} are not for a recovery"
+        ));
+    };
+    match previous_version {
+        Some(previous_version) if previous_version <= destination_cup.registry_version => (),
+        Some(previous_version) => {
+            return Err(format!(
+                "the subnet was recovered after halting, as its CUP contents were changed at \
+                 version {previous_version}, after the registry version {} of its CUP",
+                destination_cup.registry_version
+            ));
+        }
+        None => {
+            return Err(format!(
+                "the registry holds no CUP contents of the subnet at version {}",
+                merged_registry_version - 1
+            ));
+        }
+    }
+    Ok(Cup {
+        height: recovery_args.height,
+        time: recovery_args.time,
+        registry_version: merged_registry_version,
+        state_hash: recovery_args.state_hash,
+    })
+}
+
+/// Checks that the source subnet was deleted at registry version
+/// `deletion_registry_version`, after the registry version of `source_cup`, the
+/// CUP the source subnet halted at, and that it was not recovered after
+/// halting, given `at_deletion`, the CUP contents of the source subnet at
+/// `deletion_registry_version`, and `before_deletion_version`, the version of
+/// their last change as looked up at `deletion_registry_version - 1`.
+///
+/// Deleting a subnet deletes its CUP contents, and nothing else does, so the
+/// CUP contents were not changed after the registry version of `source_cup`
+/// until the subnet was deleted.
+pub(crate) fn check_source_deleted(
+    deletion_registry_version: u64,
+    at_deletion: Option<VersionedValue<CatchUpPackageContents>>,
+    before_deletion_version: Option<u64>,
+    source_cup: &Cup,
+) -> Result<(), String> {
+    if deletion_registry_version <= source_cup.registry_version {
+        return Err(format!(
+            "the deletion registry version {deletion_registry_version} is not above the \
+             registry version {} of the CUP of the subnet",
+            source_cup.registry_version
+        ));
+    }
+    if let Some(at_deletion) = at_deletion {
+        return Err(format!(
+            "the subnet was not deleted at the deletion registry version \
+             {deletion_registry_version}, as the registry holds its CUP contents, last changed at \
+             version {}",
+            at_deletion.version
+        ));
+    }
+    match before_deletion_version {
+        Some(version) if version <= source_cup.registry_version => Ok(()),
+        Some(version) => Err(format!(
+            "the subnet was recovered after halting, as its CUP contents were changed at version \
+             {version}, after the registry version {} of its CUP",
+            source_cup.registry_version
+        )),
+        None => Err(format!(
+            "the subnet was not deleted at the deletion registry version \
+             {deletion_registry_version}, as the registry holds no CUP contents of the subnet at \
+             version {}",
+            deletion_registry_version - 1
+        )),
+    }
 }
 
 /// Decodes a protobuf encoded `state.sync.v1.Manifest`.

@@ -203,7 +203,6 @@ pub(crate) fn take_staged(caller: Principal) -> Result<MergeArtifacts, String> {
         source_manifest: take(Artifact::SourceManifest)?,
         destination_cup: take(Artifact::DestinationCup)?,
         destination_manifest: take(Artifact::DestinationManifest)?,
-        merged_cup: take(Artifact::MergedCup)?,
         merged_manifest: take(Artifact::MergedManifest)?,
     })
 }

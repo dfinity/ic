@@ -14,8 +14,6 @@ dfn_candid = { path = "../../rust_canisters/dfn_candid" }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
-ic-consensus-cup-utils = { path = "../../consensus/cup_utils" }
-ic-logger = { path = "../../monitoring/logger" }
 ic-management-canister-types = { workspace = true }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../../recovery" }
@@ -31,7 +29,6 @@ ic-types = { path = "../../types/types" }
 ic-universal-canister = { path = "../../universal_canister/lib" }
 ic-utils = { workspace = true }
 itertools = { workspace = true }
-prost = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 rejoin-test-lib = { path = "./rejoin_test_lib" }
