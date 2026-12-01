@@ -1,8 +1,8 @@
 /* tag::catalog[]
 Title:: Draining and halting a subnet that is "cooling down", downloading,
 validating and merging the states of the subnets to merge, rerouting the
-canister ID ranges of the subnet, and proposing the recovery CUP of the subnet
-it is merged into, with the subnet merging tool.
+canister ID ranges of the subnet, recovering the subnet it is merged into at
+the merged state, and deleting the subnet, with the subnet merging tool.
 
 Goal:: Verify that a subnet holding what a subnet merge has to drain violates
 the individual terms of the "merge readiness" condition, i.e. that the
@@ -13,12 +13,16 @@ subnet rejects ingress messages and query calls, the tool eventually finds the
 condition to hold, and it then halts the subnet and the subnet it is told to
 merge it into at their next CUP, downloads and validates the state each halted
 at, assembles the merged state from them, has the canister ID ranges of the
-subnet rerouted to the subnet it is merged into, and proposes the recovery CUP
-of that subnet at the merged state. The cooling down subnet also holds calls
+subnet rerouted to the subnet it is merged into, proposes the recovery CUP of
+that subnet at the merged state, uploads the merged state to a node of that
+subnet, waits until that node reports the recovery CUP, and unhalts that
+subnet, after which the canisters of the cooling down subnet are served by the
+subnet it is merged into, and, once every other subnet routes them there,
+deletes the cooling down subnet. The cooling down subnet also holds calls
 waiting for responses that never arrive: they are not drained, but make it
 possible to assert that a subnet merge populates the ingress history properly.
 
-The subnet that is cooled down, i.e. the one that would be merged away, is
+The subnet that is cooled down, i.e. the one that is merged away, is
 called `S`, and the Application subnet the tool is told to merge `S` into is
 called `D`. `S` exchanges the same calls with `D` as with a third Application
 subnet `O`, which is not part of the merge: once the merge goes ahead, the
@@ -146,7 +150,37 @@ Runbook::
    * The time is past the times of the CUPs both subnets halted at.
 
    Recovering a subnet that was instructed to halt at its next CUP replaces
-   that instruction with a plain halt, so also check that `D` is halted.
+   that instruction with a plain halt, so also check that `D` is halted: it
+   stays halted until `UnhaltDestinationSubnet`.
+21. Execute `UploadStateToDestinationSubnet`, which uploads the merged state to `D`'s
+   node, replacing the state directory holding the checkpoint it halted at.
+22. Execute `RestartDestinationReplica` to set permissions on the installed
+   state and start the vault and replica on that node.
+23. After `RestartDestinationReplica`: check that the checkpoints directory
+   of `D`'s node holds no checkpoint below the merged checkpoint, i.e. the one
+   `D` halted at was replaced, and that the replica on that node is running
+   again at or above the height of the merged checkpoint.
+24. The following steps of the tool are executed:
+   `WaitForCupOnDestinationSubnet`, which waits until `D`'s node reports the
+   recovery CUP, i.e. it came up on the merged state, and
+   `UnhaltDestinationSubnet`, which submits a proposal unhalting `D`.
+25. After `UnhaltDestinationSubnet`: check that the call loops of `UDS` and
+   `UOS` of step 2, stalled since step 11, advance again. Their peers `USD` and
+   `USO` were hosted by `S` and are served by `D` now: `UDS`'s loop only
+   advances once `D` executes again, and `UOS`'s loop once the calls from `O`
+   to a canister of `S` are responded to again.
+26. The following steps of the tool are executed:
+   `CheckRegistryVersionOnAllSubnets`, which waits until every subnet other
+   than `S` has reached the registry version recorded by
+   `CheckRegistryForRoutingTableEntry` on a quorum of its replicas, i.e. routes
+   the canisters of `S` to `D`, `DeleteSourceSubnet`, which submits a proposal
+   deleting `S`, and `CheckRegistryForSourceSubnetDeletion`, which waits until
+   the registry no longer holds `S`.
+27. After `CheckRegistryForSourceSubnetDeletion`: check that the registry the
+   test driver observes no longer holds `S` either. After `StartSourceNode`,
+   check that the source download node has wiped its state and local CUP.
+28. After the tool's last step, `Cleanup`: check that the recovery directory of
+   the tool is still there, but empty.
 
 Success::
 Every term of the "merge readiness" condition that this scenario exercises is
@@ -156,14 +190,20 @@ query calls and becomes "merge ready", and the loops of `UDS` and `UOS` of step
 downloads from them pass validation, the merged state it assembles from them
 holds exactly the canisters of both, and the registry version the tool records
 routes the canister ID ranges of `S` to `D`; and the registry holds the
-recovery CUP contents of `D` at the merged state, with `D` halted.
+recovery CUP contents of `D` at the merged state, with `D` halted; the replica
+on `D`'s node runs on the merged state the tool uploaded to it; and once `D` is
+unhalted, the call loops of `UDS` and `UOS` advance again; finally, `S` is
+deleted and the recovery directory of the tool is empty.
 
 end::catalog[] */
+
+mod subnet_merging_checks;
 
 use anyhow::{Result, anyhow, bail};
 use candid::Principal;
 use ic_agent::Agent;
 use ic_agent::agent::RejectCode;
+use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::{
     CHECKPOINTS, IC_STATE, RECOVERY_DIRECTORY_NAME, RecoveryArgs, get_node_metrics,
@@ -187,7 +227,7 @@ use ic_system_test_driver::driver::group::SystemTestGroup;
 use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
 use ic_system_test_driver::driver::test_env_api::{
-    HasPublicApiUrl, HasRegistryVersion, HasTopologySnapshot, IcNodeContainer,
+    HasPublicApiUrl, HasRegistryVersion, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot,
     NnsInstallationBuilder, READY_WAIT_TIMEOUT, RETRY_BACKOFF, SubnetSnapshot, TopologySnapshot,
     get_guestos_img_version,
 };
@@ -205,6 +245,7 @@ use slog::{Logger, info};
 use std::{
     collections::BTreeSet,
     net::IpAddr,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use strum::IntoEnumIterator;
@@ -310,6 +351,11 @@ const POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// into the timeout of its Bazel target.
 const HALT_TIMEOUT: Duration = Duration::from_millis(TWO_DKG_INTERVALS * ROUND_MILLIS);
 
+/// Timeout for the call loops of `UDS` and `UOS` to advance again once `D` is
+/// unhalted (step 25): the nodes of `D` have to pick up the registry version
+/// unhalting `D`, and `O` has to deliver the calls of `UOS` to `D`.
+const LOOPS_RESUMED_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// How long the loops of `UDS` and `UOS` are observed to be stalled (step 11).
 const STALL_OBSERVATION_PERIOD: Duration = Duration::from_secs(15);
 
@@ -317,16 +363,21 @@ const STALL_OBSERVATION_PERIOD: Duration = Duration::from_secs(15);
 /// stay at the height their subnet halts at (step 13).
 const HALT_OBSERVATION_PERIOD: Duration = Duration::from_secs(30);
 
-/// Timeouts of the test itself, above the sum of the timeouts of its steps
-/// (dominated by `MERGE_READY_TIMEOUT` and `HALT_TIMEOUT`, about 1400s
-/// together), so that a stuck step fails with its own error. `HALT_TIMEOUT`
-/// is counted once although it applies to each of the two subnets: both are
-/// scheduled to halt before either is waited for, so the two waits overlap.
-/// The overall timeout additionally covers the setup (booting the IC and installing the NNS) and has to stay
-/// well below the 3600s of the `eternal` timeout of the Bazel target, which
-/// also covers what runs outside of the test driver's own timeouts.
-const PER_TEST_TIMEOUT: Duration = Duration::from_secs(1900);
-const OVERALL_TIMEOUT: Duration = Duration::from_secs(2500);
+/// Timeouts of the test itself, above the sum of the timeouts of its steps,
+/// so that a stuck step fails with its own error. The sum is dominated by
+/// `MERGE_READY_TIMEOUT`, `HALT_TIMEOUT`, the replica restart timeout (300s),
+/// the wait of `WaitForCupOnDestinationSubnet` for the recovery CUP (35 polls
+/// 15s apart, about 525s), `LOOPS_RESUMED_TIMEOUT` and three registry waits after
+/// unhalting (including the driver's). The source download node has up to 420s
+/// to wipe its state and trim its filesystem after its services start.
+/// `HALT_TIMEOUT` is counted once although it applies to each of the two
+/// subnets: both are scheduled to halt before either is waited for, so the two
+/// waits overlap. The overall timeout additionally covers the setup (booting
+/// the IC and installing the NNS) and has to stay below the 3600s of the
+/// `eternal` timeout of the Bazel target, which also covers what runs outside
+/// of the test driver's own timeouts.
+const PER_TEST_TIMEOUT: Duration = Duration::from_secs(3250);
+const OVERALL_TIMEOUT: Duration = Duration::from_secs(3400);
 
 /// The conditions this scenario violates, i.e. the ones step 7 checks. This
 /// includes `CommonQuorum`, since the replicas do not satisfy the individual
@@ -365,6 +416,13 @@ fn main() -> Result<()> {
         // The nodes of `D` restart their replicas once they see the recovery
         // CUP of `D` in the registry.
         .update_orchestrator_metrics_to_check("orchestrator_processes_start_attempts_total", 2)
+        // Deleting `S` deletes its subnet record, and the replicas of `S` that
+        // are still running panic if they notice before their orchestrator stops
+        // them (as in `delete_subnet_test`).
+        .add_unallowed_log_pattern_except(
+            "panicked",
+            "rs/consensus/src/consensus/allowed_panics.rs",
+        )
         .execute_from_args()?;
     Ok(())
 }
@@ -651,7 +709,7 @@ async fn prepare<'a>(
     }
 }
 
-/// Steps 8 to 20: hand the scenario over to the subnet merging tool, and make
+/// Steps 8 to 28: hand the scenario over to the subnet merging tool, and make
 /// the checks of the steps in between its steps.
 ///
 /// Plain synchronous code, like `rs/tests/consensus/subnet_splitting_test.rs`:
@@ -680,8 +738,8 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     let merging_args = SubnetMergingArgs {
         source_subnet_id: context.s_subnet.subnet_id,
         destination_subnet_id: context.d_subnet.subnet_id,
-        download_node_source: Some(DataLocation::Remote(download_node(&context.s_subnet))),
-        download_node_destination: Some(DataLocation::Remote(download_node(&context.d_subnet))),
+        source_node: Some(DataLocation::Remote(merge_node(&context.s_subnet))),
+        destination_node: Some(DataLocation::Remote(merge_node(&context.d_subnet))),
         merge_ready_timeout_secs: MERGE_READY_TIMEOUT.as_secs(),
         halt_timeout_secs: HALT_TIMEOUT.as_secs(),
         registry_timeout_secs: REGISTRY_TIMEOUT.as_secs(),
@@ -701,6 +759,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         merging_args,
     );
     let mut executed_steps = vec![];
+    let mut stalled_iterations = vec![];
     for (step_type, step) in merging {
         info!(logger, "Next step: {step_type:?}");
         info!(logger, "{}", step.descr());
@@ -716,7 +775,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
             }
             StepType::CheckMergeReadiness => {
                 info!(logger, "Step 10 done: subnet S is \"merge ready\"");
-                runtime.block_on(check_loops_stalled(context));
+                stalled_iterations = runtime.block_on(check_loops_stalled(context));
             }
             StepType::HaltSourceSubnetAtCupHeight => {}
             StepType::HaltDestinationSubnetAtCupHeight => {}
@@ -763,6 +822,65 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
                 check_recovery_cup_contents(env, context);
             }
+            StepType::UploadStateToDestinationSubnet => {
+                info!(
+                    logger,
+                    "Step 21 done: the merged state is uploaded to the node of subnet D"
+                );
+            }
+            StepType::RestartDestinationReplica => {
+                let node = merge_node_snapshot(&context.d_subnet);
+                let (merged_path, _) = merged_checkpoint(env);
+                let checkpoint = merged_path.file_name().unwrap().to_string_lossy();
+                runtime.block_on(subnet_merging_checks::check_merged_state_running(
+                    logger,
+                    &node,
+                    &checkpoint,
+                ));
+                info!(
+                    logger,
+                    "Step 23 done: the replica on {} runs on the merged checkpoint {checkpoint}",
+                    node.get_ip_addr()
+                );
+            }
+            StepType::WaitForCupOnDestinationSubnet => {}
+            StepType::UnhaltDestinationSubnet => {
+                info!(
+                    logger,
+                    "Step 24 done: subnet D came up on the merged state and is unhalted"
+                );
+                runtime.block_on(check_loops_resumed(context, &stalled_iterations));
+            }
+            StepType::CheckRegistryVersionOnAllSubnets => {
+                info!(
+                    logger,
+                    "Step 26: every subnet other than S has reached the registry version that \
+                     routes the canisters of S to D"
+                );
+            }
+            StepType::DeleteSourceSubnet => {}
+            StepType::CheckRegistryForSourceSubnetDeletion => {
+                runtime.block_on(subnet_merging_checks::check_source_subnet_deleted(
+                    logger,
+                    &topology,
+                    context.s_subnet.subnet_id,
+                    REGISTRY_TIMEOUT,
+                ));
+            }
+            StepType::StartSourceNode => {
+                assert_node_is_unassigned(&merge_node_snapshot(&context.s_subnet), 1, logger);
+                info!(
+                    logger,
+                    "Step 27 done: subnet S is deleted and its download node is unassigned"
+                );
+            }
+            StepType::Cleanup => {
+                check_recovery_dir_empty(env);
+                info!(
+                    logger,
+                    "Step 28 done: the recovery directory of the tool is empty"
+                );
+            }
         }
     }
     assert_eq!(
@@ -774,8 +892,23 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     info!(
         logger,
         "Subnet S has been drained and halted, the states of S and D downloaded, validated and \
-         merged, the canister ID ranges of S rerouted to D, and the recovery CUP of D proposed, \
-         by the subnet merging tool"
+         merged, the canister ID ranges of S rerouted to D, D recovered at the merged state and \
+         unhalted, and S deleted, by the subnet merging tool"
+    );
+}
+
+/// Step 28: check that `Cleanup` deleted everything in the recovery directory
+/// of the tool, but not the directory itself.
+fn check_recovery_dir_empty(env: &TestEnv) {
+    let recovery_dir = env.get_path(MERGING_DIR).join(RECOVERY_DIRECTORY_NAME);
+    let left_over: Vec<_> = std::fs::read_dir(&recovery_dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", recovery_dir.display()))
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        left_over.is_empty(),
+        "{} still holds {left_over:?} after Cleanup",
+        recovery_dir.display(),
     );
 }
 
@@ -957,28 +1090,14 @@ fn check_recovery_cup_contents(env: &TestEnv, context: &Context<'_>) {
         std::thread::sleep(POLL_INTERVAL);
     };
 
-    let merged_checkpoints_dir = recovery_dir
-        .join("merged_working_dir")
-        .join("data")
-        .join(IC_STATE)
-        .join(CHECKPOINTS);
-    let merged_checkpoints = std::fs::read_dir(&merged_checkpoints_dir)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", merged_checkpoints_dir.display()))
-        .map(|entry| entry.expect("failed to read a directory entry").path())
-        .collect::<Vec<_>>();
-    let [merged_checkpoint] = merged_checkpoints.as_slice() else {
-        panic!("expected a single merged checkpoint, got {merged_checkpoints:?}");
-    };
-    let name = merged_checkpoint.file_name().unwrap().to_string_lossy();
-    let merged_height = u64::from_str_radix(&name, 16)
-        .unwrap_or_else(|e| panic!("checkpoint {name} is not named by its height: {e}"));
+    let (merged_checkpoint, merged_height) = merged_checkpoint(env);
     assert_eq!(
         recovery_args.height, merged_height,
         "the recovery CUP of subnet D is not at the height of the merged checkpoint",
     );
 
     // Hash the checkpoint itself rather than trust the manifest the tool wrote.
-    let merged_state_hash = get_state_hash(merged_checkpoint).unwrap_or_else(|e| {
+    let merged_state_hash = get_state_hash(&merged_checkpoint).unwrap_or_else(|e| {
         panic!(
             "failed to compute the state hash of {}: {e}",
             merged_checkpoint.display()
@@ -1037,6 +1156,28 @@ fn check_recovery_cup_contents(env: &TestEnv, context: &Context<'_>) {
         "Step 20 done: the recovery CUP contents of subnet D are at height {merged_height}, with \
          the state hash {merged_state_hash}, and D is halted"
     );
+}
+
+/// The merged checkpoint the tool assembled, and its height.
+fn merged_checkpoint(env: &TestEnv) -> (PathBuf, u64) {
+    let merged_checkpoints_dir = env
+        .get_path(MERGING_DIR)
+        .join(RECOVERY_DIRECTORY_NAME)
+        .join("merged_working_dir")
+        .join("data")
+        .join(IC_STATE)
+        .join(CHECKPOINTS);
+    let merged_checkpoints = std::fs::read_dir(&merged_checkpoints_dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", merged_checkpoints_dir.display()))
+        .map(|entry| entry.expect("failed to read a directory entry").path())
+        .collect::<Vec<_>>();
+    let [merged_checkpoint] = merged_checkpoints.as_slice() else {
+        panic!("expected a single merged checkpoint, got {merged_checkpoints:?}");
+    };
+    let name = merged_checkpoint.file_name().unwrap().to_string_lossy();
+    let merged_height = u64::from_str_radix(&name, 16)
+        .unwrap_or_else(|e| panic!("checkpoint {name} is not named by its height: {e}"));
+    (merged_checkpoint.clone(), merged_height)
 }
 
 /// Step 16: check that the merged state the tool assembled is a single
@@ -1098,10 +1239,16 @@ fn canisters_in_checkpoint(checkpoint: &std::path::Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// The node of `subnet` the tool waits for the halting CUP on, i.e. the one the
-/// state of `subnet` would be downloaded from.
-fn download_node(subnet: &SubnetSnapshot) -> IpAddr {
-    subnet.nodes().next().unwrap().get_ip_addr()
+/// The node of `subnet` the tool works with: the one it waits for the halting
+/// CUP on and downloads the state of `subnet` from and, for the destination
+/// subnet, the one it uploads the merged state to.
+fn merge_node(subnet: &SubnetSnapshot) -> IpAddr {
+    merge_node_snapshot(subnet).get_ip_addr()
+}
+
+/// The node of `subnet` that `merge_node` returns the IP address of.
+fn merge_node_snapshot(subnet: &SubnetSnapshot) -> IcNodeSnapshot {
+    subnet.nodes().next().unwrap()
 }
 
 /// Step 13: check that `S` and `D` are halted, i.e. that every one of their
@@ -1118,12 +1265,12 @@ async fn check_subnets_halted(context: &Context<'_>) {
 
     for subnet in subnets {
         let subnet_id = subnet.subnet_id;
-        // The tool has checked that the download node serves the CUP the subnet
-        // halts at, and no CUP follows that one.
-        let download_node = download_node(subnet);
-        let halting_height = get_node_metrics(logger, &download_node)
+        // The tool has checked that this node serves the CUP the subnet halts
+        // at, and no CUP follows that one.
+        let node_ip = merge_node(subnet);
+        let halting_height = get_node_metrics(logger, &node_ip)
             .await
-            .unwrap_or_else(|| panic!("failed to get the metrics of node {download_node}"))
+            .unwrap_or_else(|| panic!("failed to get the metrics of node {node_ip}"))
             .catch_up_package_height;
         info!(
             logger,
@@ -1271,7 +1418,9 @@ async fn check_ingress_and_queries_rejected(context: &Context<'_>) {
 ///
 /// Iterations whose call to `S` was rejected with `SYS_TRANSIENT` do not count
 /// (see `start_call_loop`).
-async fn check_loops_stalled(context: &Context<'_>) {
+///
+/// Returns the iterations the loops are stalled at.
+async fn check_loops_stalled(context: &Context<'_>) -> Vec<u64> {
     let logger = &context.logger;
     info!(
         logger,
@@ -1284,7 +1433,7 @@ async fn check_loops_stalled(context: &Context<'_>) {
         before.push(global_counter(canister).await.unwrap());
     }
     tokio::time::sleep(STALL_OBSERVATION_PERIOD).await;
-    for ((canister, name), before) in canisters.into_iter().zip(before) {
+    for ((canister, name), &before) in canisters.into_iter().zip(&before) {
         let after = global_counter(canister).await.unwrap();
         assert_eq!(
             before, after,
@@ -1299,6 +1448,45 @@ async fn check_loops_stalled(context: &Context<'_>) {
     info!(
         logger,
         "Step 11 done: the call loops of UDS and UOS are stalled"
+    );
+    before
+}
+
+/// Step 25: check that the call loops of `UDS` and `UOS` advance past the
+/// iterations `stalled_iterations` they were stalled at in step 11, i.e. that
+/// their calls to `USD` and `USO`, which `D` serves after the merge, are
+/// replied again.
+async fn check_loops_resumed(context: &Context<'_>, stalled_iterations: &[u64]) {
+    let logger = &context.logger;
+    info!(
+        logger,
+        "Step 25: Checking that the call loops of UDS and UOS advance again"
+    );
+    let canisters = [(&context.uds, "UDS"), (&context.uos, "UOS")];
+    for ((canister, name), &stalled) in canisters.into_iter().zip(stalled_iterations) {
+        retry_with_msg_async!(
+            format!("waiting until {name}'s call loop advances past iteration {stalled}"),
+            logger,
+            LOOPS_RESUMED_TIMEOUT,
+            RETRY_BACKOFF,
+            || async {
+                let iteration = global_counter(canister).await?;
+                if iteration <= stalled {
+                    bail!("{name}'s call loop is still at iteration {iteration}");
+                }
+                Ok(())
+            }
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{name}'s call loop did not advance after the merge: {e}"));
+        info!(
+            logger,
+            "Step 25: {name}'s call loop advanced past iteration {stalled}"
+        );
+    }
+    info!(
+        logger,
+        "Step 25 done: the call loops of UDS and UOS advance again"
     );
 }
 
