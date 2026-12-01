@@ -1660,7 +1660,8 @@ impl Governance {
         //        allowed to make or vote on (by virtue of following on then
         //        NeuronManagement topic). In other words, caller can vote with
         //        (another) neuron M, and the neuron follows M on the
-        //        NeuronManagement topic.
+        //        NeuronManagement topic (or follows a neuron that follows M, see
+        //        NeuronStore::can_principal_manage_neuron_via_proposals).
         let mut implicitly_requested_neuron_ids = if *include_neurons_readable_by_caller {
             if include_empty_neurons_readable_by_caller {
                 self.get_neuron_ids_by_principal(&caller)
@@ -1726,12 +1727,14 @@ impl Governance {
                 let let_caller_read_full_neuron =
                     // (Caller can vote with neuron if it is the controller or a hotkey of the neuron.)
                     neuron.is_authorized_to_vote(&caller)
-                        || self.neuron_store.can_principal_vote_on_proposals_that_target_neuron(caller, neuron)
                         // neuron is public, and the caller requested that
                         // public neurons be included (in full_neurons).
                         || (include_public_neurons_in_full_neurons
                             && neuron.visibility() == Visibility::Public
-                        );
+                        )
+                        // Caller can (directly or indirectly) make ManageNeuron proposals for
+                        // the neuron. Checked last, because it might need to load neurons.
+                        || self.neuron_store.can_principal_manage_neuron_via_proposals(caller, neuron).unwrap_or(false);
                 if let_caller_read_full_neuron {
                     full_neurons.push(neuron.clone().into_api(now, self.voting_power_economics(), true));
                 }
