@@ -271,3 +271,124 @@ fn standard_methods_keep_their_label() {
     assert_eq!(http_method_label("get"), OTHER_METHOD_LABEL);
     assert_eq!(http_method_label("CUSTOM"), OTHER_METHOD_LABEL);
 }
+
+mod request_body_limit {
+    use super::*;
+    use axum::{body::to_bytes, extract::DefaultBodyLimit, http::StatusCode};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    /// A router whose handler counts its calls and replies with the length of the body it got.
+    fn body_length_router(token_display_name: &str, calls: Arc<AtomicUsize>) -> Router {
+        let metrics = RosettaMetrics::new(
+            token_display_name.to_string(),
+            format!("{token_display_name}_canister"),
+        );
+        Router::new()
+            .route(
+                "/block",
+                post(move |body: Bytes| async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    body.len().to_string()
+                }),
+            )
+            // Without a limit of its own, the handler accepts any body that the metrics middleware
+            // hands on, so a rejected body can only have been rejected by the middleware.
+            .layer(DefaultBodyLimit::disable())
+            .layer(metrics.metrics_layer())
+    }
+
+    async fn send(router: &Router, body: Body) -> (StatusCode, Bytes) {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/block")
+            .body(body)
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (
+            status,
+            to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+        )
+    }
+
+    /// A body without a known length, as a chunked request sends it.
+    fn chunked_body(len: usize) -> Body {
+        const CHUNK_LEN: usize = 64 * 1024;
+        let chunks = (0..len.div_ceil(CHUNK_LEN)).map(move |i| {
+            let chunk_len = CHUNK_LEN.min(len - i * CHUNK_LEN);
+            Ok::<_, std::convert::Infallible>(Bytes::from(vec![b'x'; chunk_len]))
+        });
+        Body::from_stream(futures::stream::iter(chunks))
+    }
+
+    fn status_counts(token_display_name: &str, status_code: &str) -> u64 {
+        let families = prometheus::default_registry().gather();
+        series(&families, "rosetta_api_status_total")
+            .into_iter()
+            .filter(|metric| {
+                label_value(metric, "token_display_name") == Some(token_display_name)
+                    && label_value(metric, "status_code") == Some(status_code)
+            })
+            .map(|metric| metric.get_counter().value() as u64)
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn a_body_at_the_limit_reaches_the_handler_unchanged() {
+        let token = "a_body_at_the_limit_reaches_the_handler_unchanged";
+        let calls = Arc::new(AtomicUsize::new(0));
+        let router = body_length_router(token, calls.clone());
+
+        for body in [
+            Body::from(vec![b'x'; MAX_REQUEST_BODY_BYTES]),
+            chunked_body(MAX_REQUEST_BODY_BYTES),
+        ] {
+            let (status, reply) = send(&router, body).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(reply, MAX_REQUEST_BODY_BYTES.to_string());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_limit_is_rejected_before_the_handler() {
+        let token = "a_body_over_the_limit_is_rejected_before_the_handler";
+        let calls = Arc::new(AtomicUsize::new(0));
+        let router = body_length_router(token, calls.clone());
+
+        for body in [
+            Body::from(vec![b'x'; MAX_REQUEST_BODY_BYTES + 1]),
+            chunked_body(MAX_REQUEST_BODY_BYTES + 1),
+        ] {
+            let (status, _) = send(&router, body).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(status_counts(token, "413"), 2);
+    }
+}
+
+#[test]
+fn canister_id_is_read_from_the_network_identifier() {
+    let body = |json: serde_json::Value| json.to_string().into_bytes();
+
+    assert_eq!(
+        canister_id_from_body(&body(serde_json::json!({
+            "network_identifier": { "blockchain": "Internet Computer", "network": "canister" },
+            "block_identifier": { "index": 7 },
+        }))),
+        Some("canister".to_string())
+    );
+    for no_canister_id in [
+        body(serde_json::json!({ "block_identifier": { "index": 7 } })),
+        body(serde_json::json!({ "network_identifier": { "blockchain": "Internet Computer" } })),
+        body(serde_json::json!({ "network_identifier": { "network": 7 } })),
+        b"not json".to_vec(),
+        vec![],
+    ] {
+        assert_eq!(canister_id_from_body(&no_canister_id), None);
+    }
+}

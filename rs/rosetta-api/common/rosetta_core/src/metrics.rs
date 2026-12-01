@@ -2,16 +2,18 @@ use actix_web::dev::ServiceRequest;
 use actix_web::http::Method as ActixMethod;
 use actix_web_prom::{PrometheusMetrics, PrometheusMetricsBuilder};
 use axum::{
-    body::{Body, to_bytes},
+    body::Body,
     extract::{MatchedPath, Request},
-    response::Response,
+    http::StatusCode,
+    response::{IntoResponse, Response},
 };
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use prometheus::{
     Encoder, GaugeVec, HistogramTimer, HistogramVec, IntCounterVec, IntGaugeVec, Registry,
     register_gauge_vec, register_histogram_vec, register_int_counter_vec, register_int_gauge_vec,
 };
-use serde_json::Value;
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -29,6 +31,12 @@ pub const UNMATCHED_ENDPOINT_LABEL: &str = "UNMATCHED";
 
 /// Method label used for requests whose HTTP method is not a standard one.
 pub const OTHER_METHOD_LABEL: &str = "OTHER";
+
+/// Largest request body the axum metrics middleware buffers. The middleware buffers the body
+/// before the handler runs, so this cap is what bounds the memory an unauthenticated request can
+/// make the server allocate. A server using the middleware should set its handlers' body limit
+/// (`DefaultBodyLimit`) to this same value, so that the two cannot diverge.
+pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maps an HTTP method to a label value from a fixed set, so that the
 /// number of distinct `method` label values stays bounded.
@@ -377,13 +385,24 @@ where
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
-            // Need to buffer the body to extract the canister ID
-            let (parts, body) = req.into_parts();
+            // The duration includes reading the body, so that a rejected request is timed too.
+            let start_time = std::time::Instant::now();
 
-            // Extract canister ID from body if possible
-            let (canister_id, reconstructed_body) = match extract_canister_id(body).await {
-                Ok((canister_id, body_bytes)) => (canister_id, Body::from(body_bytes)),
-                Err(_) => (None, Body::empty()),
+            // Buffer the body to extract the canister ID, then hand the buffered body on.
+            let (parts, body) = req.into_parts();
+            let (canister_id, body) = match buffer_body(body).await {
+                BufferedBody::Complete(bytes) => (canister_id_from_body(&bytes), Body::from(bytes)),
+                BufferedBody::Unreadable => (None, Body::empty()),
+                BufferedBody::TooLarge => {
+                    let result = Ok((
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        format!("Request body exceeds the limit of {MAX_REQUEST_BODY_BYTES} bytes"),
+                    )
+                        .into_response());
+                    let duration = start_time.elapsed().as_secs_f64();
+                    record_result(&default_metrics, &path, method, &result, duration);
+                    return result;
+                }
             };
 
             // Use the registered display name, or the default for unknown canister IDs
@@ -391,61 +410,75 @@ where
                 .and_then(RosettaMetrics::registered_for_canister_id)
                 .unwrap_or(default_metrics);
 
-            // Reconstruct request with the buffered body
-            let req = Request::from_parts(parts, reconstructed_body);
-
-            // Track start time
-            let start_time = std::time::Instant::now();
-
-            // Process the request
+            let req = Request::from_parts(parts, body);
             let result = inner.call(req).await;
-
-            // Calculate duration
             let duration = start_time.elapsed().as_secs_f64();
-
-            // Record status in metrics
-            match &result {
-                Ok(response) => {
-                    let status = response.status().as_u16().to_string();
-                    metrics.inc_api_status_count(&status);
-
-                    // Record request duration with status
-                    metrics.observe_request_duration(&path, method, &status, duration);
-                }
-                Err(_) => {
-                    metrics.inc_api_status_count("error");
-
-                    // Record request duration with error status
-                    metrics.observe_request_duration(&path, method, "error", duration);
-                }
-            }
+            record_result(&metrics, &path, method, &result, duration);
 
             result
         })
     }
 }
 
-// Helper function to extract canister ID from request body
-async fn extract_canister_id(
-    body: Body,
-) -> Result<(Option<String>, Bytes), Box<dyn std::error::Error + Send + Sync>> {
-    // Read body bytes
-    let bytes = to_bytes(body, usize::MAX).await?;
-
-    // Don't attempt to parse if empty
-    if bytes.is_empty() {
-        return Ok((None, bytes));
-    }
-
-    // Try to parse as JSON
-    let canister_id = match serde_json::from_slice::<Value>(&bytes) {
-        Ok(json) => json
-            .get("network_identifier")
-            .and_then(|ni| ni.get("network"))
-            .and_then(|n| n.as_str())
-            .map(|s| s.to_string()),
-        Err(_) => None,
+fn record_result<E>(
+    metrics: &RosettaMetrics,
+    path: &str,
+    method: &str,
+    result: &Result<Response, E>,
+    duration: f64,
+) {
+    let status = match result {
+        Ok(response) => response.status().as_u16().to_string(),
+        Err(_) => "error".to_string(),
     };
+    metrics.inc_api_status_count(&status);
+    metrics.observe_request_duration(path, method, &status, duration);
+}
 
-    Ok((canister_id, bytes))
+enum BufferedBody {
+    Complete(Bytes),
+    /// The body exceeds `MAX_REQUEST_BODY_BYTES`; at most that many bytes of it were read.
+    TooLarge,
+    /// Reading the body failed for another reason, e.g. the client disconnected.
+    Unreadable,
+}
+
+/// Copies each frame of the body into one buffer as it arrives. A frame can be a slice of a much
+/// larger read buffer of the HTTP server, so keeping the frames themselves until the body ends
+/// could hold far more memory than the body's length.
+async fn buffer_body(body: Body) -> BufferedBody {
+    let mut body = Limited::new(body, MAX_REQUEST_BODY_BYTES);
+    let mut buffer = BytesMut::new();
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if let Some(data) = frame.data_ref() {
+                    buffer.extend_from_slice(data);
+                }
+            }
+            Err(err) if err.is::<LengthLimitError>() => return BufferedBody::TooLarge,
+            Err(_) => return BufferedBody::Unreadable,
+        }
+    }
+    BufferedBody::Complete(buffer.freeze())
+}
+
+/// The only part of a Rosetta request body the metrics middleware reads. Deserializing into it
+/// skips every other field instead of building a JSON tree of the whole body.
+#[derive(Deserialize)]
+struct RequestNetwork {
+    network_identifier: Option<NetworkOfRequest>,
+}
+
+#[derive(Deserialize)]
+struct NetworkOfRequest {
+    network: String,
+}
+
+/// Returns the `network_identifier.network` of a JSON request body, which holds the canister ID.
+fn canister_id_from_body(bytes: &[u8]) -> Option<String> {
+    serde_json::from_slice::<RequestNetwork>(bytes)
+        .ok()?
+        .network_identifier
+        .map(|network_identifier| network_identifier.network)
 }

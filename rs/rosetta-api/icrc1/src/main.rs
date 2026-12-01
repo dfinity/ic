@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use axum::{
     Router,
     body::Body,
-    extract::Request,
+    extract::{DefaultBodyLimit, Request},
     routing::{get, post},
 };
 use clap::Parser;
@@ -25,7 +25,7 @@ use ic_sys::fs::write_string_using_tmp_file;
 use icrc_ledger_agent::{CallMode, Icrc1Agent};
 
 use config::{Args, ParsedConfig, Store, TokenDef};
-use rosetta_core::metrics::RosettaMetrics;
+use rosetta_core::metrics::{MAX_REQUEST_BODY_BYTES, RosettaMetrics};
 use rosetta_core::watchdog::WatchdogThread;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -379,6 +379,9 @@ async fn main() -> Result<()> {
         .route("/construction/hash", post(construction_hash))
         .route("/construction/payloads", post(construction_payloads))
         .route("/construction/parse", post(construction_parse))
+        // The handlers' body limit must match the limit up to which the metrics middleware
+        // buffers the body, or the middleware would reject bodies the handlers accept.
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         // Apply the metrics middleware
         .layer(metrics_layer)
         // This layer creates a span for each http request and attaches
