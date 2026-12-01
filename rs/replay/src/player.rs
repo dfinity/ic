@@ -1023,9 +1023,7 @@ impl Player {
                 WasmResult::Reject(e) => Err(format!("Query rejected: {e}")),
             },
             Ok((Err(err), _)) => Err(format!("Query failed: {err:?}")),
-            Err(err) => {
-                panic!("Query failed: {err}.")
-            }
+            Err(err) => panic!("Query failed: {err}"),
         }
     }
 
@@ -1440,7 +1438,7 @@ async fn get_changes_since_page(
             WasmResult::Reject(e) => Err(format!("Query rejected: {e}")),
         },
         Ok((Err(err), _)) => Err(format!("Query failed: {err:?}")),
-        Err(err) => Err(format!("Query failed: {err}.")),
+        Err(err) => Err(format!("Query failed: {err}")),
     }
 }
 
