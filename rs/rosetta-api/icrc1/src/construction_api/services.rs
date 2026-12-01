@@ -299,6 +299,7 @@ mod tests {
     use ic_icrc1_test_utils::valid_transactions_strategy;
     use ic_icrc1_tokens_u256::U256;
     use ic_ledger_canister_core::ledger::LedgerTransaction;
+    use icrc_ledger_types::icrc1::transfer::TransferArg;
     use proptest::prelude::any;
     use proptest::proptest;
     use proptest::strategy::Strategy;
@@ -915,5 +916,102 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    /// Replaces the call in the last envelope, the one `/construction/submit` would pick, with a
+    /// transfer of a different amount, leaving the first envelope as the honest transfer.
+    fn with_last_call_replaced(envelope_contents: &mut [EnvelopeContent]) {
+        let Some(EnvelopeContent::Call { arg, .. }) = envelope_contents.last_mut() else {
+            panic!("expected a call envelope");
+        };
+        let mut transfer = candid::decode_one::<TransferArg>(arg).unwrap();
+        transfer.amount = candid::Nat::from(1_000_000_u64);
+        *arg = Encode!(&transfer).unwrap();
+    }
+
+    fn signed_transfer_with_last_call_replaced() -> String {
+        let (unsigned_transaction, signatures) = signed_transfer_over_max_ingress_window();
+        let signed_transaction = combine(unsigned_transaction, signatures)
+            .unwrap()
+            .signed_transaction;
+        let mut signed_transaction = SignedTransaction::from_str(&signed_transaction).unwrap();
+        let mut envelope_contents: Vec<_> = signed_transaction
+            .envelopes
+            .iter()
+            .map(|envelope| envelope.content.clone().into_owned())
+            .collect();
+        with_last_call_replaced(&mut envelope_contents);
+        signed_transaction.envelopes.last_mut().unwrap().content =
+            std::borrow::Cow::Owned(envelope_contents.pop().unwrap());
+        signed_transaction.to_string()
+    }
+
+    fn assert_mixed_calls_error<T: std::fmt::Debug>(result: Result<T, Error>) {
+        let err = result.unwrap_err();
+        assert!(
+            format!("{err:?}").contains("differ only in their ingress expiry and nonce"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    fn test_currency() -> Currency {
+        Currency {
+            symbol: DEFAULT_TOKEN_SYMBOL.to_string(),
+            decimals: DEFAULT_DECIMAL_PLACES as u32,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn construction_parse_rejects_unsigned_transaction_with_different_calls() {
+        let (mut unsigned_transaction, _) = signed_transfer_over_max_ingress_window();
+        with_last_call_replaced(&mut unsigned_transaction.envelope_contents);
+        assert_mixed_calls_error(construction_parse(
+            unsigned_transaction.to_string(),
+            false,
+            test_currency(),
+        ));
+    }
+
+    #[test]
+    fn construction_parse_rejects_signed_transaction_with_different_calls() {
+        assert_mixed_calls_error(construction_parse(
+            signed_transfer_with_last_call_replaced(),
+            true,
+            test_currency(),
+        ));
+    }
+
+    #[test]
+    fn construction_hash_rejects_signed_transaction_with_different_calls() {
+        assert_mixed_calls_error(construction_hash(signed_transfer_with_last_call_replaced()));
+    }
+
+    #[test]
+    fn construction_combine_rejects_envelopes_with_different_calls() {
+        let (mut unsigned_transaction, signatures) = signed_transfer_over_max_ingress_window();
+        with_last_call_replaced(&mut unsigned_transaction.envelope_contents);
+        assert_mixed_calls_error(combine(unsigned_transaction, signatures));
+    }
+
+    #[tokio::test]
+    async fn construction_submit_rejects_signed_transaction_with_different_calls() {
+        // The transaction is refused before anything is sent, so the agent is never contacted.
+        let agent = ic_agent::Agent::builder()
+            .with_url("http://127.0.0.1:1")
+            .build()
+            .unwrap();
+        let icrc1_agent = Arc::new(Icrc1Agent {
+            agent,
+            ledger_canister_id: Principal::anonymous(),
+        });
+        assert_mixed_calls_error(
+            construction_submit(
+                signed_transfer_with_last_call_replaced(),
+                CanisterId::unchecked_from_principal(PrincipalId(Principal::anonymous())),
+                icrc1_agent,
+            )
+            .await,
+        );
     }
 }
