@@ -904,6 +904,8 @@ impl NeuronStore {
             })
         };
 
+        // Check whether principal_id can directly "touch" neuron
+        // via proposal.
         let managers = neuron.neuron_managers();
         if managers.iter().any(is_neuron_of_principal) {
             return true;
