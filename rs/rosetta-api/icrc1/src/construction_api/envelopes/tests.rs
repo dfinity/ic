@@ -1,5 +1,4 @@
 use super::*;
-use candid::Principal;
 
 #[derive(Clone)]
 struct Call {
@@ -49,8 +48,12 @@ fn honest_envelopes() -> Vec<EnvelopeContent> {
         .collect()
 }
 
+fn ledger_id() -> Principal {
+    Call::default().canister_id
+}
+
 fn assert_rejected(envelope_contents: &[EnvelopeContent], expected: &str) {
-    let err = representative_call(envelope_contents).unwrap_err();
+    let err = representative_call(envelope_contents, ledger_id()).unwrap_err();
     assert!(
         err.to_string().contains(expected),
         "unexpected error: {err}"
@@ -60,7 +63,7 @@ fn assert_rejected(envelope_contents: &[EnvelopeContent], expected: &str) {
 #[test]
 fn envelopes_differing_only_in_ingress_expiry_and_nonce_are_accepted() {
     let envelope_contents = honest_envelopes();
-    let representative = representative_call(&envelope_contents).unwrap();
+    let representative = representative_call(&envelope_contents, ledger_id()).unwrap();
     assert_eq!(representative.ingress_expiry(), 1);
 }
 
@@ -117,5 +120,45 @@ fn envelopes_differing_in_any_call_field_are_rejected() {
                 "differ only in their ingress expiry and nonce",
             );
         }
+    }
+}
+
+#[test]
+fn a_call_to_another_canister_is_rejected() {
+    let envelope_contents = honest_envelopes();
+    let err = representative_call(&envelope_contents, Principal::from_slice(&[9])).unwrap_err();
+    assert!(
+        err.to_string().contains("not the ledger"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn a_call_to_an_unsupported_method_is_rejected() {
+    let envelope_contents: Vec<_> = (0..3_usize)
+        .map(|index| {
+            Call {
+                nonce: Some(index.to_ne_bytes().to_vec()),
+                method_name: "icrc1_balance_of".to_string(),
+                ..Call::default()
+            }
+            .envelope(index as u64 + 1)
+        })
+        .collect();
+    assert_rejected(&envelope_contents, "unsupported method");
+}
+
+#[test]
+fn every_supported_method_is_accepted() {
+    for method_name in ["icrc1_transfer", "icrc2_approve", "icrc2_transfer_from"] {
+        let envelope_contents = [Call {
+            method_name: method_name.to_string(),
+            ..Call::default()
+        }
+        .envelope(1)];
+        assert!(
+            representative_call(&envelope_contents, ledger_id()).is_ok(),
+            "{method_name} was rejected"
+        );
     }
 }

@@ -66,12 +66,14 @@ pub async fn handle_construction_submit(
         .as_nanos() as u64;
     let valid_ingress_end: u64 = now.saturating_add(ic_limits::MAX_INGRESS_TTL.as_nanos() as u64);
 
-    // Every envelope carries the same call, so the one sent is the one parse and hash describe.
+    // Every envelope carries the same call, addressed to this network's ledger, so the one sent is
+    // the one parse and hash describe.
     representative_call(
         signed_transaction
             .envelopes
             .iter()
             .map(|envelope| envelope.content.as_ref()),
+        canister_id,
     )?;
 
     // We start at the highest ingress expiry and work our way down to the first ingress expiry that is currently valid
@@ -348,6 +350,7 @@ fn extract_caller_principal_from_icrc1_ledger_operation(
 
 pub fn handle_construction_hash(
     signed_transaction: SignedTransaction,
+    ledger_id: Principal,
 ) -> anyhow::Result<ConstructionHashResponse> {
     // Every envelope carries the same call, and therefore the same ledger transaction.
     let envelope_content = representative_call(
@@ -355,6 +358,7 @@ pub fn handle_construction_hash(
             .envelopes
             .iter()
             .map(|envelope| envelope.content.as_ref()),
+        ledger_id,
     )?;
 
     Ok(ConstructionHashResponse {
@@ -368,6 +372,7 @@ pub fn handle_construction_hash(
 pub fn handle_construction_combine(
     unsigned_transaction: UnsignedTransaction,
     signatures: Vec<Signature>,
+    ledger_id: Principal,
 ) -> anyhow::Result<ConstructionCombineResponse> {
     let num_envelopes = unsigned_transaction.envelope_contents.len();
     if num_envelopes > MAX_ENVELOPES_PER_TRANSACTION {
@@ -379,8 +384,8 @@ pub fn handle_construction_combine(
         bail!("Number of signatures does not match number of envelopes");
     }
     // Refuse to sign envelopes that carry different calls, since the one that gets submitted need
-    // not be the one described.
-    representative_call(&unsigned_transaction.envelope_contents)?;
+    // not be the one described, or a call to another canister than this network's ledger.
+    representative_call(&unsigned_transaction.envelope_contents, ledger_id)?;
 
     let mut request_id_to_signature = std::collections::HashMap::new();
     for signature in &signatures {
@@ -518,12 +523,14 @@ pub fn handle_construction_payloads(
 pub fn handle_construction_parse(
     envelope_contents: Vec<EnvelopeContent>,
     currency: Currency,
+    ledger_id: Principal,
     ingress_expiry_start: Option<u64>,
     ingress_expiry_end: Option<u64>,
     transaction_is_signed: bool,
 ) -> anyhow::Result<ConstructionParseResponse> {
-    // Every envelope carries the same call, so the one described stands for the one submitted.
-    let envelope_content = representative_call(&envelope_contents)?;
+    // Every envelope carries the same call, addressed to the ledger whose token the operations are
+    // displayed in, so the one described stands for the one submitted.
+    let envelope_content = representative_call(&envelope_contents, ledger_id)?;
     let EnvelopeContent::Call { arg, .. } = envelope_content else {
         bail!(
             "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
@@ -884,6 +891,7 @@ mod test {
         let err = handle_construction_parse(
             vec![envelope_content],
             test_currency(),
+            Principal::anonymous(),
             Some(1),
             Some(1),
             false,
@@ -1024,6 +1032,7 @@ mod test {
             let err = handle_construction_parse(
                 vec![envelope_content],
                 test_currency(),
+                Principal::anonymous(),
                 Some(1),
                 Some(1),
                 false,
@@ -1063,6 +1072,7 @@ mod test {
         let response = handle_construction_parse(
             vec![call_envelope_content(args, 0)],
             test_currency(),
+            Principal::anonymous(),
             Some(0),
             Some(0),
             false,
