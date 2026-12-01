@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (unless it is made by a bounded-wait call from a canister on the same subnet, see below):
   it delivers fewer than `max_responses` responses where more would exceed that, and fails with `responses_too_large`
   once the smallest responses that would have to be delivered exceed it.
+- If the TLS certificate or private key file of an HTTPS gateway (`https_config`) cannot be parsed,
+  the error message is worded differently, e.g., `The private key file contained no keys` instead of `private key format not supported`.
+- `sign_with_ecdsa` derives the RFC 6979 nonce from the message hash reduced modulo the group order of the key's curve,
+  as RFC 6979 specifies. For a `message_hash` whose value is at least that order, the signature therefore differs
+  from the one returned before (and still verifies); this concerns both secp256k1 and secp256r1 keys.
+- Error responses that the HTTP gateway generates itself carry an `x-ic-error-cause` header with the error type
+  (the `error_type` of a JSON error response), and an `x-ic-error-cause` header in a canister's HTTP response
+  is passed on instead of being removed.
+- The HTTP gateway checks each chunk of a long asset, i.e., of a canister's `206 Partial Content` response to a request
+  without a `Range` header, against the chunk's `Content-Range` header: if the first chunk does not match, the gateway
+  responds with `503 Service Unavailable` (error type `backend_http_gateway`); if a later chunk does not match
+  or reports a different total length, the response body ends with an error.
 - An HTTP outcall made by a bounded-wait call from a canister on the same subnet may send up to 4,000,000 bytes of
   headers and body and set `max_response_bytes` up to 4,000,000, rather than 2,000,000; if it is flexible, it delivers
   responses up to 4,128,768 bytes (4 MiB − 64 KiB) in total. All other outcalls keep the previous limits.
@@ -30,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so that sending a transaction through the bitcoin or dogecoin canister is much less likely to fail spuriously on a loaded machine.
 - A PocketIC instance no longer becomes permanently busy after the machine running the PocketIC server
   was suspended or hibernated.
+- Stopping an HTTPS gateway (`https_config`) also closes its connections that are still in the TLS handshake,
+  instead of keeping them open until the handshake completes or times out after 10 s.
 
 
 

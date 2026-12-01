@@ -1056,9 +1056,9 @@ pub async fn agent_with_client_identity(
 
 // Creates an identity to be used with `Agent`.
 pub fn random_ed25519_identity() -> BasicIdentity {
-    use rand::RngCore;
+    use rand::Rng;
     let mut raw_key = [0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut raw_key);
+    rand::rng().fill_bytes(&mut raw_key);
     BasicIdentity::from_raw_key(&raw_key)
 }
 
@@ -1598,19 +1598,19 @@ pub fn escape_for_wat(id: &Principal) -> String {
 
 pub fn get_config() -> ConfigOptional {
     let template = generate_ic_config::IcConfigTemplate {
-        ipv6_prefix: "::/64".to_string(),
+        ipv6_prefix: "::/64".parse().unwrap(),
         ipv4_address: "".to_string(),
         ipv4_gateway: "".to_string(),
         nns_urls: "http://www.fakeurl.com/".to_string(),
-        backup_retention_time_secs: "0".to_string(),
-        backup_purging_interval_secs: "0".to_string(),
-        query_stats_epoch_length: "600".to_string(),
+        backup_retention_time_secs: 0,
+        backup_purging_interval_secs: 0,
+        query_stats_epoch_length: 600,
         jaeger_addr: "".to_string(),
         domain_name: "".to_string(),
         node_reward_type: "".to_string(),
-        malicious_behavior: "null".to_string(),
-        extra_api_boundary_node_trust_anchors_pem: "null".to_string(),
-        engine_management_canister_id: "null".to_string(),
+        malicious_behavior: None,
+        extra_api_boundary_node_trust_anchors_pem: None,
+        engine_management_canister_id: None,
         peer_guest_vm_address: None,
     };
 

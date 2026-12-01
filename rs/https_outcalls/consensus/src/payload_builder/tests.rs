@@ -6,7 +6,8 @@
 use super::CanisterHttpPayloadBuilderImpl;
 use crate::payload_builder::{
     divergence_response_into_reject,
-    parse::{PayloadMessage, bytes_to_payload, messages_to_bytes},
+    parse::{PayloadMessage, bytes_to_payload, messages_to_bytes, messages_to_payload},
+    utils::PayloadSize,
 };
 use assert_matches::assert_matches;
 use candid::{Decode, Encode};
@@ -74,8 +75,8 @@ use ic_types::{
     time::{CoarseTime, UNIX_EPOCH},
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
-use rand::Rng;
-use rand_chacha::{ChaCha20Rng, rand_core::SeedableRng};
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha20Rng;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::DerefMut,
@@ -596,6 +597,71 @@ fn divergence_responses_count_toward_max_responses() {
             )) if expected == CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK && received == over_limit
         );
     });
+}
+
+/// The payload builder counts every kind of message towards
+/// [`CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK`] as [`num_limited_responses`] does.
+#[test]
+fn payload_size_counts_the_responses_that_are_limited_per_block() {
+    let callback_id = CallbackId::from(7);
+    let (response, metadata) = test_response_and_metadata(callback_id.get());
+    let share = metadata_to_share(0, &metadata);
+    let entry = FlexibleCanisterHttpResponseWithProof {
+        response: response.clone(),
+        proof: share.clone(),
+    };
+    let messages = [
+        PayloadMessage::Timeout(callback_id),
+        PayloadMessage::Divergence(CanisterHttpResponseDivergence {
+            shares: vec![share.clone()],
+        }),
+        PayloadMessage::Response(CanisterHttpResponseWithConsensus {
+            content: response,
+            proof: CanisterHttpResponseProof {
+                metadata,
+                signatures: BTreeMap::new(),
+            },
+            initial_spent: Cycles::zero(),
+        }),
+        PayloadMessage::FlexibleResponses(FlexibleCanisterHttpResponses {
+            callback_id,
+            responses: vec![entry.clone()],
+            extra_shares: vec![],
+            initial_spent: Cycles::zero(),
+        }),
+        PayloadMessage::FlexibleError(FlexibleCanisterHttpError::Timeout { callback_id }),
+        PayloadMessage::FlexibleError(FlexibleCanisterHttpError::ResponsesTooLarge {
+            callback_id,
+            all_seen_shares: vec![share.clone()],
+            total_requests: 4,
+            min_responses: 1,
+        }),
+        PayloadMessage::FlexibleError(FlexibleCanisterHttpError::TooManyRejects {
+            callback_id,
+            reject_responses: vec![entry],
+            extra_shares: vec![],
+            initial_spent: Cycles::zero(),
+        }),
+        PayloadMessage::FlexibleError(FlexibleCanisterHttpError::OutOfCycles {
+            callback_id,
+            all_seen_shares: vec![share.clone()],
+            min_cost: Cycles::zero(),
+            unspent_allowance: Cycles::zero(),
+        }),
+        PayloadMessage::OutOfCycles(CanisterHttpOutOfCycles {
+            callback_id,
+            shares: vec![share.clone()],
+            min_cost: Cycles::zero(),
+            unspent_allowance: Cycles::zero(),
+        }),
+        PayloadMessage::AsyncReceipt(share),
+    ];
+
+    for message in messages {
+        let responses = PayloadSize::of(&message).responses();
+        let payload = messages_to_payload(vec![message]);
+        assert_eq!(responses, num_limited_responses(&payload), "{payload:?}");
+    }
 }
 
 /// Test that oversized payloads don't validate
@@ -7164,6 +7230,48 @@ fn flexible_response_group_delivers_only_as_many_responses_as_fit() {
     );
 }
 
+/// How many responses a group delivers is also capped by what is left of the payload's
+/// limit in memory: with room for one of the four available responses, one is delivered.
+#[test]
+fn flexible_response_group_delivers_only_as_many_responses_as_fit_in_memory() {
+    let num_nodes = 4;
+    let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
+    let regular_cb = CallbackId::from(1);
+    let flexible_cb = CallbackId::from(2);
+    // An older response takes up three quarters of the limit, and each of the group's
+    // responses another eighth, so that two of them do not fit.
+    let regular_content = vec![0xCD; MAX_CANISTER_HTTP_PAYLOAD_SIZE * 3 / 4];
+    let flexible_content = vec![0xAB; MAX_CANISTER_HTTP_PAYLOAD_SIZE / 8];
+
+    setup_test_with_contexts(
+        num_nodes,
+        vec![
+            (
+                regular_cb,
+                request_context(Replication::NonReplicated(node_test_id(0))),
+            ),
+            (flexible_cb, flexible_request_context(committee, 1, 4)),
+        ],
+        |payload_builder, pool| {
+            let (response, metadata) = test_response_and_metadata_with_content(
+                regular_cb.get(),
+                CanisterHttpResponseContent::Success(regular_content),
+            );
+            add_own_share_to_pool(
+                pool.write().unwrap().deref_mut(),
+                &metadata_to_share(0, &metadata),
+                &response,
+            );
+            add_flexible_ok_shares(&pool, flexible_cb, 0..num_nodes as u64, &flexible_content);
+
+            let payload = build_and_validate_and_parse_payload(&payload_builder);
+            assert_eq!(payload.responses.len(), 1);
+            assert_eq!(payload.flexible_responses.len(), 1);
+            assert_eq!(payload.flexible_responses[0].responses.len(), 1);
+        },
+    );
+}
+
 /// The extra shares funding a group take up block space too, so a group that only
 /// fits once they are left out is shrunk rather than emitted oversized.
 #[test]
@@ -7358,6 +7466,54 @@ fn too_many_rejects_grows_to_all_rejects_when_covered() {
             };
             assert_eq!(reject_responses.len(), num_nodes);
             assert!(extra_shares.is_empty());
+        },
+    );
+}
+
+/// The rejects that a flexible outcall delivers are stripped on the wire as well, so
+/// all of them are delivered if they fit into the block once stripped.
+#[test]
+fn too_many_rejects_are_delivered_if_they_fit_into_the_block_once_stripped() {
+    let num_nodes = 4;
+    let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
+    let callback_id = CallbackId::from(42);
+    let content = CanisterHttpResponseContent::Reject(CanisterHttpReject {
+        reject_code: RejectCode::SysTransient,
+        message: "x".repeat(500),
+    });
+    let (response, metadata) =
+        test_response_and_metadata_with_content(callback_id.get(), content.clone());
+    let full_entry_size = FlexibleCanisterHttpResponseWithProof::count_bytes(
+        &response,
+        &metadata_to_share(0, &metadata),
+    );
+    let entry_size = full_entry_size - stripping_savings(&response.content);
+    // Room for all four rejects once stripped, but not for two of them in full.
+    let max_size = FlexibleCanisterHttpResponses::base_count_bytes() + num_nodes * entry_size + 1;
+    assert!(max_size < 2 * full_entry_size);
+
+    setup_test_with_contexts(
+        num_nodes,
+        // Every member has to respond, so a single reject already fails the outcall.
+        vec![(callback_id, flexible_request_context(committee, 4, 4))],
+        |payload_builder, pool| {
+            add_flexible_shares(
+                &pool,
+                callback_id,
+                0..num_nodes as u64,
+                content,
+                Cycles::zero(),
+            );
+
+            let payload = build_and_validate_and_parse_payload_with_max_size(
+                &payload_builder,
+                NumBytes::new(max_size as u64),
+            );
+            assert_matches!(
+                payload.flexible_errors.as_slice(),
+                [FlexibleCanisterHttpError::TooManyRejects { reject_responses, .. }]
+                    if reject_responses.len() == num_nodes
+            );
         },
     );
 }
