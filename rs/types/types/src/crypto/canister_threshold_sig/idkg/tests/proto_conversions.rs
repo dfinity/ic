@@ -279,7 +279,7 @@ fn dummy_dealing_support<R: CryptoRng>(rng: &mut R) -> IDkgDealingSupport {
     IDkgDealingSupport {
         transcript_id,
         dealer_id,
-        dealing_hash: Id::from(CryptoHash::from(rng.r#gen::<[u8; 32]>())),
+        dealing_hash: Id::from(CryptoHash::from(rng.random::<[u8; 32]>())),
         sig_share,
     }
 }
