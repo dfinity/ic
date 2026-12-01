@@ -909,6 +909,7 @@ impl NeuronStore {
             return true;
         }
 
+        // Check whether principal_id can INDIRECTLY "touch" neuron via proposal.
         managers.iter().any(|manager_id| {
             self.with_neuron_sections(
                 manager_id,
