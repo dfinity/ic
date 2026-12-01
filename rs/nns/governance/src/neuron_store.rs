@@ -887,9 +887,6 @@ impl NeuronStore {
     /// by L, because then L can make a ManageNeuron proposal for M whose command is MakeProposal,
     /// which makes M propose to manage N. Since proposals can be nested only once, there are no
     /// further levels.
-    ///
-    /// This can be relatively expensive: it may load (the followees of) all of `neuron`'s
-    /// managers, of which there can be up to `MAX_FOLLOWEES_PER_TOPIC`.
     pub fn can_principal_manage_neuron_via_proposals(
         &self,
         principal_id: PrincipalId,
@@ -921,8 +918,6 @@ impl NeuronStore {
             match is_manager_managed_by_principal {
                 Ok(true) => return Ok(true),
                 Ok(false) => (),
-                // Following a neuron does not keep it from being removed (e.g. by merging it into
-                // another neuron). A manager that no longer exists cannot make proposals.
                 Err(NeuronStoreError::NeuronNotFound { .. }) => (),
                 Err(err) => return Err(err),
             }
