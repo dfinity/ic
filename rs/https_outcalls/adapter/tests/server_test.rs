@@ -470,6 +470,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
                 format!("socks5://{}", unreachable_url),
                 format!("socks5://[{0}]:{1}", socks_addr.ip(), socks_addr.port()),
             ],
+            ..Default::default()
         });
         // The requests succeeds.
         let response = client.https_outcall(request).await.unwrap();
@@ -910,6 +911,65 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     }
 
     #[tokio::test]
+    async fn test_request_deadline_reports_received_bytes() {
+        let body_size: u64 = 1024;
+        let response_limit: u64 = 4 * body_size;
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        let server_config = Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            ..Default::default()
+        };
+
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(server_config);
+
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url: format!("https://{url}/body_stall"),
+            headers: Vec::new(),
+            method: HttpMethod::Get as i32,
+            body: format!("{body_size}").as_bytes().to_vec(),
+            max_response_size_bytes: response_limit,
+            timeout_ms: 1000,
+            ..Default::default()
+        });
+
+        let response = client.https_outcall(request).await.unwrap();
+        let (error, metrics) = unwrap_error(response);
+
+        assert_eq!(error.kind, CanisterHttpErrorKind::DeadlineExceeded as i32);
+        // The body bytes received before the deadline count as downloaded.
+        assert!(metrics.downloaded_bytes >= body_size);
+        assert!(metrics.downloaded_bytes < response_limit);
+    }
+
+    #[tokio::test]
+    async fn test_request_timeout_applies_before_a_later_request_deadline() {
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        let server_config = Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            http_request_timeout_secs: 1,
+            ..Default::default()
+        };
+
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(server_config);
+
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url: format!("https://{url}/body_stall"),
+            headers: Vec::new(),
+            method: HttpMethod::Get as i32,
+            body: "1024".as_bytes().to_vec(),
+            max_response_size_bytes: 4096,
+            timeout_ms: 60_000,
+            ..Default::default()
+        });
+
+        let response = client.https_outcall(request).await.unwrap();
+        let (error, _) = unwrap_error(response);
+        assert_eq!(error.kind, CanisterHttpErrorKind::Timeout as i32);
+    }
+
+    #[tokio::test]
     async fn test_connect_timeout() {
         // Test that adapter hits connect timeout when connecting to a host that
         // accepts no new connections (simulates an unreachable host).
@@ -1240,6 +1300,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
                     body: Vec::new(),
                     max_response_size_bytes: 512,
                     socks_proxy_addrs: vec![format!("socks5://{socks_addr}")],
+                    ..Default::default()
                 });
 
                 let response = client.https_outcall(request).await.unwrap();
@@ -1306,6 +1367,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
                     body: Vec::new(),
                     max_response_size_bytes: 64 * 1024,
                     socks_proxy_addrs,
+                    ..Default::default()
                 });
 
                 let response = client.https_outcall(request).await.unwrap();
