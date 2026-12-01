@@ -2,7 +2,7 @@ use attestation::SevAttestationPackage;
 use attestation::custom_data::{DerEncodedCustomData, SevCustomDataNamespace};
 use candid::{CandidType, Deserialize};
 use der::asn1::OctetStringRef;
-use ic_base_types::NodeId;
+use ic_base_types::{NodeId, PrincipalId};
 use serde::Serialize;
 use std::{collections::HashSet, fmt, net::Ipv4Addr, str::FromStr};
 use thiserror::Error;
@@ -216,6 +216,24 @@ pub struct AddNodePayload {
     // See registry/canister/src/mutations/do_add_node.rs, fn `validate_str_as_node_reward_type` for currently
     // accepted types.
     pub node_reward_type: Option<String>,
+
+    /// Who sends the request, and whom the node is added for.
+    ///
+    /// - `None`: a node operator sends the request, and the node is added for it.
+    /// - `Some(node_operator)`: the node itself sends the request, signed with
+    ///   `node_signing_pk`, and the node is added for `node_operator`. This
+    ///   node operator must have approved the node with `approve_add_node`
+    ///   beforehand.
+    #[serde(default)]
+    pub node_operator: Option<PrincipalId>,
+}
+
+/// The payload of `approve_add_node`, which a node operator sends to let a
+/// node register itself. See `AddNodePayload::node_operator`.
+#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
+pub struct ApproveAddNodePayload {
+    /// The node that may register itself. Required.
+    pub node_id: Option<PrincipalId>,
 }
 
 /// The payload of a request to update keys of the existing node.
