@@ -1734,7 +1734,7 @@ impl Governance {
                         )
                         // Caller can (directly or indirectly) make ManageNeuron proposals for
                         // the neuron. Checked last, because it might need to load neurons.
-                        || self.neuron_store.can_principal_manage_neuron_via_proposals(caller, neuron);
+                        || self.neuron_store.can_principal_manage_neuron_via_proposals(caller, neuron).unwrap_or(false);
                 if let_caller_read_full_neuron {
                     full_neurons.push(neuron.clone().into_api(now, self.voting_power_economics(), true));
                 }
