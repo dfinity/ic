@@ -91,22 +91,26 @@ pub async fn construction_submit(
         .map_err(|err| Error::processing_construction_failed(&err))
 }
 
-pub fn construction_hash(signed_transaction: String) -> Result<ConstructionHashResponse, Error> {
+pub fn construction_hash(
+    signed_transaction: String,
+    ledger_id: Principal,
+) -> Result<ConstructionHashResponse, Error> {
     let signed_transaction = SignedTransaction::from_str(&signed_transaction)
         .map_err(|err| Error::parsing_unsuccessful(&err))?;
 
-    handle_construction_hash(signed_transaction)
+    handle_construction_hash(signed_transaction, ledger_id)
         .map_err(|err| Error::processing_construction_failed(&err))
 }
 
 pub fn construction_combine(
     unsigned_transaction: String,
     signatures: Vec<Signature>,
+    ledger_id: Principal,
 ) -> Result<ConstructionCombineResponse, Error> {
     let unsigned_transaction = UnsignedTransaction::from_str(&unsigned_transaction)
         .map_err(|err| Error::parsing_unsuccessful(&err))?;
 
-    handle_construction_combine(unsigned_transaction, signatures)
+    handle_construction_combine(unsigned_transaction, signatures, ledger_id)
         .map_err(|err| Error::processing_construction_failed(&err))
 }
 
@@ -243,6 +247,7 @@ pub fn construction_parse(
     transaction_string: String,
     transaction_is_signed: bool,
     currency: Currency,
+    ledger_id: Principal,
 ) -> Result<ConstructionParseResponse, Error> {
     let (ingress_expiry_start, ingress_expiry_end, envelope_contents) = if transaction_is_signed {
         let signed_transaction = SignedTransaction::from_str(&transaction_string)
@@ -269,6 +274,7 @@ pub fn construction_parse(
     handle_construction_parse(
         envelope_contents,
         currency,
+        ledger_id,
         ingress_expiry_start,
         ingress_expiry_end,
         transaction_is_signed,
@@ -366,7 +372,11 @@ mod tests {
         unsigned_transaction: UnsignedTransaction,
         signatures: Vec<Signature>,
     ) -> Result<ConstructionCombineResponse, Error> {
-        construction_combine(unsigned_transaction.to_string(), signatures)
+        construction_combine(
+            unsigned_transaction.to_string(),
+            signatures,
+            Principal::anonymous(),
+        )
     }
 
     fn assert_combine_error(result: Result<ConstructionCombineResponse, Error>, expected: &str) {
@@ -747,6 +757,7 @@ mod tests {
                                 .unsigned_transaction,
                             false,
                             currency.clone(),
+                            Principal::anonymous(),
                         )
                         .unwrap();
 
@@ -767,11 +778,17 @@ mod tests {
                             construction_combine(
                                 construction_payloads_response.unwrap().unsigned_transaction,
                                 signatures,
+                                Principal::anonymous(),
                             )
                             .unwrap();
 
-                        let construction_parse_response =
-                            construction_parse(signed_transaction, true, currency.clone()).unwrap();
+                        let construction_parse_response = construction_parse(
+                            signed_transaction,
+                            true,
+                            currency.clone(),
+                            Principal::anonymous(),
+                        )
+                        .unwrap();
 
                         assert_parse_response(
                             construction_parse_response.clone(),
@@ -878,13 +895,15 @@ mod tests {
                             construction_combine(
                                 construction_payloads_response.unwrap().unsigned_transaction,
                                 signatures,
+                                Principal::anonymous(),
                             )
                             .unwrap();
 
                         let ConstructionHashResponse {
                             transaction_identifier,
                             ..
-                        } = construction_hash(signed_transaction.clone()).unwrap();
+                        } = construction_hash(signed_transaction.clone(), Principal::anonymous())
+                            .unwrap();
 
                         let signed_transaction =
                             SignedTransaction::from_str(&signed_transaction).unwrap();
@@ -970,6 +989,7 @@ mod tests {
             unsigned_transaction.to_string(),
             false,
             test_currency(),
+            Principal::anonymous(),
         ));
     }
 
@@ -979,12 +999,16 @@ mod tests {
             signed_transfer_with_last_call_replaced(),
             true,
             test_currency(),
+            Principal::anonymous(),
         ));
     }
 
     #[test]
     fn construction_hash_rejects_signed_transaction_with_different_calls() {
-        assert_mixed_calls_error(construction_hash(signed_transfer_with_last_call_replaced()));
+        assert_mixed_calls_error(construction_hash(
+            signed_transfer_with_last_call_replaced(),
+            Principal::anonymous(),
+        ));
     }
 
     #[test]
@@ -996,22 +1020,117 @@ mod tests {
 
     #[tokio::test]
     async fn construction_submit_rejects_signed_transaction_with_different_calls() {
-        // The transaction is refused before anything is sent, so the agent is never contacted.
+        assert_mixed_calls_error(
+            submit_without_contacting_the_ic(
+                signed_transfer_with_last_call_replaced(),
+                Principal::anonymous(),
+            )
+            .await,
+        );
+    }
+
+    /// Submits to a ledger whose agent points at an unreachable replica. Only a transaction that
+    /// is refused before anything is sent returns the refusal rather than a connection error.
+    async fn submit_without_contacting_the_ic(
+        signed_transaction: String,
+        ledger_id: Principal,
+    ) -> Result<ConstructionSubmitResponse, Error> {
         let agent = ic_agent::Agent::builder()
             .with_url("http://127.0.0.1:1")
             .build()
             .unwrap();
         let icrc1_agent = Arc::new(Icrc1Agent {
             agent,
-            ledger_canister_id: Principal::anonymous(),
+            ledger_canister_id: ledger_id,
         });
-        assert_mixed_calls_error(
-            construction_submit(
-                signed_transfer_with_last_call_replaced(),
-                CanisterId::unchecked_from_principal(PrincipalId(Principal::anonymous())),
-                icrc1_agent,
-            )
-            .await,
+        construction_submit(
+            signed_transaction,
+            CanisterId::unchecked_from_principal(PrincipalId(ledger_id)),
+            icrc1_agent,
+        )
+        .await
+    }
+
+    #[test]
+    fn construction_parse_rejects_transaction_without_created_at_time() {
+        let (mut unsigned_transaction, _) = signed_transfer_over_max_ingress_window();
+        for envelope_content in &mut unsigned_transaction.envelope_contents {
+            let EnvelopeContent::Call { arg, .. } = envelope_content else {
+                panic!("expected a call envelope");
+            };
+            let mut transfer = candid::decode_one::<TransferArg>(arg).unwrap();
+            transfer.created_at_time = None;
+            *arg = Encode!(&transfer).unwrap();
+        }
+        let err = construction_parse(
+            unsigned_transaction.to_string(),
+            false,
+            test_currency(),
+            Principal::anonymous(),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:?}").contains("does not set created_at_time"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    /// A ledger other than the one the transactions built by these tests are addressed to.
+    fn other_ledger_id() -> Principal {
+        Principal::from_slice(&[9])
+    }
+
+    fn assert_other_ledger_error<T: std::fmt::Debug>(result: Result<T, Error>) {
+        let err = result.unwrap_err();
+        assert!(
+            format!("{err:?}").contains("not the ledger"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    fn signed_transfer() -> String {
+        let (unsigned_transaction, signatures) = signed_transfer_over_max_ingress_window();
+        combine(unsigned_transaction, signatures)
+            .unwrap()
+            .signed_transaction
+    }
+
+    #[test]
+    fn construction_parse_rejects_transaction_for_another_ledger() {
+        let (unsigned_transaction, _) = signed_transfer_over_max_ingress_window();
+        assert_other_ledger_error(construction_parse(
+            unsigned_transaction.to_string(),
+            false,
+            test_currency(),
+            other_ledger_id(),
+        ));
+        assert_other_ledger_error(construction_parse(
+            signed_transfer(),
+            true,
+            test_currency(),
+            other_ledger_id(),
+        ));
+    }
+
+    #[test]
+    fn construction_hash_rejects_transaction_for_another_ledger() {
+        assert_other_ledger_error(construction_hash(signed_transfer(), other_ledger_id()));
+    }
+
+    #[test]
+    fn construction_combine_rejects_transaction_for_another_ledger() {
+        let (unsigned_transaction, signatures) = signed_transfer_over_max_ingress_window();
+        assert_other_ledger_error(construction_combine(
+            unsigned_transaction.to_string(),
+            signatures,
+            other_ledger_id(),
+        ));
+    }
+
+    #[tokio::test]
+    async fn construction_submit_rejects_transaction_for_another_ledger() {
+        assert_other_ledger_error(
+            submit_without_contacting_the_ic(signed_transfer(), other_ledger_id()).await,
         );
     }
 }
