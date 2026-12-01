@@ -1,4 +1,47 @@
 use super::*;
+use candid::{Encode, Nat};
+use icrc_ledger_types::icrc1::account::Account;
+use icrc_ledger_types::icrc1::transfer::TransferArg;
+use icrc_ledger_types::icrc2::approve::ApproveArgs;
+use icrc_ledger_types::icrc2::transfer_from::TransferFromArgs;
+
+const SUPPORTED_METHODS: [&str; 3] = ["icrc1_transfer", "icrc2_approve", "icrc2_transfer_from"];
+
+/// The arguments `/construction/payloads` would encode for `method_name`.
+fn method_args(method_name: &str, created_at_time: Option<u64>) -> Vec<u8> {
+    let account = Account::from(Principal::from_slice(&[3]));
+    match method_name {
+        "icrc1_transfer" => Encode!(&TransferArg {
+            from_subaccount: None,
+            to: account,
+            fee: None,
+            created_at_time,
+            memo: None,
+            amount: Nat::from(1_u64),
+        }),
+        "icrc2_approve" => Encode!(&ApproveArgs {
+            from_subaccount: None,
+            spender: account,
+            amount: Nat::from(1_u64),
+            expected_allowance: None,
+            expires_at: None,
+            fee: None,
+            memo: None,
+            created_at_time,
+        }),
+        "icrc2_transfer_from" => Encode!(&TransferFromArgs {
+            spender_subaccount: None,
+            from: account,
+            to: account,
+            amount: Nat::from(1_u64),
+            fee: None,
+            memo: None,
+            created_at_time,
+        }),
+        _ => panic!("unexpected method {method_name}"),
+    }
+    .unwrap()
+}
 
 #[derive(Clone)]
 struct Call {
@@ -16,7 +59,7 @@ impl Default for Call {
             sender: Principal::from_slice(&[1]),
             canister_id: Principal::from_slice(&[2]),
             method_name: "icrc1_transfer".to_string(),
-            arg: vec![1, 2, 3],
+            arg: method_args("icrc1_transfer", Some(1)),
         }
     }
 }
@@ -101,7 +144,7 @@ fn envelopes_differing_in_any_call_field_are_rejected() {
             ..Call::default()
         },
         Call {
-            arg: vec![1, 2, 3, 4],
+            arg: method_args("icrc1_transfer", Some(2)),
             ..Call::default()
         },
     ];
@@ -150,9 +193,10 @@ fn a_call_to_an_unsupported_method_is_rejected() {
 
 #[test]
 fn every_supported_method_is_accepted() {
-    for method_name in ["icrc1_transfer", "icrc2_approve", "icrc2_transfer_from"] {
+    for method_name in SUPPORTED_METHODS {
         let envelope_contents = [Call {
             method_name: method_name.to_string(),
+            arg: method_args(method_name, Some(1)),
             ..Call::default()
         }
         .envelope(1)];
@@ -161,4 +205,32 @@ fn every_supported_method_is_accepted() {
             "{method_name} was rejected"
         );
     }
+}
+
+#[test]
+fn a_call_without_created_at_time_is_rejected() {
+    for method_name in SUPPORTED_METHODS {
+        let envelope_contents: Vec<_> = (0..3_usize)
+            .map(|index| {
+                Call {
+                    nonce: Some(index.to_ne_bytes().to_vec()),
+                    method_name: method_name.to_string(),
+                    arg: method_args(method_name, None),
+                    ..Call::default()
+                }
+                .envelope(index as u64 + 1)
+            })
+            .collect();
+        assert_rejected(&envelope_contents, "does not set created_at_time");
+    }
+}
+
+#[test]
+fn a_call_whose_args_do_not_decode_is_rejected() {
+    let envelope_contents = [Call {
+        arg: vec![1, 2, 3],
+        ..Call::default()
+    }
+    .envelope(1)];
+    assert_rejected(&envelope_contents, "Could not decode transfer args");
 }

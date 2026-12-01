@@ -1064,7 +1064,7 @@ mod test {
             from_subaccount: None,
             to: account_with_subaccount(),
             fee: None,
-            created_at_time: None,
+            created_at_time: Some(0),
             memo: None,
             amount: candid::Nat::from(1_u64),
         })

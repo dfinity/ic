@@ -1051,6 +1051,30 @@ mod tests {
         .await
     }
 
+    #[test]
+    fn construction_parse_rejects_transaction_without_created_at_time() {
+        let (mut unsigned_transaction, _) = signed_transfer_over_max_ingress_window();
+        for envelope_content in &mut unsigned_transaction.envelope_contents {
+            let EnvelopeContent::Call { arg, .. } = envelope_content else {
+                panic!("expected a call envelope");
+            };
+            let mut transfer = candid::decode_one::<TransferArg>(arg).unwrap();
+            transfer.created_at_time = None;
+            *arg = Encode!(&transfer).unwrap();
+        }
+        let err = construction_parse(
+            unsigned_transaction.to_string(),
+            false,
+            test_currency(),
+            Principal::anonymous(),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:?}").contains("does not set created_at_time"),
+            "unexpected error: {err:?}"
+        );
+    }
+
     /// A ledger other than the one the transactions built by these tests are addressed to.
     fn other_ledger_id() -> Principal {
         Principal::from_slice(&[9])
