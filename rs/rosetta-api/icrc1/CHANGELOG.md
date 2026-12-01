@@ -5,8 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
-
 ### Fixed
+- Reject transactions whose envelopes carry different calls in `/construction/parse`, `/construction/hash`, `/construction/combine` and `/construction/submit`. Previously, parse described only the first envelope while submit sent the currently valid envelope that expires last, so the call that was sent need not be the one that was described
+- Bound the cardinality of HTTP metric labels: requests are labelled with their route template, requests to unknown paths are recorded under a single `UNMATCHED` endpoint label and non-standard HTTP methods under a single `OTHER` method label ([#12084](https://github.com/dfinity/ic/pull/12084))
+- Record HTTP metrics for requests whose network identifier does not match a configured token under the default token label instead of the raw network identifier ([#12084](https://github.com/dfinity/ic/pull/12084))
+- Reject request bodies larger than 2 MiB with `413 Payload Too Large` before buffering them in full for the HTTP metrics. Such a request is recorded under the default token label, and the recorded request duration now includes reading the request body ([#12352](https://github.com/dfinity/ic/pull/12352))
 - `/account/balance` no longer answers above the highest block for which account balances have been
   computed. Previously the response was labelled with the highest *stored* block while the balance
   itself was the one computed at the highest *processed* block, so while the balance
@@ -21,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Limit the memo length in `/construction/payloads` to 1024 bytes ([#11886](https://github.com/dfinity/ic/pull/11886))
 - Limit the length of amounts to 78 digits and the size of the ledger method arguments in `/construction/payloads` to 4 KiB ([#12095](https://github.com/dfinity/ic/pull/12095))
 - Bound the Candid decoding of ledger method arguments in `/construction/parse`, `/construction/hash` and `/construction/submit` ([#12106](https://github.com/dfinity/ic/pull/12106))
+- Cap the `limit` of `/search/transactions` requests to the maximum of 10,000 transactions per request ([#11892](https://github.com/dfinity/ic/pull/11892))
 
 ## [1.2.10] - 2026-07-02
 ### Added
