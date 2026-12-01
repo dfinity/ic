@@ -5,6 +5,7 @@ import configparser
 import functools
 import os
 import re
+import shlex
 import site
 import subprocess
 import sys
@@ -565,6 +566,19 @@ def deploy_server(
                 log.info("*** Deployment SUCCESS!")
                 return OperationResult(bmc_info, success=True)
             time.sleep(timeout_secs)
+        # Validation only, not for merging: HostOS's view of a GuestOS that never came up.
+        remote = (
+            "sudo journalctl -u guestos.service -o short-iso --no-pager | tail -n 100; "
+            "sudo virsh list --all; "
+            'for f in /var/log/libvirt/qemu/*.log; do echo "== $f"; sudo tail -n 150 "$f"; done; '
+            "sudo dmesg | grep -i -E 'sev|snp|rmp|ccp' | tail -n 40; free -g"
+        )
+        key_part = f"-i {file_share_ssh_key}" if file_share_ssh_key else ""
+        invoke.run(
+            "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 "
+            f"{key_part} admin@{bmc_info.hostos_ipv6_address} {shlex.quote(remote)}",
+            warn=True,
+        )
         raise Exception("Could not successfully verify connectivity to node.")
 
     except DeploymentError as e:
@@ -627,6 +641,7 @@ def benchmark_node(
     invoke.run(
         f"{benchmark_driver_script} {benchmark_runner_script} {file_share_ssh_key} {ip_address} {benchmark_tools}",
         warn=True,
+        env={"HOSTOS_IP": str(bmc_info.hostos_ipv6_address)},
     )
     return OperationResult(bmc_info, success=True)
 
@@ -938,7 +953,8 @@ def main():
         wait_time_mins=wait_time_mins,
         idrac_script_dir=idrac_script_dir,
         file_share_ssh_key=args.file_share_ssh_key,
-        check_hsm=args.hsm,
+        # A TEE GuestOS takes no SSH keys, so the HSM check cannot log in.
+        check_hsm=args.hsm and not args.inject_enable_trusted_execution_environment,
         skip_checks=args.skip_checks,
     )
 
