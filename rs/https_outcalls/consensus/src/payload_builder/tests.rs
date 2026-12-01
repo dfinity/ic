@@ -7238,8 +7238,8 @@ fn flexible_response_group_delivers_only_as_many_responses_as_fit_in_memory() {
     let committee: BTreeSet<_> = (0..num_nodes as u64).map(node_test_id).collect();
     let regular_cb = CallbackId::from(1);
     let flexible_cb = CallbackId::from(2);
-    // An older response takes up three quarters of the limit, and each of the group's
-    // responses another eighth, so that two of them do not fit.
+    // An older response of a bounded-wait call takes up three quarters of the limit, and
+    // each of the group's responses another eighth, so that two of them do not fit.
     let regular_content = vec![0xCD; MAX_CANISTER_HTTP_PAYLOAD_SIZE * 3 / 4];
     let flexible_content = vec![0xAB; MAX_CANISTER_HTTP_PAYLOAD_SIZE / 8];
 
@@ -7248,7 +7248,7 @@ fn flexible_response_group_delivers_only_as_many_responses_as_fit_in_memory() {
         vec![
             (
                 regular_cb,
-                request_context(Replication::NonReplicated(node_test_id(0))),
+                bounded_wait(request_context(Replication::NonReplicated(node_test_id(0)))),
             ),
             (flexible_cb, flexible_request_context(committee, 1, 4)),
         ],
