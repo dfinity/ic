@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Bound the cardinality of HTTP metric labels: requests are labelled with their route template, requests to unknown paths are recorded under a single `UNMATCHED` endpoint label and non-standard HTTP methods under a single `OTHER` method label ([#12084](https://github.com/dfinity/ic/pull/12084))
 - Record HTTP metrics for requests whose network identifier does not match a configured token under the default token label instead of the raw network identifier ([#12084](https://github.com/dfinity/ic/pull/12084))
+- Reject request bodies larger than 2 MiB with `413 Payload Too Large` before buffering them in full for the HTTP metrics. Such a request is recorded under the default token label, and the recorded request duration now includes reading the request body ([#12352](https://github.com/dfinity/ic/pull/12352))
 - `/account/balance` no longer answers above the highest block for which account balances have been
   computed. Previously the response was labelled with the highest *stored* block while the balance
   itself was the one computed at the highest *processed* block, so while the balance

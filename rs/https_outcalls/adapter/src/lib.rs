@@ -11,6 +11,7 @@ mod config;
 mod metrics;
 
 pub use config::{Config, IncomingSource};
+pub use rpc_server::POOL_IDLE_TIMEOUT;
 
 use futures::StreamExt;
 use ic_http_endpoints_async_utils::{incoming_from_nth_systemd_socket, incoming_from_path};

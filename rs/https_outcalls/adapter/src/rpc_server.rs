@@ -17,7 +17,10 @@ use hyper::{
 use hyper_rustls::HttpsConnector;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_socks2::SocksConnector;
-use hyper_util::client::legacy::{Builder, Client, connect::HttpConnector};
+use hyper_util::client::legacy::{
+    Client,
+    connect::{Connect, HttpConnector},
+};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use ic_https_outcalls_service::{
     CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod,
@@ -53,7 +56,7 @@ const MAX_HEADER_LIST_SIZE: u32 = 52 * 1024;
 const MAX_SOCKS_PROXY_TRIES: usize = 2;
 
 /// How long a connection may stay idle in a client's pool before it is closed.
-const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 type OutboundRequestBody = Full<Bytes>;
 
@@ -68,41 +71,38 @@ pub struct CanisterHttp {
     http_connect_timeout_secs: u64,
 }
 
-/// Returns a client builder whose pool closes connections after `POOL_IDLE_TIMEOUT` of idleness.
-fn client_builder() -> Builder {
-    let mut builder = Client::builder(TokioExecutor::new());
-    builder
+/// Returns a TCP connector that gives up connecting after `connect_timeout_secs`.
+fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
+    let mut http_connector = HttpConnector::new();
+    http_connector.enforce_http(false);
+    http_connector.set_connect_timeout(Some(Duration::from_secs(connect_timeout_secs)));
+    http_connector
+}
+
+/// Returns an outcalls client that opens its connections through `connector`.
+fn build_client<C>(connector: C) -> Client<HttpsConnector<C>, OutboundRequestBody>
+where
+    HttpsConnector<C>: Connect + Clone,
+{
+    let builder = HttpsConnectorBuilder::new()
+        .with_native_roots()
+        .expect("Failed to set native roots");
+    #[cfg(not(feature = "http"))]
+    let builder = builder.https_only();
+    #[cfg(feature = "http")]
+    let builder = builder.https_or_http();
+
+    Client::builder(TokioExecutor::new())
         .pool_timer(TokioTimer::new())
-        .pool_idle_timeout(POOL_IDLE_TIMEOUT);
-    builder
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
+        .build(builder.enable_all_versions().wrap_connector(connector))
 }
 
 impl CanisterHttp {
     pub fn new(config: Config, logger: ReplicaLogger, metrics: &MetricsRegistry) -> Self {
-        // Socks client setup
-        let mut http_connector = HttpConnector::new();
-        http_connector.enforce_http(false);
-        http_connector
-            .set_connect_timeout(Some(Duration::from_secs(config.http_connect_timeout_secs)));
-
-        // Https client setup.
-        let builder = HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .expect("Failed to set native roots");
-        #[cfg(not(feature = "http"))]
-        let builder = builder.https_only();
-        #[cfg(feature = "http")]
-        let builder = builder.https_or_http();
-
-        let builder = builder.enable_all_versions();
-        let direct_https_connector = builder.wrap_connector(http_connector);
-
-        let client = client_builder()
-            .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
-            .build::<_, Full<Bytes>>(direct_https_connector);
-
         Self {
-            client,
+            client: build_client(http_connector(config.http_connect_timeout_secs)),
             cache: Arc::new(RwLock::new(BTreeMap::new())),
             logger,
             metrics: AdapterMetrics::new(metrics),
@@ -113,28 +113,12 @@ impl CanisterHttp {
     fn create_socks_proxy_client(
         &self,
         proxy_addr: Uri,
-    ) -> Client<HttpsConnector<SocksConnector<HttpConnector>>, Full<Bytes>> {
-        let mut http_connector = HttpConnector::new();
-        http_connector.enforce_http(false);
-        http_connector
-            .set_connect_timeout(Some(Duration::from_secs(self.http_connect_timeout_secs)));
-
-        let builder = HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .expect("Failed to set native roots");
-
-        #[cfg(not(feature = "http"))]
-        let builder = builder.https_only();
-        #[cfg(feature = "http")]
-        let builder = builder.https_or_http();
-
-        client_builder().build::<_, Full<Bytes>>(builder.enable_all_versions().wrap_connector(
-            SocksConnector {
-                proxy_addr,
-                auth: None,
-                connector: http_connector,
-            },
-        ))
+    ) -> Client<HttpsConnector<SocksConnector<HttpConnector>>, OutboundRequestBody> {
+        build_client(SocksConnector {
+            proxy_addr,
+            auth: None,
+            connector: http_connector(self.http_connect_timeout_secs),
+        })
     }
 
     // Attempts to load the socks client from the cache. If not present, creates a new socks client and adds it to the cache.
