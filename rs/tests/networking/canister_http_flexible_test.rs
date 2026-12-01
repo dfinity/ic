@@ -1269,7 +1269,7 @@ fn test_reject_request_too_large(env: TestEnv) {
             args.body = Some(vec![0_u8; 2_000_001]);
             args
         },
-        |result| expect_rejection(result, "exceeds maximum allowed 2000000"),
+        |result| expect_rejection(result, "http body 2000001 exceeds 2000000"),
     );
 }
 
