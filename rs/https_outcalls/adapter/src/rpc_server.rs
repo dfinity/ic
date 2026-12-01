@@ -17,8 +17,8 @@ use hyper::{
 use hyper_rustls::HttpsConnector;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_socks2::SocksConnector;
-use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::{Builder, Client, connect::HttpConnector};
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use ic_https_outcalls_service::{
     CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod,
     HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
@@ -52,6 +52,9 @@ const MAX_HEADER_LIST_SIZE: u32 = 52 * 1024;
 /// The maximum number of times we will try to connect to a SOCKS proxy.
 const MAX_SOCKS_PROXY_TRIES: usize = 2;
 
+/// How long a connection may stay idle in a client's pool before it is closed.
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 type OutboundRequestBody = Full<Bytes>;
 
 type Cache =
@@ -63,6 +66,15 @@ pub struct CanisterHttp {
     logger: ReplicaLogger,
     metrics: AdapterMetrics,
     http_connect_timeout_secs: u64,
+}
+
+/// Returns a client builder whose pool closes connections after `POOL_IDLE_TIMEOUT` of idleness.
+fn client_builder() -> Builder {
+    let mut builder = Client::builder(TokioExecutor::new());
+    builder
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT);
+    builder
 }
 
 impl CanisterHttp {
@@ -85,7 +97,7 @@ impl CanisterHttp {
         let builder = builder.enable_all_versions();
         let direct_https_connector = builder.wrap_connector(http_connector);
 
-        let client = Client::builder(TokioExecutor::new())
+        let client = client_builder()
             .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
             .build::<_, Full<Bytes>>(direct_https_connector);
 
@@ -116,15 +128,13 @@ impl CanisterHttp {
         #[cfg(feature = "http")]
         let builder = builder.https_or_http();
 
-        Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(
-            builder
-                .enable_all_versions()
-                .wrap_connector(SocksConnector {
-                    proxy_addr,
-                    auth: None,
-                    connector: http_connector,
-                }),
-        )
+        client_builder().build::<_, Full<Bytes>>(builder.enable_all_versions().wrap_connector(
+            SocksConnector {
+                proxy_addr,
+                auth: None,
+                connector: http_connector,
+            },
+        ))
     }
 
     // Attempts to load the socks client from the cache. If not present, creates a new socks client and adds it to the cache.

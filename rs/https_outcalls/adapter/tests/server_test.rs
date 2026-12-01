@@ -217,6 +217,27 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         cert_dir.path().join("key.pem")
     }
 
+    /// Returns the TLS config of a server with the self-signed `localhost` certificate that
+    /// advertises `alpn_protocols`.
+    async fn tls_server_config(alpn_protocols: Vec<Vec<u8>>) -> ServerConfig {
+        let cert_dir = CERT_INIT.get_or_init(generate_certs);
+
+        let cert_file = tokio::fs::read(cert_path(cert_dir)).await.unwrap();
+        let certs = CertificateDer::pem_slice_iter(&cert_file)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        let key_file = tokio::fs::read(key_path(cert_dir)).await.unwrap();
+        let key = PrivateKeyDer::from_pem_slice(&key_file).unwrap();
+
+        let mut server_config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        server_config.alpn_protocols = alpn_protocols;
+        server_config
+    }
+
     /// Spawns a minimal forwarding SOCKS5 server on `bind_addr` in the background.
     /// All requests will be forwarded to `url`, regardless of the destination in the request.
     /// Returns the actual local address that the server ended up binding to.
@@ -887,28 +908,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
 
                 let addr = listener.local_addr().unwrap();
 
-                let server_config = {
-                    let cert_dir = CERT_INIT.get_or_init(generate_certs);
-                    let cert_path = cert_path(cert_dir);
-                    let key_path = key_path(cert_dir);
-
-                    let cert_file = tokio::fs::read(cert_path).await.unwrap();
-                    let certs = CertificateDer::pem_slice_iter(&cert_file)
-                        .collect::<Result<Vec<_>, _>>()
-                        .unwrap();
-
-                    let key_file = tokio::fs::read(key_path).await.unwrap();
-                    let key = PrivateKeyDer::from_pem_slice(&key_file).unwrap();
-
-                    let mut server_config = ServerConfig::builder()
-                        .with_no_client_auth()
-                        .with_single_cert(certs, key)
-                        .unwrap();
-
-                    server_config.alpn_protocols = server_advertised_alpn_protocols;
-
-                    server_config
-                };
+                let server_config = tls_server_config(server_advertised_alpn_protocols).await;
 
                 // Spawn a server that responds with OK if the HTTP protocol corresponds to the negotiated
                 // ALPN protocol.
@@ -965,6 +965,76 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
 
                 let (http_response, _) = unwrap_response(response);
                 assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+            });
+    }
+
+    #[rstest]
+    #[case(vec![b"h2".to_vec()])]
+    #[case(vec![b"http/1.1".to_vec()])]
+    /// Tests that the outcalls adapter closes a connection that has been idle in its pool for a
+    /// while. The test spawns a server that keeps the connection open until the client closes it.
+    fn test_idle_connection_is_closed(#[case] server_advertised_alpn_protocols: Vec<Vec<u8>>) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let socket = TcpSocket::new_v4().unwrap();
+                socket.set_reuseport(false).unwrap();
+                socket.set_reuseaddr(false).unwrap();
+                socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+                let listener = socket.listen(1024).unwrap();
+
+                let addr = listener.local_addr().unwrap();
+
+                let server_config = tls_server_config(server_advertised_alpn_protocols).await;
+
+                let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    let service =
+                        hyper::service::service_fn(|_: Request<hyper::body::Incoming>| async {
+                            Ok::<_, String>(http::response::Response::new(Full::<Bytes>::from("")))
+                        });
+
+                    let (tcp_stream, _) = listener.accept().await.unwrap();
+
+                    let tls_stream = TlsAcceptor::from(Arc::new(server_config))
+                        .accept(tcp_stream)
+                        .await
+                        .unwrap();
+
+                    // Returns once the client has closed the connection.
+                    let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+                        .serve_connection(TokioIo::new(tls_stream), service)
+                        .await;
+                    let _ = closed_tx.send(());
+                });
+
+                let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+                let server_config = Config {
+                    incoming_source: IncomingSource::Path(path.into()),
+                    ..Default::default()
+                };
+                let mut client = spawn_grpc_server(server_config);
+
+                let request = tonic::Request::new(HttpsOutcallRequest {
+                    url: format!("https://localhost:{}", addr.port()),
+                    headers: Vec::new(),
+                    method: HttpMethod::Get as i32,
+                    body: Vec::new(),
+                    max_response_size_bytes: 512,
+                    ..Default::default()
+                });
+
+                let response = client.https_outcall(request).await.unwrap();
+
+                let (http_response, _) = unwrap_response(response);
+                assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+
+                tokio::time::timeout(std::time::Duration::from_secs(30), closed_rx)
+                    .await
+                    .expect("Idle connection was not closed")
+                    .unwrap();
             });
     }
 
