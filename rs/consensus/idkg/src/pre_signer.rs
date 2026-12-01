@@ -4,7 +4,7 @@ use crate::{
     complaints::IDkgTranscriptLoader,
     metrics::{IDkgPreSignerMetrics, timed_call},
     utils::{
-        IDkgBlockReaderImpl, IDkgSchedule, is_created_above, load_transcripts,
+        IDkgBlockReaderImpl, IDkgSchedule, is_local_and_above, load_transcripts,
         transcript_op_summary,
     },
 };
@@ -1078,7 +1078,7 @@ impl IDkgPreSignerImpl {
         current_height: Height,
         in_progress: &BTreeSet<IDkgTranscriptId>,
     ) -> bool {
-        !is_created_above(transcript_id, &self.subnet_id, current_height)
+        !is_local_and_above(transcript_id, &self.subnet_id, current_height)
             && !in_progress.contains(transcript_id)
     }
 
@@ -1228,19 +1228,15 @@ impl<'a> Action<'a> {
     #[allow(clippy::self_named_constructors)]
     fn action(
         block_reader: &'a dyn IDkgBlockReader,
-        subnet_id: &SubnetId,
+        own_subnet_id: &SubnetId,
         requested_transcripts: &'a BTreeMap<IDkgTranscriptId, &'a IDkgTranscriptParamsRef>,
         msg_transcript_id: &IDkgTranscriptId,
     ) -> Action<'a> {
-        // Messages for requested transcripts are processed regardless of their height:
-        // the height of a transcript created on another subnet (e.g. a key transcript
-        // reshared to this subnet via xnet) is a height of that subnet, so it cannot be
-        // compared with our tip.
         if let Some(transcript_params_ref) = requested_transcripts.get(msg_transcript_id) {
             return Action::Process(transcript_params_ref);
         }
 
-        if is_created_above(msg_transcript_id, subnet_id, block_reader.tip_height()) {
+        if is_local_and_above(msg_transcript_id, own_subnet_id, block_reader.tip_height()) {
             // Message is from a node ahead of us, keep it to be
             // processed later
             return Action::Defer;

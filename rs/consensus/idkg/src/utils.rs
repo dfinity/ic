@@ -245,13 +245,14 @@ pub(super) fn load_transcripts(
     }
 }
 
-/// Returns true if the transcript was created on `subnet_id` above `height`.
-pub(super) fn is_created_above(
+/// Returns true if the transcript was created on our own subnet above `height`.
+/// Heights of other subnets can't be compared with ours.
+pub(super) fn is_local_and_above(
     transcript_id: &IDkgTranscriptId,
-    subnet_id: &SubnetId,
+    own_subnet_id: &SubnetId,
     height: Height,
 ) -> bool {
-    transcript_id.source_subnet() == subnet_id && transcript_id.source_height() > height
+    transcript_id.source_subnet() == own_subnet_id && transcript_id.source_height() > height
 }
 
 /// Brief summary of the IDkgTranscriptOperation
