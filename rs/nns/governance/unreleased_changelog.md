@@ -13,9 +13,6 @@ on the process that this file is part of, see
   neuron A, then the controller and hotkeys of A can now read the full neuron C
   via `get_full_neuron`.
 
-* Enabled `SplitSubnet` proposals (topic: Subnet Management). They were previously
-  rejected at submission time.
-
 ## Changed
 
 ## Deprecated
