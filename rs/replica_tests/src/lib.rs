@@ -5,8 +5,7 @@ use ic_config::{Config, crypto::CryptoConfig, transport::TransportConfig};
 use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_execution_environment::IngressHistoryReaderImpl;
 use ic_interfaces::execution_environment::{
-    IngressHistoryReader, NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput,
-    QueryExecutionService,
+    IngressHistoryReader, NNSDelegationSnapshot, QueryExecutionInput, QueryExecutionService,
 };
 use ic_interfaces_registry::RegistryClient;
 use ic_interfaces_state_manager::StateReader;
@@ -621,10 +620,7 @@ impl LocalTestRuntime {
         };
         let result = match query_svc.oneshot(input).await.unwrap() {
             Ok((result, _)) => result,
-            Err(err @ QueryExecutionError::CertifiedStateUnavailable)
-            | Err(err @ QueryExecutionError::DelegationInconsistentWithState(_)) => {
-                panic!("Query failed: {err}.")
-            }
+            Err(err) => panic!("Query failed: {err}"),
         };
         if let Ok(WasmResult::Reply(result)) = result.clone() {
             info!(

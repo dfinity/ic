@@ -3,11 +3,13 @@
 use crate::{
     ReplicaHealthStatus,
     common::{
-        Cbor, LOG_EVERY_N_SECONDS, WithTimeout, build_validator, certified_state_unavailable_error,
+        Cbor, WithTimeout, build_validator, certified_state_unavailable_error,
         validation_error_to_http_error,
     },
     metrics::HttpHandlerMetrics,
-    verified_delegation_source::delegation_verification_failure_error,
+    verified_delegation_source::{
+        delegation_verification_failure_error, log_and_record_delegation_verification_failure,
+    },
 };
 
 use axum::{
@@ -27,7 +29,7 @@ use ic_interfaces::{
     time_source::{SysTimeSource, TimeSource},
 };
 use ic_interfaces_registry::RegistryClient;
-use ic_logger::{ReplicaLogger, error, warn};
+use ic_logger::{ReplicaLogger, error};
 use ic_nns_delegation_manager::{CanisterRangesCheck, CanisterRangesFilter, NNSDelegationReader};
 use ic_registry_client_helpers::crypto::root_of_trust::RegistryRootOfTrustProvider;
 use ic_types::{
@@ -329,12 +331,7 @@ pub(crate) async fn query(
             return certified_state_unavailable_error().into_response();
         }
         Err(QueryExecutionError::DelegationInconsistentWithState(err)) => {
-            warn!(
-                every_n_seconds => LOG_EVERY_N_SECONDS,
-                log,
-                "Failed to verify the NNS delegation (endpoint: query): {err}"
-            );
-            metrics.observe_delegation_verification_failure("query", &err);
+            log_and_record_delegation_verification_failure(&log, &metrics, "query", &err);
             return delegation_verification_failure_error(&err).into_response();
         }
         Ok((response, time)) => (response, time),
