@@ -78,8 +78,7 @@ impl RegistryHelper {
     }
 
     /// Compares the root subnet's signing key at the latest local registry
-    /// version with the mainnet key. A resumed store can have a different root
-    /// key from the bootstrap PEM. Missing or unreadable records yield `None`.
+    /// version with the mainnet key. Missing or unreadable records yield `None`.
     pub fn is_mainnet(&self) -> Option<bool> {
         let registry = self.registry_client();
         let version = registry.get_latest_version();

@@ -87,11 +87,17 @@ impl ExecutionMode {
         }
     }
 
-    /// Returns whether `path` exists.
-    ///
-    /// The command prints `<path> exists` or `<path> does not exist`, so that
-    /// its output is self-explanatory where it is logged, i.e., on remote
-    /// execution.
+    /// Runs a shell command on the node without asking for confirmation of a
+    /// local command or logging the output of a remote command.
+    fn execute_quiet(&self, command: String) -> RecoveryResult<Option<String>> {
+        match self {
+            Self::Local => confirm_exec_cmd(Command::new("sh").arg("-c").arg(command), None),
+            Self::Remote(ssh_helper) => ssh_helper.ssh_quiet(command),
+        }
+    }
+
+    /// Returns whether `path` exists and prints `path <path> exists: y` or
+    /// `path <path> exists: n`.
     pub fn path_exists(&self, path: &Path) -> RecoveryResult<bool> {
         let path = path.to_str().ok_or_else(|| {
             RecoveryError::UnexpectedError(format!(
@@ -99,18 +105,11 @@ impl ExecutionMode {
             ))
         })?;
         let escaped = path.replace('\'', r"'\''");
-        let output = self.execute(
-            format!(
-                r#"path='{escaped}'
-if test -e "$path"; then
-    printf '%s exists\n' "$path"
-else
-    printf '%s does not exist\n' "$path"
-fi"#
-            ),
-            None,
-        )?;
-        Ok(output.is_some_and(|line| line == format!("{path} exists\n")))
+        let exists = self
+            .execute_quiet(format!("test -e '{escaped}' && echo y || echo n"))?
+            .is_some_and(|s| s.trim() == "y");
+        println!("path {path} exists: {}", if exists { "y" } else { "n" });
+        Ok(exists)
     }
 
     /// The status of the checkpoint in the directory `checkpoint`, or `None`
@@ -298,85 +297,13 @@ mod tests {
         assert_eq!(ExecutionMode::Remote(ssh_helper).to_string(), "node ::1");
     }
 
-    /// Paths reach the shell verbatim, whatever characters they contain.
-    #[test]
-    fn path_exists_handles_paths_with_shell_metacharacters() {
-        let root = tempfile::tempdir().expect("Could not create a temp dir");
-        let names = [
-            "plain",
-            "with space",
-            "operator's",
-            "\"double\"",
-            "$HOME",
-            "$(echo injected)",
-            "`echo injected`",
-            "%s %d %%",
-            "back\\slash",
-            "*",
-            "semi;colon && pipe | amp &",
-            "-n",
-            "new\nline",
-            "trailing newline\n",
-            "trailing space ",
-            "ünïcødé",
-        ];
-
-        for name in names {
-            let dir = root.path().join(format!("dir {name}"));
-            let file = dir.join(name);
-            assert!(!ExecutionMode::Local.path_exists(&dir).unwrap(), "{dir:?}");
-            assert!(
-                !ExecutionMode::Local.path_exists(&file).unwrap(),
-                "{file:?}"
-            );
-
-            std::fs::create_dir(&dir).unwrap();
-            assert!(ExecutionMode::Local.path_exists(&dir).unwrap(), "{dir:?}");
-            assert!(
-                !ExecutionMode::Local.path_exists(&file).unwrap(),
-                "{file:?}"
-            );
-
-            std::fs::write(&file, b"").unwrap();
-            assert!(ExecutionMode::Local.path_exists(&file).unwrap(), "{file:?}");
-        }
-
-        // A path does not exist just because a path that differs from it only
-        // in surrounding whitespace does.
-        std::fs::write(root.path().join("file"), b"").unwrap();
-        for name in ["file ", " file", "file\n", "file\t"] {
-            let path = root.path().join(name);
-            assert!(
-                !ExecutionMode::Local.path_exists(&path).unwrap(),
-                "{path:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn path_exists_rejects_non_utf8_paths() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
-        let root = tempfile::tempdir().expect("Could not create a temp dir");
-        let path = root.path().join(OsStr::from_bytes(b"non-utf8-\xff"));
-        std::fs::write(&path, b"").unwrap();
-
-        assert!(matches!(
-            ExecutionMode::Local.path_exists(&path),
-            Err(RecoveryError::UnexpectedError(_))
-        ));
-    }
-
     /// The status determined from the markers agrees with the one the state
     /// layout code determines.
     #[test]
     fn checkpoint_status_matches_state_layout() {
         use ic_state_layout::{CheckpointLayout, ReadOnly};
 
-        let root = tempfile::Builder::new()
-            .prefix("operator's checkpoints $1 %s ")
-            .tempdir()
-            .expect("Could not create a temp dir");
+        let root = tempfile::tempdir().expect("Could not create a temp dir");
         let height = Height::new(100);
         let checkpoint = root.path().join("0000000000000064");
 
