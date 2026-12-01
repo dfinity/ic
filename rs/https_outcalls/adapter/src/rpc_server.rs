@@ -245,6 +245,13 @@ impl HttpsOutcallsService for CanisterHttp {
         // Mutable state to track metrics across the lifecycle
         let mut total_downloaded_bytes: u64 = 0;
 
+        // A timeout set by the request applies if it is not longer than our own.
+        let request_timeout = match request.get_ref().timeout_ms {
+            0 => None,
+            timeout_ms => Some(Duration::from_millis(timeout_ms)),
+        }
+        .filter(|timeout| *timeout <= self.http_request_timeout);
+
         let execution = async {
             let req = request.into_inner();
 
@@ -471,14 +478,23 @@ impl HttpsOutcallsService for CanisterHttp {
 
         // The timeout is enforced here, so that the response still reports the downloaded bytes.
         let execution_result: Result<HttpsOutcallResponse, CanisterHttpError> =
-            tokio::time::timeout(self.http_request_timeout, execution)
-                .await
-                .unwrap_or_else(|_| {
-                    Err(CanisterHttpError {
+            tokio::time::timeout(
+                request_timeout.unwrap_or(self.http_request_timeout),
+                execution,
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(match request_timeout {
+                    Some(_) => CanisterHttpError {
+                        kind: CanisterHttpErrorKind::DeadlineExceeded as i32,
+                        message: "Deadline Exceeded".to_string(),
+                    },
+                    None => CanisterHttpError {
                         kind: CanisterHttpErrorKind::Timeout as i32,
                         message: "Timeout expired".to_string(),
-                    })
-                });
+                    },
+                })
+            });
 
         let http_result = match execution_result {
             Ok(response) => https_outcall_result::Result::Response(response),
