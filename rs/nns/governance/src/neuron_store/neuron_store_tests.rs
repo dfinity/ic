@@ -864,6 +864,7 @@ fn test_get_full_neuron_of_indirectly_managed_neuron() {
     // nesting). The same holds for a hotkey of neuron 1.
     let controller_principal_id = PrincipalId::new_user_test_id(42);
     let hot_key_principal_id = PrincipalId::new_user_test_id(44);
+
     let new_neuron_managed_by = |id: u64, manager_id: NeuronId| {
         simple_neuron_builder(id)
             .with_followees(hashmap! {
@@ -873,56 +874,65 @@ fn test_get_full_neuron_of_indirectly_managed_neuron() {
             })
             .build()
     };
-    let neuron_controlled = simple_neuron_builder(1)
-        .with_controller(principal_id)
+    let root_neuron = simple_neuron_builder(1)
+        .with_controller(controller_principal_id)
         .with_hot_keys(vec![hot_key_principal_id])
         .build();
-    let neuron_managed = new_neuron_managed_by(2, neuron_controlled.id());
-    let neuron_managed_indirectly = new_neuron_managed_by(3, neuron_managed.id());
-    let neuron_managed_too_indirectly = new_neuron_managed_by(4, neuron_managed_indirectly.id());
+    let directly_managed_neuron = new_neuron_managed_by(2, root_neuron.id());
+    let indirectly_managed_neuron = new_neuron_managed_by(3, directly_managed_neuron.id());
+    let too_indirectly_managed_neuron = new_neuron_managed_by(4, indirectly_managed_neuron.id());
+
     let neuron_store = NeuronStore::new(btreemap! {
-        1 => neuron_controlled.clone(),
-        2 => neuron_managed.clone(),
-        3 => neuron_managed_indirectly.clone(),
-        4 => neuron_managed_too_indirectly.clone(),
+        1 => root_neuron.clone(),
+        2 => directly_managed_neuron.clone(),
+        3 => indirectly_managed_neuron.clone(),
+        4 => too_indirectly_managed_neuron.clone(),
     });
 
     // Step 2 & 3: Run the code under test, and verify results.
+
+    // Happy cases.
     assert_eq!(
-        neuron_store.get_full_neuron(neuron_managed.id(), principal_id),
-        Ok(neuron_managed)
+        neuron_store.get_full_neuron(directly_managed_neuron.id(), controller_principal_id),
+        Ok(directly_managed_neuron)
     );
     assert_eq!(
-        neuron_store.get_full_neuron(neuron_managed_indirectly.id(), principal_id),
-        Ok(neuron_managed_indirectly.clone())
+        neuron_store.get_full_neuron(indirectly_managed_neuron.id(), controller_principal_id),
+        Ok(indirectly_managed_neuron.clone())
     );
     assert_eq!(
-        neuron_store.get_full_neuron(neuron_managed_indirectly.id(), hot_key_principal_id),
-        Ok(neuron_managed_indirectly)
+        neuron_store.get_full_neuron(indirectly_managed_neuron.id(), hot_key_principal_id),
+        Ok(indirectly_managed_neuron)
     );
+
+    // Sad cases.
     assert_eq!(
-        neuron_store.get_full_neuron(neuron_managed_too_indirectly.id(), hot_key_principal_id),
+        neuron_store.get_full_neuron(too_indirectly_managed_neuron.id(), hot_key_principal_id),
         Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
-            neuron_id: neuron_managed_too_indirectly.id(),
+            neuron_id: too_indirectly_managed_neuron.id(),
             principal_id: hot_key_principal_id,
         })
     );
     assert_eq!(
-        neuron_store.get_full_neuron(neuron_managed_too_indirectly.id(), principal_id),
+        neuron_store.get_full_neuron(too_indirectly_managed_neuron.id(), controller_principal_id),
         Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
-            neuron_id: neuron_managed_too_indirectly.id(),
-            principal_id,
+            neuron_id: too_indirectly_managed_neuron.id(),
+            principal_id: controller_principal_id,
         })
     );
+
     // An unrelated principal cannot read any of them.
     let other_principal_id = PrincipalId::new_user_test_id(43);
-    assert_eq!(
-        neuron_store.get_full_neuron(NeuronId { id: 3 }, other_principal_id),
-        Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
-            neuron_id: NeuronId { id: 3 },
-            principal_id: other_principal_id,
-        })
-    );
+    for id in [1, 2, 3, 4] {
+        let neuron_id = NeuronId { id };
+        assert_eq!(
+            neuron_store.get_full_neuron(neuron_id, other_principal_id),
+            Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
+                neuron_id,
+                principal_id: other_principal_id,
+            })
+        );
+    }
 }
 
 #[test]
