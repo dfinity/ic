@@ -1,3 +1,4 @@
+use super::envelopes::representative_call;
 use super::types::{
     CanisterMethodName, ConstructionPayloadsRequestMetadata, SignedTransaction, UnsignedTransaction,
 };
@@ -64,6 +65,14 @@ pub async fn handle_construction_submit(
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos() as u64;
     let valid_ingress_end: u64 = now.saturating_add(ic_limits::MAX_INGRESS_TTL.as_nanos() as u64);
+
+    // Every envelope carries the same call, so the one sent is the one parse and hash describe.
+    representative_call(
+        signed_transaction
+            .envelopes
+            .iter()
+            .map(|envelope| envelope.content.as_ref()),
+    )?;
 
     // We start at the highest ingress expiry and work our way down to the first ingress expiry that is currently valid
     if let Some(envelope) = signed_transaction
@@ -340,28 +349,17 @@ fn extract_caller_principal_from_icrc1_ledger_operation(
 pub fn handle_construction_hash(
     signed_transaction: SignedTransaction,
 ) -> anyhow::Result<ConstructionHashResponse> {
-    if signed_transaction.envelopes.is_empty() {
-        bail!("No valid envelopes found in the signed transaction");
-    }
-
-    // There are multiple envelopes in the signed transaction, but we only support one icrc1 ledger transaction per signed transaction
-    // If there are multiple different icrc1 ledger transactions in the signed transaction, we return an error
-    let mut tx_hashes = HashSet::new();
-    for envelope in signed_transaction.envelopes {
-        let transaction_hash = build_transaction_hash_from_envelope_content(&envelope.content)?;
-        tx_hashes.insert(transaction_hash);
-    }
-
-    // We expect only one icrc1 ledger transaction in the signed transaction
-    if tx_hashes.len() > 1 {
-        bail!(
-            "Only one icrc1 ledger transaction is supported per signed transaction. Found more than one icrc1 ledger transaction."
-        );
-    }
+    // Every envelope carries the same call, and therefore the same ledger transaction.
+    let envelope_content = representative_call(
+        signed_transaction
+            .envelopes
+            .iter()
+            .map(|envelope| envelope.content.as_ref()),
+    )?;
 
     Ok(ConstructionHashResponse {
         transaction_identifier: TransactionIdentifier {
-            hash: tx_hashes.into_iter().next().unwrap(),
+            hash: build_transaction_hash_from_envelope_content(envelope_content)?,
         },
         metadata: serde_json::map::Map::new(),
     })
@@ -380,6 +378,9 @@ pub fn handle_construction_combine(
     if num_envelopes != signatures.len() {
         bail!("Number of signatures does not match number of envelopes");
     }
+    // Refuse to sign envelopes that carry different calls, since the one that gets submitted need
+    // not be the one described.
+    representative_call(&unsigned_transaction.envelope_contents)?;
 
     let mut request_id_to_signature = std::collections::HashMap::new();
     for signature in &signatures {
@@ -396,27 +397,20 @@ pub fn handle_construction_combine(
     let mut request_ids = HashSet::with_capacity(num_envelopes);
     let mut envelopes = vec![];
     for envelope_content in &unsigned_transaction.envelope_contents {
-        if matches!(envelope_content, EnvelopeContent::Call { .. }) {
-            let request_id = build_signable_payload(envelope_content);
-            if !request_ids.insert(request_id.clone()) {
-                bail!("A transaction must not contain repeated envelopes");
-            }
-            let signature = request_id_to_signature
-                .get(&request_id)
-                .context("Failed to find signature for request id")?;
-
-            let envelope = build_envelope_from_signature_and_envelope_content(
-                signature,
-                (*envelope_content).clone(),
-            )?;
-
-            envelopes.push(envelope);
-        } else {
-            bail!(
-                "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
-                envelope_content
-            );
+        let request_id = build_signable_payload(envelope_content);
+        if !request_ids.insert(request_id.clone()) {
+            bail!("A transaction must not contain repeated envelopes");
         }
+        let signature = request_id_to_signature
+            .get(&request_id)
+            .context("Failed to find signature for request id")?;
+
+        let envelope = build_envelope_from_signature_and_envelope_content(
+            signature,
+            envelope_content.clone(),
+        )?;
+
+        envelopes.push(envelope);
     }
 
     Ok(ConstructionCombineResponse {
@@ -528,81 +522,64 @@ pub fn handle_construction_parse(
     ingress_expiry_end: Option<u64>,
     transaction_is_signed: bool,
 ) -> anyhow::Result<ConstructionParseResponse> {
-    let mut construction_parse_response = ConstructionParseResponse {
-        operations: vec![],
-        account_identifier_signers: None,
-        metadata: None,
+    // Every envelope carries the same call, so the one described stands for the one submitted.
+    let envelope_content = representative_call(&envelope_contents)?;
+    let EnvelopeContent::Call { arg, .. } = envelope_content else {
+        bail!(
+            "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
+            envelope_content
+        );
     };
 
-    // Iterate over all Call EnvelopeContents as they are the only ones that contain the information we need to construct the rosetta core operations
-    if let Some(envelope_content) = envelope_contents.into_iter().next() {
-        // First we can derive the canister method args and the caller of the function from the https update
-        if let EnvelopeContent::Call { arg, .. } = &envelope_content {
-            let canister_method_name =
-                CanisterMethodName::new_from_envelope_content(&envelope_content)?;
+    // First we can derive the canister method args and the caller of the function from the https update
+    let canister_method_name = CanisterMethodName::new_from_envelope_content(envelope_content)?;
 
-            // Then we can derive the icrc1 transaction from the canister method args and the caller
-            let icrc1_transaction = build_icrc1_transaction_from_canister_method_args(
-                &canister_method_name,
-                envelope_content.sender(),
-                arg.clone(),
-            )?;
+    // Then we can derive the icrc1 transaction from the canister method args and the caller
+    let icrc1_transaction = build_icrc1_transaction_from_canister_method_args(
+        &canister_method_name,
+        envelope_content.sender(),
+        arg.clone(),
+    )?;
 
-            let fee = match &icrc1_transaction.operation {
-                crate::common::storage::types::IcrcOperation::Transfer { fee, .. } => fee.clone(),
-                crate::common::storage::types::IcrcOperation::Approve { fee, .. } => fee.clone(),
-                _ => bail!(
-                    "Operation type not supported: {:?}",
-                    icrc1_transaction.operation
-                ),
-            };
+    let fee = match &icrc1_transaction.operation {
+        crate::common::storage::types::IcrcOperation::Transfer { fee, .. } => fee.clone(),
+        crate::common::storage::types::IcrcOperation::Approve { fee, .. } => fee.clone(),
+        _ => bail!(
+            "Operation type not supported: {:?}",
+            icrc1_transaction.operation
+        ),
+    };
 
-            // For the response object we need to convert the icrc1 transaction to a rosetta core operation
-            let rosetta_core_operations = icrc1_operation_to_rosetta_core_operations(
-                icrc1_transaction.operation,
-                currency.clone(),
-                fee,
-            )?;
+    // For the response object we need to convert the icrc1 transaction to a rosetta core operation
+    let operations =
+        icrc1_operation_to_rosetta_core_operations(icrc1_transaction.operation, currency, fee)?;
 
-            // Metadata stays the same for all transactions requested in the same batch.
-            construction_parse_response.metadata = Some(
-                ConstructionPayloadsRequestMetadata {
-                    memo: icrc1_transaction
-                        .memo
-                        .map(|memo| memo.0.as_slice().to_vec()),
-                    created_at_time: icrc1_transaction.created_at_time,
-                    // The ingress start is the first ingress expiry set minus the ingress interval
-                    ingress_start: ingress_expiry_start.map(|start| {
-                        start.saturating_sub(
-                            (ic_limits::MAX_INGRESS_TTL - ic_limits::PERMITTED_DRIFT).as_nanos()
-                                as u64,
-                        )
-                    }),
-                    ingress_end: ingress_expiry_end,
-                }
-                .try_into()?,
-            );
-
-            let caller = Account::from(*envelope_content.sender()).into();
-            construction_parse_response
-                .operations
-                .extend(rosetta_core_operations);
-
-            if transaction_is_signed {
-                construction_parse_response
-                    .account_identifier_signers
-                    .get_or_insert_with(Default::default)
-                    .push(caller);
-            }
-        } else {
-            bail!(
-                "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
-                envelope_content
-            );
+    // Metadata stays the same for all transactions requested in the same batch.
+    let metadata = Some(
+        ConstructionPayloadsRequestMetadata {
+            memo: icrc1_transaction
+                .memo
+                .map(|memo| memo.0.as_slice().to_vec()),
+            created_at_time: icrc1_transaction.created_at_time,
+            // The ingress start is the first ingress expiry set minus the ingress interval
+            ingress_start: ingress_expiry_start.map(|start| {
+                start.saturating_sub(
+                    (ic_limits::MAX_INGRESS_TTL - ic_limits::PERMITTED_DRIFT).as_nanos() as u64,
+                )
+            }),
+            ingress_end: ingress_expiry_end,
         }
-    }
+        .try_into()?,
+    );
 
-    Ok(construction_parse_response)
+    let account_identifier_signers =
+        transaction_is_signed.then(|| vec![Account::from(*envelope_content.sender()).into()]);
+
+    Ok(ConstructionParseResponse {
+        operations,
+        account_identifier_signers,
+        metadata,
+    })
 }
 
 #[cfg(test)]
