@@ -811,4 +811,53 @@ mod tests {
             )) if subnet_id == SUBNET_0
         );
     }
+
+    #[rstest]
+    #[case::all_subnet_ranges(
+        CanisterRangesCheck::AllSubnetRanges,
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::canister_in_flat(
+        CanisterRangesCheck::CanisterInFlat(CanisterId::from(150)),
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::canister_in_tree(
+        CanisterRangesCheck::CanisterInTree(CanisterId::from(150)),
+        CertificateDelegationFormat::Tree
+    )]
+    #[case::no_check_flat(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat),
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::no_check_tree(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Tree(CanisterId::from(150))),
+        CertificateDelegationFormat::Tree
+    )]
+    #[case::no_check_none(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
+        CertificateDelegationFormat::Pruned
+    )]
+    fn snapshot_serves_the_verified_delegation_with_its_format(
+        #[case] canister_ranges_check: CanisterRangesCheck,
+        #[case] expected_format: CertificateDelegationFormat,
+    ) {
+        let (builder, public_key) = create_consistency_check_fixture();
+        let snapshot = NNSDelegationSnapshot(Some((Arc::new(builder), canister_ranges_check)));
+        let state = state_with(RANGES, Some(&public_key));
+
+        let (delegation, metadata) = snapshot
+            .get_delegation_with_metadata(&state)
+            .expect("the delegation should be consistent with the state view")
+            .expect("the snapshot holds a delegation");
+
+        assert_eq!(
+            Some(delegation),
+            snapshot.get_delegation(&state).unwrap(),
+            "The snapshot should serve the same verified delegation with or without metadata"
+        );
+        assert_eq!(
+            metadata.format, expected_format,
+            "The metadata should report the format of the served delegation"
+        );
+    }
 }
