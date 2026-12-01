@@ -1096,6 +1096,108 @@ mod test {
         assert_eq!(enqueued[..4], headers_to_hashes(&chain_b[1..]));
     }
 
+    fn most_work_hashes_above_anchor(
+        most_work_chain: &mut MostWorkChain,
+        state: &BlockchainState<bitcoin::Network>,
+        anchor: &BlockHash,
+    ) -> Vec<BlockHash> {
+        let anchor_height = state.get_cached_header(anchor).unwrap().data.height;
+        most_work_chain
+            .hashes_above_anchor(state, anchor, anchor_height)
+            .collect()
+    }
+
+    /// Ensures that the cached most-work chain returns the same hashes when the same request is
+    /// made repeatedly.
+    #[tokio::test]
+    async fn test_most_work_chain_is_stable_across_identical_requests() {
+        let state = new_blockchain_state(bitcoin::Network::Regtest);
+        let genesis = state.genesis();
+        let chain = generate_headers(genesis.block_hash(), genesis.time, 3, &[]);
+        state.add_headers(&chain).await;
+        let hashes = headers_to_hashes(&chain);
+        let mut most_work_chain = MostWorkChain::default();
+
+        for _ in 0..3 {
+            assert_eq!(
+                most_work_hashes_above_anchor(&mut most_work_chain, &state, &hashes[0]),
+                hashes[1..]
+            );
+        }
+    }
+
+    /// Ensures that nothing is returned for an anchor that is not on the most-work chain, and that
+    /// the cached chain still returns the right hashes afterwards, also when the anchor moves
+    /// below the lowest cached height.
+    #[tokio::test]
+    async fn test_most_work_chain_with_anchor_off_chain_or_below_base_height() {
+        let state = new_blockchain_state(bitcoin::Network::Regtest);
+        let genesis = state.genesis();
+        let genesis_hash = genesis.block_hash();
+        // 0 -> 1 -> 2 -> 3
+        // |--> 1'
+        let fork = generate_headers(genesis_hash, genesis.time, 1, &[]);
+        let chain = generate_headers(genesis_hash, genesis.time, 3, &headers_to_hashes(&fork));
+        state.add_headers(&fork).await;
+        state.add_headers(&chain).await;
+        let hashes = headers_to_hashes(&chain);
+        let mut most_work_chain = MostWorkChain::default();
+
+        assert_eq!(
+            most_work_hashes_above_anchor(&mut most_work_chain, &state, &hashes[1]),
+            hashes[2..]
+        );
+        assert!(
+            most_work_hashes_above_anchor(&mut most_work_chain, &state, &fork[0].block_hash())
+                .is_empty()
+        );
+        assert_eq!(
+            most_work_hashes_above_anchor(&mut most_work_chain, &state, &hashes[1]),
+            hashes[2..]
+        );
+        assert_eq!(
+            most_work_hashes_above_anchor(&mut most_work_chain, &state, &genesis_hash),
+            hashes
+        );
+    }
+
+    /// Ensures that at most `MAX_IN_FLIGHT_BLOCKS` headers are selected when the most-work chain
+    /// alone has more headers above the anchor, all of them from the most-work chain.
+    #[tokio::test]
+    async fn test_next_headers_cap_most_work_chain() {
+        let network = bitcoin::Network::Regtest;
+        let state = new_blockchain_state(network);
+        let genesis = state.genesis();
+        let genesis_hash = genesis.block_hash();
+        // 0 -> 1 -> ... -> MAX_IN_FLIGHT_BLOCKS + 10
+        // |--> 1'
+        let fork = generate_headers(genesis_hash, genesis.time, 1, &[]);
+        let chain = generate_headers(
+            genesis_hash,
+            genesis.time,
+            MAX_IN_FLIGHT_BLOCKS as u32 + 10,
+            &headers_to_hashes(&fork),
+        );
+        state.add_headers(&fork).await;
+        let (added, err) = state.add_headers(&chain).await;
+        assert_eq!(added.len(), chain.len(), "{err:?}");
+        let mut most_work_chain = MostWorkChain::default();
+
+        let (next, most_work_chain_len) = get_next_headers(
+            &state,
+            &genesis_hash,
+            &[],
+            &[],
+            most_work_hashes_above_anchor(&mut most_work_chain, &state, &genesis_hash).into_iter(),
+            &network,
+        );
+        assert_eq!(most_work_chain_len, MAX_IN_FLIGHT_BLOCKS);
+        assert_eq!(
+            headers_to_hashes(&next),
+            headers_to_hashes(&chain[..MAX_IN_FLIGHT_BLOCKS])
+        );
+    }
+
     #[test]
     fn test_are_multiple_blocks_allowed() {
         // Mainnet
