@@ -1278,6 +1278,105 @@ mod update_balance {
     }
 
     #[tokio::test]
+    async fn should_not_mint_utxo_with_unknown_mint_status_reported_at_different_height() {
+        init_state_with_ecdsa_public_key();
+        let account = ledger_account();
+        let mut runtime = MockCanisterRuntime::new();
+        use_ckbtc_event_logger(&mut runtime);
+        mock_increasing_time(&mut runtime, NOW, Duration::from_secs(1));
+
+        let known_utxo = utxo();
+        mutate_state(|s| {
+            audit::mark_utxo_checked_mint_unknown(s, known_utxo.clone(), account, &runtime)
+        });
+        let events_before: Vec<_> = events().map(|event| event.payload).collect();
+        // After a reorg, the Bitcoin canister reports the same outpoint at a different height.
+        let reorged_utxo = Utxo {
+            height: known_utxo.height + 1,
+            ..known_utxo.clone()
+        };
+
+        mock_derive_user_address(&mut runtime, account);
+        mock_get_utxos_for_account(&mut runtime, account, vec![reorged_utxo]);
+        // No expectation on `check_transaction` or `mint_ckbtc`: any call would fail the test.
+        mock_schedule_now_process_logic(&mut runtime);
+
+        let _ = update_balance(
+            UpdateBalanceArgs {
+                owner: Some(account.owner),
+                subaccount: account.subaccount,
+            },
+            &runtime,
+        )
+        .await;
+
+        assert_has_no_new_events(&events_before);
+        read_state(|s| {
+            assert_eq!(
+                s.mint_status_unknown_utxos().collect::<Vec<_>>(),
+                vec![&known_utxo]
+            );
+            assert_eq!(s.checked_utxos.len(), 1);
+            assert_eq!(s.utxo_height_changed_count, 1);
+        });
+    }
+
+    #[tokio::test]
+    async fn should_not_check_again_checked_utxo_reported_at_different_height() {
+        init_state_with_ecdsa_public_key();
+        let account = ledger_account();
+        let mut runtime = MockCanisterRuntime::new();
+        use_ckbtc_event_logger(&mut runtime);
+        mock_increasing_time(&mut runtime, NOW, Duration::from_secs(1));
+
+        let known_utxo = utxo();
+        mutate_state(|s| audit::mark_utxo_checked(s, known_utxo.clone(), account, &runtime));
+        let reorged_utxo = Utxo {
+            height: known_utxo.height + 1,
+            ..known_utxo.clone()
+        };
+        let minted_amount = known_utxo.value - read_state(|s| s.check_fee);
+
+        mock_derive_user_address(&mut runtime, account);
+        mock_get_utxos_for_account(&mut runtime, account, vec![reorged_utxo]);
+        // No expectation on `check_transaction`: the existing check result is reused.
+        runtime
+            .expect_mint_ckbtc()
+            .times(1)
+            .withf(move |amount_, account_, _memo| {
+                amount_ == &minted_amount && account_ == &account
+            })
+            .return_const(Ok(1));
+        mock_schedule_now_process_logic(&mut runtime);
+
+        let result = update_balance(
+            UpdateBalanceArgs {
+                owner: Some(account.owner),
+                subaccount: account.subaccount,
+            },
+            &runtime,
+        )
+        .await;
+
+        assert_eq!(
+            result,
+            Ok(vec![UtxoStatus::Minted {
+                block_index: 1,
+                minted_amount,
+                utxo: known_utxo.clone(),
+            }])
+        );
+        read_state(|s| {
+            assert!(s.checked_utxos.is_empty());
+            assert_eq!(
+                s.utxos_state_addresses.get(&account),
+                Some(&btreeset! {known_utxo})
+            );
+            assert_eq!(s.utxo_height_changed_count, 1);
+        });
+    }
+
+    #[tokio::test]
     async fn should_keep_retry_delay_of_suspended_utxo_reported_at_different_height() {
         for reason in [
             SuspendedReason::ValueTooSmall,

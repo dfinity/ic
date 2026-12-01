@@ -1355,7 +1355,8 @@ impl CkBtcMinterState {
     }
 
     /// Replaces each UTXO in `utxos` whose outpoint the minter already knows for `account`
-    /// (unspent, recently finalized, or suspended) by the record the minter already has.
+    /// (unspent, recently finalized, suspended, or checked but not yet minted) by the record
+    /// the minter already has.
     ///
     /// UTXOs must be matched by outpoint: after a Bitcoin reorg, the Bitcoin canister can
     /// report a known outpoint at a different height, and the minter's records are keyed by
@@ -1393,6 +1394,13 @@ impl CkBtcMinterState {
                     .and_then(|utxos| find_by_outpoint(utxos, outpoint))
             })
             .or_else(|| self.suspended_utxos.find_by_outpoint(outpoint, account))
+            // Includes UTXOs whose mint status is unknown: they must never be minted again.
+            .or_else(|| {
+                self.checked_utxos
+                    .range(outpoint_range(outpoint))
+                    .next()
+                    .map(|(utxo, _checked)| utxo)
+            })
     }
 
     /// Returns the UTXOs that can be processed for the given account.
