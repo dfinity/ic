@@ -5926,14 +5926,6 @@ impl Governance {
     }
 
     /// Refreshes the stake of a given neuron by checking it's account.
-    ///
-    /// Anyone may refresh any neuron. Updating the stake requires the neuron's
-    /// lock, and while the lock is held, the neuron's controller cannot
-    /// disburse, split, configure, etc. the neuron. Therefore, the lock is only
-    /// taken when there is something to update: the ledger balance is first
-    /// read without the lock, and if it already equals the cached stake, this
-    /// returns without taking the lock. Reading without the lock is safe,
-    /// because nothing is written based on that read.
     #[cfg_attr(feature = "tla", tla_update_method(REFRESH_NEURON_DESC.clone(), tla_snapshotter!()))]
     async fn refresh_neuron(
         &mut self,
@@ -5943,6 +5935,8 @@ impl Governance {
     ) -> Result<NeuronId, GovernanceError> {
         let account = neuron_subaccount(subaccount);
 
+        // Anyone can refresh any neuron, and holding the lock blocks the
+        // controller. So only take the lock if there is something to update.
         tla_log_label!("RefreshNeuron_Unlocked");
         tla_log_locals! { neuron_id: nid.id };
         let unlocked_balance =
