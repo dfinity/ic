@@ -14,6 +14,7 @@ dfn_candid = { path = "../../rust_canisters/dfn_candid" }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
+ic_consensus_system_test_utils = { path = "../consensus/utils" }
 ic-management-canister-types = { workspace = true }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../../recovery" }
@@ -67,3 +68,7 @@ path = "state_sync_malicious_chunk_test.rs"
 [[bin]]
 name = "subnet_cooling_down_test"
 path = "subnet_cooling_down_test.rs"
+
+[[bin]]
+name = "subnet_merging_on_node_test"
+path = "subnet_merging_on_node_test.rs"

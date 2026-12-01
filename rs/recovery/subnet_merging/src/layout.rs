@@ -68,6 +68,9 @@ struct RecordedRegistryVersion {
 /// |  |   |-- data/
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${recovery_height}/
+/// |  |   |-- upload/
+/// |  |   |   |-- ic_state/         (a copy of the merged state)
+/// |  |   |-- old_ic_state/         (the state a local upload found on the node)
 pub(crate) struct Layout {
     root: PathBuf,
 }
@@ -172,6 +175,13 @@ impl Layout {
         self.merged_work_dir().join(DATA).join(IC_STATE)
     }
 
+    /// A copy of the merged state, which the tool moves into place when it runs
+    /// on the node of the destination subnet: unlike the merged state itself,
+    /// the copy shares no files with the downloaded states.
+    pub(crate) fn merged_ic_state_copy_dir(&self) -> PathBuf {
+        self.merged_work_dir().join("upload").join(IC_STATE)
+    }
+
     pub(crate) fn merged_checkpoints_dir(&self) -> PathBuf {
         self.merged_ic_state_dir().join(CHECKPOINTS)
     }
@@ -254,6 +264,19 @@ impl Layout {
         write_file(
             &self.root.join(MERGE_REGISTRY_VERSION_FILE),
             encode_registry_version(source_subnet_id, version),
+        )
+    }
+
+    /// Reads the registry version recorded by
+    /// [Self::write_merge_registry_version] for `source_subnet_id`, failing if
+    /// it was recorded for a different subnet.
+    pub(crate) fn read_merge_registry_version(
+        &self,
+        source_subnet_id: SubnetId,
+    ) -> RecoveryResult<u64> {
+        read_registry_version(
+            &self.root.join(MERGE_REGISTRY_VERSION_FILE),
+            source_subnet_id,
         )
     }
 
