@@ -1942,10 +1942,7 @@ pub mod test {
         blockchain_manager.enqueue_new_blocks_to_download(vec![header]);
         blockchain_manager.sync_blocks(&mut channel);
         let socket = blockchain_manager.getdata_request_info[&hash].socket;
-        let block = Block {
-            header,
-            txdata: vec![],
-        };
+        let block = block_from_header(header);
         blockchain_manager
             .received_block_message(&socket, &block)
             .await
