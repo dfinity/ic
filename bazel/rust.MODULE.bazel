@@ -390,7 +390,7 @@ crate.spec(
         "precomputed-tables",
     ],
     package = "curve25519-dalek",
-    version = "^5.0.0",
+    version = "^5.1.0",
 )
 crate.spec(
     package = "darling",
