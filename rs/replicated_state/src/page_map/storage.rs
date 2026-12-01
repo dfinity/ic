@@ -420,22 +420,12 @@ pub struct OverlayFile {
 
 impl OverlayFile {
     /// The overlay's pages in index order: each one's index in the `PageMap` and
-    /// position in the file.
+    /// position in the file. The file holds them in that order, back to back
+    /// (see `check_correctness`), so the positions count up from 0.
     fn file_index_iter(&self) -> impl Iterator<Item = (PageIndex, FileIndex)> {
-        self.index_iter().flat_map(
-            |PageIndexRange {
-                 start_page,
-                 end_page,
-                 start_file_index,
-             }| {
-                (start_page.get()..end_page.get()).map(move |index| {
-                    (
-                        PageIndex::new(index),
-                        FileIndex::new(start_file_index.get() + index - start_page.get()),
-                    )
-                })
-            },
-        )
+        self.index_iter()
+            .flat_map(|range| (range.start_page.get()..range.end_page.get()).map(PageIndex::new))
+            .zip((0..).map(FileIndex::new))
     }
 
     /// Get the page at `page_index`.
@@ -1067,8 +1057,8 @@ pub struct MergeCandidate {
     start_page: PageIndex,
     end_page: PageIndex,
 
-    /// Number of overlays for this shard. Can be larger than `overlays.len()
-    /// + base.iter().count()` for a partial merge.
+    /// Number of overlays for this shard. Can be larger than
+    /// `overlays.len() + base.iter().count()` for a partial merge.
     num_files_before: u64,
     /// Size of shards related to this merge on disk. For a partial merge larger than
     /// `input_size_bytes`.
@@ -1458,18 +1448,17 @@ impl MergeCandidate {
 
         let iterators_with_priority: Vec<Box<dyn Iterator<Item = PageWithPriority>>> = existing
             .iter()
+            .rev()
             .enumerate()
-            .map(|(position, overlay)| {
-                // The newest overlay, the last one, takes precedence.
-                let priority = existing.len() - 1 - position;
-                let mapping = overlay.mapping.as_ref();
+            .map(|(priority, overlay)| {
+                let file = overlay.mapping.file();
                 Box::new(
                     overlay
                         .file_index_iter()
                         .map(move |(page_index, file_index)| PageWithPriority {
                             page_index,
                             source: PageSource::Input {
-                                mapping,
+                                file,
                                 offset: file_index.get() * PAGE_SIZE as u64,
                             },
                             priority,
@@ -1478,12 +1467,12 @@ impl MergeCandidate {
             })
             .chain(existing_base.as_ref().and_then(|base| {
                 // An empty base file has no mapping, and no pages either.
-                let mapping = base.mapping()?;
+                let file = base.mapping()?.file();
                 Some(
                     Box::new((0..base.num_pages()).map(move |index| PageWithPriority {
                         page_index: PageIndex::new(index as u64),
                         source: PageSource::Input {
-                            mapping,
+                            file,
                             offset: (index * PAGE_SIZE) as u64,
                         },
                         priority: existing.len(),
@@ -1738,7 +1727,7 @@ enum PageSource<'a> {
     /// Memory, e.g. a flush's page delta.
     Memory(&'a PageBytes),
     /// The page at byte `offset` of a merge input file, read by a `MergeReader`.
-    Input { mapping: &'a Mapping, offset: u64 },
+    Input { file: &'a File, offset: u64 },
     /// Zeroes, filling a gap between pages.
     Zeroes,
 }
@@ -1752,7 +1741,7 @@ fn write_pages(file: &mut File, pages: &[PageSource]) -> std::io::Result<()> {
         for (page, dst) in chunk.iter().zip(buf[..len].as_chunks_mut::<PAGE_SIZE>().0) {
             match *page {
                 PageSource::Memory(data) => *dst = *data,
-                PageSource::Input { mapping, offset } => reader.read_page(mapping, offset, dst)?,
+                PageSource::Input { file, offset } => reader.read_page(file, offset, dst)?,
                 PageSource::Zeroes => dst.fill(0),
             }
         }
@@ -1818,17 +1807,17 @@ struct MergeReader<'a> {
 }
 
 impl<'a> MergeReader<'a> {
-    /// Copies the page at byte `offset` of `mapping`'s file into `dst`, first
-    /// reading the window that holds it, unless that was the file's last one read.
+    /// Copies the page at byte `offset` of `file` into `dst`, first reading the
+    /// window that holds it, unless that was the file's last one read.
     fn read_page(
         &mut self,
-        mapping: &'a Mapping,
+        file: &'a File,
         offset: u64,
         dst: &mut PageBytes,
     ) -> std::io::Result<()> {
         debug_assert_eq!(offset % PAGE_SIZE as u64, 0);
         let start = offset - offset % MERGE_READ_WINDOW as u64;
-        let input = self.input(mapping);
+        let input = self.input(file)?;
         if input.window.len == 0 || input.window.offset != start {
             input.read_window(start)?;
         }
@@ -1836,32 +1825,37 @@ impl<'a> MergeReader<'a> {
         Ok(())
     }
 
-    /// `mapping`'s input, added on first use. A merge has only a handful of inputs,
+    /// `file`'s input, added on first use. A merge has only a handful of inputs,
     /// so they are looked up by address, one by one.
-    fn input(&mut self, mapping: &'a Mapping) -> &mut MergeInput<'a> {
+    ///
+    /// Returns `Err` if reading the file's length fails.
+    fn input(&mut self, file: &'a File) -> std::io::Result<&mut MergeInput<'a>> {
         let i = match self
             .inputs
             .iter()
-            .position(|input| std::ptr::eq(input.mapping, mapping))
+            .position(|input| std::ptr::eq(input.file, file))
         {
             Some(i) => i,
             None => {
                 self.inputs.push(MergeInput {
-                    mapping,
-                    direct: reopen_direct(mapping.file()),
+                    file,
+                    len: file.metadata()?.len(),
+                    direct: reopen_direct(file),
                     window: ReadWindow::default(),
                 });
                 self.inputs.len() - 1
             }
         };
-        &mut self.inputs[i]
+        Ok(&mut self.inputs[i])
     }
 }
 
 /// A `MergeReader`'s input file.
 struct MergeInput<'a> {
-    /// The file's mapping, which identifies the input.
-    mapping: &'a Mapping,
+    /// The file, which also identifies the input.
+    file: &'a File,
+    /// The file's length.
+    len: u64,
     /// The file opened again with `O_DIRECT`; `None` if that failed.
     direct: Option<File>,
     /// The window last read.
@@ -1873,8 +1867,7 @@ impl MergeInput<'_> {
     /// fewer at the end of the file.
     fn read_window(&mut self, start: u64) -> std::io::Result<()> {
         use std::os::unix::fs::FileExt;
-        let len =
-            (self.mapping.as_slice().len() as u64 - start).min(MERGE_READ_WINDOW as u64) as usize;
+        let len = (self.len - start).min(MERGE_READ_WINDOW as u64) as usize;
         // Whole pages, so that `O_DIRECT` reads stay aligned; at the end of the file,
         // the last read returns only the bytes up to the end.
         let buf = self.window.bytes(len.next_multiple_of(PAGE_SIZE));
@@ -1891,8 +1884,7 @@ impl MergeInput<'_> {
             }
         }
         if done < len {
-            self.mapping
-                .file()
+            self.file
                 .read_exact_at(&mut buf[done..len], start + done as u64)?;
         }
         self.window.offset = start;

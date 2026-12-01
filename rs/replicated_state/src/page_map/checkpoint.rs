@@ -29,8 +29,7 @@ pub(crate) struct Checkpoint {
 /// The memory map is read-only and most functions are helper functions to read pages.
 pub(crate) struct Mapping {
     mmap: ScopedMmap,
-    /// The mapped file, which keeps `file_descriptor` open. Merges read their inputs from it (see
-    /// `MergeReader`).
+    /// The mapped file; also keeps `file_descriptor` open.
     file: File,
     file_descriptor: FileDescriptor,
 }
