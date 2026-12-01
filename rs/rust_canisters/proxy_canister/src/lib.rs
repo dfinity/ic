@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use candid::{CandidType, Deserialize};
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, HttpHeader, HttpMethod, Payload, TransformContext,
+    BoundedHttpHeaders, HttpHeader, HttpMethod, PayloadCandid, TransformContext,
 };
 
 /// The reject code that this canister reports back to its callers.
@@ -85,7 +85,7 @@ pub struct UnvalidatedCanisterHttpRequestArgs {
     pub is_replicated: Option<bool>,
     pub pricing_version: Option<u32>,
 }
-impl Payload<'_> for UnvalidatedCanisterHttpRequestArgs {}
+impl PayloadCandid<'_> for UnvalidatedCanisterHttpRequestArgs {}
 
 impl From<UnvalidatedCanisterHttpRequestArgs>
     for ic_management_canister_types_private::CanisterHttpRequestArgs
