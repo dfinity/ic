@@ -59,5 +59,14 @@ rust_test(
     name = "subnet_merging_test",
     crate = ":subnet_merging",
     proc_macro_deps = DEPENDENCIES_MACROS,
-    deps = DEPENDENCIES,
+    deps = DEPENDENCIES + [
+        # Keep sorted.
+        "//rs/config",
+        "//rs/monitoring/metrics",
+        "//rs/registry/fake",
+        "//rs/registry/keys",
+        "//rs/registry/proto_data_provider",
+        "//rs/replicated_state",
+        "@crate_index//:tempfile",
+    ],
 )

@@ -71,7 +71,7 @@ use ic_interfaces_state_manager::StateReader;
 use ic_limits::MAX_P2P_IO_CHANNEL_SIZE;
 use ic_logger::{ReplicaLogger, no_op_logger};
 use ic_management_canister_types_private::{
-    BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
+    BoundedGlobals, BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
     CanisterSnapshotDataKind, CanisterSnapshotDataOffset, EcdsaCurve, EcdsaKeyId, LogVisibilityV2,
     MasterPublicKeyId, Method as Ic00Method, ProvisionalCreateCanisterWithCyclesArgs,
     ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotMetadataArgs,
@@ -2116,7 +2116,7 @@ impl PocketIcSubnets {
             //     record {
             //       doh_config = opt opt record {
             //         max_cache_age_secs = opt (3_600 : nat64);
-            //         allowed_domains = vec { "gmail.com"; "googlemail.com"; "outlook.com"; "hotmail.com"; "msn.com"; "live.com"; "icloud.com"; "me.com"; "mac.com"; "yahoo.com"; "ymail.com"; "aol.com"; "zoho.com"; "fastmail.com"; "fastmail.fm"; "hey.com"; "yandex.com"; "yandex.ru"; "mail.ru"; "qq.com"; "163.com"; "126.com"; "naver.com"; "daum.net";};
+            //         reserved_domains = opt vec { "gmail.com"; "outlook.com"; "hotmail.com"; "icloud.com"; "yahoo.com"; "yahoo.co.jp"; "aol.com"; "gmx.de"; "gmx.net"; "gmx.com"; "web.de"; "mail.com"; "proton.me"; "zohomail.com"; "mail.ru"; "yandex.ru"; "yandex.com"; "163.com"; "qq.com"; "naver.com";};
             //       };
             //       is_production = opt true;
             //       backend_canister_id = opt principal "rdmx6-jaaaa-aaaaa-aaadq-cai";
@@ -4700,7 +4700,7 @@ impl Operation for CanisterSnapshotUpload {
                     canister_id: self.canister_id.into(),
                     replace_snapshot: self.replace_snapshot,
                     wasm_module_size: metadata.wasm_module_size,
-                    globals: metadata.globals,
+                    globals: BoundedGlobals::new(metadata.globals),
                     wasm_memory_size: metadata.wasm_memory_size,
                     stable_memory_size: metadata.stable_memory_size,
                     certified_data: metadata.certified_data,

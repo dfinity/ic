@@ -18,7 +18,9 @@ rust_library(
     deps = [
         # Keep sorted.
         "//packages/ic-error-types",
+        "//rs/consensus/features",
         "//rs/consensus/utils",
+        "//rs/crypto/sha2",
         "//rs/https_outcalls/pricing",
         "//rs/https_outcalls/socks_proxy",
         "//rs/interfaces",
@@ -38,7 +40,6 @@ rust_library(
         "@crate_index//:hex",
         "@crate_index//:prometheus",
         "@crate_index//:prost",
-        "@crate_index//:rand",
         "@crate_index//:rayon",
     ],
 )
