@@ -14,7 +14,12 @@ use ic_registry_client::client::RegistryClientImpl;
 use ic_registry_client_helpers::node_operator::NodeOperatorRegistry;
 use ic_registry_client_helpers::subnet::SubnetRegistry;
 use ic_registry_proto_data_provider::ProtoRegistryDataProvider;
-use ic_registry_transport::pb::v1::RegistryGetLatestVersionResponse;
+use ic_registry_transport::pb::v1::{
+    HighCapacityRegistryGetValueResponse, RegistryAtomicMutateRequest,
+    RegistryGetLatestVersionResponse, RegistryGetValueRequest,
+    high_capacity_registry_get_value_response::Content,
+};
+use ic_registry_transport::{deserialize_atomic_mutate_response, insert};
 use ic_test_utilities_types::ids::test_replica_version;
 use ic_universal_canister::{UNIVERSAL_CANISTER_WASM, wasm};
 use maplit::btreemap;
@@ -768,6 +773,67 @@ fn create_subnet_in_registry_canister() {
         .0
         .unwrap();
     }
+}
+
+#[test]
+fn registry_canister_holds_value_in_chunks() {
+    let icp_features = IcpFeatures {
+        registry: Some(IcpFeaturesConfig::DefaultConfig),
+        ..Default::default()
+    };
+    let pic = PocketIcBuilder::new()
+        .with_application_subnet()
+        .with_icp_features(icp_features)
+        .build();
+
+    let registry_canister_id = Principal::from_text("rwlgt-iiaaa-aaaaa-aaaaa-cai").unwrap();
+    let governance_canister_id = Principal::from_text("rrkah-fqaaa-aaaaa-aaaaq-cai").unwrap();
+
+    // The registry canister holds a value of this size in several chunks,
+    // and a mutation of this size still fits into an ingress message to the NNS subnet.
+    let key = b"large_value".to_vec();
+    let value = vec![42; 2_500_000];
+    let request = RegistryAtomicMutateRequest {
+        mutations: vec![insert(key.clone(), value)],
+        preconditions: vec![],
+    };
+    let response = pic
+        .update_call(
+            registry_canister_id,
+            governance_canister_id,
+            "atomic_mutate",
+            request.encode_to_vec(),
+        )
+        .unwrap();
+    deserialize_atomic_mutate_response(response).unwrap();
+
+    let request = RegistryGetValueRequest { version: None, key };
+    let response = pic
+        .query_call(
+            registry_canister_id,
+            Principal::anonymous(),
+            "get_value",
+            request.encode_to_vec(),
+        )
+        .unwrap();
+    let response = HighCapacityRegistryGetValueResponse::decode(&response[..]).unwrap();
+    match response.content {
+        Some(Content::LargeValueChunkKeys(keys)) => {
+            assert!(keys.chunk_content_sha256s.len() > 1)
+        }
+        content => panic!("Expected a value in chunks, got {content:?}."),
+    }
+
+    // The instance syncs its registry from the registry canister
+    // and creates a new subnet for a canister ID of the IC mainnet
+    // that belongs to the canister ranges of no subnet of the instance.
+    let specified_id = Principal::from_text("v7pvf-xyaaa-aaaao-aaaaa-cai").unwrap();
+    assert!(pic.get_subnet(specified_id).is_none());
+    let canister_id = pic
+        .create_canister_with_id(None, None, specified_id)
+        .unwrap();
+    assert_eq!(canister_id, specified_id);
+    assert!(pic.get_subnet(specified_id).is_some());
 }
 
 fn deploy_universal_canister(pic: &PocketIc) -> Principal {
