@@ -6309,7 +6309,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "ic-certification 3.2.0",
- "ic-ed25519 0.6.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "ic-ed25519 0.6.0",
  "ic-transport-types",
  "ic-verify-bls-signature",
  "ic_principal",
@@ -6637,7 +6637,7 @@ dependencies = [
  "ic-crypto-tree-hash",
  "ic-crypto-utils-threshold-sig-der",
  "ic-crypto-utils-tls",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-interfaces",
  "ic-interfaces-registry",
  "ic-limits",
@@ -7001,7 +7001,7 @@ name = "ic-canister-client-sender"
 version = "0.9.0"
 dependencies = [
  "ic-base-types",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-secp256k1",
  "ic-types",
  "rand 0.10.4",
@@ -7800,7 +7800,6 @@ dependencies = [
  "ic-registry-keys",
  "ic-types",
  "ic-types-test-utils",
- "phantom_newtype",
  "prost",
  "rstest",
  "slog",
@@ -8045,7 +8044,7 @@ dependencies = [
  "ic-crypto-utils-basic-sig",
  "ic-crypto-utils-canister-threshold-sig",
  "ic-crypto-utils-tls",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-http-endpoints-async-utils",
  "ic-interfaces",
  "ic-interfaces-registry",
@@ -8148,7 +8147,7 @@ dependencies = [
  "hex",
  "ic-crypto-internal-basic-sig-rsa-pkcs1",
  "ic-crypto-internal-test-vectors",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-secp256r1",
  "ic-types",
  "serde_cbor",
@@ -8214,7 +8213,7 @@ dependencies = [
  "ic-crypto-internal-types",
  "ic-crypto-secrets-containers",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-protobuf",
  "ic-types",
  "num-bigint 0.4.8",
@@ -8318,7 +8317,7 @@ dependencies = [
  "ic-crypto-test-utils-reproducible-rng",
  "ic-crypto-tls-interfaces",
  "ic-crypto-utils-basic-sig",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-interfaces",
  "ic-logger",
  "ic-management-canister-types-private",
@@ -8555,7 +8554,7 @@ dependencies = [
  "ic-crypto-node-key-validation",
  "ic-crypto-secrets-containers",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-protobuf",
  "ic-types",
  "rand 0.10.4",
@@ -8626,7 +8625,7 @@ dependencies = [
  "ic-crypto-test-utils-keys",
  "ic-crypto-tls-cert-validation",
  "ic-crypto-utils-basic-sig",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-protobuf",
  "ic-types",
  "serde",
@@ -8676,7 +8675,7 @@ dependencies = [
  "ic-crypto-internal-test-vectors",
  "ic-crypto-test-utils-canister-sigs",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-secp256k1",
  "ic-secp256r1",
  "ic-types",
@@ -8733,7 +8732,7 @@ name = "ic-crypto-test-utils"
 version = "0.9.0"
 dependencies = [
  "ic-crypto-internal-csp-test-utils",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-interfaces-registry",
  "ic-registry-client-fake",
  "ic-registry-proto-data-provider",
@@ -8914,7 +8913,7 @@ dependencies = [
  "ic-crypto-test-utils-reproducible-rng",
  "ic-crypto-tls-interfaces",
  "ic-crypto-utils-tls",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-interfaces",
  "ic-protobuf",
  "ic-registry-client-fake",
@@ -8955,7 +8954,7 @@ dependencies = [
  "ic-crypto-test-utils-keys",
  "ic-crypto-test-utils-reproducible-rng",
  "ic-crypto-test-utils-tls",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-protobuf",
  "ic-types",
  "serde",
@@ -9031,7 +9030,7 @@ dependencies = [
  "assert_matches",
  "hex",
  "ic-base-types",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-protobuf",
 ]
 
@@ -9228,6 +9227,23 @@ dependencies = [
 [[package]]
 name = "ic-ed25519"
 version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ad3d86f2e35cb99ae7497b3e4fa92ad751a8e8978f0680d37b86dd51ef91714"
+dependencies = [
+ "curve25519-dalek 4.1.3",
+ "ed25519-dalek 2.2.0",
+ "hex-literal 0.4.1",
+ "hkdf 0.12.4",
+ "ic_principal",
+ "pem 3.0.6",
+ "rand 0.8.8",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "ic-ed25519"
+version = "0.7.0"
 dependencies = [
  "criterion",
  "curve25519-dalek 5.1.0",
@@ -9241,23 +9257,6 @@ dependencies = [
  "rand_chacha 0.10.0",
  "thiserror 2.0.21",
  "wycheproof",
- "zeroize",
-]
-
-[[package]]
-name = "ic-ed25519"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ad3d86f2e35cb99ae7497b3e4fa92ad751a8e8978f0680d37b86dd51ef91714"
-dependencies = [
- "curve25519-dalek 4.1.3",
- "ed25519-dalek 2.2.0",
- "hex-literal 0.4.1",
- "hkdf 0.12.4",
- "ic_principal",
- "pem 3.0.6",
- "rand 0.8.8",
- "thiserror 2.0.21",
  "zeroize",
 ]
 
@@ -10045,7 +10044,7 @@ dependencies = [
  "candid",
  "hex",
  "ic-base-types",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-icp-rosetta-runner",
  "ic-nns-constants",
  "ic-nns-governance-api",
@@ -10161,7 +10160,7 @@ dependencies = [
  "clap",
  "hex",
  "ic-agent",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-icrc-rosetta",
  "ic-icrc-rosetta-runner",
  "ic-rosetta-api",
@@ -10341,7 +10340,7 @@ dependencies = [
  "candid",
  "ic-agent",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-icrc1",
  "ic-ledger-core",
  "ic-ledger-hash-of",
@@ -10622,7 +10621,7 @@ dependencies = [
 name = "ic-ledger-canister-blocks-synchronizer-test-utils"
 version = "0.9.0"
 dependencies = [
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-ledger-canister-blocks-synchronizer",
  "ic-ledger-core",
  "ic-types",
@@ -10992,7 +10991,7 @@ dependencies = [
  "ic-crypto-test-utils-ni-dkg",
  "ic-crypto-utils-threshold-sig-der",
  "ic-cycles-account-manager",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-error-types 0.2.0",
  "ic-interfaces",
  "ic-interfaces-certified-stream-store",
@@ -12586,7 +12585,7 @@ version = "0.4.0"
 dependencies = [
  "hex",
  "ic-cdk-management-canister",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "ic-secp256k1",
  "ic-secp256r1",
@@ -13373,7 +13372,7 @@ dependencies = [
  "ic-crypto-test-utils-canister-threshold-sigs",
  "ic-crypto-test-utils-keys",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-error-types 0.2.0",
  "ic-interfaces",
  "ic-limits",
@@ -13474,7 +13473,7 @@ dependencies = [
  "ic-crypto-standalone-sig-verifier",
  "ic-crypto-tree-hash",
  "ic-crypto-utils-threshold-sig-der",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-icp-rosetta-client",
  "ic-icp-rosetta-runner",
  "ic-icrc1",
@@ -14330,7 +14329,7 @@ dependencies = [
  "ic-crypto-tree-hash",
  "ic-crypto-utils-threshold-sig-der",
  "ic-cycles-account-manager",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-error-types 0.2.0",
  "ic-execution-environment",
  "ic-http-endpoints-public",
@@ -14419,6 +14418,7 @@ dependencies = [
  "ic-replicated-state",
  "ic-state-layout",
  "ic-state-machine-tests",
+ "ic-state-manifest",
  "ic-sys",
  "ic-test-utilities-consensus",
  "ic-test-utilities-io",
@@ -14451,6 +14451,22 @@ dependencies = [
  "tokio",
  "tree-deserializer",
  "uuid",
+]
+
+[[package]]
+name = "ic-state-manifest"
+version = "0.9.0"
+dependencies = [
+ "assert_matches",
+ "hex",
+ "ic-base-types",
+ "ic-crypto-sha2",
+ "ic-protobuf",
+ "ic-state-layout",
+ "ic-types",
+ "ic-utils 0.9.0",
+ "prost",
+ "serde",
 ]
 
 [[package]]
@@ -14777,7 +14793,7 @@ name = "ic-test-identity"
 version = "0.9.0"
 dependencies = [
  "ic-canister-client-sender",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-types",
  "lazy_static",
  "rand 0.10.4",
@@ -15078,7 +15094,7 @@ version = "0.9.0"
 dependencies = [
  "bincode",
  "ic-canister-client-sender",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-types",
  "ic-types-cycles",
  "ic-types-test-utils",
@@ -15494,7 +15510,7 @@ dependencies = [
  "ic-crypto-test-utils",
  "ic-crypto-test-utils-reproducible-rng",
  "ic-crypto-tree-hash",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-types",
  "rand 0.10.4",
  "simple_asn1",
@@ -15992,7 +16008,7 @@ dependencies = [
  "ic-crypto-test-utils",
  "ic-crypto-test-utils-reproducible-rng",
  "ic-crypto-tree-hash",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-fstrim-tool",
  "ic-registry-subnet-type",
  "ic-secp256k1",
@@ -19009,7 +19025,7 @@ dependencies = [
  "ic-crypto-tls-interfaces-mocks",
  "ic-crypto-utils-threshold-sig-der",
  "ic-dashboard",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-http-endpoints-async-utils",
  "ic-http-endpoints-metrics",
  "ic-http-utils",
@@ -19745,7 +19761,7 @@ dependencies = [
  "ic-crypto-sha2",
  "ic-crypto-utils-threshold-sig-der",
  "ic-doge-interface",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-error-types 0.2.0",
  "ic-gateway",
  "ic-http-endpoints-public",
@@ -21361,7 +21377,7 @@ dependencies = [
  "hex",
  "http-body-util",
  "ic-agent",
- "ic-ed25519 0.6.0",
+ "ic-ed25519 0.7.0",
  "ic-secp256k1",
  "ic-types",
  "icp-ledger",
