@@ -593,14 +593,13 @@ pub struct CkBtcMinterState {
     /// we track the size of that set via a metric and have alerts in place.
     pub duplicated_outpoints: BTreeSet<OutPoint>,
 
-    /// Number of times `update_balance` found a UTXO whose outpoint the minter already knew
-    /// for that account, but with a different height. This happens when a Bitcoin reorg
-    /// moves the transaction to another block.
+    /// OutPoints that `update_balance` found at a different height than the one recorded by
+    /// the minter. This happens when a Bitcoin reorg moves the transaction to another block.
     ///
     /// The minter keeps using the record it already has, so this is not a bug in itself,
     /// but on mainnet it indicates a reorg at least `min_confirmations` blocks deep.
     /// Like `duplicated_outpoints`, it is not persisted and resets on upgrade.
-    pub utxo_height_changed_count: u64,
+    pub height_changed_outpoints: BTreeSet<OutPoint>,
 }
 
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Serialize, serde::Deserialize)]
@@ -1384,7 +1383,15 @@ impl CkBtcMinterState {
         (utxos, height_changed)
     }
 
+    /// Returns the record the minter has for the given outpoint, if any.
+    ///
+    /// State built before UTXOs were matched by outpoint can hold several records for one
+    /// outpoint (e.g. a deposit checked or suspended again at its new height after a reorg).
+    /// The lookup order then prefers the record that is the most restrictive to process.
     fn find_known_utxo_by_outpoint(&self, outpoint: &OutPoint, account: &Account) -> Option<&Utxo> {
+        // `checked_utxos` is not keyed by account. That is fine, since an outpoint pays to
+        // a single address, hence belongs to a single account.
+        let checked_utxos = || self.checked_utxos.range(outpoint_range(outpoint));
         self.utxos_state_addresses
             .get(account)
             .and_then(|utxos| find_by_outpoint(utxos, outpoint))
@@ -1393,14 +1400,15 @@ impl CkBtcMinterState {
                     .get(account)
                     .and_then(|utxos| find_by_outpoint(utxos, outpoint))
             })
-            .or_else(|| self.suspended_utxos.find_by_outpoint(outpoint, account))
-            // Includes UTXOs whose mint status is unknown: they must never be minted again.
+            // A UTXO whose mint status is unknown must never be minted again, even if another
+            // record for the same outpoint would allow it.
             .or_else(|| {
-                self.checked_utxos
-                    .range(outpoint_range(outpoint))
-                    .next()
+                checked_utxos()
+                    .find(|(_utxo, checked)| checked.status == UtxoCheckStatus::CleanButMintUnknown)
                     .map(|(utxo, _checked)| utxo)
             })
+            .or_else(|| self.suspended_utxos.find_by_outpoint(outpoint, account))
+            .or_else(|| checked_utxos().next().map(|(utxo, _checked)| utxo))
     }
 
     /// Returns the UTXOs that can be processed for the given account.
@@ -2021,16 +2029,17 @@ fn find_by_outpoint<'a>(utxos: &'a BTreeSet<Utxo>, outpoint: &OutPoint) -> Optio
 impl SuspendedUtxos {
     /// Returns the suspended UTXO with the given outpoint, for the given account
     /// or without account, if any.
+    ///
+    /// If there are several records for that outpoint, returns the one checked last,
+    /// so that its retry delay is not cut short.
     pub fn find_by_outpoint(&self, outpoint: &OutPoint, account: &Account) -> Option<&Utxo> {
         self.utxos
             .get(account)
-            .and_then(|utxos| utxos.range(outpoint_range(outpoint)).next())
-            .or_else(|| {
-                self.utxos_without_account
-                    .range(outpoint_range(outpoint))
-                    .next()
-            })
+            .into_iter()
+            .flat_map(|utxos| utxos.range(outpoint_range(outpoint)))
+            .chain(self.utxos_without_account.range(outpoint_range(outpoint)))
             .map(|(utxo, _reason)| utxo)
+            .max_by_key(|utxo| self.last_time_checked_cache.get(*utxo))
     }
 
     pub fn insert(
@@ -2194,7 +2203,7 @@ impl From<InitArgs> for CkBtcMinterState {
             reimbursed_withdrawals: Default::default(),
             minted_outpoints: Default::default(),
             duplicated_outpoints: Default::default(),
-            utxo_height_changed_count: 0,
+            height_changed_outpoints: Default::default(),
         }
     }
 }

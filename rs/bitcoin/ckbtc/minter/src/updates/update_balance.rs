@@ -186,6 +186,13 @@ pub async fn update_balance<R: CanisterRuntime>(
     // Use the record the minter already has, so that the UTXO is recognized as known.
     let (utxos, height_changed) =
         read_state(|s| s.replace_with_known_utxos(utxos, &caller_account));
+    // The Bitcoin canister keeps reporting the new height, so only log each outpoint once.
+    let height_changed: Vec<_> = mutate_state(|s| {
+        height_changed
+            .into_iter()
+            .filter(|(known, _reported)| s.height_changed_outpoints.insert(known.outpoint.clone()))
+            .collect()
+    });
     if !height_changed.is_empty() {
         log!(
             Priority::Info,
@@ -202,7 +209,6 @@ pub async fn update_balance<R: CanisterRuntime>(
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        mutate_state(|s| s.utxo_height_changed_count += height_changed.len() as u64);
     }
 
     let now = Timestamp::from(runtime.time());
