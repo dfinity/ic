@@ -90,50 +90,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /Cargo.Bazel.toml.lock
-            /Cargo.Bazel.json.lock
           sparse-checkout-cone-mode: false
-      - name: Check that Bazel builds no crypto-bigint 0.5
-        # `cargo audit` below ignores RUSTSEC-2026-0387. This fails if any crate that Bazel can build
-        # (anything reachable from the crate.specs in Cargo.Bazel.json.lock) is crypto-bigint 0.5.
-        # TODO: remove this step together with that ignore.
-        run: |
-          python3 - <<'EOF'
-          import json
-          import re
-          import sys
-
-          lock = json.load(open("Cargo.Bazel.json.lock"))
-          crates = lock["crates"]
-          label = re.compile(r"crate_index__(.+)-([0-9][^/]*)//")
-
-
-          def dep_ids(deps):
-              if isinstance(deps, dict):
-                  groups = [deps.get("common", [])] + list(deps.get("selects", {}).values())
-              else:
-                  groups = [deps or []]
-              for dep in (dep for group in groups for dep in group):
-                  if isinstance(dep, dict):
-                      yield dep["id"]
-                  elif match := label.search(dep):
-                      yield f"{match[1]} {match[2]}"
-
-
-          built, todo = set(), lock["direct_deps"] + lock["direct_dev_deps"]
-          while todo:
-              crate_id = todo.pop()
-              if crate_id in built or crate_id not in crates:
-                  continue
-              built.add(crate_id)
-              crate = crates[crate_id]
-              for attrs in (crate.get("common_attrs", {}), crate.get("build_script_attrs") or {}):
-                  for key in ("deps", "proc_macro_deps", "link_deps", "extra_deps"):
-                      todo += dep_ids(attrs.get(key))
-          vulnerable = sorted(c for c in built if c.startswith("crypto-bigint 0.5."))
-          if vulnerable:
-              sys.exit(f"Bazel builds {', '.join(vulnerable)}, so cargo audit must not ignore RUSTSEC-2026-0387")
-          print(f"Bazel builds {len(built)} crates, none of them crypto-bigint 0.5")
-          EOF
       - name: Install cargo-audit
         run: |
           set -euo pipefail
@@ -149,14 +106,8 @@ jobs:
           out="$RUNNER_TEMP/cargo-audit.txt"
           status=0
           # Fails on vulnerabilities and unmaintained crates; unsound and yanked crates are only listed.
-          # RUSTSEC-2026-0387 (crypto-bigint 0.5.5) is ignored because only lockfile entries that are
-          # never built hold it: alloy-consensus's weak `k256?/serde` feature keeps k256 0.13 in the
-          # lockfile. Built crates are still checked: by the cargo-deny job above, which skips such
-          # entries, for Cargo, and by the "Check that Bazel builds no crypto-bigint 0.5" step for Bazel.
-          # TODO: remove the ignore once we upgrade to alloy releases on k256 0.14
-          # (alloy-rs/core#1147, alloy-rs/alloy#4445).
           "$RUNNER_TEMP/cargo-audit/cargo-audit" audit --color never --deny unmaintained \
-            --ignore RUSTSEC-2026-0387 --file Cargo.Bazel.toml.lock >"$out" 2>&1 || status=$?
+            --file Cargo.Bazel.toml.lock >"$out" 2>&1 || status=$?
           cat "$out"
           if [[ $status -eq 0 ]]; then
             result="passed"
