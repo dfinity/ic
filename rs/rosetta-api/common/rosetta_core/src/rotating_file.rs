@@ -11,13 +11,18 @@ use std::path::{Path, PathBuf};
 /// `<path>.<keep>`, then renames the file to `<path>.1` and starts a new one. Rotated files that
 /// don't exist, for example because something deleted them, are skipped.
 ///
-/// A write fails if the rotation it starts fails, and the next write tries again.
+/// A write fails if the rotation it starts fails, and the next write tries again. Once the file has
+/// been renamed to `<path>.1`, a retry only tries to start the new file, so retries don't shift
+/// the rotated files again.
 pub struct RotatingFile {
     path: PathBuf,
     file: File,
     len: u64,
     max_bytes: u64,
     keep: usize,
+    /// Whether a rotation renamed the file but couldn't start a new one yet.
+    renamed: bool,
+    open: fn(&Path) -> io::Result<File>,
 }
 
 impl RotatingFile {
@@ -38,6 +43,8 @@ impl RotatingFile {
             len,
             max_bytes,
             keep,
+            renamed: false,
+            open: open_for_append,
         })
     }
 
@@ -48,11 +55,15 @@ impl RotatingFile {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
-        for n in (2..=self.keep).rev() {
-            rename_if_exists(&self.rotated_path(n - 1), &self.rotated_path(n))?;
+        if !self.renamed {
+            for n in (2..=self.keep).rev() {
+                rename_if_exists(&self.rotated_path(n - 1), &self.rotated_path(n))?;
+            }
+            rename_if_exists(&self.path, &self.rotated_path(1))?;
+            self.renamed = true;
         }
-        rename_if_exists(&self.path, &self.rotated_path(1))?;
-        self.file = open_for_append(&self.path)?;
+        self.file = (self.open)(&self.path)?;
+        self.renamed = false;
         self.len = 0;
         Ok(())
     }
@@ -144,6 +155,39 @@ mod tests {
         assert_eq!(
             contents(dir.path(), 4),
             [some(&["f", "e", "d", "c"]), vec![None]].concat()
+        );
+    }
+
+    thread_local! {
+        static FAILING_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Fails while `FAILING_OPENS` is positive, decrementing it, and opens the file otherwise.
+    fn flaky_open(path: &Path) -> io::Result<File> {
+        if FAILING_OPENS.get() > 0 {
+            FAILING_OPENS.set(FAILING_OPENS.get() - 1);
+            return Err(io::Error::other("injected failure"));
+        }
+        open_for_append(path)
+    }
+
+    #[test]
+    fn should_not_shift_rotated_files_again_when_starting_the_new_file_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = RotatingFile::new(dir.path().join("log"), 1, 3).unwrap();
+        file.open = flaky_open;
+        for text in ["a", "b", "c"] {
+            file.write_all(text.as_bytes()).unwrap();
+        }
+
+        FAILING_OPENS.set(3);
+        for text in ["d", "e", "f"] {
+            assert!(file.write_all(text.as_bytes()).is_err());
+        }
+        file.write_all(b"g").unwrap();
+        assert_eq!(
+            contents(dir.path(), 4),
+            [some(&["g", "c", "b", "a"]), vec![None]].concat()
         );
     }
 
