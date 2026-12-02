@@ -3,7 +3,7 @@ use ic_types::state_sync::StateSyncVersion;
 
 /// Trait specifying how a type should be hashed when it's included into a
 /// manifest.
-pub(crate) trait ManifestHash {
+pub trait ManifestHash {
     fn update_hash(&self, h: &mut Sha256);
 }
 
