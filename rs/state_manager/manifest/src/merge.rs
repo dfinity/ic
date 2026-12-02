@@ -1,8 +1,9 @@
-use super::builder::{ManifestBuilder, files_with_chunks};
-use super::{ManifestValidationError, validate_manifest_internal_consistency};
-use crate::state_sync::types::{ChunkInfo, FileInfo, MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest};
+use crate::builder::{ManifestBuilder, files_with_chunks};
+use crate::{
+    ChunkInfo, FileInfo, MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest, ManifestValidationError,
+    validate_manifest_internal_consistency,
+};
 use ic_protobuf::state::system_metadata::v1 as pb_metadata;
-use ic_state_layout::{CANISTER_STATES_DIR, SNAPSHOTS_DIR, SUBNET_MERGED_FILE};
 use ic_types::state_sync::StateSyncVersion;
 use prost::Message;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +12,13 @@ use std::path::Path;
 
 #[cfg(test)]
 mod tests;
+
+// The paths of a checkpoint that a merge treats specially, as defined in
+// `ic_state_layout` (which does not build for canisters and is checked to agree
+// by a test).
+const CANISTER_STATES_DIR: &str = "canister_states";
+const SNAPSHOTS_DIR: &str = "snapshots";
+const SUBNET_MERGED_FILE: &str = "subnet_merged.pbuf";
 
 /// Merges the manifests of the states of the two subnets of a subnet merge:
 /// `destination`, the state the merged state is based on, and `source`, the
@@ -31,16 +39,25 @@ pub fn merge_manifests(
     source: &Manifest,
 ) -> Result<Manifest, ManifestValidationError> {
     for manifest in [destination, source] {
-        if manifest.version > MAX_SUPPORTED_STATE_SYNC_VERSION
-            || manifest.version < StateSyncVersion::V3
-        {
-            return Err(ManifestValidationError::UnsupportedManifestVersion {
-                manifest_version: manifest.version,
-                max_supported_version: MAX_SUPPORTED_STATE_SYNC_VERSION,
-            });
-        }
+        check_version(manifest)?;
         // Sanity check.
         validate_manifest_internal_consistency(manifest)?;
+    }
+    let merged = merge_consistent_manifests(destination, source)?;
+    // Sanity check.
+    validate_manifest_internal_consistency(&merged)?;
+    Ok(merged)
+}
+
+/// Like `merge_manifests`, but for manifests that are known to be internally
+/// consistent, e.g. because their root hashes are state hashes in CUPs, which
+/// it does not check, nor whether the merged manifest is.
+pub fn merge_consistent_manifests(
+    destination: &Manifest,
+    source: &Manifest,
+) -> Result<Manifest, ManifestValidationError> {
+    for manifest in [destination, source] {
+        check_version(manifest)?;
     }
     if destination.version != source.version {
         return Err(ManifestValidationError::InconsistentManifest {
@@ -93,7 +110,20 @@ pub fn merge_manifests(
         builder.append_subnet_merged_marker();
     }
 
-    builder.build()
+    Ok(builder.build_unchecked())
+}
+
+/// Checks that `manifest` has a version `merge_manifests` supports.
+fn check_version(manifest: &Manifest) -> Result<(), ManifestValidationError> {
+    if manifest.version > MAX_SUPPORTED_STATE_SYNC_VERSION
+        || manifest.version < StateSyncVersion::V3
+    {
+        return Err(ManifestValidationError::UnsupportedManifestVersion {
+            manifest_version: manifest.version,
+            max_supported_version: MAX_SUPPORTED_STATE_SYNC_VERSION,
+        });
+    }
+    Ok(())
 }
 
 /// The entries of `canister_states/` and `snapshots/` that `manifest` holds
