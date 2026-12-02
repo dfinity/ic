@@ -14842,6 +14842,7 @@ dependencies = [
  "ic-replicated-state",
  "ic-state-layout",
  "ic-state-machine-tests",
+ "ic-state-manifest",
  "ic-sys",
  "ic-test-utilities-consensus",
  "ic-test-utilities-io",
@@ -14874,6 +14875,22 @@ dependencies = [
  "tokio",
  "tree-deserializer",
  "uuid",
+]
+
+[[package]]
+name = "ic-state-manifest"
+version = "0.9.0"
+dependencies = [
+ "assert_matches",
+ "hex",
+ "ic-base-types",
+ "ic-crypto-sha2",
+ "ic-protobuf",
+ "ic-state-layout",
+ "ic-types",
+ "ic-utils 0.9.0",
+ "prost",
+ "serde",
 ]
 
 [[package]]

@@ -119,7 +119,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Payload;
+    use crate::{Payload, PayloadCandid};
     use candid::CandidType;
     use ic_error_types::ErrorCode;
 
@@ -136,7 +136,7 @@ mod tests {
         #[serde(deserialize_with = "deserialize_bounded_text::<_, MAX_LEN>")]
         text: String,
     }
-    impl Payload<'_> for Bounded {}
+    impl PayloadCandid<'_> for Bounded {}
 
     /// Has the Candid type of `Bounded`, but the fields are declared the way
     /// unbounded blobs and text are declared.
@@ -149,7 +149,7 @@ mod tests {
         option_blob: Option<Vec<u8>>,
         text: String,
     }
-    impl Payload<'_> for Unbounded {}
+    impl PayloadCandid<'_> for Unbounded {}
 
     fn value(blob: usize, byte_buf: usize, option_blob: Option<usize>, text: usize) -> Bounded {
         Bounded {
@@ -225,7 +225,7 @@ mod tests {
         struct Optional {
             bounded: Option<Bounded>,
         }
-        impl Payload<'_> for Optional {}
+        impl PayloadCandid<'_> for Optional {}
 
         let within_bounds = Optional {
             bounded: Some(value(MAX_LEN, MAX_LEN, Some(MAX_LEN), MAX_LEN)),
@@ -260,7 +260,7 @@ mod tests {
         #[serde(deserialize_with = "deserialize_empty_or_exact_len_byte_buf::<_, MAX_LEN>")]
         byte_buf: ByteBuf,
     }
-    impl Payload<'_> for ExactLen {}
+    impl PayloadCandid<'_> for ExactLen {}
 
     fn exact_len_value(blob: usize, byte_buf: usize) -> ExactLen {
         ExactLen {
