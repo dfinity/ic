@@ -210,6 +210,7 @@ pub async fn status(
         impl_hash: None,
         replica_health_status: Some(health),
         certified_height: None,
+        replica_start_time: None,
     };
 
     // Serialize to CBOR

@@ -239,9 +239,20 @@ case "${ACTION}" in
         elif [ "$#" == 1 ]; then
             TMPDIR=$(mktemp -d -t upgrade-image-XXXXXXXXXXXX)
             trap "rm -rf '${TMPDIR}'" EXIT
-            tar -xaf "$1" -C "${TMPDIR}" boot.img root.img
+            tar -xaf "$1" -C "${TMPDIR}"
             BOOT_IMG="${TMPDIR}"/boot.img
             ROOT_IMG="${TMPDIR}"/root.img
+
+            # Extract overlay.img (Phase 1 fast upgrade) if present.
+            OVERLAY_FILE="${TMPDIR}"/overlay.img
+            OVERLAY_DEST="/var/upgrades/overlay.img"
+            rm -f "${OVERLAY_DEST}"
+            if [ -f "${OVERLAY_FILE}" ]; then
+                OVERLAY_DEST="/var/upgrades/overlay.img"
+                mkdir -p "$(dirname "${OVERLAY_DEST}")"
+                cp "${OVERLAY_FILE}" "${OVERLAY_DEST}"
+                write_log "Extracted overlay.img to ${OVERLAY_DEST}"
+            fi
         else
             usage >&2
             exit 1
