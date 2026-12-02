@@ -35,7 +35,7 @@ mod tests;
 use ic_bls12_381::hash_to_curve::{ExpandMsgXmd, HashToCurve, HashToField};
 use itertools::multiunzip;
 use pairing::group::{Group, ff::Field};
-use paste::paste;
+use pastey::paste;
 use rand::{CryptoRng, RngExt};
 use std::sync::{Arc, LazyLock};
 use std::{collections::HashMap, fmt};
