@@ -7,7 +7,6 @@ description.workspace = true
 documentation.workspace = true
 
 [dependencies]
-humantime = { workspace = true }
 ic-nervous-system-proto = { path = "../proto" }
 lazy_static = { workspace = true }
 regex = { workspace = true }

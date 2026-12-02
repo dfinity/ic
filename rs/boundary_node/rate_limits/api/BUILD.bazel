@@ -9,7 +9,6 @@ rust_library(
     deps = [
         # Keep sorted.
         "@crate_index//:candid",
-        "@crate_index//:humantime",
         "@crate_index//:ipnet",
         "@crate_index//:regex",
         "@crate_index//:serde",
@@ -29,7 +28,6 @@ rust_test(
     deps = [
         # Keep sorted.
         "@crate_index//:candid",
-        "@crate_index//:humantime",
         "@crate_index//:ipnet",
         "@crate_index//:regex",
         "@crate_index//:serde",

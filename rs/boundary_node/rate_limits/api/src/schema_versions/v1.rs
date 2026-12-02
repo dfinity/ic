@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
+use crate::humantime::{format_duration, parse_duration};
 use candid::Principal;
-use humantime::{format_duration, parse_duration};
 use ipnet::IpNet;
 use regex::Regex;
 use serde::{
@@ -267,6 +267,7 @@ mod test {
 
     use super::*;
     use indoc::indoc;
+    use serde::de::IntoDeserializer;
 
     #[test]
     fn test_action() {
@@ -661,5 +662,62 @@ mod test {
                 },
             ],
         );
+    }
+
+    #[test]
+    fn test_action_parse_and_format() {
+        fn limit(count: u32, millis: u64) -> Action {
+            Action::Limit(count, Duration::from_millis(millis))
+        }
+
+        // Inputs and their parsed and formatted limits, or the errors' messages.
+        let limits = [
+            ("block", Ok((Action::Block, "block"))),
+            ("pass", Ok((Action::Pass, "pass"))),
+            ("100/1s", Ok((limit(100, 1000), "100/1s"))),
+            ("60/1m", Ok((limit(60, 60_000), "60/1m"))),
+            ("90/1m", Ok((limit(90, 60_000), "90/1m"))),
+            ("30/1h 1s", Ok((limit(30, 3_601_000), "30/1h 1s"))),
+            ("60/1s", Ok((limit(60, 1000), "60/1s"))),
+            ("2/1h", Ok((limit(2, 3_600_000), "2/1h"))),
+            ("10/1h", Ok((limit(10, 3_600_000), "10/1h"))),
+            ("20/1h", Ok((limit(20, 3_600_000), "20/1h"))),
+            ("1/10s", Ok((limit(1, 10_000), "1/10s"))),
+            ("10/1m", Ok((limit(10, 60_000), "10/1m"))),
+            ("2500/1s", Ok((limit(2500, 1000), "2500/1s"))),
+            ("5/1min", Ok((limit(5, 60_000), "5/1m"))),
+            ("10/1s", Ok((limit(10, 1000), "10/1s"))),
+            ("100/30s", Ok((limit(100, 30_000), "100/30s"))),
+            ("300/1m", Ok((limit(300, 60_000), "300/1m"))),
+            ("1/1.5s", Ok((limit(1, 1500), "1/1s 500ms"))),
+            ("1/500ms", Ok((limit(1, 500), "1/500ms"))),
+            ("500/1h", Ok((limit(500, 3_600_000), "500/1h"))),
+            ("100/", Err("value was empty")),
+            ("/100s", Err("cannot parse integer from empty string")),
+            ("/", Err("cannot parse integer from empty string")),
+            ("0/1s", Err("count and interval should be > 0")),
+            ("1/0s", Err("count and interval should be > 0")),
+            ("1/1", Err("time unit needed, for example 1sec or 1ms")),
+            ("1/0", Err("count and interval should be > 0")),
+            ("-1/1s", Err("invalid digit found in string")),
+            ("1/-1s", Err("expected number at 0")),
+            ("Block", Err("invalid limit format")),
+            ("1/1s/1s", Err("invalid character at 2")),
+            ("1 /1s", Err("invalid digit found in string")),
+            ("1/ 1s", Ok((limit(1, 1000), "1/1s"))),
+        ];
+
+        for (input, expected) in limits {
+            let deserializer: de::value::StrDeserializer<'_, de::value::Error> =
+                input.into_deserializer();
+            let parsed = Action::deserialize(deserializer).map_err(|err| err.to_string());
+            match expected {
+                Ok((action, formatted)) => {
+                    assert_eq!(parsed.as_ref(), Ok(&action), "input: {input:?}");
+                    assert_eq!(action.to_string(), formatted, "input: {input:?}");
+                }
+                Err(err) => assert_eq!(parsed, Err(err.to_string()), "input: {input:?}"),
+            }
+        }
     }
 }
