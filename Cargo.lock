@@ -2898,7 +2898,6 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "canister-test",
- "chrono",
  "futures",
  "ic-agent",
  "ic-base-types",
@@ -2917,6 +2916,7 @@ dependencies = [
  "ic_consensus_system_test_utils",
  "ic_consensus_threshold_sig_system_test_utils",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "registry-canister",
@@ -4892,6 +4892,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "file-rotate"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e711fbe265749acba5d961df83d88664b0d50c15a398581b14019455480c1d31"
+dependencies = [
+ "flate2",
+ "jiff 1.0.3",
+]
+
+[[package]]
 name = "filetime"
 version = "0.2.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6246,7 +6256,6 @@ dependencies = [
  "base64 0.23.1",
  "candid",
  "canister-test",
- "chrono",
  "clap",
  "cycles-minting-canister",
  "futures",
@@ -6470,7 +6479,6 @@ name = "ic-backup"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "ic-config",
  "ic-crypto-utils-threshold-sig-der",
@@ -6484,6 +6492,7 @@ dependencies = [
  "ic-test-utilities-tmpdir",
  "ic-test-utilities-types",
  "ic-types",
+ "jiff 1.0.3",
  "rand 0.10.4",
  "reqwest",
  "rstest",
@@ -10137,6 +10146,7 @@ dependencies = [
  "candid",
  "ciborium",
  "clap",
+ "file-rotate",
  "futures",
  "hex",
  "ic-agent",
@@ -10168,7 +10178,6 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "reqwest",
- "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -10629,7 +10638,6 @@ dependencies = [
  "actix-rt",
  "async-trait",
  "candid",
- "chrono",
  "ciborium",
  "dfn_protobuf",
  "ic-agent",
@@ -10642,6 +10650,7 @@ dependencies = [
  "ic-types",
  "icp-ledger",
  "indicatif",
+ "jiff 1.0.3",
  "on_wire",
  "proptest",
  "reqwest",
@@ -10883,10 +10892,10 @@ version = "0.9.0"
 name = "ic-logger"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "ic-config",
  "ic-protobuf",
  "ic-utils 0.9.0",
+ "jiff 1.0.3",
  "slog",
  "slog-async",
  "slog-json",
@@ -11887,7 +11896,6 @@ dependencies = [
  "canbench-rs",
  "candid",
  "candid_parser",
- "chrono",
  "comparable",
  "criterion",
  "cycles-minting-canister",
@@ -11969,6 +11977,7 @@ dependencies = [
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "tempfile",
+ "time",
  "tla_instrumentation",
  "tla_instrumentation_proc_macros",
  "tokio",
@@ -12192,7 +12201,6 @@ dependencies = [
  "bytes",
  "candid",
  "canister-test",
- "chrono",
  "crossbeam-channel",
  "cycles-minting-canister",
  "dfn_candid",
@@ -12257,6 +12265,7 @@ dependencies = [
  "icp-ledger",
  "icrc-ledger-types",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "lazy_static",
  "lifeline",
  "maplit",
@@ -12390,7 +12399,6 @@ dependencies = [
  "async-trait",
  "candid",
  "candid_parser",
- "chrono",
  "futures",
  "futures-util",
  "ic-base-types",
@@ -12425,6 +12433,7 @@ dependencies = [
  "rewards-calculation",
  "rust_decimal",
  "serde_json",
+ "time",
  "tokio",
 ]
 
@@ -12433,12 +12442,12 @@ name = "ic-node-rewards-canister-api"
 version = "0.9.0"
 dependencies = [
  "candid",
- "chrono",
  "ic-base-types",
  "ic-protobuf",
  "rewards-calculation",
  "rust_decimal",
  "serde",
+ "time",
 ]
 
 [[package]]
@@ -12978,7 +12987,6 @@ version = "0.9.0"
 dependencies = [
  "async-trait",
  "candid",
- "chrono",
  "futures-util",
  "ic-canister-client",
  "ic-certification 0.9.0",
@@ -13500,6 +13508,7 @@ dependencies = [
  "candid",
  "clap",
  "dfn_protobuf",
+ "file-rotate",
  "futures",
  "hex",
  "ic-agent",
@@ -13542,7 +13551,6 @@ dependencies = [
  "rand 0.10.4",
  "registry-canister",
  "reqwest",
- "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -14665,7 +14673,6 @@ dependencies = [
  "bincode",
  "candid",
  "canister-test",
- "chrono",
  "clap",
  "config_tool",
  "config_types",
@@ -14729,6 +14736,7 @@ dependencies = [
  "icrc-ledger-types",
  "inotify",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "lazy_static",
  "libc",
  "macaddr",
@@ -15298,7 +15306,6 @@ dependencies = [
  "base64 0.23.1",
  "bincode",
  "candid",
- "chrono",
  "hex",
  "hex-literal 1.1.0",
  "ic-base-types",
@@ -15321,6 +15328,7 @@ dependencies = [
  "ic-utils-thousands",
  "ic-validate-eq",
  "ic-validate-eq-derive",
+ "jiff 1.0.3",
  "maplit",
  "more-asserts",
  "phantom_newtype",
@@ -15885,7 +15893,6 @@ dependencies = [
  "base64 0.23.1",
  "candid",
  "canister-test",
- "chrono",
  "futures",
  "ic-agent",
  "ic-base-types",
@@ -15903,6 +15910,7 @@ dependencies = [
  "ic-system-test-driver",
  "ic-types",
  "ic_consensus_threshold_sig_system_test_utils",
+ "jiff 1.0.3",
  "leb128",
  "prost",
  "rand 0.10.4",
@@ -16521,9 +16529,9 @@ name = "infogetty"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "crossterm",
+ "jiff 1.0.3",
  "libsystemd",
  "netdev",
  "nix 0.32.0",
@@ -21167,10 +21175,10 @@ name = "release-runscript"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "colored 3.1.1",
  "itertools 0.15.0",
+ "jiff 1.0.3",
  "url",
 ]
 
@@ -21273,7 +21281,6 @@ checksum = "6dd400c4eba9cb4ba35c5193c527b6fcac9111018e2f99e69773e82e06e79ee8"
 name = "rewards-calculation"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "futures",
  "ic-base-types",
  "ic-protobuf",
@@ -21283,6 +21290,7 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "time",
 ]
 
 [[package]]
@@ -21374,15 +21382,6 @@ checksum = "d8d90add70d1d420ee487bce4a1449880a8d147451c6051b2ee5f8354553dcbf"
 dependencies = [
  "libc",
  "librocksdb-sys",
-]
-
-[[package]]
-name = "rolling-file"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906"
-dependencies = [
- "chrono",
 ]
 
 [[package]]
@@ -21867,7 +21866,6 @@ version = "0.9.0"
 dependencies = [
  "candid",
  "canister-test",
- "chrono",
  "ic-crypto-sha2",
  "ic-http-types",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -21875,6 +21873,7 @@ dependencies = [
  "ic-nns-constants",
  "ic-nns-test-utils",
  "ic-registry-transport",
+ "jiff 1.0.3",
  "pocket-ic",
  "salt-sharing-api",
  "serde",

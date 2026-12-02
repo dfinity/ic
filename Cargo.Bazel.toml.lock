@@ -2232,14 +2232,6 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.44"
-source = "git+https://github.com/chronotope/chrono.git?tag=v0.4.44#c14b4599d07ef36ffa1f8a531fb0bc7eb3b42464"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
@@ -3581,8 +3573,6 @@ dependencies = [
  "cargo_metadata",
  "cc",
  "cfg-if",
- "chrono 0.4.44",
- "chrono 0.4.45",
  "ciborium",
  "clap",
  "colored 3.1.1",
@@ -3610,6 +3600,7 @@ dependencies = [
  "ethnum",
  "evm_rpc_client",
  "evm_rpc_types",
+ "file-rotate",
  "flate2",
  "fqdn",
  "fs_extra",
@@ -3752,7 +3743,6 @@ dependencies = [
  "ripemd",
  "rlp",
  "rocksdb",
- "rolling-file",
  "rsa",
  "rstest",
  "rusb",
@@ -4461,6 +4451,16 @@ name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
+
+[[package]]
+name = "file-rotate"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e711fbe265749acba5d961df83d88664b0d50c15a398581b14019455480c1d31"
+dependencies = [
+ "flate2",
+ "jiff 1.0.3",
+]
 
 [[package]]
 name = "filetime"
@@ -5551,7 +5551,7 @@ dependencies = [
  "bytes",
  "candid",
  "chacha20poly1305",
- "chrono 0.4.45",
+ "chrono",
  "clap",
  "derive-new",
  "flate2",
@@ -9282,7 +9282,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "811031bea65e5a401fb2e1f37d802cca6601e204ac463809a3189352d13b78a5"
 dependencies = [
- "chrono 0.4.45",
+ "chrono",
  "itertools 0.12.1",
  "once_cell",
  "regex",
@@ -10161,15 +10161,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rolling-file"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906"
-dependencies = [
- "chrono 0.4.45",
-]
-
-[[package]]
 name = "rsa"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10392,7 +10383,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "blocking",
- "chrono 0.4.45",
+ "chrono",
  "futures",
  "futures-rustls",
  "http 1.5.0",
@@ -10970,7 +10961,7 @@ checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
 dependencies = [
  "base64 0.23.1",
  "bs58",
- "chrono 0.4.45",
+ "chrono",
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
@@ -11392,7 +11383,7 @@ version = "2.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5cb1fc680b38eed6fad4c02b3871c09d2c81db8c96aa4e9c0a34904c830f09b5"
 dependencies = [
- "chrono 0.4.45",
+ "chrono",
  "is-terminal",
  "slog",
  "term 1.2.1",
@@ -13108,7 +13099,7 @@ dependencies = [
  "bytes",
  "bytestring",
  "cfg-if",
- "chrono 0.4.45",
+ "chrono",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
