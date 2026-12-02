@@ -15,7 +15,6 @@ base64 = { workspace = true }
 candid = { workspace = true }
 clap = { workspace = true }
 dfn_protobuf = { path = "../../rust_canisters/dfn_protobuf" }
-file-rotate = { workspace = true }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-crypto-sha2 = { path = "../../crypto/sha2/" }
