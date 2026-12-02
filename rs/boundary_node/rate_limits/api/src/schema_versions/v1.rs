@@ -274,7 +274,7 @@ impl RateLimitRule {
     }
 }
 
-/// Options for reading rules from YAML, or from the JSON that the rate-limit canister stores.
+/// Options for reading rules from YAML.
 fn yaml_options() -> serde_saphyr::Options {
     serde_saphyr::options! {
         // Single-line error messages, without an excerpt of the input.
@@ -797,12 +797,12 @@ mod test {
     }
 
     // The rate-limit canister stores rules as JSON (see `to_bytes_json`), which ic-boundary
-    // reads with `from_bytes_yaml`.
+    // reads with `from_bytes_json`.
     #[test]
     fn test_json_rules() {
         for rule in [rule_with_all_fields(), rule_with_special_characters()] {
             let json = rule.to_bytes_json().unwrap();
-            assert_eq!(RateLimitRule::from_bytes_yaml(&json).unwrap(), rule);
+            assert_eq!(RateLimitRule::from_bytes_json(&json).unwrap(), rule);
         }
 
         let json = indoc! {r#"
@@ -816,7 +816,7 @@ mod test {
         }
         "#};
         assert_eq!(
-            RateLimitRule::from_bytes_yaml(json.as_bytes()).unwrap(),
+            RateLimitRule::from_bytes_json(json.as_bytes()).unwrap(),
             RateLimitRule {
                 canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
                 methods_regex: Some(Regex::new(r"^café\./x$").unwrap()),
