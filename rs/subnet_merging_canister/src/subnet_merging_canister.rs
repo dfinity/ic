@@ -22,13 +22,20 @@ pub struct InitArgs {
     pub whitelist: Vec<Principal>,
 }
 
-/// An artifact of a subnet merge, see `MergeArtifacts` for its encoding.
+/// An artifact of a subnet merge.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, CandidType, Deserialize)]
 pub enum Artifact {
+    /// The CUP the source subnet halted at, as a protobuf encoded
+    /// `types.v1.CatchUpPackage`.
     SourceCup,
+    /// The manifest of the state the source subnet halted at, as a protobuf
+    /// encoded `state.sync.v1.Manifest`.
     SourceManifest,
+    /// Like `SourceCup`, for the destination subnet.
     DestinationCup,
+    /// Like `SourceManifest`, for the destination subnet.
     DestinationManifest,
+    /// The manifest of the merged state, encoded like `SourceManifest`.
     MergedManifest,
 }
 
@@ -139,10 +146,11 @@ fn get_staged_sizes() -> Vec<(Artifact, u64)> {
 }
 
 /// Validates the artifacts the caller has staged as the artifacts of the
-/// merge of `source_subnet_id` into `destination_subnet_id`, and records them,
-/// keyed by `source_subnet_id`, if they are valid. Traps (recording nothing and
-/// keeping everything staged) otherwise, as well as if the caller changes the
-/// staged artifacts before the validation completes.
+/// merge of `source_subnet_id` into `destination_subnet_id`, and records the
+/// merge (its CUPs, not the artifacts), keyed by `source_subnet_id`, if they
+/// are valid. Traps (recording nothing and keeping everything staged)
+/// otherwise, as well as if the caller changes the staged artifacts before the
+/// validation completes.
 ///
 /// For large states, the validation takes more instructions than a single
 /// message may. It is therefore split into steps, after each of which the
@@ -250,14 +258,14 @@ async fn submit_merge(
     // Another call may have recorded a merge of `source_subnet_id` since.
     check_staging_unchanged(caller, stamp);
     check_not_recorded(source_subnet_id);
-    let artifacts = canister_state::take_staged(caller).unwrap_or_else(|err| trap(err));
     let merge = Merge {
         source_cup: source_cup.into_info(source_subnet_id),
         destination_cup: destination_cup.into_info(destination_subnet_id),
         merged_cup: merged_cup.into_info(destination_subnet_id),
         source_deletion_registry_version,
     };
-    canister_state::record_merge(source_subnet_id, merge, artifacts);
+    canister_state::record_merge(source_subnet_id, merge);
+    canister_state::clear_staged(caller);
     log_step("checking the merged manifest and recording the merge");
     println!(
         "Recorded the merge of subnet {source_subnet_id} into subnet {destination_subnet_id}."
