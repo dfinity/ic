@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Changed
+- `/network/options` reports the version of the Rosetta API specification the implementation adheres to, 1.4.13, as `rosetta_version`. It previously reported the release of ICRC Rosetta there, which is still reported as `node_version`
+
 ### Fixed
 - Reject transactions that call a canister other than the ledger of the requested network, or a method that `/construction/payloads` does not produce, or that do not set `created_at_time`, in `/construction/parse`, `/construction/hash`, `/construction/combine` and `/construction/submit`. Previously, parse, hash and combine accepted a call to any canister and parse described it in the token of the requested network. Without `created_at_time`, the ledger does not deduplicate the envelopes of a transaction, so it could be executed once per envelope
 - Reject transactions whose envelopes carry different calls in `/construction/parse`, `/construction/hash`, `/construction/combine` and `/construction/submit`. Previously, parse described only the first envelope while submit sent the currently valid envelope that expires last, so the call that was sent need not be the one that was described
