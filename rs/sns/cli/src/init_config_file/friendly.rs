@@ -353,6 +353,9 @@ impl SnsConfigurationFile {
             null_as_string: true,
             // Read only the YAML 1.2 spellings of `true` and `false` as booleans.
             strict_booleans: true,
+            // Pass repeated keys on to the configuration, which rejects repeated fields and
+            // ignores unknown keys in `NnsProposal`.
+            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
         };
         serde_saphyr::from_str_with_options(contents, options)
     }

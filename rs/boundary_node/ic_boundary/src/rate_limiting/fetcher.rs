@@ -34,14 +34,7 @@ impl FetchesRules for FileFetcher {
             .await
             .context("unable to read rules file")?;
 
-        let rules: Vec<RateLimitRule> = serde_saphyr::from_slice_with_options(
-            &data,
-            serde_saphyr::options! {
-                // Single-line error messages, without an excerpt of the file.
-                with_snippet: false,
-            },
-        )
-        .context("unable to parse rules")?;
+        let rules = RateLimitRule::list_from_bytes_yaml(&data).context("unable to parse rules")?;
 
         Ok(rules)
     }
@@ -353,6 +346,12 @@ mod test {
 
         // An empty file -> no rules
         fs::write(&path, "").await.unwrap();
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        // A document without rules -> no rules
+        fs::write(&path, "---\n# - canister_id: aaaaa-aa\n#   limit: block\n")
+            .await
+            .unwrap();
         assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
 
         // A rule without a filtering condition

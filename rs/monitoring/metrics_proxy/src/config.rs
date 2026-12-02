@@ -507,6 +507,9 @@ impl TryFrom<PathBuf> for Config {
             serde_saphyr::options! {
                 // Single-line error messages, without an excerpt of the file.
                 with_snippet: false,
+                // Pass repeated keys on to the configuration, which rejects repeated fields and
+                // ignores unknown keys in `connect_to`.
+                duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
             },
         );
         if let Err(error) = maybecfg {
@@ -933,6 +936,33 @@ proxies:
             ));
             assert!(result.is_err(), "{actions}");
         }
+    }
+
+    #[test]
+    fn repeated_unknown_keys_are_ignored_and_repeated_fields_rejected() {
+        let config = |connect_to_keys: &str| {
+            format!(
+                "
+proxies:
+  - listen_on:
+      url: http://127.0.0.1:18080/metrics
+    connect_to:
+      url: http://localhost:9100/metrics
+{connect_to_keys}    label_filters: []
+"
+            )
+        };
+        let cfg = load(&config("      foo: 5s\n      foo: 6s\n")).unwrap();
+        assert_eq!(
+            describe(&cfg),
+            vec![
+                "127.0.0.1:18080 /metrics https=false 5s 35s -> http://localhost:9100/metrics tolerate_bad_tls=false 30s cache=0ns"
+            ]
+        );
+        let err = load(&config("      timeout: 5s\n      timeout: 6s\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate field `timeout`"), "{err}");
     }
 
     #[test]
