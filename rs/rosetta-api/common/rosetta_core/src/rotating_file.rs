@@ -219,9 +219,10 @@ impl RotatingFile {
         }
         let leads_to_current = |at_path: io::Result<fs::Metadata>| match (&current, at_path) {
             (Ok(current), Ok(at_path)) => same_file(current, &at_path),
-            // A path that can't be checked for another reason, such as a missing permission, is
-            // taken to still lead to the current file.
-            (Ok(_), Err(err)) => err.kind() != ErrorKind::NotFound,
+            // Nor does a path that can't be looked up, for example because a symlink on the way
+            // loops or a directory on the way can't be searched, so the file isn't rotated while
+            // `path` can't be opened again.
+            (Ok(_), Err(_)) => false,
             // A current file that can't be inspected, such as one whose NFS handle went stale
             // because another host deleted it, can't be written to either.
             (Err(_), _) => false,
@@ -1016,6 +1017,38 @@ mod tests {
             [some(&["d", "a"]), vec![None]].concat()
         );
         assert_eq!(WARNINGS.get(), 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_not_rotate_while_the_path_cannot_be_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("target"), "").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("target"), dir.path().join("log")).unwrap();
+        let mut file = with_flaky_hooks(RotatingFile::new(dir.path().join("log"), 2, 1).unwrap());
+        file.write_all(b"ab").unwrap();
+
+        // A symlink that loops replaces the symlink, so the full file keeps its name.
+        fs::remove_file(dir.path().join("log")).unwrap();
+        std::os::unix::fs::symlink("log", dir.path().join("log")).unwrap();
+        for text in ["c", "d"] {
+            file.write_all(text.as_bytes()).unwrap();
+        }
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).ok();
+        assert_eq!(
+            [read("target"), read("target.1")],
+            [Some("abcd".into()), None]
+        );
+        assert_eq!(WARNINGS.get(), 1);
+
+        // Once the symlink leads to the file again, the file is rotated.
+        fs::remove_file(dir.path().join("log")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("target"), dir.path().join("log")).unwrap();
+        file.write_all(b"e").unwrap();
+        assert_eq!(
+            [read("target"), read("target.1")],
+            [Some("e".into()), Some("abcd".into())]
+        );
     }
 
     #[test]
