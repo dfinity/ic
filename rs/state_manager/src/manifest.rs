@@ -1152,7 +1152,7 @@ pub(crate) fn compute_bundled_manifest(manifest: Manifest) -> BundledManifest {
     } else {
         manifest_hash_v1(&manifest)
     };
-    let root_hash = CryptoHashOfState::from(CryptoHash(hash.to_vec()));
+    let root_hash = CryptoHashOfState::from(CryptoHash::from(hash));
     BundledManifest {
         root_hash,
         manifest,

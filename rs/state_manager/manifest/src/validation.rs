@@ -185,9 +185,9 @@ pub fn validate_manifest(
 
     let hash = manifest_hash(manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }
@@ -332,9 +332,9 @@ pub fn validate_meta_manifest(
 
     let hash = meta_manifest_hash(meta_manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }

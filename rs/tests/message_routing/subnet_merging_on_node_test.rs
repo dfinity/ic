@@ -681,7 +681,7 @@ fn check_subnet_merging_canister(
                 .time
                 .as_nanos_since_unix_epoch(),
             registry_version: cup.content.registry_version().get(),
-            state_hash: cup.content.state_hash.get_ref().0.clone(),
+            state_hash: cup.content.state_hash.get_ref().as_ref().to_vec(),
         }
     };
     assert_eq!(merge.source_cup, halting_cup(s));
