@@ -1,5 +1,3 @@
-use super::builder::{ManifestBuilder, files_with_chunks};
-use super::{ManifestValidationError, validate_manifest_internal_consistency};
 use crate::state_sync::types::{MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest};
 use ic_base_types::{SubnetId, subnet_id_into_protobuf};
 use ic_protobuf::state::system_metadata::v1 as pb_metadata;
@@ -10,13 +8,15 @@ use ic_state_layout::{
     INGRESS_HISTORY_FILE, SPLIT_MARKER_FILE, STATS_FILE, SUBNET_MERGED_FILE, SUBNET_QUEUES_FILE,
     SYSTEM_METADATA_FILE, canister_id_from_path,
 };
+use ic_state_manifest::builder::{ManifestBuilder, files_with_chunks};
+use ic_state_manifest::{ManifestValidationError, validate_manifest_internal_consistency};
 use ic_types::Time;
 use ic_types::state_sync::StateSyncVersion;
 use prost::Message;
 use std::path::PathBuf;
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;
 
 /// Splits a manifest, assumed to be that of `subnet_a`, distributing all
 /// canister states between `subnet_a` and `subnet_b`, based on the mapping in
@@ -144,9 +144,22 @@ pub fn split_manifest(
     Ok((manifest_a.build()?, manifest_b.build()?))
 }
 
-impl ManifestBuilder {
+/// The files that a split adds to the manifests resulting from it.
+trait AppendSplitFiles {
     /// Appends a `SystemMetadata` consisting of only the provided `own_subnet_id`,
     /// `own_subnet_type` and `batch_time`.
+    fn append_system_metadata(
+        &mut self,
+        subnet_id: SubnetId,
+        subnet_type: SubnetType,
+        batch_time: Time,
+    );
+
+    /// Appends the marker of a state resulting from a split of `from_subnet`.
+    fn append_split_marker(&mut self, from_subnet: SubnetId);
+}
+
+impl AppendSplitFiles for ManifestBuilder {
     fn append_system_metadata(
         &mut self,
         subnet_id: SubnetId,
