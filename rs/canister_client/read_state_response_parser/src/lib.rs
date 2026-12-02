@@ -6,7 +6,7 @@ use ic_types::{
     messages::{HttpReadStateResponse, MessageId},
 };
 use serde::Deserialize;
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::collections::BTreeMap;
 use std::convert::TryFrom;
 
@@ -42,7 +42,7 @@ pub fn parse_read_state_response(
     root_pk: Option<&ThresholdSigPublicKey>,
     message: CBOR,
 ) -> Result<RequestStatus, String> {
-    let response = serde_cbor::value::from_value::<HttpReadStateResponse>(message)
+    let response = serde_cbor_2::value::from_value::<HttpReadStateResponse>(message)
         .map_err(|source| format!("decoding to HttpReadStateResponse failed: {source}"))?;
 
     let certificate = match root_pk {
@@ -50,7 +50,7 @@ pub fn parse_read_state_response(
             ic_certification::verify_certificate(&response.certificate, effective_canister_id, pk)
                 .map_err(|source| format!("verifying certificate failed: {source}"))?
         }
-        None => serde_cbor::from_slice(response.certificate.as_slice())
+        None => serde_cbor_2::from_slice(response.certificate.as_slice())
             .map_err(|source| format!("decoding Certificate failed: {source}"))?,
     };
 
@@ -87,7 +87,7 @@ pub fn parse_subnet_read_state_response(
     root_pk: Option<&ThresholdSigPublicKey>,
     message: CBOR,
 ) -> Result<SubnetMetrics, String> {
-    let response = serde_cbor::value::from_value::<HttpReadStateResponse>(message)
+    let response = serde_cbor_2::value::from_value::<HttpReadStateResponse>(message)
         .map_err(|source| format!("decoding to HttpReadStateResponse failed: {source}"))?;
 
     let certificate = match root_pk {
@@ -97,7 +97,7 @@ pub fn parse_subnet_read_state_response(
             pk,
         )
         .map_err(|source| format!("verifying certificate failed: {source}"))?,
-        None => serde_cbor::from_slice(response.certificate.as_slice())
+        None => serde_cbor_2::from_slice(response.certificate.as_slice())
             .map_err(|source| format!("decoding Certificate failed: {source}"))?,
     };
 
@@ -112,7 +112,7 @@ pub fn parse_subnet_read_state_response(
 
     match subnet_metrics_leaf {
         MixedHashTree::Leaf(bytes) => {
-            let subnet_metrics: SubnetMetrics = serde_cbor::from_slice(&bytes)
+            let subnet_metrics: SubnetMetrics = serde_cbor_2::from_slice(&bytes)
                 .map_err(|err| format!("deserializing subnet_metrics failed: {err:?}"))?;
             Ok(subnet_metrics)
         }
@@ -131,9 +131,9 @@ mod tests {
     use ic_types::messages::Blob;
     use serde::Serialize;
 
-    fn to_self_describing_cbor<T: Serialize>(e: &T) -> serde_cbor::Result<Vec<u8>> {
+    fn to_self_describing_cbor<T: Serialize>(e: &T) -> serde_cbor_2::Result<Vec<u8>> {
         let mut serialized_bytes = Vec::new();
-        let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+        let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
         serializer.self_describe()?;
         e.serialize(&mut serializer)?;
         Ok(serialized_bytes)
@@ -157,7 +157,7 @@ mod tests {
 
         let response_cbor: Vec<u8> = to_self_describing_cbor(&response).unwrap();
 
-        let response: CBOR = serde_cbor::from_slice(response_cbor.as_slice()).unwrap();
+        let response: CBOR = serde_cbor_2::from_slice(response_cbor.as_slice()).unwrap();
 
         let request_id: MessageId = MessageId::from([0; 32]);
         assert_eq!(
@@ -204,7 +204,7 @@ mod tests {
 
         let response_cbor: Vec<u8> = to_self_describing_cbor(&response).unwrap();
 
-        let response: CBOR = serde_cbor::from_slice(response_cbor.as_slice()).unwrap();
+        let response: CBOR = serde_cbor_2::from_slice(response_cbor.as_slice()).unwrap();
 
         // Request ID that exists.
         let request_id: MessageId = MessageId::from([
@@ -281,7 +281,7 @@ mod tests {
 
         let response_cbor: Vec<u8> = to_self_describing_cbor(&response).unwrap();
 
-        let response: CBOR = serde_cbor::from_slice(response_cbor.as_slice()).unwrap();
+        let response: CBOR = serde_cbor_2::from_slice(response_cbor.as_slice()).unwrap();
 
         // Request ID that is between two pruned labels.
         let request_id: MessageId = MessageId::from([

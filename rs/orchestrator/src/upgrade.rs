@@ -1067,7 +1067,7 @@ fn persist_master_public_key_changed_metric(
     changes: BTreeMap<String, u64>,
 ) -> OrchestratorResult<()> {
     let file = std::fs::File::create(path).map_err(OrchestratorError::key_monitoring_error)?;
-    serde_cbor::to_writer(file, &changes).map_err(OrchestratorError::key_monitoring_error)
+    serde_cbor_2::to_writer(file, &changes).map_err(OrchestratorError::key_monitoring_error)
 }
 
 /// Increment the `master_public_key_changed_errors` metric by the values persisted in the given file.
@@ -1084,7 +1084,7 @@ fn report_master_public_key_changed_metric(
     }
     let file = std::fs::File::open(path).map_err(OrchestratorError::key_monitoring_error)?;
     let key_changes: BTreeMap<String, u64> =
-        serde_cbor::from_reader(file).map_err(OrchestratorError::key_monitoring_error)?;
+        serde_cbor_2::from_reader(file).map_err(OrchestratorError::key_monitoring_error)?;
 
     for (key, count) in key_changes {
         metrics

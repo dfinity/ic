@@ -45,7 +45,7 @@ rand = { workspace = true, features = ["thread_rng"] }
 rand_chacha = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
 ssh2 = { workspace = true }

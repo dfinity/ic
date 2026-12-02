@@ -5133,7 +5133,7 @@ impl IngressPoolThrottler for PocketIngressPoolThrottler {
 impl Operation for CallRequest {
     fn compute(&self, pic: &mut PocketIc) -> OpOut {
         let is_provisional_create_canister =
-            match serde_cbor::from_slice::<HttpRequestEnvelope<HttpCallContent>>(&self.bytes) {
+            match serde_cbor_2::from_slice::<HttpRequestEnvelope<HttpCallContent>>(&self.bytes) {
                 Ok(envelope) => {
                     let HttpCallContent::Call { update: payload } = envelope.content;
                     payload.canister_id.0 == PrincipalId::default().to_vec()

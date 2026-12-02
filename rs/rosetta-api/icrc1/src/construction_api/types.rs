@@ -49,14 +49,18 @@ pub struct SignedTransaction<'a> {
 
 impl std::fmt::Display for SignedTransaction<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", hex::encode(serde_cbor::ser::to_vec(self).unwrap()))
+        write!(
+            f,
+            "{}",
+            hex::encode(serde_cbor_2::ser::to_vec(self).unwrap())
+        )
     }
 }
 
 impl FromStr for SignedTransaction<'_> {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        serde_cbor::from_slice(hex::decode(s)?.as_slice()).map_err(|err| anyhow!("{:?}", err))
+        serde_cbor_2::from_slice(hex::decode(s)?.as_slice()).map_err(|err| anyhow!("{:?}", err))
     }
 }
 impl SignedTransaction<'_> {
@@ -148,14 +152,18 @@ pub struct UnsignedTransaction {
 
 impl std::fmt::Display for UnsignedTransaction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", hex::encode(serde_cbor::ser::to_vec(self).unwrap()))
+        write!(
+            f,
+            "{}",
+            hex::encode(serde_cbor_2::ser::to_vec(self).unwrap())
+        )
     }
 }
 
 impl FromStr for UnsignedTransaction {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        serde_cbor::from_slice(hex::decode(s)?.as_slice()).map_err(|err| anyhow!("{:?}", err))
+        serde_cbor_2::from_slice(hex::decode(s)?.as_slice()).map_err(|err| anyhow!("{:?}", err))
     }
 }
 

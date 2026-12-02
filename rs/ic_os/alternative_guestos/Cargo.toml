@@ -7,7 +7,7 @@ anyhow = { workspace = true }
 candid = { workspace = true }
 ic-certificate-verification = { workspace = true }
 ic-certification = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 
 ic-nns-constants = { path = "../../nns/constants" }
 ic-nns-governance-api = { path = "../../nns/governance/api" }

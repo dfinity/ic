@@ -145,7 +145,7 @@ mod test {
     use ic_base_types::PrincipalId;
     use maplit::btreemap;
     use serde::Deserialize;
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     fn bytes(bytes: &[u8]) -> Value {
         Value::Bytes(bytes.to_vec())
@@ -166,7 +166,7 @@ mod test {
     where
         for<'de> T: Deserialize<'de> + std::fmt::Debug + std::cmp::Eq,
     {
-        let obj2 = serde_cbor::value::from_value(val).expect("Could not read CBOR value");
+        let obj2 = serde_cbor_2::value::from_value(val).expect("Could not read CBOR value");
         assert_eq!(*obj, obj2);
     }
 
