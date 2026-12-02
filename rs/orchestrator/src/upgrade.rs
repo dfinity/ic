@@ -486,10 +486,20 @@ impl Upgrade {
     async fn remove_state(&self) -> OrchestratorResult<()> {
         // Reset the key changed errors counter to not raise alerts in other subnets
         self.metrics.master_public_key_changed_errors.reset();
+        let tmpdir = tempfile::Builder::new()
+            .prefix("ic_config")
+            .tempdir()
+            .map_err(|err| {
+                OrchestratorError::IoError("Couldn't create a temporary directory".into(), err)
+            })?;
+        let replica_config = Config::load_with_tmpdir(
+            ConfigSource::File(self.replica_config_file.clone()),
+            tmpdir.path().to_path_buf(),
+        );
         remove_node_state(
-            self.replica_config_file.clone(),
-            self.cup_provider.get_cup_path(),
-            self.orchestrator_data_directory.clone(),
+            &replica_config,
+            &self.cup_provider.get_cup_path(),
+            &self.orchestrator_data_directory,
         )
         .map_err(OrchestratorError::UpgradeError)?;
         info!(self.logger, "Subnet state removed");
@@ -910,25 +920,16 @@ fn remove_dir_contents(dir: &Path) -> Result<(), String> {
 /// Deletes the subnet state consisting of the consensus pool, execution state,
 /// the local CUP and the persisted error metric of threshold key changes.
 fn remove_node_state(
-    replica_config_file: PathBuf,
-    cup_path: PathBuf,
-    orchestrator_data_directory: PathBuf,
+    config: &Config,
+    cup_path: &Path,
+    orchestrator_data_directory: &Path,
 ) -> Result<(), String> {
-    let tmpdir = tempfile::Builder::new()
-        .prefix("ic_config")
-        .tempdir()
-        .map_err(|err| format!("Couldn't create a temporary directory: {err:?}"))?;
-    let config = Config::load_with_tmpdir(
-        ConfigSource::File(replica_config_file),
-        tmpdir.path().to_path_buf(),
-    );
-
-    let consensus_pool_path = config.artifact_pool.consensus_pool_path;
+    let consensus_pool_path = &config.artifact_pool.consensus_pool_path;
     // Do not call `remove_dir_all(consensus_pool_path)` to stay idempotent: in case a previous
     // iteration of the loop managed to delete the consensus pool but not the state,
     // `remove_dir_all` would attempt to delete a directory that does not exist and return an error.
     // Instead, we delete the *contents* of the directory.
-    remove_dir_contents(&consensus_pool_path)?;
+    remove_dir_contents(consensus_pool_path)?;
 
     let state_path = config.state_manager.state_root();
     let page_deltas = state_path.join(config.state_manager.page_deltas_dirname());
@@ -942,7 +943,7 @@ fn remove_node_state(
     remove_dir_contents_except(&state_path, |path| path == page_deltas)?;
     remove_dir_contents(&page_deltas)?;
 
-    std::fs::remove_file(&cup_path)
+    std::fs::remove_file(cup_path)
         .map_err(|err| format!("Couldn't delete the CUP at {cup_path:?}: {err:?}"))?;
 
     let key_changed_metric = orchestrator_data_directory.join(KEY_CHANGES_FILENAME);
@@ -4383,107 +4384,58 @@ mod tests {
         assert!(file.exists());
     }
 
-    /// A node's on-disk subnet state in a temporary directory, with a replica config file
-    /// pointing at it.
-    struct NodeStateLayout {
-        _tmp: TempDir,
-        replica_config_file: PathBuf,
-        consensus_pool: PathBuf,
-        state_root: PathBuf,
-        page_deltas: PathBuf,
-        cup_path: PathBuf,
-        orchestrator_data_directory: PathBuf,
-    }
-
-    impl NodeStateLayout {
-        /// Creates the (empty) directories that `setup-permissions.sh` creates at boot, the
-        /// replica config file and a local CUP.
-        fn new() -> Self {
-            let tmp = tempdir().unwrap();
-            let root = tmp.path();
-            let consensus_pool = root.join("ic_consensus_pool");
-            let state_root = root.join("ic_state");
-            let page_deltas = state_root.join("page_deltas");
-            let cup_path = root.join("cups").join("cup.types.v1.CatchUpPackage.pb");
-            let orchestrator_data_directory = root.join("orchestrator");
-            std::fs::create_dir_all(&consensus_pool).unwrap();
-            std::fs::create_dir_all(&page_deltas).unwrap();
-            std::fs::create_dir_all(&orchestrator_data_directory).unwrap();
-            create_file(&cup_path);
-
-            let replica_config_file = root.join("ic.json5");
-            let replica_config = serde_json::json!({
-                "state_manager": { "state_root": state_root },
-                "artifact_pool": {
-                    "consensus_pool_path": consensus_pool,
-                    "ingress_pool_max_count": 1,
-                    "ingress_pool_max_bytes": 1,
-                },
-            });
-            std::fs::write(&replica_config_file, replica_config.to_string()).unwrap();
-
-            Self {
-                _tmp: tmp,
-                replica_config_file,
-                consensus_pool,
-                state_root,
-                page_deltas,
-                cup_path,
-                orchestrator_data_directory,
-            }
-        }
-
-        fn remove_node_state(&self) -> Result<(), String> {
-            remove_node_state(
-                self.replica_config_file.clone(),
-                self.cup_path.clone(),
-                self.orchestrator_data_directory.clone(),
-            )
-        }
-    }
-
     #[test]
     fn remove_node_state_deletes_the_subnet_state() {
-        let layout = NodeStateLayout::new();
-        create_file(&layout.consensus_pool.join("replica_version"));
-        create_file(&layout.consensus_pool.join("consensus").join("data.mdb"));
-        create_file(&layout.state_root.join("states_metadata.pbuf"));
-        create_file(
-            &layout
-                .state_root
-                .join("checkpoints")
-                .join("0000000000000064")
-                .join("system_metadata.pbuf"),
-        );
-        create_file(&layout.page_deltas.join("page_delta_file"));
-        let key_changes_metric = layout
-            .orchestrator_data_directory
-            .join(KEY_CHANGES_FILENAME);
-        create_file(&key_changes_metric);
-        let other_orchestrator_file = layout.orchestrator_data_directory.join("other_file");
-        create_file(&other_orchestrator_file);
+        let (config, tmp) = Config::temp_config();
+        let consensus_pool = &config.artifact_pool.consensus_pool_path;
+        let state_root = config.state_manager.state_root();
+        let page_deltas = state_root.join(config.state_manager.page_deltas_dirname());
+        let cup_path = tmp.path().join("cup.pb");
+        let key_changes_metric = tmp.path().join(KEY_CHANGES_FILENAME);
+        let other_orchestrator_file = tmp.path().join("other_file");
+        for file in [
+            &consensus_pool.join("replica_version"),
+            &consensus_pool.join("consensus/data.mdb"),
+            &state_root.join("states_metadata.pbuf"),
+            &state_root.join("checkpoints/0000000000000064/system_metadata.pbuf"),
+            &page_deltas.join("page_delta_file"),
+            &cup_path,
+            &key_changes_metric,
+            &other_orchestrator_file,
+        ] {
+            create_file(file);
+        }
 
-        layout.remove_node_state().unwrap();
+        remove_node_state(&config, &cup_path, tmp.path()).unwrap();
 
+        assert!(consensus_pool.exists());
+        assert_eq!(dir_entry_names(consensus_pool), Vec::<String>::new());
+        assert!(state_root.exists());
         assert_eq!(
-            dir_entry_names(&layout.consensus_pool),
-            Vec::<String>::new()
+            dir_entry_names(&state_root),
+            [config.state_manager.page_deltas_dirname()]
         );
-        assert_eq!(dir_entry_names(&layout.state_root), ["page_deltas"]);
-        assert_eq!(dir_entry_names(&layout.page_deltas), Vec::<String>::new());
-        assert!(!layout.cup_path.exists());
+        assert_eq!(dir_entry_names(&page_deltas), Vec::<String>::new());
+        assert!(!cup_path.exists());
         assert!(!key_changes_metric.exists());
         assert!(other_orchestrator_file.exists());
     }
 
     #[test]
     fn remove_node_state_succeeds_if_consensus_pool_is_missing() {
-        let layout = NodeStateLayout::new();
-        std::fs::remove_dir(&layout.consensus_pool).unwrap();
+        let (config, tmp) = Config::temp_config();
+        let page_deltas = config
+            .state_manager
+            .state_root()
+            .join(config.state_manager.page_deltas_dirname());
+        std::fs::create_dir_all(&page_deltas).unwrap();
+        let cup_path = tmp.path().join("cup.pb");
+        create_file(&cup_path);
+        assert!(!config.artifact_pool.consensus_pool_path.exists());
 
-        layout.remove_node_state().unwrap();
+        remove_node_state(&config, &cup_path, tmp.path()).unwrap();
 
-        assert!(!layout.cup_path.exists());
-        assert_eq!(dir_entry_names(&layout.state_root), ["page_deltas"]);
+        assert!(!cup_path.exists());
+        assert!(page_deltas.is_dir());
     }
 }
