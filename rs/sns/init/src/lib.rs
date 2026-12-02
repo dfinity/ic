@@ -2368,6 +2368,36 @@ initial_token_distribution:
         );
     }
 
+    // Multi-line strings are literal blocks, also when they contain tabs. Parsers based on libyaml
+    // reject a literal block whose first non-empty line starts with a tab.
+    #[test]
+    fn stringify_without_logos_writes_multi_line_strings_with_tabs_as_literal_blocks() {
+        let sns_init_payload = SnsInitPayload {
+            description: Some("\tIndented first line\nsecond line".to_string()),
+            confirmation_text: Some("Intro:\n\tfirst item\n\tsecond item".to_string()),
+            ..SnsInitPayload::with_valid_values_for_testing_post_execution()
+        };
+
+        let observed = sns_init_payload.stringify_without_logos().unwrap();
+
+        for expected in [
+            "\ndescription: |-\n  \tIndented first line\n  second line\n",
+            "\nconfirmation_text: |-\n  Intro:\n  \tfirst item\n  \tsecond item\n",
+        ] {
+            assert!(observed.contains(expected), "{observed}");
+        }
+
+        let redacted_logo = Some("<redacted-to-save-space>".to_string());
+        assert_eq!(
+            serde_saphyr::from_str::<SnsInitPayload>(&observed).unwrap(),
+            SnsInitPayload {
+                logo: redacted_logo.clone(),
+                token_logo: redacted_logo,
+                ..sns_init_payload
+            }
+        );
+    }
+
     #[test]
     fn test_governance_init_args_has_generated_config() {
         // Build an sns_init_payload with defaults for non-governance related configuration.

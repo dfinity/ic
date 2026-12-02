@@ -525,3 +525,31 @@ fn test_parse_rejects_yaml_1_1_booleans() {
         );
     }
 }
+
+#[test]
+fn test_parse_repeated_keys() {
+    let summary = "    summary: \"This is just a short summary, but I think it's pretty good.\"\n";
+
+    // `NnsProposal` ignores unknown keys, also repeated ones.
+    let contents = replace_once(
+        &read_test_sns_init_v2_yaml(),
+        summary,
+        &format!("{summary}    notes: one\n    notes: two\n"),
+    );
+    let observed = SnsConfigurationFile::from_yaml(&contents).unwrap();
+    assert_eq!(
+        observed.nns_proposal.title,
+        "Proposal to Create an SNS named Daniel"
+    );
+
+    // Repeated fields are rejected.
+    let contents = replace_once(
+        &read_test_sns_init_v2_yaml(),
+        summary,
+        &format!("{summary}    title: Another title\n"),
+    );
+    let err = SnsConfigurationFile::from_yaml(&contents)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("duplicate field `title`"), "{err}");
+}

@@ -103,10 +103,15 @@ fn parse_yaml_rules(yaml_str: &str) -> Result<Vec<InputRule>, Error> {
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
         underscored_numbers_as_strings: true,
+        // Pass repeated keys on to the rule, which ignores unknown fields and rejects repeated
+        // ones.
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
     };
-    // Deserialize directly into `YamlRule` and transform `InputRule`
-    let yaml_rules: Vec<YamlRule> = serde_saphyr::from_str_with_options(yaml_str, options)?;
+    // Deserialize directly into `YamlRule` and transform `InputRule`. A document without
+    // content, such as an empty file or a lone `---`, has no rules.
+    let yaml_rules: Option<Vec<YamlRule>> = serde_saphyr::from_str_with_options(yaml_str, options)?;
     let input_rules = yaml_rules
+        .unwrap_or_default()
         .into_iter()
         .map(|entry| InputRule {
             incident_id: Uuid::parse_str(&entry.incident_id)
@@ -214,6 +219,46 @@ mod tests {
                 .map(|(i, (f, v))| format!("{} {f}: {v}\n", if i == 0 { "-" } else { " " }))
                 .collect();
             assert!(parse_yaml_rules(&yaml).is_err(), "{yaml}");
+        }
+    }
+
+    #[test]
+    fn reads_documents_without_content_as_no_rules() {
+        for yaml in [
+            "",
+            "# No rules\n",
+            "---\n",
+            "---\n# - canister_id: aaaaa-aa\n",
+            "[]\n",
+        ] {
+            assert_eq!(
+                describe(&parse_yaml_rules(yaml).unwrap()),
+                Vec::<String>::new(),
+                "{yaml:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_repeated_unknown_keys_and_rejects_repeated_fields() {
+        let rule = "\
+- canister_id: aaaaa-aa
+  limit: block
+  incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
+  description: d
+";
+        let rules = parse_yaml_rules(&format!("{rule}  unknown: 1\n  unknown: 2\n")).unwrap();
+        assert_eq!(
+            describe(&rules),
+            vec![
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "d" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":null,"ip":null,"request_types":null,"ip_prefix_group":null,"limit":"block"}"#
+            ]
+        );
+        for repeated_field in ["  limit: pass\n", "  description: e\n"] {
+            assert!(
+                parse_yaml_rules(&format!("{rule}{repeated_field}")).is_err(),
+                "{repeated_field:?}"
+            );
         }
     }
 }
