@@ -7,10 +7,9 @@ use crate::manifest::{
     diff_manifest, file_chunk_range, files_with_same_inodes, files_with_sizes,
     filter_out_zero_chunks,
     hash::{ManifestHash, chunk_hasher},
-    hash_plan, manifest_hash, manifest_hash_v1, manifest_hash_v2, meta_manifest_hash,
-    observe_file_sizes, open_for_hashing, read_chunk, rehash_window, validate_chunk,
-    validate_manifest, validate_manifest_internal_consistency, validate_meta_manifest,
-    validate_sub_manifest,
+    hash_plan, manifest_hash, manifest_hash_v1, meta_manifest_hash, observe_file_sizes,
+    open_for_hashing, read_chunk, rehash_window, validate_chunk, validate_manifest,
+    validate_manifest_internal_consistency, validate_meta_manifest, validate_sub_manifest,
 };
 use crate::state_sync::types::{
     ChunkInfo, FILE_GROUP_CHUNK_ID_OFFSET, FileGroupChunks, FileInfo, Manifest, MetaManifest,
@@ -23,6 +22,7 @@ use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
     BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, UNVERIFIED_CHECKPOINT_MARKER,
 };
+use ic_state_manifest::manifest_hash_v2;
 use ic_test_utilities_tmpdir::tmpdir;
 use ic_types::state_sync::CURRENT_STATE_SYNC_VERSION;
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash};
