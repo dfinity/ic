@@ -1,3 +1,4 @@
+use anyhow::bail;
 use candid::Principal;
 use clap::{ArgGroup, Args, Parser};
 use ic_bn_lib::{
@@ -468,13 +469,18 @@ fn parse_crypto_config(arg: &str) -> Result<CryptoConfig, serde_json::Error> {
 /// Parses a duration in jiff's "friendly" format, e.g. `30s`, `1h 30m` or `2 days`.
 /// Days are 24 hours long and `0` means zero. Months and years are rejected, since their
 /// lengths vary.
-fn parse_duration(s: &str) -> Result<Duration, jiff::Error> {
+fn parse_duration(s: &str) -> anyhow::Result<Duration> {
     if s == "0" {
         return Ok(Duration::ZERO);
     }
 
     let span = SpanParser::new().parse_span(s.trim())?;
-    Duration::try_from(span.to_duration(SpanRelativeTo::days_are_24_hours())?)
+    if span.get_years() != 0 || span.get_months() != 0 {
+        bail!("months and years are not supported, use days or weeks");
+    }
+    Ok(Duration::try_from(
+        span.to_duration(SpanRelativeTo::days_are_24_hours())?,
+    )?)
 }
 
 #[cfg(test)]
@@ -542,6 +548,8 @@ mod test {
         ("0.0s", Duration::new(0, 0)),
         ("0ns", Duration::new(0, 0)),
         ("0 days", Duration::new(0, 0)),
+        ("0y", Duration::new(0, 0)),
+        ("0 months 1s", Duration::new(1, 0)),
         ("1.5s", Duration::new(1, 500_000_000)),
         ("0.5h", Duration::new(1800, 0)),
         ("2.5h", Duration::new(9000, 0)),
@@ -551,6 +559,23 @@ mod test {
         ("3.1us", Duration::new(0, 3100)),
         ("31.000001ms", Duration::new(0, 31_000_001)),
         ("12.1min", Duration::new(726, 0)),
+        ("1043497w", Duration::new(631_106_985_600, 0)),
+        ("7304484d", Duration::new(631_107_417_600, 0)),
+        ("879100127h", Duration::new(3_164_760_457_200, 0)),
+        ("42227550707m", Duration::new(2_533_653_042_420, 0)),
+        ("1902545624836s", Duration::new(1_902_545_624_836, 0)),
+        (
+            "18446744073709ms",
+            Duration::new(18_446_744_073, 709_000_000),
+        ),
+        (
+            "18446744073709551us",
+            Duration::new(18_446_744_073, 709_551_000),
+        ),
+        (
+            "9223372036854775807ns",
+            Duration::new(9_223_372_036, 854_775_807),
+        ),
     ];
 
     #[test]
@@ -616,8 +641,115 @@ mod test {
 
     #[test]
     fn test_parse_duration_rejects_months_and_years() {
-        for input in ["1M", "1mo", "2 months", "1y", "1 year", "1y 1s"] {
+        for input in ["1mo", "2 months", "1y", "1 year", "1y 1s", "1y ago"] {
+            assert_eq!(
+                parse_duration(input).map_err(|err| err.to_string()),
+                Err("months and years are not supported, use days or weeks".to_string()),
+                "input: {input:?}"
+            );
+        }
+
+        // `M` is not a unit of the friendly format.
+        assert!(parse_duration("1M").is_err());
+
+        let Err(err) = Cli::try_parse_from([
+            "",
+            "--listen-http-port",
+            "111",
+            "--registry-local-store-path",
+            "/tmp",
+            "--cache-ttl",
+            "1y",
+        ]) else {
+            panic!("`--cache-ttl 1y` was accepted");
+        };
+        assert!(
+            err.to_string().contains(
+                "invalid value '1y' for '--cache-ttl <CACHE_TTL>': \
+                months and years are not supported, use days or weeks"
+            ),
+            "error: {err}"
+        );
+    }
+
+    /// Inputs that this parser and humantime, which parses the duration flags of ic-bn-lib,
+    /// treat differently.
+    #[test]
+    fn test_parse_duration_differs_from_humantime() {
+        // Inputs that humantime accepts.
+        for input in [
+            // Fractions of days or weeks, or on any unit but the last.
+            "1.5d",
+            "1.5w",
+            "1.5h 30m",
+            "7.120us 3ns",
+            // Units out of order or repeated.
+            "1s 1m",
+            "1m 1m",
+            // Whitespace inside a number, and non-ASCII whitespace.
+            "1 0s",
+            "1\u{a0}s",
+            "1h\u{2003}30m",
+            // More than nine fractional digits.
+            "1.0000000000s",
+            // Values beyond the limits of a jiff `Span`.
+            "1043498w",
+            "7304485d",
+            "879100128h",
+            "42227550708m",
+            "1902545624837s",
+            "9223372036854775808ns",
+            // Months and years, see `test_parse_duration_rejects_months_and_years`.
+            "1M",
+            "1 month",
+            "1y",
+        ] {
             assert!(parse_duration(input).is_err(), "input: {input:?}");
+        }
+
+        // Inputs that humantime rejects.
+        for (input, expected) in [
+            // Commas, signs, `ago` and `HH:MM:SS`.
+            ("1h, 30m", Duration::new(5400, 0)),
+            ("1,5s", Duration::new(1, 500_000_000)),
+            ("+1s", Duration::new(1, 0)),
+            ("-0s", Duration::new(0, 0)),
+            ("+0s", Duration::new(0, 0)),
+            ("0s ago", Duration::new(0, 0)),
+            ("-0 mins", Duration::new(0, 0)),
+            ("01:30:00", Duration::new(5400, 0)),
+            ("00:90:90", Duration::new(5490, 0)),
+            ("1d 01:30:00", Duration::new(91_800, 0)),
+            // Unit spellings.
+            ("5 milliseconds", Duration::new(0, 5_000_000)),
+            ("5milli", Duration::new(0, 5_000_000)),
+            ("1msecs", Duration::new(0, 1_000_000)),
+            ("3 micros", Duration::new(0, 3000)),
+            ("1µsec", Duration::new(0, 1000)),
+            ("1usecs", Duration::new(0, 1000)),
+            ("2 nanoseconds", Duration::new(0, 2)),
+            ("1nsecs", Duration::new(0, 1)),
+            // Fractions of hours that aren't whole seconds, fractions that overflow humantime's
+            // arithmetic, and fractions of a nanosecond, which are truncated.
+            ("0.0001h", Duration::new(0, 360_000_000)),
+            ("0.333333333m", Duration::new(19, 999_999_980)),
+            ("3.0001us", Duration::new(0, 3000)),
+            // Milliseconds and microseconds beyond 2^64 nanoseconds.
+            (
+                "18446744073710ms",
+                Duration::new(18_446_744_073, 710_000_000),
+            ),
+            ("100000000000000ms", Duration::new(100_000_000_000, 0)),
+            (
+                "18446744073709552us",
+                Duration::new(18_446_744_073, 709_552_000),
+            ),
+        ] {
+            assert_eq!(
+                parse_duration(input).ok(),
+                Some(expected),
+                "input: {input:?}"
+            );
         }
     }
 
