@@ -94,6 +94,7 @@ crate.spec(
     version = "^0.14.2",
 )
 crate.spec(
+    default_features = False,
     features = [
         "k256",
         "serde",
@@ -102,6 +103,7 @@ crate.spec(
     version = "^2.6.1",
 )
 crate.spec(
+    default_features = False,
     features = [
         "k256",
         "serde",
@@ -110,6 +112,7 @@ crate.spec(
     version = "^2.6.1",
 )
 crate.spec(
+    default_features = False,
     features = [
         "k256",
         "serde",
@@ -118,10 +121,15 @@ crate.spec(
     version = "^1.6.0",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "serde",
+    ],
     package = "alloy-rpc-types-eth",
     version = "^2.6.1",
 )
 crate.spec(
+    default_features = False,
     package = "alloy-sol-types",
     version = "^1.6.0",
 )
