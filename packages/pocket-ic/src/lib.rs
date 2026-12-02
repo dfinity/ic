@@ -326,8 +326,8 @@ impl PocketIcBuilder {
     ///  |-- diverged_checkpoints
     ///  |-- diverged_state_markers
     ///  |-- fs_tmp
+    ///  |-- manifests
     ///  |-- page_deltas
-    ///  |-- states_metadata.pbuf
     ///  |-- tip
     ///  `-- tmp
     pub fn with_nns_state(self, path_to_state: PathBuf) -> Self {
@@ -346,8 +346,8 @@ impl PocketIcBuilder {
     ///  |-- diverged_checkpoints
     ///  |-- diverged_state_markers
     ///  |-- fs_tmp
+    ///  |-- manifests
     ///  |-- page_deltas
-    ///  |-- states_metadata.pbuf
     ///  |-- tip
     ///  `-- tmp
     pub fn with_subnet_state(mut self, subnet_kind: SubnetKind, path_to_state: PathBuf) -> Self {

@@ -10506,26 +10506,6 @@ fn remove_states_below_protects_tip_height_with_optimization() {
     })
 }
 
-/// Replaces the persisted manifests with the states metadata that an earlier
-/// release would have written for them.
-fn persist_manifests_as_earlier_release(state_layout: &StateLayout) {
-    let mut states_metadata = ic_protobuf::state::v1::StatesMetadata::default();
-    for height in state_layout.manifest_heights().unwrap() {
-        let path = state_layout.manifest_file(height);
-        let metadata = <ic_protobuf::state::v1::StateMetadata as prost::Message>::decode(
-            std::fs::read(&path).unwrap().as_slice(),
-        )
-        .unwrap();
-        states_metadata.by_height.insert(height.get(), metadata);
-        std::fs::remove_file(path).unwrap();
-    }
-    std::fs::write(
-        state_layout.states_metadata(),
-        prost::Message::encode_to_vec(&states_metadata),
-    )
-    .unwrap();
-}
-
 /// Commits checkpoints @1 to @`n`, each with one more canister, and returns
 /// their hashes once their manifests are persisted.
 fn commit_checkpoints(state_manager: &StateManagerImpl, n: u64) -> Vec<CryptoHashOfState> {
@@ -10553,7 +10533,6 @@ fn manifest_chunk_bytes(metrics: &MetricsRegistry) -> u64 {
 fn restart_uses_the_persisted_manifests() {
     state_manager_restart_test_with_metrics(|_metrics, state_manager, restart_fn| {
         let hashes = commit_checkpoints(&state_manager, 3);
-        assert!(!state_manager.state_layout().states_metadata().exists());
 
         let (metrics, state_manager) = restart_fn(state_manager, None);
 
@@ -10561,66 +10540,6 @@ fn restart_uses_the_persisted_manifests() {
             assert_eq!(wait_for_checkpoint(&state_manager, Height(i)), hash);
         }
         assert_eq!(manifest_chunk_bytes(&metrics), 0);
-    });
-}
-
-#[test]
-fn upgrade_takes_the_manifests_from_the_states_metadata() {
-    state_manager_restart_test_with_metrics(|_metrics, state_manager, restart_fn| {
-        let hashes = commit_checkpoints(&state_manager, 2);
-        persist_manifests_as_earlier_release(state_manager.state_layout());
-
-        let (metrics, state_manager) = restart_fn(state_manager, None);
-
-        for (i, hash) in (1..=2).zip(hashes.iter()) {
-            assert_eq!(&wait_for_checkpoint(&state_manager, Height(i)), hash);
-        }
-        assert_eq!(manifest_chunk_bytes(&metrics), 0);
-        // Moved into their own files, so the next restart finds them there.
-        let state_layout = state_manager.state_layout();
-        assert!(!state_layout.states_metadata().exists());
-        assert_eq!(
-            state_layout.manifest_heights().unwrap(),
-            vec![Height(1), Height(2)]
-        );
-        let (metrics, state_manager) = restart_fn(state_manager, None);
-        for (i, hash) in (1..=2).zip(hashes.iter()) {
-            assert_eq!(&wait_for_checkpoint(&state_manager, Height(i)), hash);
-        }
-        assert_eq!(manifest_chunk_bytes(&metrics), 0);
-    });
-}
-
-#[test]
-fn restart_after_an_earlier_release_ignores_the_manifest_files() {
-    state_manager_restart_test(|state_manager, restart_fn| {
-        commit_checkpoints(&state_manager, 2);
-        let stale_manifest =
-            std::fs::read(state_manager.state_layout().manifest_file(Height(2))).unwrap();
-
-        // An earlier release, rolled back to, restarts from @1 and re-creates
-        // @2 differently...
-        let state_manager = restart_fn(state_manager, Some(Height(1)));
-        let (_, mut state) = state_manager.take_tip();
-        insert_dummy_canister(&mut state, canister_test_id(3));
-        state_manager.commit_and_certify(state, CertificationScope::Full, None);
-        let recreated_hash = wait_for_checkpoint(&state_manager, Height(2));
-        state_manager.flush_tip_channel();
-        // ...persisting only its states metadata, next to the old @2's manifest
-        // file.
-        persist_manifests_as_earlier_release(state_manager.state_layout());
-        std::fs::write(
-            state_manager.state_layout().manifest_file(Height(2)),
-            stale_manifest,
-        )
-        .unwrap();
-
-        let state_manager = restart_fn(state_manager, None);
-
-        assert_eq!(
-            wait_for_checkpoint(&state_manager, Height(2)),
-            recreated_hash
-        );
     });
 }
 
