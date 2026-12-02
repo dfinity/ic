@@ -17,10 +17,10 @@ use std::path::{Component, Path, PathBuf};
 /// the file is opened: the file itself is rotated, its rotated files are next to it, and the
 /// links keep leading to the current file. Other files, such as `/dev/null` or a FIFO, are only
 /// appended to. So is a file that `path` leads to whatever it is named, such as the file that
-/// `/dev/stdout` leads to when stdout is redirected to one. If resolving the symlinks in `path`
-/// doesn't lead to it, for example because it was deleted, it is never renamed. Otherwise its
-/// first rotation finds that `path` still leads to it after renaming it, and gives the file its
-/// name back.
+/// `/dev/stdout` leads to when stdout is redirected to one. A path that leads to the file through
+/// a symlink in procfs, as `/dev/stdout` does on Linux, is recognized when the file is opened, and
+/// nothing is renamed for it. Any other such path is recognized at its first rotation, which
+/// finds that `path` still leads to the file after renaming it and gives the file its name back.
 ///
 /// On Unix, before each write, if `path` no longer leads to the current file, or a file that is
 /// rotated is no longer where resolving the symlinks in `path` led, for example because something
@@ -40,15 +40,15 @@ use std::path::{Component, Path, PathBuf};
 pub struct RotatingFile {
     /// The path given to `new`, made absolute.
     path: PathBuf,
-    /// Where `file` is rotated: `path` with symlinks resolved when `file` was opened, if `file` is
-    /// a regular file that this led to, and `path` otherwise.
+    /// Where `file` is rotated: `path` with symlinks resolved when `file` was opened if `file` is
+    /// rotated, and `path` otherwise.
     rotation_path: PathBuf,
     file: File,
     len: u64,
     max_bytes: u64,
     keep: usize,
-    /// Whether `file` is rotated: a regular file is if `path` with symlinks resolved led to it when
-    /// it was opened, unless `path` still led to it after renaming it.
+    /// Whether `file` is rotated: a regular file is, unless `path` leads to it through a symlink in
+    /// procfs or still led to it after renaming it.
     rotates: bool,
     /// Whether a rotation renamed `file` to `<rotation_path>.1` but couldn't open `path` again yet.
     awaiting_new_file: bool,
@@ -65,8 +65,10 @@ pub struct RotatingFile {
 
 impl RotatingFile {
     /// Opens `path` for appending, creating it if needed. Its current length counts toward
-    /// `max_bytes`. A relative `path` is resolved against the current working directory here, so
-    /// later changes to the working directory don't affect it.
+    /// `max_bytes`. A relative `path` is resolved here against the path of the current working
+    /// directory, so later changes to the working directory don't affect it. So this fails if the
+    /// working directory was deleted or a directory above it can't be searched, even where the
+    /// relative `path` itself could be opened.
     ///
     /// # Panics
     ///
@@ -298,7 +300,8 @@ impl Write for RotatingFile {
 
 /// What `RotatingFile` uses of a file it has just opened at `path`.
 struct Opened {
-    /// Whether the file is rotated: a regular file is if `path` with symlinks resolved leads to it.
+    /// Whether the file is rotated: a regular file is, unless `path` leads to it through a symlink
+    /// in procfs.
     rotates: bool,
     /// Where the file is rotated: `path` with symlinks resolved if the file is rotated, and `path`
     /// otherwise.
@@ -309,32 +312,52 @@ struct Opened {
 impl Opened {
     fn inspect(path: &Path, file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
-        let resolved = if metadata.is_file() {
-            resolve_symlinks(path, &metadata)?
+        let rotates = metadata.is_file() && !through_proc_link(path);
+        let rotation_path = if rotates {
+            fs::canonicalize(path)?
         } else {
-            None
+            path.to_path_buf()
         };
         Ok(Self {
-            rotates: resolved.is_some(),
-            rotation_path: resolved.unwrap_or_else(|| path.to_path_buf()),
+            rotates,
+            rotation_path,
             len: metadata.len(),
         })
     }
 }
 
-/// `path` with symlinks resolved, if that leads to the file just opened at `path`, whose metadata
-/// is `opened`. It doesn't if `path` leads to the file whatever it is named, as `/dev/stdout`
-/// does, while the file's name doesn't, for example because the file was deleted.
-#[cfg(unix)]
-fn resolve_symlinks(path: &Path, opened: &fs::Metadata) -> io::Result<Option<PathBuf>> {
-    Ok(fs::canonicalize(path).ok().filter(|resolved| {
-        fs::symlink_metadata(resolved).is_ok_and(|at_resolved| same_file(&at_resolved, opened))
-    }))
+/// Whether `path` leads to a file through a symlink in procfs, such as `/proc/self/fd/1`, which
+/// `/dev/stdout` leads to. Such a symlink leads to an open file whatever the file is named.
+#[cfg(target_os = "linux")]
+fn through_proc_link(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(proc) = fs::symlink_metadata("/proc/self") else {
+        return false;
+    };
+    let mut path = path.to_path_buf();
+    // Like the kernel, this follows at most 40 symlinks.
+    for _ in 0..40 {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        let Ok(dir) = fs::canonicalize(dir) else {
+            return false;
+        };
+        let link = dir.join(name);
+        let Ok(target) = fs::read_link(&link) else {
+            return false;
+        };
+        if fs::symlink_metadata(&link).is_ok_and(|link| link.dev() == proc.dev()) {
+            return true;
+        }
+        path = dir.join(target);
+    }
+    false
 }
 
-#[cfg(not(unix))]
-fn resolve_symlinks(path: &Path, _opened: &fs::Metadata) -> io::Result<Option<PathBuf>> {
-    fs::canonicalize(path).map(Some)
+#[cfg(not(target_os = "linux"))]
+fn through_proc_link(_path: &Path) -> bool {
+    false
 }
 
 /// Whether `a` and `b` are the metadata of the same file.
@@ -473,6 +496,8 @@ mod tests {
         static FAILING_SYMLINK_METADATA_OF: Cell<(&'static str, usize)> =
             const { Cell::new(("", 0)) };
         static WARNINGS: Cell<usize> = const { Cell::new(0) };
+        static OPENS: Cell<usize> = const { Cell::new(0) };
+        static RENAMES: Cell<usize> = const { Cell::new(0) };
     }
 
     /// While `SHORT_WRITES` is positive, decrements it and writes only the first half of `buf`.
@@ -492,8 +517,10 @@ mod tests {
         Ok(buf.len())
     }
 
-    /// Fails while `FAILING_OPENS` is positive, decrementing it, and opens the file otherwise.
+    /// Counts the call in `OPENS`. Fails while `FAILING_OPENS` is positive, decrementing it, and
+    /// opens the file otherwise.
     fn flaky_open(path: &Path) -> io::Result<File> {
+        OPENS.set(OPENS.get() + 1);
         if FAILING_OPENS.get() > 0 {
             FAILING_OPENS.set(FAILING_OPENS.get() - 1);
             return Err(io::Error::other("injected failure"));
@@ -501,9 +528,10 @@ mod tests {
         open_for_append(path)
     }
 
-    /// Fails a rename into the file named by `FAILING_RENAMES_TO` while its count is positive,
-    /// decrementing the count, and renames otherwise.
+    /// Counts the call in `RENAMES`. Fails a rename into the file named by `FAILING_RENAMES_TO`
+    /// while its count is positive, decrementing the count, and renames otherwise.
     fn flaky_rename(from: &Path, to: &Path) -> io::Result<()> {
+        RENAMES.set(RENAMES.get() + 1);
         let (name, count) = FAILING_RENAMES_TO.get();
         if count > 0 && to.file_name().is_some_and(|file_name| file_name == name) {
             FAILING_RENAMES_TO.set((name, count - 1));
@@ -537,7 +565,7 @@ mod tests {
         WARNINGS.set(WARNINGS.get() + 1);
     }
 
-    /// Gives `file` the flaky hooks, with no failure injected and no warning counted yet.
+    /// Gives `file` the flaky hooks, with no failure injected and nothing counted yet.
     fn with_flaky_hooks(mut file: RotatingFile) -> RotatingFile {
         SHORT_WRITES.set(0);
         FAILING_WRITES.set(0);
@@ -546,6 +574,8 @@ mod tests {
         FAILING_METADATA.set(0);
         FAILING_SYMLINK_METADATA_OF.set(("", 0));
         WARNINGS.set(0);
+        OPENS.set(0);
+        RENAMES.set(0);
         file.rename = flaky_rename;
         file.open = flaky_open;
         file.write = flaky_write;
@@ -800,17 +830,54 @@ mod tests {
     fn should_only_append_to_a_file_the_path_leads_to_whatever_it_is_named() {
         use std::os::fd::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
+        let rotated = ["log.1", "log.2", "log.3"];
+        for name in rotated {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
 
-        // As `/dev/stdout` leads to the file that stdout is redirected to.
+        // As `/dev/stdout` leads to the file that stdout is redirected to, directly or through
+        // another symlink.
+        let stdout = open_for_append(&dir.path().join("log")).unwrap();
+        let fd = PathBuf::from(format!("/proc/self/fd/{}", stdout.as_raw_fd()));
+        std::os::unix::fs::symlink(&fd, dir.path().join("stdout")).unwrap();
+        for path in [fd, dir.path().join("stdout")] {
+            let mut file = with_flaky_hooks(RotatingFile::new(path, 1, 3).unwrap());
+            for text in ["a", "b"] {
+                file.write_all(text.as_bytes()).unwrap();
+            }
+            assert!(!file.rotates);
+            assert_eq!(WARNINGS.get(), 0);
+            // Nothing is renamed, and the path, which keeps leading to the file, isn't opened
+            // again.
+            assert_eq!((RENAMES.get(), OPENS.get()), (0, 0));
+        }
+
+        // So the rotated files next to the file stay as they are.
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("log"), "abab");
+        assert_eq!(rotated.map(read), rotated);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn should_give_the_file_its_name_back_if_the_path_still_leads_to_it_after_renaming_it() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
         let stdout = open_for_append(&dir.path().join("log")).unwrap();
         let path = format!("/proc/self/fd/{}", stdout.as_raw_fd());
         let mut file = with_flaky_hooks(RotatingFile::new(path, 1, 3).unwrap());
-        for text in ["a", "b", "c"] {
+
+        // As on a system where such a path isn't recognized when the file is opened.
+        file.rotates = true;
+        file.rotation_path = fs::canonicalize(dir.path().join("log")).unwrap();
+        for text in ["a", "b", "c", "d"] {
             file.write_all(text.as_bytes()).unwrap();
         }
-        assert_eq!(contents(dir.path(), 1), vec![Some("abc".into()), None]);
+        assert_eq!(contents(dir.path(), 1), vec![Some("abcd".into()), None]);
         assert!(!file.rotates);
         assert_eq!(WARNINGS.get(), 1);
+        // Renamed once by the first rotation and once back, and never opened again.
+        assert_eq!((RENAMES.get(), OPENS.get()), (2, 0));
     }
 
     #[test]
@@ -824,8 +891,8 @@ mod tests {
         file.write_all(b"a").unwrap();
 
         // `/dev/stdout` still leads to the file that stdout is redirected to after the file is
-        // deleted, while resolving its symlinks gives `log (deleted)`, which leads to no file.
-        // That holds after a restart too...
+        // deleted, while resolving its symlinks by name gives `log (deleted)`, which leads to no
+        // file. That holds after a restart too...
         fs::remove_file(dir.path().join("log")).unwrap();
         file.write_all(b"b").unwrap();
         assert!(!file.rotates);
@@ -1160,10 +1227,11 @@ mod tests {
         let mut file = flaky_file(dir.path(), 1, 1);
         file.write_all(b"a").unwrap();
 
-        // The file is renamed to `log.1` before opening the new one fails. Then a symlink to
-        // `/dev/null` takes its place.
+        // The file is renamed to `log.1` before opening the new one fails, which warns. Then a
+        // symlink to `/dev/null` takes its place.
         FAILING_OPENS.set(1);
         file.write_all(b"b").unwrap();
+        assert_eq!(WARNINGS.get(), 1);
         std::os::unix::fs::symlink("/dev/null", dir.path().join("log")).unwrap();
         for text in ["c", "d", "e"] {
             file.write_all(text.as_bytes()).unwrap();
@@ -1173,6 +1241,7 @@ mod tests {
             Path::new("/dev/null")
         );
         assert_eq!(contents(dir.path(), 1)[1], Some("ab".into()));
+        assert_eq!(WARNINGS.get(), 1);
     }
 
     #[test]
@@ -1284,6 +1353,8 @@ mod tests {
             resolved("./../a/../b/"),
             work.parent().unwrap().join("a/../b/").into_os_string()
         );
+        let grandparent = work.parent().unwrap().parent().unwrap();
+        assert_eq!(resolved("../../a"), grandparent.join("a").into_os_string());
         assert_eq!(resolved("a/../b"), work.join("a/../b").into_os_string());
     }
 
