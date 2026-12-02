@@ -180,14 +180,29 @@ fn is_bound_violation_error(err: &candid::Error) -> bool {
     err.contains(BOUND_EXCEEDED_MARKER) || err.contains(LENGTH_MISMATCH_MARKER)
 }
 
-/// Rejects a payload whose Candid encoding is longer than `max_encoded_size`
-/// bytes, before any of it is decoded.
+/// Maximum room allowed on top of the `MAX_ENCODED_SIZE` of a payload type
+/// when decoding. Encoders other than [`Payload::encode`] may produce a longer
+/// type table for the same value, e.g., one built from a newer interface that
+/// declares additional optional fields.
+const ENCODING_SLACK: usize = 1024;
+
+/// Returns the length of the longest Candid encoding accepted for a payload
+/// type with the given `MAX_ENCODED_SIZE`: the minimum of twice
+/// `max_encoded_size` and `max_encoded_size` plus `ENCODING_SLACK`.
+fn accepted_encoded_size(max_encoded_size: usize) -> usize {
+    max_encoded_size.saturating_add(max_encoded_size.min(ENCODING_SLACK))
+}
+
+/// Rejects a payload whose Candid encoding is longer than
+/// `accepted_encoded_size(max_encoded_size)` bytes, before any of it is
+/// decoded.
 fn check_encoded_size(blob: &[u8], max_encoded_size: usize) -> Result<(), UserError> {
-    if blob.len() > max_encoded_size {
+    let limit = accepted_encoded_size(max_encoded_size);
+    if blob.len() > limit {
         return Err(UserError::new(
             ErrorCode::InvalidManagementPayload,
             format!(
-                "The payload size {} {BOUND_EXCEEDED_MARKER} {max_encoded_size}",
+                "The payload size {} {BOUND_EXCEEDED_MARKER} {limit}",
                 blob.len()
             ),
         ));
@@ -205,8 +220,17 @@ fn candid_error_to_user_error(err: candid::Error) -> UserError {
 /// A trait to be implemented by all structs that are used as payloads
 /// by IC00. Consumers encode and decode payloads through [`Payload`].
 pub(crate) trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
-    /// Maximum size in bytes of the Candid encoding accepted by
-    /// [`Payload::decode`].
+    /// Maximum size in bytes of the Candid encoding produced by
+    /// [`Payload::encode`]. [`Payload::decode`] accepts encodings that are
+    /// longer by up to `MAX_ENCODED_SIZE` or `ENCODING_SLACK` bytes, whichever
+    /// is less.
+    ///
+    /// A type whose values all have an encoding of bounded length sets it to
+    /// the length of the longest encoding [`Payload::encode`] produces; the
+    /// test `max_encoded_sizes` derives that length from a value with the
+    /// longest encoding. A `nat` counts as at most `u128::MAX` there: no `nat`
+    /// in a payload is used as a larger number. A type with a blob, text or
+    /// vector that is not bounded while decoding keeps the default.
     const MAX_ENCODED_SIZE: usize = usize::MAX;
 
     /// Encodes the payload. Called only by [`Payload::encode`].
@@ -215,7 +239,8 @@ pub(crate) trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
     }
 
     /// Decodes a payload whose size has already been checked against
-    /// `MAX_ENCODED_SIZE`. Called only by [`Payload::decode`].
+    /// `MAX_ENCODED_SIZE` (plus slack, see `accepted_encoded_size`). Called
+    /// only by [`Payload::decode`].
     fn decode_candid(blob: &'a [u8]) -> Result<Self, UserError> {
         Decode!([decoder_config()]; blob, Self).map_err(candid_error_to_user_error)
     }
@@ -226,9 +251,10 @@ pub(crate) trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
 ///
 /// Implemented for every `PayloadCandid` by the blanket impl below, which
 /// conflicts with any other impl, so `decode` always enforces
-/// `MAX_ENCODED_SIZE` before running `decode_candid`. `PayloadCandid` is
-/// private to this crate, so only payload types defined here implement
-/// `Payload`.
+/// `MAX_ENCODED_SIZE` (plus slack, see `accepted_encoded_size`) before running
+/// `decode_candid`.
+/// `PayloadCandid` is private to this crate, so only payload types defined
+/// here implement `Payload`.
 #[allow(private_bounds)]
 pub trait Payload<'a>: PayloadCandid<'a> {
     fn encode(&self) -> Vec<u8>;
@@ -264,7 +290,9 @@ impl CanisterIdRecord {
     }
 }
 
-impl PayloadCandid<'_> for CanisterIdRecord {}
+impl PayloadCandid<'_> for CanisterIdRecord {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 impl From<CanisterId> for CanisterIdRecord {
     fn from(canister_id: CanisterId) -> Self {
@@ -815,7 +843,9 @@ impl CanisterInfoRequest {
     }
 }
 
-impl PayloadCandid<'_> for CanisterInfoRequest {}
+impl PayloadCandid<'_> for CanisterInfoRequest {
+    const MAX_ENCODED_SIZE: usize = 63;
+}
 
 /// `CandidType` for `CanisterInfoRequest`
 /// ```text
@@ -1284,7 +1314,9 @@ impl UninstallCodeArgs {
     }
 }
 
-impl PayloadCandid<'_> for UninstallCodeArgs {}
+impl PayloadCandid<'_> for UninstallCodeArgs {
+    const MAX_ENCODED_SIZE: usize = 63;
+}
 
 /// Maximum number of allowed log viewers (specified in the interface spec).
 const MAX_ALLOWED_LOG_VIEWERS_COUNT: usize = 10;
@@ -1311,7 +1343,9 @@ pub enum LogVisibilityV2 {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl PayloadCandid<'_> for LogVisibilityV2 {}
+impl PayloadCandid<'_> for LogVisibilityV2 {
+    const MAX_ENCODED_SIZE: usize = 341;
+}
 
 impl From<&LogVisibilityV2> for pb_canister_state_bits::LogVisibilityV2 {
     fn from(item: &LogVisibilityV2) -> Self {
@@ -1399,7 +1433,9 @@ pub enum SnapshotVisibility {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl PayloadCandid<'_> for SnapshotVisibility {}
+impl PayloadCandid<'_> for SnapshotVisibility {
+    const MAX_ENCODED_SIZE: usize = 341;
+}
 
 impl From<&SnapshotVisibility> for pb_canister_state_bits::SnapshotVisibility {
     fn from(item: &SnapshotVisibility) -> Self {
@@ -1489,7 +1525,9 @@ pub enum StatusVisibility {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl PayloadCandid<'_> for StatusVisibility {}
+impl PayloadCandid<'_> for StatusVisibility {
+    const MAX_ENCODED_SIZE: usize = 341;
+}
 
 impl From<&StatusVisibility> for pb_canister_state_bits::StatusVisibility {
     fn from(item: &StatusVisibility) -> Self {
@@ -2479,6 +2517,8 @@ impl InstallCodeArgsV2 {
 pub struct EmptyBlob;
 
 impl<'a> PayloadCandid<'a> for EmptyBlob {
+    const MAX_ENCODED_SIZE: usize = 6;
+
     fn encode_candid(&self) -> Vec<u8> {
         Encode!().unwrap()
     }
@@ -2538,7 +2578,9 @@ impl<'a> Arbitrary<'a> for UpdateSettingsArgs {
     }
 }
 
-impl PayloadCandid<'_> for UpdateSettingsArgs {}
+impl PayloadCandid<'_> for UpdateSettingsArgs {
+    const MAX_ENCODED_SIZE: usize = 9926;
+}
 
 /// Maximum number of controllers allowed in a request (specified in the interface spec).
 const MAX_ALLOWED_CONTROLLERS_COUNT: usize = 10;
@@ -2546,7 +2588,9 @@ const MAX_ALLOWED_CONTROLLERS_COUNT: usize = 10;
 pub type BoundedControllers =
     BoundedVec<MAX_ALLOWED_CONTROLLERS_COUNT, UNBOUNDED, UNBOUNDED, PrincipalId>;
 
-impl PayloadCandid<'_> for BoundedControllers {}
+impl PayloadCandid<'_> for BoundedControllers {
+    const MAX_ENCODED_SIZE: usize = 320;
+}
 
 impl DataSize for PrincipalId {
     fn data_size(&self) -> usize {
@@ -2631,7 +2675,9 @@ pub struct CanisterSettingsArgs {
     pub environment_variables: Option<BoundedEnvironmentVariables>,
 }
 
-impl PayloadCandid<'_> for CanisterSettingsArgs {}
+impl PayloadCandid<'_> for CanisterSettingsArgs {
+    const MAX_ENCODED_SIZE: usize = 9864;
+}
 
 impl CanisterSettingsArgs {
     /// Note: do not use `new(...)` with passing all the arguments, use corresponding builder instead.
@@ -2860,6 +2906,8 @@ impl CreateCanisterArgs {
 }
 
 impl<'a> PayloadCandid<'a> for CreateCanisterArgs {
+    const MAX_ENCODED_SIZE: usize = 9892;
+
     fn decode_candid(blob: &'a [u8]) -> Result<Self, UserError> {
         match Decode!([decoder_config()]; blob, Self) {
             Err(err) => {
@@ -2900,7 +2948,9 @@ pub struct SetupInitialDKGArgs {
     subnet_id: Option<SubnetId>,
 }
 
-impl PayloadCandid<'_> for SetupInitialDKGArgs {}
+impl PayloadCandid<'_> for SetupInitialDKGArgs {
+    const MAX_ENCODED_SIZE: usize = 3172;
+}
 
 impl SetupInitialDKGArgs {
     pub fn new(
@@ -3867,9 +3917,13 @@ pub use ic_btc_replica_types::{
 
 impl PayloadCandid<'_> for BitcoinGetBalanceArgs {}
 impl PayloadCandid<'_> for BitcoinGetUtxosArgs {}
-impl PayloadCandid<'_> for BitcoinGetBlockHeadersArgs {}
+impl PayloadCandid<'_> for BitcoinGetBlockHeadersArgs {
+    const MAX_ENCODED_SIZE: usize = 76;
+}
 impl PayloadCandid<'_> for BitcoinSendTransactionArgs {}
-impl PayloadCandid<'_> for BitcoinGetCurrentFeePercentilesArgs {}
+impl PayloadCandid<'_> for BitcoinGetCurrentFeePercentilesArgs {
+    const MAX_ENCODED_SIZE: usize = 53;
+}
 impl PayloadCandid<'_> for BitcoinGetSuccessorsArgs {}
 impl PayloadCandid<'_> for BitcoinGetSuccessorsResponse {}
 impl PayloadCandid<'_> for BitcoinSendTransactionInternalArgs {}
@@ -3921,7 +3975,9 @@ pub struct SubnetInfoArgs {
     pub subnet_id: PrincipalId,
 }
 
-impl PayloadCandid<'_> for SubnetInfoArgs {}
+impl PayloadCandid<'_> for SubnetInfoArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 /// `CandidType` for `SubnetInfoResponse`
 /// ```text
@@ -3949,7 +4005,9 @@ pub struct SubnetMetricsArgs {
     pub subnet_id: PrincipalId,
 }
 
-impl PayloadCandid<'_> for SubnetMetricsArgs {}
+impl PayloadCandid<'_> for SubnetMetricsArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 /// `CandidType` for `SubnetMetricsResponse`
 /// ```text
@@ -3982,7 +4040,9 @@ pub struct SubnetMetricsResponse {
     pub million_round_instructions_total: candid::Nat,
 }
 
-impl PayloadCandid<'_> for SubnetMetricsResponse {}
+impl PayloadCandid<'_> for SubnetMetricsResponse {
+    const MAX_ENCODED_SIZE: usize = 159;
+}
 
 /// `CandidType` for `NodeMetricsHistoryArgs`
 /// ```text
@@ -3997,7 +4057,9 @@ pub struct NodeMetricsHistoryArgs {
     pub start_at_timestamp_nanos: u64,
 }
 
-impl PayloadCandid<'_> for NodeMetricsHistoryArgs {}
+impl PayloadCandid<'_> for NodeMetricsHistoryArgs {
+    const MAX_ENCODED_SIZE: usize = 59;
+}
 
 /// `CandidType` for `NodeMetrics`
 /// ```text
@@ -4014,7 +4076,9 @@ pub struct NodeMetrics {
     pub num_block_failures_total: u64,
 }
 
-impl PayloadCandid<'_> for NodeMetrics {}
+impl PayloadCandid<'_> for NodeMetrics {
+    const MAX_ENCODED_SIZE: usize = 73;
+}
 
 /// `CandidType` for `NodeMetricsHistoryResponse`
 /// ```text
@@ -4040,7 +4104,9 @@ pub struct FetchCanisterLogsRange {
     pub end: u64,   // Exclusive, values below `start` are ignored.
 }
 
-impl PayloadCandid<'_> for FetchCanisterLogsRange {}
+impl PayloadCandid<'_> for FetchCanisterLogsRange {
+    const MAX_ENCODED_SIZE: usize = 36;
+}
 
 impl FetchCanisterLogsRange {
     /// Creates a new range from `start` (inclusive) to `end` (exclusive).
@@ -4084,7 +4150,9 @@ pub enum FetchCanisterLogsFilter {
     ByTimestampNanos(FetchCanisterLogsRange),
 }
 
-impl PayloadCandid<'_> for FetchCanisterLogsFilter {}
+impl PayloadCandid<'_> for FetchCanisterLogsFilter {
+    const MAX_ENCODED_SIZE: usize = 51;
+}
 
 impl FetchCanisterLogsFilter {
     pub fn is_valid(&self) -> bool {
@@ -4111,7 +4179,9 @@ pub struct FetchCanisterLogsRequest {
     pub filter: Option<FetchCanisterLogsFilter>,
 }
 
-impl PayloadCandid<'_> for FetchCanisterLogsRequest {}
+impl PayloadCandid<'_> for FetchCanisterLogsRequest {
+    const MAX_ENCODED_SIZE: usize = 99;
+}
 
 impl FetchCanisterLogsRequest {
     pub fn new(canister_id: CanisterId) -> Self {
@@ -4218,7 +4288,9 @@ pub struct UploadChunkArgs {
     pub chunk: Vec<u8>,
 }
 
-impl PayloadCandid<'_> for UploadChunkArgs {}
+impl PayloadCandid<'_> for UploadChunkArgs {
+    const MAX_ENCODED_SIZE: usize = 1_048_633;
+}
 
 impl UploadChunkArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4483,7 +4555,9 @@ pub struct ClearChunkStoreArgs {
     pub canister_id: PrincipalId,
 }
 
-impl PayloadCandid<'_> for ClearChunkStoreArgs {}
+impl PayloadCandid<'_> for ClearChunkStoreArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 impl ClearChunkStoreArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4502,7 +4576,9 @@ pub struct StoredChunksArgs {
     pub canister_id: PrincipalId,
 }
 
-impl PayloadCandid<'_> for StoredChunksArgs {}
+impl PayloadCandid<'_> for StoredChunksArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 impl StoredChunksArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4567,7 +4643,9 @@ impl TakeCanisterSnapshotArgs {
         self.sender_canister_version
     }
 }
-impl PayloadCandid<'_> for TakeCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for TakeCanisterSnapshotArgs {
+    const MAX_ENCODED_SIZE: usize = 122;
+}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4610,7 +4688,9 @@ impl LoadCanisterSnapshotArgs {
     }
 }
 
-impl PayloadCandid<'_> for LoadCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for LoadCanisterSnapshotArgs {
+    const MAX_ENCODED_SIZE: usize = 109;
+}
 
 /// Struct to be returned when taking a canister snapshot.
 /// ```text
@@ -4627,7 +4707,9 @@ pub struct CanisterSnapshotResponse {
     pub total_size: u64,
 }
 
-impl PayloadCandid<'_> for CanisterSnapshotResponse {}
+impl PayloadCandid<'_> for CanisterSnapshotResponse {
+    const MAX_ENCODED_SIZE: usize = 81;
+}
 
 impl CanisterSnapshotResponse {
     pub fn new(snapshot_id: &SnapshotId, taken_at_timestamp: u64, total_size: NumBytes) -> Self {
@@ -4681,7 +4763,9 @@ impl DeleteCanisterSnapshotArgs {
     }
 }
 
-impl PayloadCandid<'_> for DeleteCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for DeleteCanisterSnapshotArgs {
+    const MAX_ENCODED_SIZE: usize = 92;
+}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4706,7 +4790,9 @@ impl ListCanisterSnapshotArgs {
     }
 }
 
-impl PayloadCandid<'_> for ListCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for ListCanisterSnapshotArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 pub type ListCanisterSnapshotResponse = Vec<CanisterSnapshotResponse>;
 
@@ -4836,7 +4922,9 @@ impl ReadCanisterSnapshotMetadataArgs {
     }
 }
 
-impl PayloadCandid<'_> for ReadCanisterSnapshotMetadataArgs {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotMetadataArgs {
+    const MAX_ENCODED_SIZE: usize = 92;
+}
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, CandidType, Deserialize, EnumIter, Serialize)]
 pub enum SnapshotSource {
@@ -5079,7 +5167,9 @@ pub struct ReadCanisterSnapshotDataArgs {
     pub kind: CanisterSnapshotDataKind,
 }
 
-impl PayloadCandid<'_> for ReadCanisterSnapshotDataArgs {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotDataArgs {
+    const MAX_ENCODED_SIZE: usize = 179;
+}
 
 impl ReadCanisterSnapshotDataArgs {
     pub fn new(
@@ -5208,7 +5298,9 @@ pub struct UploadCanisterSnapshotMetadataArgs {
     pub on_low_wasm_memory_hook_status: Option<OnLowWasmMemoryHookStatus>,
 }
 
-impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataArgs {}
+impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataArgs {
+    const MAX_ENCODED_SIZE: usize = 20_276;
+}
 
 impl UploadCanisterSnapshotMetadataArgs {
     pub fn new(
@@ -5266,7 +5358,9 @@ pub struct UploadCanisterSnapshotMetadataResponse {
     pub snapshot_id: SnapshotId,
 }
 
-impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataResponse {}
+impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataResponse {
+    const MAX_ENCODED_SIZE: usize = 55;
+}
 
 impl UploadCanisterSnapshotMetadataResponse {
     pub fn get_snapshot_id(&self) -> SnapshotId {
@@ -5364,7 +5458,9 @@ pub struct RenameCanisterArgs {
     pub sender_canister_version: u64,
 }
 
-impl PayloadCandid<'_> for RenameCanisterArgs {}
+impl PayloadCandid<'_> for RenameCanisterArgs {
+    const MAX_ENCODED_SIZE: usize = 170;
+}
 
 impl RenameCanisterArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -5448,7 +5544,9 @@ impl CyclesConsumed {
     }
 }
 
-impl PayloadCandid<'_> for CyclesConsumed {}
+impl PayloadCandid<'_> for CyclesConsumed {
+    const MAX_ENCODED_SIZE: usize = 232;
+}
 
 #[derive(Clone, Debug, Deserialize, CandidType, Serialize, PartialEq)]
 pub struct CanisterMetricsArgs {
@@ -5467,7 +5565,9 @@ impl CanisterMetricsArgs {
     }
 }
 
-impl PayloadCandid<'_> for CanisterMetricsArgs {}
+impl PayloadCandid<'_> for CanisterMetricsArgs {
+    const MAX_ENCODED_SIZE: usize = 46;
+}
 
 #[derive(Clone, Debug, Deserialize, CandidType, Serialize, PartialEq)]
 pub struct CanisterMetricsResult {
@@ -5480,7 +5580,9 @@ impl CanisterMetricsResult {
     }
 }
 
-impl PayloadCandid<'_> for CanisterMetricsResult {}
+impl PayloadCandid<'_> for CanisterMetricsResult {
+    const MAX_ENCODED_SIZE: usize = 240;
+}
 
 #[cfg(test)]
 mod tests {
@@ -6222,13 +6324,18 @@ mod tests {
         assert_eq!(payload.len(), Limited::MAX_ENCODED_SIZE);
         Limited::decode(&payload).unwrap();
 
-        let payload = Limited(vec![0; 11]).encode();
+        // Encodings up to twice as long are accepted, too.
+        let payload = Limited(vec![0; 30]).encode();
+        assert_eq!(payload.len(), 2 * Limited::MAX_ENCODED_SIZE);
+        Limited::decode(&payload).unwrap();
+
+        let payload = Limited(vec![0; 31]).encode();
         assert_bound_violated(
             Limited::decode(&payload),
             &format!(
                 "The payload size {} exceeds maximum allowed {}",
                 payload.len(),
-                Limited::MAX_ENCODED_SIZE
+                2 * Limited::MAX_ENCODED_SIZE
             ),
         );
 
@@ -6242,11 +6349,236 @@ mod tests {
                 Ok(Custom)
             }
         }
-        Custom::decode(&[0]).unwrap();
+        Custom::decode(&[0, 0]).unwrap();
         assert_bound_violated(
-            Custom::decode(&[0, 0]),
-            "The payload size 2 exceeds maximum allowed 1",
+            Custom::decode(&[0, 0, 0]),
+            "The payload size 3 exceeds maximum allowed 2",
         );
+    }
+
+    #[test]
+    fn verify_accepted_encoded_size() {
+        // The slack is `max_encoded_size` up to `ENCODING_SLACK` and
+        // `ENCODING_SLACK` beyond.
+        for (max_encoded_size, expected) in [
+            (0, 0),
+            (1, 2),
+            (ENCODING_SLACK - 1, 2 * ENCODING_SLACK - 2),
+            (ENCODING_SLACK, 2 * ENCODING_SLACK),
+            (ENCODING_SLACK + 1, 2 * ENCODING_SLACK + 1),
+            (1_000_000, 1_000_000 + ENCODING_SLACK),
+            (usize::MAX - ENCODING_SLACK, usize::MAX),
+            (usize::MAX, usize::MAX),
+        ] {
+            assert_eq!(
+                accepted_encoded_size(max_encoded_size),
+                expected,
+                "{max_encoded_size}"
+            );
+        }
+    }
+
+    /// Asserts that `T::MAX_ENCODED_SIZE` is the length of the encoding of
+    /// `max_value`, and that `max_value` is decoded. `max_value` must be a
+    /// value of `T` with the longest encoding.
+    fn assert_max_encoded_size<T: for<'a> PayloadCandid<'a>>(max_value: T) {
+        let encoded = max_value.encode();
+        T::decode(&encoded).unwrap();
+        assert_eq!(
+            encoded.len(),
+            T::MAX_ENCODED_SIZE,
+            "{}",
+            std::any::type_name::<T>()
+        );
+    }
+
+    /// The values below have the longest encoding of their type because every
+    /// optional field is set, every variant takes its alternative with the
+    /// longest encoding, every principal has the maximum length of 29 bytes,
+    /// every vector, blob and text has its maximum length, and every `nat` is
+    /// `u128::MAX`.
+    #[test]
+    fn max_encoded_sizes() {
+        let principal =
+            PrincipalId::try_from(&[0xff; PrincipalId::MAX_LENGTH_IN_BYTES][..]).unwrap();
+        let canister_id = CanisterId::unchecked_from_principal(principal);
+        let snapshot_id = SnapshotId::from((canister_id, u64::MAX));
+        let nat = candid::Nat::from(u128::MAX);
+        let viewers = || BoundedAllowedViewers::new(vec![principal; MAX_ALLOWED_LOG_VIEWERS_COUNT]);
+        let controllers = BoundedControllers::new(vec![principal; MAX_ALLOWED_CONTROLLERS_COUNT]);
+        // The name and value of an environment variable are bounded in their
+        // total length. Their encoding is longest if both are long enough for
+        // their lengths to take two bytes in LEB128.
+        let environment_variables = BoundedEnvironmentVariables::new(
+            (0..MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT)
+                .map(|_| EnvironmentVariable {
+                    name: "n".repeat(MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH),
+                    value: "v".repeat(MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH),
+                })
+                .collect(),
+        );
+        let settings = CanisterSettingsArgs {
+            controllers: Some(controllers.clone()),
+            compute_allocation: Some(nat.clone()),
+            memory_allocation: Some(nat.clone()),
+            freezing_threshold: Some(nat.clone()),
+            reserved_cycles_limit: Some(nat.clone()),
+            minimum_incoming_canister_call_cycles: Some(nat.clone()),
+            log_visibility: Some(LogVisibilityV2::AllowedViewers(viewers())),
+            snapshot_visibility: Some(SnapshotVisibility::AllowedViewers(viewers())),
+            status_visibility: Some(StatusVisibility::AllowedViewers(viewers())),
+            log_memory_limit: Some(nat.clone()),
+            wasm_memory_limit: Some(nat.clone()),
+            wasm_memory_threshold: Some(nat.clone()),
+            environment_variables: Some(environment_variables),
+        };
+        let logs_range = FetchCanisterLogsRange::new(u64::MAX, u64::MAX);
+
+        assert_max_encoded_size(CanisterIdRecord::from(canister_id));
+        assert_max_encoded_size(CanisterInfoRequest::new(canister_id, Some(u64::MAX)));
+        assert_max_encoded_size(UninstallCodeArgs::new(canister_id, Some(u64::MAX)));
+        assert_max_encoded_size(LogVisibilityV2::AllowedViewers(viewers()));
+        assert_max_encoded_size(SnapshotVisibility::AllowedViewers(viewers()));
+        assert_max_encoded_size(StatusVisibility::AllowedViewers(viewers()));
+        assert_max_encoded_size(EmptyBlob);
+        assert_max_encoded_size(controllers);
+        assert_max_encoded_size(settings.clone());
+        assert_max_encoded_size(UpdateSettingsArgs {
+            canister_id: principal,
+            settings: settings.clone(),
+            sender_canister_version: Some(u64::MAX),
+        });
+        assert_max_encoded_size(CreateCanisterArgs {
+            settings: Some(settings.clone()),
+            sender_canister_version: Some(u64::MAX),
+        });
+        assert_max_encoded_size(ProvisionalCreateCanisterWithCyclesArgs {
+            amount: Some(nat.clone()),
+            settings: Some(settings),
+            specified_id: Some(principal),
+            sender_canister_version: Some(u64::MAX),
+        });
+        assert_max_encoded_size(ProvisionalTopUpCanisterArgs::new(canister_id, u128::MAX));
+        assert_max_encoded_size(SetupInitialDKGArgs {
+            node_ids: BoundedNodes::new(vec![principal; MAX_ALLOWED_NODES_COUNT]),
+            registry_version: u64::MAX,
+            subnet_id: Some(SubnetId::from(principal)),
+        });
+        assert_max_encoded_size(BitcoinGetBlockHeadersArgs {
+            start_height: u32::MAX,
+            end_height: Some(u32::MAX),
+            network: ic_btc_interface::NetworkInRequest::Mainnet,
+        });
+        assert_max_encoded_size(BitcoinGetCurrentFeePercentilesArgs {
+            network: ic_btc_interface::NetworkInRequest::Mainnet,
+        });
+        assert_max_encoded_size(SubnetInfoArgs {
+            subnet_id: principal,
+        });
+        assert_max_encoded_size(SubnetMetricsArgs {
+            subnet_id: principal,
+        });
+        assert_max_encoded_size(SubnetMetricsResponse {
+            block_height: nat.clone(),
+            num_canisters: nat.clone(),
+            canister_state_bytes: nat.clone(),
+            consumed_cycles_total: nat.clone(),
+            update_transactions_total: nat.clone(),
+            million_round_instructions_total: nat.clone(),
+        });
+        assert_max_encoded_size(NodeMetricsHistoryArgs {
+            subnet_id: principal,
+            start_at_timestamp_nanos: u64::MAX,
+        });
+        assert_max_encoded_size(NodeMetrics {
+            node_id: principal,
+            num_blocks_proposed_total: u64::MAX,
+            num_block_failures_total: u64::MAX,
+        });
+        assert_max_encoded_size(logs_range);
+        assert_max_encoded_size(FetchCanisterLogsFilter::ByTimestampNanos(logs_range));
+        assert_max_encoded_size(FetchCanisterLogsRequest {
+            canister_id: principal,
+            filter: Some(FetchCanisterLogsFilter::ByTimestampNanos(logs_range)),
+        });
+        assert_max_encoded_size(UploadChunkArgs {
+            canister_id: principal,
+            chunk: vec![0; MAX_ALLOWED_WASM_CHUNK_LENGTH],
+        });
+        assert_max_encoded_size(ClearChunkStoreArgs {
+            canister_id: principal,
+        });
+        assert_max_encoded_size(StoredChunksArgs {
+            canister_id: principal,
+        });
+        assert_max_encoded_size(TakeCanisterSnapshotArgs {
+            canister_id: principal,
+            replace_snapshot: Some(snapshot_id),
+            uninstall_code: Some(true),
+            sender_canister_version: Some(u64::MAX),
+        });
+        assert_max_encoded_size(LoadCanisterSnapshotArgs::new(
+            canister_id,
+            snapshot_id,
+            Some(u64::MAX),
+        ));
+        assert_max_encoded_size(CanisterSnapshotResponse {
+            id: snapshot_id,
+            taken_at_timestamp: u64::MAX,
+            total_size: u64::MAX,
+        });
+        assert_max_encoded_size(DeleteCanisterSnapshotArgs {
+            canister_id: principal,
+            snapshot_id,
+        });
+        assert_max_encoded_size(ListCanisterSnapshotArgs::new(canister_id));
+        assert_max_encoded_size(ReadCanisterSnapshotMetadataArgs {
+            canister_id: principal,
+            snapshot_id,
+        });
+        assert_max_encoded_size(ReadCanisterSnapshotDataArgs {
+            canister_id: principal,
+            snapshot_id,
+            kind: CanisterSnapshotDataKind::WasmChunk {
+                hash: vec![0; HASH_LENGTH],
+            },
+        });
+        assert_max_encoded_size(UploadCanisterSnapshotMetadataArgs {
+            canister_id: principal,
+            replace_snapshot: Some(snapshot_id),
+            wasm_module_size: u64::MAX,
+            globals: BoundedGlobals::new(vec![Global::V128(u128::MAX); MAX_ALLOWED_GLOBALS_COUNT]),
+            wasm_memory_size: u64::MAX,
+            stable_memory_size: u64::MAX,
+            certified_data: vec![0; MAX_ALLOWED_CERTIFIED_DATA_LENGTH],
+            global_timer: Some(GlobalTimer::Active(u64::MAX)),
+            on_low_wasm_memory_hook_status: Some(OnLowWasmMemoryHookStatus::Executed),
+        });
+        assert_max_encoded_size(UploadCanisterSnapshotMetadataResponse { snapshot_id });
+        assert_max_encoded_size(RenameCanisterArgs {
+            canister_id: principal,
+            rename_to: RenameToArgs {
+                canister_id: principal,
+                version: u64::MAX,
+                total_num_changes: u64::MAX,
+            },
+            requested_by: principal,
+            sender_canister_version: u64::MAX,
+        });
+        let cycles_consumed = CyclesConsumed {
+            memory: nat.clone(),
+            compute_allocation: nat.clone(),
+            ingress_induction: nat.clone(),
+            instructions: nat.clone(),
+            request_and_response_transmission: nat.clone(),
+            uninstall: nat.clone(),
+            canister_creation: nat.clone(),
+            http_outcalls: nat.clone(),
+            burned_cycles: nat,
+        };
+        assert_max_encoded_size(cycles_consumed.clone());
+        assert_max_encoded_size(CanisterMetricsArgs::new(canister_id));
+        assert_max_encoded_size(CanisterMetricsResult { cycles_consumed });
     }
 
     /// `is_bound_violation_error` must recognize the error of every bound, be
