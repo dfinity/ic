@@ -234,7 +234,7 @@ fn read_create_service_nervous_system_from_init_yaml(
 ) -> Result<ic_nns_governance_api::CreateServiceNervousSystem> {
     let contents = std::fs::read_to_string(path).context(format!("Unable to read {path:?}"))?;
     let configuration =
-        serde_yaml::from_str::<crate::init_config_file::friendly::SnsConfigurationFile>(&contents)
+        crate::init_config_file::friendly::SnsConfigurationFile::from_yaml(&contents)
             .map_err(|err| anyhow!("Unable to parse contents of {:?}: {}", path, err))?;
     let base_path = path.parent().context(format!(
         "Configuration file path ({path:?}) has no parent, it seems."

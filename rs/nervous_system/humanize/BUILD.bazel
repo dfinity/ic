@@ -28,6 +28,6 @@ rust_test(
         "@crate_index//:lazy_static",
         "@crate_index//:regex",
         "@crate_index//:serde",
-        "@crate_index//:serde_yaml",
+        "@crate_index//:serde-saphyr",
     ],
 )

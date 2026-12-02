@@ -92,11 +92,11 @@ registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
 rsa = { workspace = true }
 serde = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_bytes = { workspace = true }
 serde_cbor = { workspace = true }
 serde_json = { workspace = true }
 serde_regex = { workspace = true }
-serde_yaml = { workspace = true }
 setupos-image-config = { path = "../../ic_os/dev_test_tools/setupos-image-config" }
 slog = { workspace = true }
 slog-async = { workspace = true }
