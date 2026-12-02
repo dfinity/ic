@@ -76,7 +76,8 @@ fn init_logs(log_level: Level, log_file_path: &PathBuf) -> anyhow::Result<Worker
         .open(log_file_path)?;
     let file_appender = FileRotate::new(
         log_file_path,
-        AppendCount::new(usize::MAX),
+        // Keeps the 10 newest rotated files, `.1` (the newest) to `.10`.
+        AppendCount::new(10),
         // Rotates before a write once the file holds 100 MB or more.
         ContentLimit::BytesSurpassed(100_000_000 - 1),
         Compression::None,
