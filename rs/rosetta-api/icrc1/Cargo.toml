@@ -17,6 +17,7 @@ axum = { workspace = true }
 candid = { workspace = true }
 ciborium = { workspace = true }
 clap = { workspace = true }
+file-rotate = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 ic-agent = { workspace = true }
@@ -38,7 +39,6 @@ num-bigint = { workspace = true }
 num-traits = { workspace = true }
 proptest = { workspace = true }
 reqwest = { workspace = true }
-rolling-file = { workspace = true }
 rosetta-core = { path = "../common/rosetta_core" }
 rusqlite = { workspace = true, features = ["bundled"] }
 tokio-rusqlite = "0.10"

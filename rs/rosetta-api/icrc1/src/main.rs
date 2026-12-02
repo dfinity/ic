@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use clap::Parser;
+use file_rotate::{ContentLimit, FileRotate, compression::Compression, suffix::AppendCount};
 use ic_agent::{Agent, identity::AnonymousIdentity};
 use ic_base_types::PrincipalId;
 use ic_icrc_rosetta::common::storage::storage_client::TokenInfo;
@@ -68,11 +69,19 @@ fn init_logs(log_level: Level, log_file_path: &PathBuf) -> anyhow::Result<Worker
         "Could not find the parent directory of {}",
         log_file_path.display()
     )))?)?;
-    let file_appender = rolling_file::RollingFileAppender::new(
+    // `FileRotate` drops all writes when it cannot open the log file, so fail here instead.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_file_path)?;
+    let file_appender = FileRotate::new(
         log_file_path,
-        rolling_file::RollingConditionBasic::new().max_size(100_000_000),
-        usize::MAX,
-    )?;
+        AppendCount::new(usize::MAX),
+        // Rotates before a write once the file holds 100 MB or more.
+        ContentLimit::BytesSurpassed(100_000_000 - 1),
+        Compression::None,
+        None,
+    );
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
     let file_layer = tracing_subscriber::fmt::Layer::default()
         .with_target(false) // instead include file and lines in the next lines

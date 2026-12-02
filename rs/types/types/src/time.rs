@@ -260,15 +260,33 @@ impl From<Time> for SystemTime {
     }
 }
 
+/// Formats the time as a UTC date and time with 0, 3, 6 or 9 fractional digits, whichever
+/// is the fewest that represent it exactly, e.g. `2021-05-06 19:17:10.123 UTC`. Times after
+/// `2262-04-11 23:47:16.854775807 UTC` are formatted as nanoseconds, e.g. `9223372036854775808ns`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl fmt::Display for Time {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use chrono::{TimeZone, Utc};
+        use jiff::fmt::{StdFmtWrite, temporal::DateTimePrinter};
+        use jiff::{Timestamp, tz::Offset};
 
-        match self.0.try_into() {
-            Ok(signed) => write!(f, "{}", Utc.timestamp_nanos(signed)),
-            Err(_) => write!(f, "{}ns", self.0),
-        }
+        let Some(timestamp) = i64::try_from(self.0)
+            .ok()
+            .and_then(|nanos| Timestamp::from_nanosecond(nanos.into()).ok())
+        else {
+            return write!(f, "{}ns", self.0);
+        };
+        let fraction_digits = match self.0 % NANOS_PER_SEC {
+            0 => 0,
+            nanos if nanos % NANOS_PER_MILLI == 0 => 3,
+            nanos if nanos % 1_000 == 0 => 6,
+            _ => 9,
+        };
+        DateTimePrinter::new()
+            .separator(b' ')
+            .precision(Some(fraction_digits))
+            .print_datetime(&Offset::UTC.to_datetime(timestamp), StdFmtWrite(&mut *f))
+            .map_err(|_| fmt::Error)?;
+        f.write_str(" UTC")
     }
 }
 

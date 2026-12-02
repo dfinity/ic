@@ -14,7 +14,9 @@ ic-management-canister-types = { workspace = true }
 candid = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
-chrono = { workspace = true }
+
+[dev-dependencies]
+jiff = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pocket-ic = { path = "../../../../packages/pocket-ic" }

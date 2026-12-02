@@ -14,8 +14,7 @@ use crate::driver::test_env::{TestEnv, TestEnvAttribute};
 use crate::driver::test_env_api::{HasTestEnv, HasVmName, RetrieveIpv4Addr, SshSession};
 use crate::driver::test_setup::{GroupSetup, SystemTestBackend};
 use anyhow::{Result, bail};
-use chrono::Duration;
-use chrono::Utc;
+use jiff::{SignedDuration, Timestamp};
 use slog::info;
 use ssh2::Session;
 use std::fs::{self, File};
@@ -167,11 +166,10 @@ impl UniversalVm {
                     let upload = match farm.claim_file(&pot_setup.infra_group_name, &file_id)? {
                         ClaimResult::FileClaimed(file_expiration) => {
                             if let Some(expiration) = file_expiration.expiration {
-                                let now = Utc::now();
-                                let ttl = expiration - now;
+                                let ttl = expiration.duration_since(Timestamp::now());
                                 // If the file expires within a day we upload it again
                                 // to ensure it exists for at least a month.
-                                ttl < Duration::days(1)
+                                ttl < SignedDuration::from_hours(24)
                             } else {
                                 // If there's no expiration time we assume the file never expires
                                 // so we don't need to upload it again.

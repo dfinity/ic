@@ -11,8 +11,8 @@ use crate::driver::test_env::TestEnv;
 use crate::driver::test_env::{RequiredHostFeaturesFromCmdLine, TestEnvAttribute};
 use crate::driver::test_env_api::HasFarmUrl;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use ic_crypto_sha2::Sha256;
+use jiff::Timestamp;
 use reqwest::blocking::{Client, RequestBuilder, multipart};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -423,7 +423,8 @@ pub enum ClaimResult {
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
 pub struct FileExpiration {
-    pub expiration: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::util::rfc3339::zulu::option")]
+    pub expiration: Option<Timestamp>,
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
@@ -855,4 +856,99 @@ pub fn emit_vm_created_event(
         },
     );
     event.emit_log(log);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_expiration_json() {
+        for (json, nanos) in [
+            (
+                r#"{"expiration":"2024-02-29T01:02:03Z"}"#,
+                Some(1_709_168_523_000_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T01:02:03.123Z"}"#,
+                Some(1_709_168_523_123_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T01:02:03.1234Z"}"#,
+                Some(1_709_168_523_123_400_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T01:02:03.123456789Z"}"#,
+                Some(1_709_168_523_123_456_789),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T01:02:03+00:00"}"#,
+                Some(1_709_168_523_000_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T03:02:03.5+02:00"}"#,
+                Some(1_709_168_523_500_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-28T20:02:03-05:00"}"#,
+                Some(1_709_168_523_000_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29 01:02:03Z"}"#,
+                Some(1_709_168_523_000_000_000),
+            ),
+            (
+                r#"{"expiration":"2024-02-29T01:02:03+0000"}"#,
+                Some(1_709_168_523_000_000_000),
+            ),
+            (r#"{"expiration":null}"#, None),
+            (r#"{}"#, None),
+        ] {
+            let expiration: FileExpiration = serde_json::from_str(json).unwrap();
+            assert_eq!(
+                expiration.expiration.map(|t| t.as_nanosecond()),
+                nanos,
+                "{json}"
+            );
+        }
+
+        for json in [
+            r#"{"expiration":"2024-02-29T01:02:03"}"#,
+            r#"{"expiration":"Thu, 29 Feb 2024 01:02:03 +0000"}"#,
+            r#"{"expiration":1709168523}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<FileExpiration>(json).is_err(),
+                "{json}"
+            );
+        }
+
+        for (nanos, json) in [
+            (
+                1_709_168_523_000_000_000,
+                r#"{"expiration":"2024-02-29T01:02:03Z"}"#,
+            ),
+            (
+                1_709_168_523_100_000_000,
+                r#"{"expiration":"2024-02-29T01:02:03.100Z"}"#,
+            ),
+            (
+                1_709_168_523_123_400_000,
+                r#"{"expiration":"2024-02-29T01:02:03.123400Z"}"#,
+            ),
+            (
+                1_709_168_523_123_456_789,
+                r#"{"expiration":"2024-02-29T01:02:03.123456789Z"}"#,
+            ),
+        ] {
+            let expiration = FileExpiration {
+                expiration: Some(Timestamp::from_nanosecond(nanos).unwrap()),
+            };
+            assert_eq!(serde_json::to_string(&expiration).unwrap(), json);
+        }
+        assert_eq!(
+            serde_json::to_string(&FileExpiration { expiration: None }).unwrap(),
+            r#"{"expiration":null}"#
+        );
+    }
 }

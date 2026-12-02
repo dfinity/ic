@@ -9,9 +9,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
 use clap::Parser;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use jiff::Timestamp;
 use libsystemd::logging::{Priority, journal_print};
 use netdev::Interface;
 use nix::unistd::Group;
@@ -120,7 +120,9 @@ fn display_info(wait_for_keypress: bool) -> Result<()> {
 
 fn refresh_loop(wait_for_keypress: bool) -> Result<()> {
     loop {
-        let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S GMT").to_string();
+        let timestamp = Timestamp::now()
+            .strftime("%Y-%m-%d %H:%M:%S GMT")
+            .to_string();
         let prompt = wait_for_keypress.then(|| "Press ENTER to activate console".to_string());
 
         let mut screen = String::new();

@@ -651,11 +651,6 @@ canbench-rs = "0.7.0"
 candid = { version = "0.10.37" }
 candid_parser = { version = "0.4.2" }
 cargo_metadata = "0.23"
-chrono = { version = "0.4.42", default-features = false, features = [
-    "alloc",
-    "clock",
-    "serde",
-] }
 ciborium = "0.2.2"
 clap = { version = "4.5.20", features = ["derive", "string"] }
 colored = "3.1.1"
@@ -691,6 +686,7 @@ escargot = "1.0.1"
 ethnum = { version = "1.5.3", features = ["serde"] }
 evm_rpc_client = "0.4.0"
 evm_rpc_types = "3.1.0"
+file-rotate = "0.9.0"
 flate2 = "1.1.11"
 fs_extra = "1.2.0"
 futures = "0.3.33"
@@ -767,7 +763,7 @@ inotify = { version = "0.11.2", default-features = false, features = [
 insta = "1.49.0"
 ipnet = { version = "2.10.1", features = ["serde"] }
 itertools = "0.15.0"
-jiff = { version = "1.0.3", default-features = false, features = ["std"] }
+jiff = "1.0.3"
 json5 = "^1.3.8"
 jsonrpc = "0.21.1"
 k256 = { version = "0.14.0", default-features = false, features = [
@@ -883,7 +879,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 rgb = "^0.8.37"
-rolling-file = "0.2.0"
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rstest = { version = "0.28.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["fallible_uint"] }

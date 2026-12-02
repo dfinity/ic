@@ -1,5 +1,6 @@
 use base64::prelude::*;
 use clap::Parser;
+use file_rotate::{ContentLimit, FileRotate, compression::Compression, suffix::AppendCount};
 use ic_crypto_utils_threshold_sig_der::{
     parse_threshold_sig_key_from_der, parse_threshold_sig_key_from_pem_file,
 };
@@ -256,12 +257,20 @@ fn init_logging(level: Level) -> std::io::Result<WorkerGuard> {
         .with_filter(stdout_filter);
 
     // rolling file
-    let file_appender = rolling_file::RollingFileAppender::new(
-        "log/rosetta-api.log",
-        rolling_file::RollingConditionBasic::new().max_size(100_000_000),
-        usize::MAX,
-    )
-    .map_err(std::io::Error::other)?;
+    let log_file_path = Path::new("log/rosetta-api.log");
+    // `FileRotate` drops all writes when it cannot open the log file, so fail here instead.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_file_path)?;
+    let file_appender = FileRotate::new(
+        log_file_path,
+        AppendCount::new(usize::MAX),
+        // Rotates before a write once the file holds 100 MB or more.
+        ContentLimit::BytesSurpassed(100_000_000 - 1),
+        Compression::None,
+        None,
+    );
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
     let file_layer = tracing_subscriber::fmt::Layer::default()
         .with_target(false) // instead include file and lines in the next lines

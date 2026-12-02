@@ -410,8 +410,7 @@ pub async fn persist_metrics(
     const ES_URL: &str =
         "https://elasticsearch.testnet.dfinity.network/ci-consensus-performance-test/_doc";
 
-    let timestamp =
-        chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339();
+    let timestamp = ic_system_test_driver::util::rfc3339::to_rfc3339(jiff::Timestamp::now());
 
     let json_report = serde_json::json!(
         {

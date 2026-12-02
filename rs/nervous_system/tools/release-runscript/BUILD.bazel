@@ -15,10 +15,10 @@ rust_binary(
     deps = [
         # Keep sorted.
         "@crate_index//:anyhow",
-        "@crate_index//:chrono",
         "@crate_index//:clap",
         "@crate_index//:colored",
         "@crate_index//:itertools",
+        "@crate_index//:jiff",
         "@crate_index//:url",
     ],
 )

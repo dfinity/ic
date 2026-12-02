@@ -9,7 +9,6 @@ documentation.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 canister-test = { path = "../../../rust_canisters/canister_test" }
-chrono = { workspace = true }
 futures = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../../types/base_types" }
@@ -28,6 +27,7 @@ ic-types = { path = "../../../types/types" }
 ic_consensus_system_test_utils = { path = "../utils" }
 ic_consensus_threshold_sig_system_test_utils = { path = "./utils" }
 itertools = { workspace = true }
+jiff = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 registry-canister = { path = "../../../registry/canister" }

@@ -26,7 +26,6 @@ build-info = { workspace = true }
 async-trait = { workspace = true }
 candid = { workspace = true }
 candid_parser = { workspace = true }
-chrono = { workspace = true }
 cycles-minting-canister = { path = "../cmc" }
 futures = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
@@ -85,7 +84,6 @@ lazy_static = { workspace = true }
 maplit = { workspace = true }
 mockall = { workspace = true }
 num-traits = { workspace = true }
-prometheus-parse = { workspace = true }
 prost = { workspace = true }
 rust_decimal = { workspace = true }
 rust_decimal_macros = { workspace = true }
@@ -96,6 +94,7 @@ rand_chacha = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
 strum_macros = { workspace = true }
 strum = { workspace = true }
+time = { workspace = true }
 comparable = { workspace = true, features = ["derive"] }
 canbench-rs = { workspace = true, optional = true }
 
@@ -125,6 +124,7 @@ ic-nns-governance-protobuf-generator = { path = "./protobuf_generator" }
 ic-test-utilities-compare-dirs = { path = "../../test_utilities/compare_dirs" }
 local_key = { path = "../../tla_instrumentation/local_key" }
 pretty_assertions = { workspace = true }
+prometheus-parse = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 tla_instrumentation = { path = "../../tla_instrumentation/tla_instrumentation" }

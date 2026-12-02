@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Fixed
+- Rotate the log file (`--log-file`) once it holds 100 MB. Previously the first rotation never finished: no further lines were written to the log file, and the thread writing it kept a CPU core busy. Rotated files get the suffixes `.1`, `.2` and so on, newest first, and are kept
 - Reject transactions that call a canister other than the ledger of the requested network, or a method that `/construction/payloads` does not produce, or that do not set `created_at_time`, in `/construction/parse`, `/construction/hash`, `/construction/combine` and `/construction/submit`. Previously, parse, hash and combine accepted a call to any canister and parse described it in the token of the requested network. Without `created_at_time`, the ledger does not deduplicate the envelopes of a transaction, so it could be executed once per envelope
 - Reject transactions whose envelopes carry different calls in `/construction/parse`, `/construction/hash`, `/construction/combine` and `/construction/submit`. Previously, parse described only the first envelope while submit sent the currently valid envelope that expires last, so the call that was sent need not be the one that was described
 - Bound the cardinality of HTTP metric labels: requests are labelled with their route template, requests to unknown paths are recorded under a single `UNMATCHED` endpoint label and non-standard HTTP methods under a single `OTHER` method label ([#12084](https://github.com/dfinity/ic/pull/12084))
