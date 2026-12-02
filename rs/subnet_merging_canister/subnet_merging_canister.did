@@ -77,7 +77,8 @@ service : (InitArgs) -> {
   // Only for whitelisted principals.
   get_staged_sizes : () -> (vec record { Artifact; nat64 }) query;
   // Validates the staged artifacts as those of the merge of the source subnet
-  // into the destination subnet and records them, keyed by the source subnet.
+  // into the destination subnet, records the merge (what `get_merge` returns),
+  // keyed by the source subnet, and discards the staged artifacts.
   // Traps, recording nothing, if they are invalid, or if the caller changes
   // them before the validation, which takes several messages, completes.
   // Only for whitelisted principals.

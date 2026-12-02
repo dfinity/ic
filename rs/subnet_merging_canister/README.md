@@ -1,7 +1,7 @@
 # Subnet Merging Canister
 
-This canister records the artifacts of subnet merges, after checking them
-against each other and against the registry, so that everyone can rely on the
+This canister records subnet merges, after checking their artifacts against
+each other and against the registry, so that everyone can rely on the
 destination subnet of a recorded merge having been recovered from the merge of
 the last states of the two subnets.
 
@@ -86,9 +86,10 @@ calls. As the registry versions are given, each check takes a fixed number of
 deleted, so `source_deletion_registry_version` cannot be looked up instead.
 
 If any check fails, `submit_merge` traps, recording nothing and keeping the
-artifacts staged. Otherwise, it records the artifacts in stable memory, keyed by
+artifacts staged. Otherwise, it records the merge in stable memory, keyed by
 the source subnet ID (which is unique, as the source subnet is deleted after the
-merge), and discards them from the staging area.
+merge), and discards the staged artifacts. A recorded merge consists of what
+`get_merge` returns; the artifacts themselves are not kept.
 
 To keep `submit_merge` cheap, `append_chunk` computes the root hash of each
 manifest as it is staged, hashing each sub-manifest (1 MiB of its encoding) as
@@ -102,7 +103,8 @@ For mainnet-sized states, the checks still take more instructions than a single
 message may. `submit_merge` therefore runs them in steps, calling the canister
 itself (the hidden method `noop`) after each, so that each step runs in a
 message of its own. As the state of the canister is persisted at each of these
-calls, only the last step changes it, by recording the merge. Each step checks
+calls, only the last step changes it, by recording the merge and discarding
+the staged artifacts. Each step checks
 that the caller did not change the staged artifacts since `submit_merge` was
 called, and `submit_merge` traps if the caller did. The test
 `records_mainnet_sized_merges_within_the_instruction_limit` checks that each

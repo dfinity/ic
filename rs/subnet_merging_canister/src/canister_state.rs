@@ -4,7 +4,7 @@
 //! configuration is set anew on every upgrade, and an upgrade discards
 //! everything staged. The recorded merges are kept in stable memory.
 
-use crate::{Artifact, Merge, MergeArtifacts};
+use crate::{Artifact, Merge};
 use candid::{Decode, Encode, Principal};
 use ic_stable_structures::{
     BTreeMap as StableBTreeMap, DefaultMemoryImpl, Storable,
@@ -68,18 +68,10 @@ thread_local! {
         RefCell::new(MemoryManager::init(DefaultMemoryImpl::default()));
 
     /// The CUPs of each recorded merge, keyed by the source subnet of the
-    /// merge, which is deleted afterwards and thus merged at most once. Kept
-    /// apart from `MERGE_ARTIFACTS` so that they can be looked up without
-    /// loading the artifacts.
+    /// merge, which is deleted afterwards and thus merged at most once.
     static MERGES: RefCell<StableBTreeMap<Principal, Merge, Memory>> =
         RefCell::new(StableBTreeMap::init(
             MEMORY_MANAGER.with_borrow(|m| m.get(MemoryId::new(0))),
-        ));
-
-    /// The artifacts of each recorded merge, keyed like `MERGES`.
-    static MERGE_ARTIFACTS: RefCell<StableBTreeMap<Principal, MergeArtifacts, Memory>> =
-        RefCell::new(StableBTreeMap::init(
-            MEMORY_MANAGER.with_borrow(|m| m.get(MemoryId::new(1))),
         ));
 }
 
@@ -186,31 +178,8 @@ pub(crate) fn staged_sizes(caller: Principal) -> Vec<(Artifact, u64)> {
     })
 }
 
-/// Removes and returns the artifacts `caller` has staged, if all of them are.
-pub(crate) fn take_staged(caller: Principal) -> Result<MergeArtifacts, String> {
-    let mut staged = STAGED
-        .with_borrow_mut(|staged| staged.remove(&caller))
-        .unwrap_or_default()
-        .artifacts;
-    let mut take = |artifact| {
-        staged
-            .remove(&artifact)
-            .map(|staged_artifact| staged_artifact.bytes)
-            .ok_or_else(|| format!("{artifact:?} is not staged."))
-    };
-    Ok(MergeArtifacts {
-        source_cup: take(Artifact::SourceCup)?,
-        source_manifest: take(Artifact::SourceManifest)?,
-        destination_cup: take(Artifact::DestinationCup)?,
-        destination_manifest: take(Artifact::DestinationManifest)?,
-        merged_manifest: take(Artifact::MergedManifest)?,
-    })
-}
-
-pub(crate) fn record_merge(source_subnet_id: Principal, merge: Merge, artifacts: MergeArtifacts) {
+pub(crate) fn record_merge(source_subnet_id: Principal, merge: Merge) {
     MERGES.with_borrow_mut(|merges| merges.insert(source_subnet_id, merge));
-    MERGE_ARTIFACTS
-        .with_borrow_mut(|merge_artifacts| merge_artifacts.insert(source_subnet_id, artifacts));
 }
 
 pub(crate) fn get_merge(source_subnet_id: &Principal) -> Option<Merge> {
@@ -228,22 +197,6 @@ impl Storable for Merge {
 
     fn from_bytes(bytes: Cow<[u8]>) -> Self {
         Decode!(&bytes, Self).expect("failed to decode a merge")
-    }
-
-    const BOUND: Bound = Bound::Unbounded;
-}
-
-impl Storable for MergeArtifacts {
-    fn to_bytes(&self) -> Cow<'_, [u8]> {
-        Cow::Owned(Encode!(self).expect("failed to encode merge artifacts"))
-    }
-
-    fn into_bytes(self) -> Vec<u8> {
-        self.to_bytes().into_owned()
-    }
-
-    fn from_bytes(bytes: Cow<[u8]>) -> Self {
-        Decode!(&bytes, Self).expect("failed to decode merge artifacts")
     }
 
     const BOUND: Bound = Bound::Unbounded;
