@@ -465,7 +465,6 @@ checksum = "515c4fa7c8247e02225201e31986552d903af033c8108a554a48af750eb6df7d"
 dependencies = [
  "alloy-primitives",
  "alloy-rlp",
- "k256 0.13.4",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -546,7 +545,6 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap 2.14.2",
  "itoa",
- "k256 0.13.4",
  "paste",
  "rand 0.9.5",
  "ruint",
