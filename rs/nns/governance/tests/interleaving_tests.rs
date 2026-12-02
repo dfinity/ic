@@ -6,7 +6,7 @@ use common::{increase_dissolve_delay_raw, set_dissolve_delay_raw};
 use fixtures::{NNS, NNSBuilder, NeuronBuilder, principal};
 use futures::{StreamExt, channel::mpsc, future::FutureExt};
 use ic_nervous_system_canisters::ledger::IcpLedger;
-use ic_nervous_system_common::E8;
+use ic_nervous_system_common::{E8, ONE_DAY_SECONDS};
 use ic_neurons_fund::{
     NeuronsFundParticipationLimits, PolynomialMatchingFunction, SerializableFunction,
 };
@@ -164,9 +164,6 @@ fn test_cant_increase_dissolve_delay_while_disbursing() {
     });
 }
 
-/// Anyone may refresh a neuron. While a refresh waits for the ledger to report
-/// the balance of the neuron's account, the neuron's controller must still be
-/// able to manage the neuron, as long as the balance equals the neuron's stake.
 #[test]
 fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed() {
     // Step 1: Prepare the world.
@@ -175,8 +172,9 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
     let owner = principal(1);
     let refresher = principal(2);
 
-    // The channel lets the main thread decide when the refresh's ledger calls
-    // complete.
+    // This tells the test when Ledger receives a request, and lets the test
+    // control the reply (in particular, when). See InterleavingTestLedger for
+    // details.
     #[allow(clippy::disallowed_methods)]
     let (tx, mut rx) = mpsc::unbounded::<LedgerControlMessage>();
     let finish_tx = tx.clone();
@@ -184,10 +182,10 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
     let nns = NNSBuilder::new()
         .add_neuron(
             NeuronBuilder::new(neuron_id_u64, 10 * E8, owner)
-                .set_dissolve_state(Some(DissolveState::DissolveDelaySeconds(86400))),
+                .set_dissolve_state(Some(DissolveState::DissolveDelaySeconds(ONE_DAY_SECONDS))),
         )
-        .add_ledger_transform(Box::new(move |l| {
-            Arc::new(InterleavingTestLedger::new(l, tx))
+        .add_ledger_transform(Box::new(move |ledger| {
+            Arc::new(InterleavingTestLedger::new(ledger, tx))
         }))
         .set_economics(NetworkEconomics::default())
         .create();
@@ -218,11 +216,11 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
             .add_neuron(neuron)
             .expect("Could not add neuron!");
         let refresh = ManageNeuron {
-            id: None,
             neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(neuron_id)),
             command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
                 by: Some(By::NeuronIdOrSubaccount(Empty {})),
             })),
+            id: None,
         };
         let refresh_response = tokio_test::block_on(boxed.manage_neuron(&refresher, &refresh));
         assert_matches!(
@@ -252,7 +250,7 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
 
     // Step 3.2: The controller can manage the neuron.
     let increase_dissolve_delay_response =
-        increase_dissolve_delay_raw(governance, &owner, neuron_id, 1)
+        increase_dissolve_delay_raw(governance, &owner, neuron_id, /* seconds = */ 1)
             .now_or_never()
             .unwrap();
     assert_matches!(
@@ -266,13 +264,12 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
         continue_refreshing.send(Ok(())).is_ok(),
         "Error in trying to continue refreshing",
     );
+    // The refresh makes no further ledger calls, because the balance equals the
+    // neuron's stake.
     tokio_test::block_on(async {
-        while let Some((_msg, tx)) = rx.next().await {
-            assert!(
-                tx.send(Ok(())).is_ok(),
-                "Error in trying to continue refreshing",
-            );
-        }
+        if let Some((next_ledger_request, _send_reply)) = rx.next().await {
+            panic!("{next_ledger_request:?}");
+        };
     });
     refresh_thread
         .join()
