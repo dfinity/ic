@@ -2,6 +2,7 @@ use candid::CandidType;
 use candid::Principal;
 use schema_versions::v1::RateLimitRule;
 use serde::{Deserialize, Serialize};
+mod humantime;
 mod schema_versions;
 pub use schema_versions::v1;
 

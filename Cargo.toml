@@ -705,7 +705,6 @@ hmac = "^0.13"
 http = "1.5.0"
 http-body = "1.0.1"
 http-body-util = "0.1.5"
-humantime = "2.4"
 hyper = { version = "1.6.0", features = ["full"] }
 hyper-rustls = { version = "0.27.5", default-features = false, features = [
     "http1",
@@ -768,6 +767,7 @@ inotify = { version = "0.11.2", default-features = false, features = [
 insta = "1.49.0"
 ipnet = { version = "2.10.1", features = ["serde"] }
 itertools = "0.15.0"
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 json5 = "^1.3.8"
 jsonrpc = "0.21.1"
 k256 = { version = "0.14.0", default-features = false, features = [

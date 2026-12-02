@@ -4,6 +4,7 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use std::{collections::VecDeque, str::FromStr};
 
+mod humantime;
 pub mod serde;
 
 #[cfg(test)]

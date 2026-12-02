@@ -1,6 +1,5 @@
 use candid::Principal;
 use clap::{ArgGroup, Args, Parser};
-use humantime::parse_duration;
 use ic_bn_lib::{
     http::{
         client::cli::HttpClientCli,
@@ -12,6 +11,7 @@ use ic_bn_lib::{
 };
 use ic_config::crypto::CryptoConfig;
 use ic_types::CanisterId;
+use jiff::{SpanRelativeTo, fmt::friendly::SpanParser};
 use std::time::Duration;
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -463,4 +463,213 @@ pub struct Misc {
 
 fn parse_crypto_config(arg: &str) -> Result<CryptoConfig, serde_json::Error> {
     serde_json::from_str(arg)
+}
+
+/// Parses a duration in jiff's "friendly" format, e.g. `30s`, `1h 30m` or `2 days`.
+/// Days are 24 hours long and `0` means zero. Months and years are rejected, since their
+/// lengths vary.
+fn parse_duration(s: &str) -> Result<Duration, jiff::Error> {
+    if s == "0" {
+        return Ok(Duration::ZERO);
+    }
+
+    let span = SpanParser::new().parse_span(s.trim())?;
+    Duration::try_from(span.to_duration(SpanRelativeTo::days_are_24_hours())?)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// Inputs and their parsed durations.
+    const DURATIONS: &[(&str, Duration)] = &[
+        ("1s", Duration::new(1, 0)),
+        ("4s", Duration::new(4, 0)),
+        ("5s", Duration::new(5, 0)),
+        ("10s", Duration::new(10, 0)),
+        ("30s", Duration::new(30, 0)),
+        ("60s", Duration::new(60, 0)),
+        ("10m", Duration::new(600, 0)),
+        ("1h", Duration::new(3600, 0)),
+        ("17nsec", Duration::new(0, 17)),
+        ("17nanos", Duration::new(0, 17)),
+        ("33ns", Duration::new(0, 33)),
+        ("3usec", Duration::new(0, 3000)),
+        ("78us", Duration::new(0, 78_000)),
+        ("163µs", Duration::new(0, 163_000)),
+        ("31msec", Duration::new(0, 31_000_000)),
+        ("31millis", Duration::new(0, 31_000_000)),
+        ("6ms", Duration::new(0, 6_000_000)),
+        ("3000s", Duration::new(3000, 0)),
+        ("300sec", Duration::new(300, 0)),
+        ("300secs", Duration::new(300, 0)),
+        ("50seconds", Duration::new(50, 0)),
+        ("1second", Duration::new(1, 0)),
+        ("100m", Duration::new(6000, 0)),
+        ("12min", Duration::new(720, 0)),
+        ("12mins", Duration::new(720, 0)),
+        ("1minute", Duration::new(60, 0)),
+        ("7minutes", Duration::new(420, 0)),
+        ("2h", Duration::new(7200, 0)),
+        ("7hr", Duration::new(25_200, 0)),
+        ("7hrs", Duration::new(25_200, 0)),
+        ("1hour", Duration::new(3600, 0)),
+        ("24hours", Duration::new(86_400, 0)),
+        ("1day", Duration::new(86_400, 0)),
+        ("2days", Duration::new(172_800, 0)),
+        ("365d", Duration::new(31_536_000, 0)),
+        ("1week", Duration::new(604_800, 0)),
+        ("7weeks", Duration::new(4_233_600, 0)),
+        ("104wks", Duration::new(62_899_200, 0)),
+        ("100wk", Duration::new(60_480_000, 0)),
+        ("52w", Duration::new(31_449_600, 0)),
+        ("4d", Duration::new(345_600, 0)),
+        ("7 days", Duration::new(604_800, 0)),
+        ("2 weeks", Duration::new(1_209_600, 0)),
+        (" 1s", Duration::new(1, 0)),
+        ("1s ", Duration::new(1, 0)),
+        ("1 s", Duration::new(1, 0)),
+        ("1h 30m", Duration::new(5400, 0)),
+        ("1h30m", Duration::new(5400, 0)),
+        ("  1h   30m  ", Duration::new(5400, 0)),
+        ("1\ts", Duration::new(1, 0)),
+        ("1\ns", Duration::new(1, 0)),
+        ("2h 37min", Duration::new(9420, 0)),
+        ("20 min 17 nsec ", Duration::new(1200, 17)),
+        ("1 hour 1 second", Duration::new(3601, 0)),
+        ("0", Duration::new(0, 0)),
+        ("0s", Duration::new(0, 0)),
+        ("0.0s", Duration::new(0, 0)),
+        ("0ns", Duration::new(0, 0)),
+        ("0 days", Duration::new(0, 0)),
+        ("1.5s", Duration::new(1, 500_000_000)),
+        ("0.5h", Duration::new(1800, 0)),
+        ("2.5h", Duration::new(9000, 0)),
+        ("4.2s", Duration::new(4, 200_000_000)),
+        ("1.123456789s", Duration::new(1, 123_456_789)),
+        ("1.000000000s", Duration::new(1, 0)),
+        ("3.1us", Duration::new(0, 3100)),
+        ("31.000001ms", Duration::new(0, 31_000_001)),
+        ("12.1min", Duration::new(726, 0)),
+    ];
+
+    #[test]
+    fn test_parse_duration() {
+        for (input, expected) in DURATIONS {
+            assert_eq!(
+                parse_duration(input).ok(),
+                Some(*expected),
+                "input: {input:?}"
+            );
+        }
+
+        for input in [
+            "",
+            " ",
+            "\r",
+            "\0",
+            "abc",
+            "s",
+            "1",
+            "123",
+            "00",
+            " 0",
+            "0 ",
+            "10 months 1",
+            "-1s",
+            "1s-",
+            "1~",
+            "1Nå",
+            "1s 1",
+            "222nsec221nanosmsec7s5msec572s",
+            "1H",
+            "1S",
+            "1Min",
+            "1mo",
+            "1μs",
+            "10nights",
+            "1sec_",
+            "1 m s",
+            "1.0000000002s",
+            "0.000123456789s",
+            "1.s",
+            "1..s",
+            ".1s",
+            ".",
+            "17.5nsec",
+            "0.00000005d",
+            "18446744073709551616s",
+            "18446744073709551615s 1s",
+            "100000000000000000000ns",
+            "100000000000000000000s",
+            "10000000000000000000m",
+            "1000000000000000000h",
+            "100000000000000000d",
+            "10000000000000000w",
+            "1000000000000000M",
+            "10000000000000y",
+            "584542046091y",
+        ] {
+            assert!(parse_duration(input).is_err(), "input: {input:?}");
+        }
+    }
+
+    #[test]
+    fn test_parse_duration_rejects_months_and_years() {
+        for input in ["1M", "1mo", "2 months", "1y", "1 year", "1y 1s"] {
+            assert!(parse_duration(input).is_err(), "input: {input:?}");
+        }
+    }
+
+    #[test]
+    fn test_duration_defaults() {
+        let cli = Cli::parse_from([
+            "",
+            "--listen-http-port",
+            "111",
+            "--registry-local-store-path",
+            "/tmp",
+        ]);
+
+        assert_eq!(
+            cli.registry.registry_min_version_age,
+            Duration::from_secs(10)
+        );
+        assert_eq!(cli.health.health_check_interval, Duration::from_secs(1));
+        assert_eq!(cli.health.health_update_interval, Duration::from_secs(5));
+        assert_eq!(cli.health.health_check_timeout, Duration::from_secs(4));
+        assert_eq!(
+            cli.health.health_membership_fetch_interval,
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            cli.obs.obs_log_websocket_idle_timeout,
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            cli.obs.obs_log_anonymization_poll_interval,
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            cli.rate_limiting.rate_limit_generic_poll_interval,
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            cli.rate_limiting.rate_limit_generic_tti,
+            Duration::from_secs(3600)
+        );
+        assert_eq!(cli.cache.cache_ttl, Duration::from_secs(1));
+        assert_eq!(
+            cli.subnet_read_state_cache.subnet_read_state_cache_ttl,
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            cli.subnet_read_state_cache
+                .subnet_read_state_cache_body_timeout,
+            Duration::from_secs(10)
+        );
+        assert_eq!(cli.bouncer.bouncer_ban_time, Duration::from_secs(600));
+        assert_eq!(cli.bouncer.bouncer_bucket_ttl, Duration::from_secs(30));
+        assert_eq!(cli.bouncer.bouncer_apply_interval, Duration::from_secs(1));
+    }
 }

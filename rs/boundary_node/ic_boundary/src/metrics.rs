@@ -1,6 +1,6 @@
 use std::{
     sync::{Arc, RwLock},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 use anyhow::Error;
@@ -15,7 +15,6 @@ use axum::{
 use bytes::Bytes;
 use candid::Principal;
 use http::header::CONTENT_TYPE;
-use humantime::format_rfc3339;
 use ic_bn_lib::{http::server::conn::ConnInfo, tasks::Run};
 use ic_bn_lib::{
     http::{body::CountingBody, cache::CacheStatus, http_version},
@@ -31,6 +30,7 @@ use ic_bn_lib::{
     pubsub::Broker,
 };
 use ic_types::{CanisterId, SubnetId, messages::ReplicaHealthStatus};
+use jiff::Timestamp;
 use serde_json::json;
 use sha3::{Digest, Sha3_256};
 use tikv_jemalloc_ctl::{epoch, stats};
@@ -661,7 +661,7 @@ pub async fn metrics_middleware(
             .zip(canister_id)
             .and_then(|(broker, id)| broker.topic_get(&id))
         {
-            let ts = format_rfc3339(SystemTime::now()).to_string();
+            let ts = format_timestamp(Timestamp::now());
             let client_id = hash_fn(&format!("{sender}{remote_addr}"));
 
             let msg = json!({
@@ -692,6 +692,16 @@ pub async fn metrics_middleware(
     });
 
     Response::from_parts(parts, body)
+}
+
+/// Formats `ts` in RFC 3339 format in UTC with nine fractional digits, or none if they're all
+/// zero, e.g. `2024-02-29T23:59:59.500000000Z` or `2000-02-29T00:00:00Z`.
+fn format_timestamp(ts: Timestamp) -> String {
+    if ts.subsec_nanosecond() == 0 {
+        ts.to_string()
+    } else {
+        format!("{ts:.9}")
+    }
 }
 
 #[derive(Clone)]
@@ -855,5 +865,38 @@ mod test {
         assert_eq!(no_ids, NODES.len());
 
         Ok(())
+    }
+
+    #[test]
+    fn test_format_timestamp() {
+        for ((secs, nanos), expected) in [
+            ((0, 0), "1970-01-01T00:00:00Z"),
+            ((0, 1), "1970-01-01T00:00:00.000000001Z"),
+            ((1_700_000_000, 0), "2023-11-14T22:13:20Z"),
+            ((1_700_000_000, 1), "2023-11-14T22:13:20.000000001Z"),
+            (
+                (1_700_000_000, 123_000_000),
+                "2023-11-14T22:13:20.123000000Z",
+            ),
+            (
+                (1_700_000_000, 999_999_999),
+                "2023-11-14T22:13:20.999999999Z",
+            ),
+            (
+                (1_709_251_199, 500_000_000),
+                "2024-02-29T23:59:59.500000000Z",
+            ),
+            ((951_782_400, 0), "2000-02-29T00:00:00Z"),
+            ((4_102_444_800, 10), "2100-01-01T00:00:00.000000010Z"),
+            (
+                (253_402_207_199, 999_999_999),
+                "9999-12-30T21:59:59.999999999Z",
+            ),
+        ] {
+            assert_eq!(
+                format_timestamp(Timestamp::new(secs, nanos).unwrap()),
+                expected
+            );
+        }
     }
 }
