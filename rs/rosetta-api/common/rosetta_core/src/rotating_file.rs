@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 /// `<path>.<keep>`, then renames the file to `<path>.1` and starts a new one. Rotated files that
 /// don't exist, for example because something deleted them, are skipped.
 ///
-/// A write fails if the rotation it starts fails, and the next write resumes the rotation at the
-/// step that failed, so a retry never renames a file a second time.
+/// If a rotation fails, the write still appends to the current file, and the next write resumes
+/// the rotation at the step that failed, so no file is renamed twice. The first of a run of
+/// failed rotations prints a warning to stderr.
 pub struct RotatingFile {
     path: PathBuf,
     file: File,
@@ -22,6 +23,8 @@ pub struct RotatingFile {
     /// The step at which an unfinished rotation resumes: `n` from `keep` down to 1 renames into
     /// `<path>.<n>`, and 0 starts the new file.
     rotation_step: Option<usize>,
+    /// Whether the last rotation attempt failed.
+    rotation_failed: bool,
     rename: fn(&Path, &Path) -> io::Result<()>,
     open: fn(&Path) -> io::Result<File>,
 }
@@ -45,6 +48,7 @@ impl RotatingFile {
             max_bytes,
             keep,
             rotation_step: None,
+            rotation_failed: false,
             rename: rename_if_exists,
             open: open_for_append,
         })
@@ -78,7 +82,17 @@ impl RotatingFile {
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.len >= self.max_bytes {
-            self.rotate()?;
+            match self.rotate() {
+                Ok(()) => self.rotation_failed = false,
+                Err(err) if !self.rotation_failed => {
+                    self.rotation_failed = true;
+                    eprintln!(
+                        "WARNING: failed to rotate {}, appending to the current file: {err}",
+                        self.path.display()
+                    );
+                }
+                Err(_) => {}
+            }
         }
         self.file.write_all(buf)?;
         self.len += buf.len() as u64;
@@ -205,14 +219,15 @@ mod tests {
             file.write_all(text.as_bytes()).unwrap();
         }
 
+        // The file is renamed to `log.1` before opening the new one fails, so `d` to `f` are
+        // appended to `log.1`.
         FAILING_OPENS.set(3);
-        for text in ["d", "e", "f"] {
-            assert!(file.write_all(text.as_bytes()).is_err());
+        for text in ["d", "e", "f", "g"] {
+            file.write_all(text.as_bytes()).unwrap();
         }
-        file.write_all(b"g").unwrap();
         assert_eq!(
             contents(dir.path(), 4),
-            [some(&["g", "c", "b", "a"]), vec![None]].concat()
+            [some(&["g", "cdef", "b", "a"]), vec![None]].concat()
         );
     }
 
@@ -225,14 +240,14 @@ mod tests {
                 file.write_all(text.as_bytes()).unwrap();
             }
 
+            // While the renames fail, `d` and `e` are appended to the current file.
             FAILING_RENAMES_TO.set((failing_rename, 2));
-            for text in ["d", "e"] {
-                assert!(file.write_all(text.as_bytes()).is_err(), "{failing_rename}");
+            for text in ["d", "e", "f"] {
+                file.write_all(text.as_bytes()).unwrap();
             }
-            file.write_all(b"f").unwrap();
             assert_eq!(
                 contents(dir.path(), 4),
-                [some(&["f", "c", "b", "a"]), vec![None]].concat(),
+                [some(&["f", "cde", "b", "a"]), vec![None]].concat(),
                 "{failing_rename}"
             );
         }
