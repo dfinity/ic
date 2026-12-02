@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Approving the same node again renews the approval.
+/// How long an approval is valid.
 pub(crate) const APPROVAL_LIFETIME: Duration = Duration::from_secs(ONE_DAY_SECONDS);
 
 /// Bounds memory. When full, the oldest approval is dropped. Above the largest
