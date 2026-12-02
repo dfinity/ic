@@ -1870,9 +1870,9 @@ pub trait HasPublicApiUrl: HasTestEnv + Send + Sync {
             );
         }
 
-        let cbor_response =
-            serde_cbor::from_slice(&body).context("the status response is not encoded as CBOR")?;
-        serde_cbor::value::from_value::<HttpStatusResponse>(cbor_response)
+        let cbor_response = serde_cbor_2::from_slice(&body)
+            .context("the status response is not encoded as CBOR")?;
+        serde_cbor_2::value::from_value::<HttpStatusResponse>(cbor_response)
             .context("failed to deserialize the status response to HttpStatusResponse")
     }
 

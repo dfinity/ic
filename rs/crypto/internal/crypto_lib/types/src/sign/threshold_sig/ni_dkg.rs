@@ -36,7 +36,7 @@ impl TryFrom<&InitialNiDkgTranscriptRecord> for CspNiDkgTranscript {
     fn try_from(
         initial_ni_dkg_transcript_record: &InitialNiDkgTranscriptRecord,
     ) -> Result<Self, Self::Error> {
-        serde_cbor::from_slice(&initial_ni_dkg_transcript_record.internal_csp_transcript)
+        serde_cbor_2::from_slice(&initial_ni_dkg_transcript_record.internal_csp_transcript)
             .map_err(|e| format!("Error deserializing CspNiDkgTranscript: {e}"))
     }
 }

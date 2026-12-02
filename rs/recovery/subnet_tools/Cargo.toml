@@ -19,7 +19,7 @@ ic-registry-subnet-type = { path = "../../registry/subnet_type" }
 ic-state-manager = { path = "../../state_manager" }
 ic-state-tool = { path = "../../state_tool" }
 ic-types = { path = "../../types/types" }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 slog = { workspace = true }
 url = { workspace = true }
 

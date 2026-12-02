@@ -25,7 +25,7 @@ system_test(
         "@crate_index//:assert_matches",
         "@crate_index//:candid",
         "@crate_index//:leb128",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 

@@ -61,8 +61,8 @@ mod tests {
             ingress: IngressPayload::from(vec![ingress_0]),
             ..BatchPayload::default()
         };
-        let vec = serde_cbor::ser::to_vec(&batch_payload_0).unwrap();
-        let batch_payload_1: BatchPayload = serde_cbor::de::from_slice(&vec).unwrap();
+        let vec = serde_cbor_2::ser::to_vec(&batch_payload_0).unwrap();
+        let batch_payload_1: BatchPayload = serde_cbor_2::de::from_slice(&vec).unwrap();
         assert_eq!(batch_payload_0, batch_payload_1);
     }
 
@@ -79,8 +79,8 @@ mod tests {
             ic_types::crypto::crypto_hash,
             BlockPayload::Data(DataPayload::new_empty(Height::from(0))),
         );
-        let vec = serde_cbor::ser::to_vec(&payload_0).unwrap();
-        let payload_1: Payload = serde_cbor::de::from_slice(&vec).unwrap();
+        let vec = serde_cbor_2::ser::to_vec(&payload_0).unwrap();
+        let payload_1: Payload = serde_cbor_2::de::from_slice(&vec).unwrap();
         // this compares UID according to Eq instance of Payload.
         assert_eq!(payload_0, payload_1);
         // this compares actual payload.
@@ -105,8 +105,8 @@ mod tests {
                 idkg: None,
             }),
         );
-        let vec = serde_cbor::ser::to_vec(&payload_0).unwrap();
-        let payload_1: Payload = serde_cbor::de::from_slice(&vec).unwrap();
+        let vec = serde_cbor_2::ser::to_vec(&payload_0).unwrap();
+        let payload_1: Payload = serde_cbor_2::de::from_slice(&vec).unwrap();
         // this compares UID according to Eq instance of Payload.
         assert_eq!(payload_0, payload_1);
         // this compares actual payload.

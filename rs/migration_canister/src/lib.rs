@@ -5,7 +5,7 @@ use candid::{CandidType, Principal, Reserved};
 use ic_cdk_timers::set_timer_interval_serial;
 use ic_stable_structures::{Storable, storable::Bound};
 use serde::{Deserialize, Serialize};
-use serde_cbor::{from_slice, to_vec};
+use serde_cbor_2::{from_slice, to_vec};
 use std::{borrow::Cow, fmt::Display, time::Duration};
 use strum_macros::Display;
 

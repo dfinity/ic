@@ -45,7 +45,7 @@ rosetta-core = { path = "../common/rosetta_core" }
 rusqlite = { workspace = true, features = ["bundled"] }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
