@@ -865,6 +865,12 @@ mod tests {
     #[test]
     fn file_expiration_json() {
         for (json, nanos) in [
+            // The format Farm sends: the expiry date of the file's S3 object, which is always
+            // midnight UTC, as aeson encodes it.
+            (
+                r#"{"expiration":"2027-01-02T00:00:00Z"}"#,
+                Some(1_798_848_000_000_000_000),
+            ),
             (
                 r#"{"expiration":"2024-02-29T01:02:03Z"}"#,
                 Some(1_709_168_523_000_000_000),
