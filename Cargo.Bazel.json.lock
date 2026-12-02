@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "bc475764ec09fc029c8aa098d7d1cba0538a1019883a497466cfe2fcf21d8c93",
+  "checksum": "193124d8653bbf687e1ed491628dc5f551c2f1984522943016045c4d5cc19630",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -17426,8 +17426,8 @@
             "target": "indoc"
           },
           {
-            "id": "paste 1.0.15",
-            "target": "paste"
+            "id": "pastey 0.2.3",
+            "target": "pastey"
           },
           {
             "id": "proptest-derive 0.9.0",
@@ -38671,6 +38671,35 @@
         }
       ],
       "version": "1.0.15"
+    },
+    "pastey 0.2.3": {
+      "common_attrs": {
+        "edition": "2018"
+      },
+      "library_target_name": "pastey",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "pastey",
+      "package_url": "https://github.com/as1100k/pastey",
+      "repository": {
+        "Http": {
+          "sha256": "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4",
+          "url": "https://static.crates.io/crates/pastey/0.2.3/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "pastey",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.3"
     },
     "pbkdf2 0.12.2": {
       "common_attrs": {
@@ -65414,7 +65443,7 @@
     "p384 0.14.0",
     "pairing 0.23.0",
     "parking_lot 0.12.5",
-    "paste 1.0.15",
+    "pastey 0.2.3",
     "pem 4.0.0",
     "pin-project-lite 0.2.18",
     "ping 0.10.0",
