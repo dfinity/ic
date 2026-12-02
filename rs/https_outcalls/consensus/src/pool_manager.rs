@@ -2033,7 +2033,8 @@ pub mod test {
                 // One byte more than the largest response the replica could have
                 // returned. No body is gossiped alongside, so the claim costs the
                 // dishonest peer nothing.
-                let limit = MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES;
+                let limit =
+                    DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES;
                 let response_metadata = CanisterHttpResponseReceipt {
                     metadata: CanisterHttpResponseMetadata {
                         id: callback_id,
@@ -3436,7 +3437,7 @@ pub mod test {
                 let committee_member = replica_config.node_id; // irrelevant for the test
                 let callback_id = CallbackId::from(0);
 
-                // Flexible requests have max_response_bytes: None, so the 2MB hard limit applies.
+                // Flexible requests have max_response_bytes: None, so the default limit applies.
                 let request_context = test_request_context(
                     Replication::Flexible {
                         committee: BTreeSet::from([committee_member]),
@@ -3473,12 +3474,12 @@ pub mod test {
                     log,
                 );
 
-                // SCENARIO A: Response exceeds the 2MB hard limit -- should be invalid.
+                // SCENARIO A: Response exceeds the default limit -- should be invalid.
                 {
                     let mut canister_http_pool =
                         CanisterHttpPoolImpl::new(MetricsRegistry::new(), no_op_logger());
 
-                    let oversized_len = (MAX_CANISTER_HTTP_RESPONSE_BYTES
+                    let oversized_len = (DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES
                         + CANDID_OVERHEAD_RESERVE_BYTES
                         + 1) as usize;
                     let response = CanisterHttpResponse {
@@ -3523,7 +3524,8 @@ pub mod test {
                         InvalidCanisterHttpPayloadReason::ContentSizeExceedsLimit {
                             callback_id,
                             content_size: oversized_len as u32,
-                            limit: MAX_CANISTER_HTTP_RESPONSE_BYTES + CANDID_OVERHEAD_RESERVE_BYTES,
+                            limit: DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES
+                                + CANDID_OVERHEAD_RESERVE_BYTES,
                         }
                     );
 
@@ -3541,7 +3543,7 @@ pub mod test {
                     let response = CanisterHttpResponse {
                         id: callback_id,
                         content: CanisterHttpResponseContent::Success(flexible_content(
-                            MAX_CANISTER_HTTP_RESPONSE_BYTES as usize,
+                            DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES as usize,
                         )),
                     };
 

@@ -48,8 +48,9 @@ use ic_types::{
     batch::{
         CanisterHttpAsyncSpent, CanisterHttpInitialSpent, CanisterHttpPayload, CanisterHttpSpent,
         ConsensusResponse, FlexibleCanisterHttpError, FlexibleCanisterHttpResponseWithProof,
-        FlexibleCanisterHttpResponses, MAX_CANISTER_HTTP_PAYLOAD_SIZE,
-        MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE, ValidationContext,
+        FlexibleCanisterHttpResponses, MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE,
+        MAX_CANISTER_HTTP_PAYLOAD_SIZE, MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE,
+        ValidationContext,
     },
     canister_http::{
         CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK, CanisterHttpRequestContext,
@@ -67,6 +68,21 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{Arc, RwLock},
 };
+
+/// Returns the limit on the total size of the OK responses that the flexible outcall
+/// of `context` delivers, given whether `state` routes its caller to `subnet_id`.
+fn max_flexible_responses_size(
+    state: &ReplicatedState,
+    subnet_id: SubnetId,
+    context: &CanisterHttpRequestContext,
+) -> usize {
+    let caller_is_local = state
+        .metadata
+        .network_topology
+        .route(context.request.sender.get())
+        == Some(subnet_id);
+    context.max_flexible_responses_size(caller_is_local)
+}
 
 pub(crate) mod parse;
 pub use parse::PastPayloads;
@@ -353,6 +369,7 @@ impl CanisterHttpPayloadBuilderImpl {
                         *max_responses,
                         &budget,
                         request,
+                        max_flexible_responses_size(state.get_ref(), self.subnet_id, request),
                         &*pool_access,
                     ) {
                         FlexibleFindResult::OkResponses(group) => {
@@ -785,6 +802,23 @@ impl CanisterHttpPayloadBuilderImpl {
                 );
             }
 
+            // Check that the responses are within the request's limit on their total size.
+            let size: usize = group
+                .responses
+                .iter()
+                .map(|r| FlexibleCanisterHttpResponseWithProof::count_bytes(&r.response, &r.proof))
+                .sum();
+            let limit = max_flexible_responses_size(state.get_ref(), self.subnet_id, context);
+            if size > limit {
+                return invalid_artifact(
+                    InvalidCanisterHttpPayloadReason::FlexibleResponsesExceedLimit {
+                        callback_id,
+                        size,
+                        limit,
+                    },
+                );
+            }
+
             let mut seen_signers = HashSet::new();
 
             for response_with_proof in &group.responses {
@@ -1035,7 +1069,9 @@ impl CanisterHttpPayloadBuilderImpl {
 
                     ok_entry_sizes.sort_unstable();
                     let smallest_sum: usize = ok_entry_sizes.iter().take(min_known_ok_needed).sum();
-                    if smallest_sum <= MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE {
+                    if smallest_sum
+                        <= max_flexible_responses_size(state.get_ref(), self.subnet_id, context)
+                    {
                         return invalid_artifact(
                             InvalidCanisterHttpPayloadReason::FlexibleResponsesNotTooLarge(
                                 callback_id,
@@ -1612,7 +1648,9 @@ fn flexible_error_into_consensus_response(
 
             let message = format!(
                 "Responses too large: need at least {min_responses} \
-                 OK responses to fit within {MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes, \
+                 OK responses to fit within {MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes \
+                 ({MAX_BOUNDED_WAIT_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE} bytes for a bounded-wait \
+                 call from a canister on the same subnet), \
                  but even the smallest {min_known_ok_needed} \
                  (= {min_responses} min_responses - {num_unseen} unseen) of {num_ok} \
                  OK responses have sizes [{}] bytes \

@@ -61,10 +61,12 @@ const HTTP_HEADERS_ELEMENT_MAX_SIZE: usize = 16 * KIB; // name + value = 8KiB + 
 /// Described in <https://docs.internetcomputer.org/references/ic-interface-spec/management-canister/#ic-http_request>.
 pub const HTTP_URL_MAX_SIZE: usize = 8192;
 
-/// Maximum size of the body in the request.
+/// Maximum size of the body in the request: that of an outcall made by a bounded-wait
+/// call from a canister on the same subnet. Other outcalls get a lower limit when the
+/// request is validated.
 ///
 /// Described in <https://docs.internetcomputer.org/references/ic-interface-spec/management-canister/#ic-http_request>.
-pub const HTTP_BODY_MAX_SIZE: usize = 2_000_000;
+pub const HTTP_BODY_MAX_SIZE: usize = 4_000_000;
 
 /// The numeric representation for the Legacy pricing version.
 pub const PRICING_VERSION_LEGACY: u32 = 1;

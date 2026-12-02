@@ -13,7 +13,7 @@ use std::convert::TryFrom;
 /// Represents the source of a query that is sent to a canister.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum QuerySource {
-    /// A query sent by the IC to itself.
+    /// A query sent by the IC to itself: the transform of a canister http response.
     System,
     /// A query sent by an end user.
     User {

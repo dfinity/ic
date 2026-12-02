@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In queries made through `/instances/<instance_id>/read/query`, the NNS delegation in the data certificate available
   to the canister only contains the canister ranges at `/subnet/<subnet_id>/canister_ranges` (the `/canister_ranges`
   subtree is pruned), as on the `/api/v2` query endpoint.
-- A flexible HTTP outcall delivers responses up to 2,031,616 bytes (2 MiB − 64 KiB) in total rather than 2 MiB:
+- A flexible HTTP outcall delivers responses up to 2,031,616 bytes (2 MiB − 64 KiB) in total rather than 2 MiB
+  (unless it is made by a bounded-wait call from a canister on the same subnet, see below):
   it delivers fewer than `max_responses` responses where more would exceed that, and fails with `responses_too_large`
   once the smallest responses that would have to be delivered exceed it.
 - If the TLS certificate or private key file of an HTTPS gateway (`https_config`) cannot be parsed,
@@ -30,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a `Range` header, against the chunk's `Content-Range` header: if the first chunk does not match, the gateway
   responds with `503 Service Unavailable` (error type `backend_http_gateway`); if a later chunk does not match
   or reports a different total length, the response body ends with an error.
+- An HTTP outcall made by a bounded-wait call from a canister on the same subnet may send up to 4,000,000 bytes of
+  headers and body and set `max_response_bytes` up to 4,000,000, rather than 2,000,000; if it is flexible, it delivers
+  responses up to 4,128,768 bytes (4 MiB − 64 KiB) in total. All other outcalls keep the previous limits.
+- A mocked HTTP outcall response must be within the outcall's `max_response_bytes` (2,000,000 if it is not set) before
+  its transform, as a real response must: a larger one fails with `SYS_FATAL`, even if the transform would shrink it.
 
 ### Fixed
 - Requests to the bitcoin and dogecoin adapters (fetching blocks and sending transactions) time out after 1 s instead of 50 ms,

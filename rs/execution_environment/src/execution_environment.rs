@@ -68,7 +68,8 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::canister_http::{
-    CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion, RefundStatus,
+    CanisterHttpRequestContext, DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES, PricingVersion,
+    RefundStatus,
 };
 use ic_types::consensus::idkg::IDkgMasterPublicKeyId;
 use ic_types::crypto::{
@@ -809,8 +810,7 @@ impl ExecutionEnvironment {
 
                             let max_response_size = match context.max_response_bytes {
                                 Some(response_size) => response_size.get(),
-                                // Defaults to maximum response size.
-                                None => MAX_CANISTER_HTTP_RESPONSE_BYTES,
+                                None => DEFAULT_CANISTER_HTTP_MAX_RESPONSE_BYTES,
                             };
 
                             info!(
@@ -1369,6 +1369,7 @@ impl ExecutionEnvironment {
                                         cost_schedule,
                                         rng,
                                         pricing_version,
+                                        self.is_local_canister(&state, request.sender),
                                     ) {
                                         Err(err) => ExecuteSubnetMessageResult::Finished {
                                             response: Err(err.into()),
@@ -1426,6 +1427,7 @@ impl ExecutionEnvironment {
                                     cost_schedule,
                                     rng,
                                     pay_as_you_go_enabled,
+                                    self.is_local_canister(&state, request.sender),
                                 ) {
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
                                         response: Err(err.into()),
@@ -2265,6 +2267,11 @@ impl ExecutionEnvironment {
                 refund: msg.take_cycles(),
             },
         }
+    }
+
+    /// Whether `canister_id` is on this subnet, according to `state`'s routing table.
+    fn is_local_canister(&self, state: &ReplicatedState, canister_id: CanisterId) -> bool {
+        state.metadata.network_topology.route(canister_id.get()) == Some(self.own_subnet_id)
     }
 
     fn try_add_http_context_to_replicated_state(

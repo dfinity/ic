@@ -20,14 +20,15 @@ use ic_test_utilities_state::{
     SystemStateBuilder, new_canister_state, new_canister_state_with_execution,
 };
 use ic_test_utilities_types::{
-    ids::{canister_test_id, user_test_id},
+    ids::{canister_test_id, subnet_test_id, user_test_id},
     messages::SignedIngressBuilder,
 };
 use ic_types::{
-    ComputeAllocation, MemoryAllocation, NumBytes, NumInstructions,
+    CanisterId, ComputeAllocation, MemoryAllocation, NumBytes, NumInstructions,
     messages::{
-        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, Payload as ResponsePayload, SignedIngress,
-        extract_effective_canister_id,
+        CallbackId, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, NO_DEADLINE, Payload as ResponsePayload, Response,
+        SignedIngress, extract_effective_canister_id,
     },
     time::{CoarseTime, UNIX_EPOCH},
 };
@@ -718,6 +719,68 @@ fn settle_prepayment_for_unexecuted_response_charges_only_the_base_fee() {
     }
 }
 
+/// A best-effort response may be as large as
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`, whichever subnet's management
+/// canister it came from (the caller may have moved since); a guaranteed response only
+/// as large as `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`. A response within its limit is
+/// refunded what its transmission did not cost; one above it is a critical error.
+#[test]
+fn response_transmission_refund_checks_the_response_size() {
+    let cycles_account_manager = cycles_account_manager();
+    let config = subnet_cycles_config(CanisterCyclesCostSchedule::Normal);
+    let subnet = CanisterId::unchecked_from_principal(cycles_account_manager.get_subnet_id().get());
+    let other_subnet = CanisterId::unchecked_from_principal(subnet_test_id(99).get());
+    let canister = canister_test_id(1);
+    let best_effort = CoarseTime::from_secs_since_unix_epoch(1);
+    let max_size = MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get() as usize;
+    let max_subnet_size = MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES.get() as usize;
+    assert_ne!(subnet, other_subnet);
+
+    for (respondent, deadline, size, within_limit) in [
+        (subnet, best_effort, max_subnet_size, true),
+        (subnet, best_effort, max_subnet_size + 1, false),
+        (other_subnet, best_effort, max_subnet_size, true),
+        (subnet, NO_DEADLINE, max_size, true),
+        (subnet, NO_DEADLINE, max_size + 1, false),
+        (canister, NO_DEADLINE, max_size + 1, false),
+    ] {
+        let context = format!("{respondent}, {deadline:?}, {size} bytes");
+        let response = Response {
+            originator: canister,
+            respondent,
+            originator_reply_callback: CallbackId::from(1),
+            refund: Cycles::zero(),
+            response_payload: ResponsePayload::Data(vec![0; size]),
+            deadline,
+        };
+        let prepaid = cycles_account_manager.prepayment_for_response_transmission(
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+            config,
+        );
+        let error_counter: IntCounter = IntCounter::new("errors", "errors").unwrap();
+
+        let refund = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cycles_account_manager.refund_for_response_transmission(
+                &no_op_logger(),
+                &error_counter,
+                &response,
+                prepaid,
+                config,
+            )
+        }));
+
+        if within_limit {
+            let cost = cycles_account_manager
+                .xnet_call_bytes_transmitted_fee(NumBytes::new(size as u64), config);
+            assert_eq!(refund.unwrap(), prepaid - cost, "{context}");
+            assert_eq!(error_counter.get(), 0, "{context}");
+        } else {
+            // A debug assertion in debug builds, a critical error otherwise.
+            assert!(refund.is_err() || error_counter.get() == 1, "{context}");
+        }
+    }
+}
+
 /// The cycles prepaid for transmitting a response are settled by refunding the part
 /// of the prepayment that the transmission did not cost. That path never tops up the
 /// prepayment either: the refund is `prepaid - cost`, which saturates part by part,
@@ -754,15 +817,24 @@ fn response_transmission_refund_never_exceeds_the_prepayment() {
 
                 // The canister prepaid for transmitting a response of the maximum
                 // size under the cost schedule in effect when it performed the call.
-                let prepaid =
-                    cycles_account_manager.prepayment_for_response_transmission(config_at_call);
+                let prepaid = cycles_account_manager.prepayment_for_response_transmission(
+                    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+                    config_at_call,
+                );
                 let mut system_state = SystemStateBuilder::new()
                     .initial_cycles(prepaid.real())
                     .build();
                 let initial_balance = system_state.balance();
                 system_state.consume_cycles(prepaid);
 
-                let response = ResponsePayload::Data(vec![0; response_size.get() as usize]);
+                let response = Response {
+                    originator: canister_test_id(1),
+                    respondent: canister_test_id(2),
+                    originator_reply_callback: CallbackId::from(1),
+                    refund: Cycles::zero(),
+                    response_payload: ResponsePayload::Data(vec![0; response_size.get() as usize]),
+                    deadline: NO_DEADLINE,
+                };
                 let no_op_counter: IntCounter = IntCounter::new("no_op", "no_op").unwrap();
                 let refund = cycles_account_manager.refund_for_response_transmission(
                     &no_op_logger(),

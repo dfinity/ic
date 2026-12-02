@@ -62,7 +62,10 @@ use ic_types::{
     consensus::idkg::IDkgMasterPublicKeyId,
     crypto::{AlgorithmId, canister_threshold_sig::MasterPublicKey},
     ingress::{IngressState, IngressStatus},
-    messages::{CallContextId, Ingress, MessageId, NO_DEADLINE, RequestOrResponse, Response},
+    messages::{
+        CallContextId, Ingress, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MessageId, NO_DEADLINE,
+        RequestOrResponse, Response,
+    },
     methods::{FuncRef, SystemMethod, WasmClosure, WasmMethod},
 };
 use ic_types_cycles::{
@@ -1495,12 +1498,18 @@ impl TestWasmExecutorCore {
             );
         let prepayment_for_response_transmission = self
             .cycles_account_manager
-            .prepayment_for_response_transmission(subnet_cycles_config);
+            .prepayment_for_response_transmission(
+                MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+                subnet_cycles_config,
+            );
         // Scheduler uses `TestCall` requests which have zero payload.
         let payload_size = NumBytes::from(0);
-        let prepayment_for_call_transmission = self
-            .cycles_account_manager
-            .xnet_total_transmission_fee(payload_size, subnet_cycles_config);
+        let prepayment_for_call_transmission =
+            self.cycles_account_manager.xnet_total_transmission_fee(
+                payload_size,
+                MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+                subnet_cycles_config,
+            );
         let deadline = NO_DEADLINE;
         let request = OutputRequest {
             receiver,

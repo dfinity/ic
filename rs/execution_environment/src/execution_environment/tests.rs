@@ -3711,6 +3711,138 @@ fn execute_canister_http_request_non_replicated_refund_status() {
     );
 }
 
+/// A bounded-wait call to `http_request` prepays the transmission of a response of up to
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`, an unbounded-wait one only that of
+/// a response of up to `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`.
+#[test]
+fn bounded_wait_http_request_prepays_the_transmission_of_a_larger_response() {
+    use ic_types::messages::{
+        MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+    };
+
+    for (bounded_wait, max_response_size) in [
+        (true, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES),
+        (false, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES),
+    ] {
+        let mut test = ExecutionTestBuilder::new().with_manual_execution().build();
+        let canister = test
+            .universal_canister_with_cycles(Cycles::new(1_000_000_000_000_000))
+            .unwrap();
+        // The call is only made, never executed, so its argument does not matter.
+        let argument = EmptyBlob.encode();
+        let payload_size =
+            NumBytes::from((Method::HttpRequest.to_string().len() + argument.len()) as u64);
+        let call_args = call_args().other_side(argument);
+        let call = if bounded_wait {
+            wasm().call_simple_with_cycles_and_best_effort_response(
+                IC_00,
+                Method::HttpRequest,
+                call_args,
+                Cycles::zero(),
+                60,
+            )
+        } else {
+            wasm().call_simple(IC_00, Method::HttpRequest, call_args)
+        }
+        .build();
+        test.ingress_raw(canister, "update", call);
+        test.execute_message(canister);
+
+        let call_context_manager = test
+            .canister_state(canister)
+            .system_state
+            .call_context_manager()
+            .unwrap();
+        let callback = call_context_manager.callbacks().values().next().unwrap();
+        let cycles_account_manager = test.cycles_account_manager();
+        let subnet_cycles_config = test.get_own_subnet_cycles_config();
+        assert_eq!(
+            callback.prepayment_for_response_transmission,
+            cycles_account_manager
+                .prepayment_for_response_transmission(max_response_size, subnet_cycles_config),
+            "bounded-wait: {bounded_wait}"
+        );
+        // The prepayment for the call transmission includes that for the response.
+        assert_eq!(
+            callback.prepayment_for_call_transmission,
+            cycles_account_manager.xnet_total_transmission_fee(
+                payload_size,
+                max_response_size,
+                subnet_cycles_config
+            ),
+            "bounded-wait: {bounded_wait}"
+        );
+    }
+}
+
+/// A bounded-wait call may ask for a 4,000,000-byte response only from a canister on this
+/// subnet; from one on another subnet, it is held to the 2,000,000-byte limit.
+#[test]
+fn bounded_wait_http_request_limits_need_a_caller_on_this_subnet() {
+    use ic_replicated_state::{InputQueueType, testing::ReplicatedStateTesting};
+    use ic_test_utilities_types::messages::RequestBuilder;
+    use ic_types::canister_http::MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES;
+
+    let own_subnet = subnet_test_id(1);
+    let caller_canister = canister_test_id(10);
+    let max_response_bytes = Some(MAX_BOUNDED_WAIT_CANISTER_HTTP_RESPONSE_BYTES);
+    let http_request = CanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes,
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        is_replicated: None,
+        pricing_version: None,
+    };
+    let flexible_http_request = FlexibleCanisterHttpRequestArgs {
+        max_response_bytes,
+        transform: None,
+        ..flexible_http_request_args(caller_canister)
+    };
+
+    for (method, payload) in [
+        (Method::HttpRequest, http_request.encode()),
+        (Method::FlexibleHttpRequest, flexible_http_request.encode()),
+    ] {
+        for (caller_subnet, admitted) in [(own_subnet, true), (subnet_test_id(2), false)] {
+            let mut test = ExecutionTestBuilder::new()
+                .with_own_subnet_id(own_subnet)
+                .with_caller(caller_subnet, caller_canister)
+                .with_flexible_http_requests_enabled()
+                .build();
+            test.state_mut()
+                .subnet_queues_mut()
+                .push_input(
+                    RequestBuilder::new()
+                        .sender(caller_canister)
+                        .receiver(CanisterId::ic_00())
+                        .method_name(method)
+                        .method_payload(payload.clone())
+                        .payment(Cycles::new(1_000_000_000_000))
+                        .deadline(CoarseTime::from_secs_since_unix_epoch(u32::MAX))
+                        .build()
+                        .into(),
+                    InputQueueType::RemoteSubnet,
+                )
+                .unwrap();
+            test.execute_all();
+
+            let contexts = &test
+                .state()
+                .metadata
+                .subnet_call_context_manager
+                .canister_http_request_contexts;
+            assert_eq!(
+                contexts.len(),
+                usize::from(admitted),
+                "{method} from a canister on {caller_subnet}"
+            );
+        }
+    }
+}
+
 fn flexible_http_request_args(caller_canister: CanisterId) -> FlexibleCanisterHttpRequestArgs {
     FlexibleCanisterHttpRequestArgs {
         url: "https://example.com".to_string(),

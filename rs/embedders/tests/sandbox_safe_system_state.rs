@@ -8,7 +8,8 @@ use ic_interfaces::execution_environment::{Heap, HypervisorResult, MessageMemory
 use ic_limits::SMALL_APP_SUBNET_MAX_SIZE;
 use ic_logger::replica_logger::no_op_logger;
 use ic_management_canister_types_private::{
-    CanisterIdRecord, CanisterSettingsArgs, IC_00, Payload, UpdateSettingsArgs,
+    CanisterIdRecord, CanisterSettingsArgs, IC_00, Method as Ic00Method, Payload,
+    UpdateSettingsArgs,
 };
 use ic_nns_constants::CYCLES_MINTING_CANISTER_ID;
 use ic_registry_routing_table::CanisterIdRange;
@@ -21,7 +22,10 @@ use ic_test_utilities::cycles_account_manager::CyclesAccountManagerBuilder;
 use ic_test_utilities_state::SystemStateBuilder;
 use ic_test_utilities_types::ids::{canister_test_id, subnet_test_id, user_test_id};
 use ic_test_utilities_types::messages::ResponseBuilder;
-use ic_types::messages::{CanisterMessage, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES};
+use ic_types::messages::{
+    CanisterMessage, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+};
 use ic_types::time::UNIX_EPOCH;
 use ic_types::{ComputeAllocation, NumInstructions};
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles, CyclesUseCase, NominalCycles};
@@ -64,8 +68,11 @@ fn push_output_request_fails_not_enough_cycles_for_request() {
 
     request.prepayment_for_response_execution = cycles_account_manager
         .prepayment_for_response_execution(subnet_cycles_config, WASM_EXECUTION_MODE);
-    request.prepayment_for_call_transmission = cycles_account_manager
-        .xnet_total_transmission_fee(request.payload_size_bytes(), subnet_cycles_config);
+    request.prepayment_for_call_transmission = cycles_account_manager.xnet_total_transmission_fee(
+        request.payload_size_bytes(),
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        subnet_cycles_config,
+    );
 
     let mut sandbox_safe_system_state = SandboxSafeSystemState::new_for_testing(
         &system_state,
@@ -104,8 +111,11 @@ fn push_output_request_fails_not_enough_cycles_for_response() {
 
     request.prepayment_for_response_execution = cycles_account_manager
         .prepayment_for_response_execution(subnet_cycles_config, WASM_EXECUTION_MODE);
-    request.prepayment_for_call_transmission = cycles_account_manager
-        .xnet_total_transmission_fee(request.payload_size_bytes(), subnet_cycles_config);
+    request.prepayment_for_call_transmission = cycles_account_manager.xnet_total_transmission_fee(
+        request.payload_size_bytes(),
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        subnet_cycles_config,
+    );
     let total_cost = request.prepayment_for_response_execution.real()
         + request.prepayment_for_call_transmission.real();
 
@@ -176,10 +186,16 @@ fn push_output_request_succeeds_with_enough_cycles() {
 
     request.prepayment_for_response_execution = cycles_account_manager
         .prepayment_for_response_execution(subnet_cycles_config, WASM_EXECUTION_MODE);
-    request.prepayment_for_response_transmission =
-        cycles_account_manager.prepayment_for_response_transmission(subnet_cycles_config);
-    request.prepayment_for_call_transmission = cycles_account_manager
-        .xnet_total_transmission_fee(request.payload_size_bytes(), subnet_cycles_config);
+    request.prepayment_for_response_transmission = cycles_account_manager
+        .prepayment_for_response_transmission(
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+            subnet_cycles_config,
+        );
+    request.prepayment_for_call_transmission = cycles_account_manager.xnet_total_transmission_fee(
+        request.payload_size_bytes(),
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        subnet_cycles_config,
+    );
 
     assert_eq!(
         sandbox_safe_system_state.push_output_request(
@@ -232,10 +248,16 @@ fn correct_charging_source_canister_for_a_request() {
 
     request.prepayment_for_response_execution = cycles_account_manager
         .prepayment_for_response_execution(subnet_cycles_config, WASM_EXECUTION_MODE);
-    request.prepayment_for_response_transmission =
-        cycles_account_manager.prepayment_for_response_transmission(subnet_cycles_config);
-    request.prepayment_for_call_transmission = cycles_account_manager
-        .xnet_total_transmission_fee(request.payload_size_bytes(), subnet_cycles_config);
+    request.prepayment_for_response_transmission = cycles_account_manager
+        .prepayment_for_response_transmission(
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+            subnet_cycles_config,
+        );
+    request.prepayment_for_call_transmission = cycles_account_manager.xnet_total_transmission_fee(
+        request.payload_size_bytes(),
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        subnet_cycles_config,
+    );
     let total_cost = request.prepayment_for_response_execution.real()
         + request.prepayment_for_call_transmission.real();
 
@@ -269,7 +291,7 @@ fn correct_charging_source_canister_for_a_request() {
     let refund_cycles = cycles_account_manager.refund_for_response_transmission(
         &no_op_logger(),
         &no_op_counter,
-        &response.response_payload,
+        &response,
         request.prepayment_for_response_transmission,
         subnet_cycles_config,
     );
@@ -458,6 +480,76 @@ fn is_controller_test() {
     }
 }
 
+/// A bounded-wait HTTP outcall may get a response of up to
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`, so its transmission is prepaid
+/// for that size; any other call only for `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES`.
+#[test]
+fn max_response_size_of_a_bounded_wait_http_outcall() {
+    let subnet_id = subnet_test_id(1);
+    let mut network_topology = NetworkTopology::default();
+    network_topology
+        .subnets_mut()
+        .insert(subnet_id, Default::default());
+    let system_state = SystemStateBuilder::default().build();
+    let sandbox_safe_system_state = SandboxSafeSystemState::new_for_testing(
+        &system_state,
+        CyclesAccountManagerBuilder::new().build(),
+        std::sync::Arc::new(network_topology),
+        ComputeAllocation::default(),
+        SUBNET_CALLBACK_SOFT_LIMIT as u64,
+        Default::default(),
+        None,
+        None,
+        CyclesAccountManagerSubnetConfig::new(
+            SMALL_APP_SUBNET_MAX_SIZE,
+            CanisterCyclesCostSchedule::Normal,
+            DEFAULT_REFERENCE_SUBNET_SIZE,
+        ),
+    );
+    let http_request = Ic00Method::HttpRequest.to_string();
+    let flexible_http_request = Ic00Method::FlexibleHttpRequest.to_string();
+    let raw_rand = Ic00Method::RawRand.to_string();
+
+    for (callee, method_name, is_bounded_wait, max_response_size) in [
+        (
+            IC_00.get(),
+            &http_request,
+            true,
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+        ),
+        (
+            subnet_id.get(),
+            &flexible_http_request,
+            true,
+            MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+        ),
+        (
+            IC_00.get(),
+            &http_request,
+            false,
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        ),
+        (
+            IC_00.get(),
+            &raw_rand,
+            true,
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        ),
+        (
+            canister_test_id(1).get(),
+            &http_request,
+            true,
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        ),
+    ] {
+        assert_eq!(
+            sandbox_safe_system_state.max_response_size(callee, method_name, is_bounded_wait),
+            max_response_size,
+            "{callee} {method_name}, bounded-wait: {is_bounded_wait}"
+        );
+    }
+}
+
 #[test]
 fn call_increases_cycles_consumed_metric() {
     let mut system_state = SystemStateBuilder::default().build();
@@ -539,11 +631,17 @@ fn test_inter_canister_call(
 
     let prepayment_for_response_execution = cycles_account_manager
         .prepayment_for_response_execution(subnet_cycles_config, WASM_EXECUTION_MODE);
-    let prepayment_for_response_transmission =
-        cycles_account_manager.prepayment_for_response_transmission(subnet_cycles_config);
+    let prepayment_for_response_transmission = cycles_account_manager
+        .prepayment_for_response_transmission(
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+            subnet_cycles_config,
+        );
     let payload_size = NumBytes::from((method_name.len() + arg.len()) as u64);
-    let prepayment_for_call_transmission =
-        cycles_account_manager.xnet_total_transmission_fee(payload_size, subnet_cycles_config);
+    let prepayment_for_call_transmission = cycles_account_manager.xnet_total_transmission_fee(
+        payload_size,
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+        subnet_cycles_config,
+    );
 
     let request = OutputRequestBuilder::default()
         .sender(sender)

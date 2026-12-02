@@ -14,12 +14,14 @@ use ic_error_types::RejectCode;
 use ic_execution_environment::units::{GIB, MIB};
 use ic_interfaces_state_manager::StateReader;
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, CanisterInstallModeV2,
-    CanisterMetadataRequest, CanisterMetadataResponse, CanisterMetricsArgs, CanisterSettingsArgs,
-    CanisterSettingsArgsBuilder, CanisterStatusResultV2, CreateCanisterArgs, DerivationPath,
-    EcdsaKeyId, EmptyBlob, HttpMethod, IC_00, InstallCodeArgsV2, ListCanistersResponse,
-    LoadCanisterSnapshotArgs, MasterPublicKeyId, Method, Payload, SignWithECDSAArgs,
-    SubnetMetricsArgs, SubnetMetricsResponse, TakeCanisterSnapshotArgs, UpdateSettingsArgs,
+    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterHttpResponsePayload, CanisterIdRecord,
+    CanisterInstallModeV2, CanisterMetadataRequest, CanisterMetadataResponse, CanisterMetricsArgs,
+    CanisterSettingsArgs, CanisterSettingsArgsBuilder, CanisterStatusResultV2, CreateCanisterArgs,
+    DerivationPath, EcdsaKeyId, EmptyBlob, FlexibleCanisterHttpRequestArgs,
+    FlexibleHttpRequestResult, HttpMethod, IC_00, InstallCodeArgsV2, ListCanistersResponse,
+    LoadCanisterSnapshotArgs, MasterPublicKeyId, Method, Payload, ReplicationCounts,
+    SignWithECDSAArgs, SubnetMetricsArgs, SubnetMetricsResponse, TakeCanisterSnapshotArgs,
+    UpdateSettingsArgs,
 };
 use ic_registry_proto_data_provider::ProtoRegistryDataProvider;
 use ic_registry_resource_limits::ResourceLimits;
@@ -38,6 +40,9 @@ use ic_test_utilities_metrics::{
     fetch_gauge, fetch_histogram_vec_stats, fetch_int_counter, labels,
 };
 use ic_test_utilities_types::ids::user_test_id;
+use ic_types::canister_http::{
+    CanisterHttpPaymentReceipt, CanisterHttpResponseContent, Replication,
+};
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{CanisterMessage, CanisterMessageOrTask, MessageId};
 use ic_types::{
@@ -2397,6 +2402,302 @@ fn bounded_wait_http_requests_are_cancelled_at_deadline() {
         .unwrap();
     env.tick();
     assert_eq!(env.canister_http_request_contexts().len(), 1);
+}
+
+#[test]
+fn bounded_wait_http_request_delivers_4mb_response() {
+    const MAX_RESPONSE_BYTES: u64 = 4_000_000;
+
+    for is_replicated in [None, Some(false)] {
+        let env = application_subnet_with_payload_builder();
+        let canister = create_canister_with_cycles(
+            &env,
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            None,
+            INITIAL_CYCLES_BALANCE,
+        );
+        let args = CanisterHttpRequestArgs {
+            url: "https://example.com".to_string(),
+            max_response_bytes: Some(MAX_RESPONSE_BYTES),
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: None,
+            method: HttpMethod::GET,
+            transform: None,
+            is_replicated,
+            pricing_version: None,
+        };
+        // Records the size of the reply, or the reject message.
+        let outcall = wasm()
+            .call_simple_with_cycles_and_best_effort_response(
+                IC_00,
+                Method::HttpRequest,
+                call_args()
+                    .other_side(args.encode())
+                    .on_reply(
+                        wasm()
+                            .msg_arg_data_size()
+                            .int_to_blob()
+                            .append_to_global_data(),
+                    )
+                    .on_reject(wasm().reject_message().append_to_global_data()),
+                Cycles::new(100 * B),
+                MAX_CALL_TIMEOUT_SECONDS,
+            )
+            .reply()
+            .build();
+        let global_data = || {
+            let query = wasm().get_global_data().append_and_reply().build();
+            get_reply(env.query(canister, "query", query))
+        };
+
+        env.execute_ingress(canister, "update", outcall).unwrap();
+        env.tick();
+        let Some((id, context)) = env.canister_http_request_contexts().into_iter().next() else {
+            // Route the reject to the canister.
+            env.tick();
+            env.tick();
+            panic!(
+                "outcall rejected: {}",
+                String::from_utf8_lossy(&global_data())
+            );
+        };
+
+        let reply = Encode!(&CanisterHttpResponsePayload {
+            status: 200,
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: vec![0; MAX_RESPONSE_BYTES as usize],
+        })
+        .unwrap();
+        let content = CanisterHttpResponseContent::Success(reply.clone());
+        let responders: Vec<_> = match context.replication {
+            Replication::NonReplicated(node_id) => vec![node_id],
+            _ => env.nodes.iter().map(|node| node.node_id).collect(),
+        };
+        env.mock_canister_http_response_for_nodes(
+            id.get(),
+            responders
+                .into_iter()
+                .map(|node_id| {
+                    (
+                        node_id,
+                        (content.clone(), CanisterHttpPaymentReceipt::default()),
+                    )
+                })
+                .collect(),
+        );
+        // Include the response in a block, route it to the canister and run the callback.
+        for _ in 0..5 {
+            env.execute_round();
+        }
+
+        let global_data = global_data();
+        assert_eq!(
+            global_data,
+            (reply.len() as u32).to_le_bytes(),
+            "{is_replicated:?}: {}",
+            String::from_utf8_lossy(&global_data)
+        );
+    }
+}
+
+/// An outcall made by a bounded-wait call may send a request of up to 4,000,000 bytes,
+/// one made by an unbounded-wait call one of up to 2,000,000 bytes.
+#[test]
+fn bounded_wait_http_request_sends_4mb_request() {
+    for (bounded_wait, body_size, admitted) in [(true, 4_000_000, true), (false, 2_000_001, false)]
+    {
+        let env = application_subnet_with_payload_builder();
+        let canister = create_canister_with_cycles(
+            &env,
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            None,
+            INITIAL_CYCLES_BALANCE,
+        );
+        let args = |body: Vec<u8>| {
+            CanisterHttpRequestArgs {
+                url: "https://example.com".to_string(),
+                max_response_bytes: None,
+                headers: BoundedHttpHeaders::new(vec![]),
+                body: Some(body),
+                method: HttpMethod::POST,
+                transform: None,
+                is_replicated: None,
+                pricing_version: None,
+            }
+            .encode()
+        };
+        // The canister builds the body itself: the ingress message carrying the
+        // canister's instructions could not hold it.
+        let without_body = args(vec![]);
+        let with_body = args(vec![7; body_size]);
+        let length_start = without_body
+            .iter()
+            .zip(&with_body)
+            .position(|(a, b)| a != b)
+            .unwrap();
+        let body_start = length_start + with_body.len() - without_body.len() + 1 - body_size;
+        assert!(
+            with_body[body_start..body_start + body_size]
+                .iter()
+                .all(|b| *b == 7)
+        );
+        let encoded_args = wasm()
+            .push_bytes(&with_body[..body_start])
+            .push_equal_bytes(7, body_size as u32)
+            .concat()
+            .push_bytes(&with_body[body_start + body_size..])
+            .concat()
+            .build();
+        let call_args = call_args()
+            .eval_other_side(encoded_args)
+            .on_reject(wasm().reject_message().append_to_global_data());
+        let outcall = if bounded_wait {
+            wasm().call_simple_with_cycles_and_best_effort_response(
+                IC_00,
+                Method::HttpRequest,
+                call_args,
+                Cycles::new(100 * B),
+                MAX_CALL_TIMEOUT_SECONDS,
+            )
+        } else {
+            wasm().call_with_cycles(IC_00, Method::HttpRequest, call_args, Cycles::new(100 * B))
+        }
+        .reply()
+        .build();
+        let global_data = || {
+            let query = wasm().get_global_data().append_and_reply().build();
+            get_reply(env.query(canister, "query", query))
+        };
+
+        env.execute_ingress(canister, "update", outcall).unwrap();
+        env.tick();
+        let contexts = env.canister_http_request_contexts();
+        if admitted {
+            let Some((_, context)) = contexts.into_iter().next() else {
+                // Route the reject to the canister.
+                env.tick();
+                env.tick();
+                panic!(
+                    "outcall rejected: {}",
+                    String::from_utf8_lossy(&global_data())
+                );
+            };
+            assert_eq!(context.body.map(|body| body.len()), Some(body_size));
+        } else {
+            assert!(contexts.is_empty());
+            // Route the reject to the canister.
+            env.tick();
+            env.tick();
+            let message = String::from_utf8_lossy(&global_data()).to_string();
+            assert!(
+                message.ends_with(&format!("{body_size} exceeds 2000000")),
+                "{message}"
+            );
+        }
+    }
+}
+
+/// A flexible outcall made by a bounded-wait call delivers responses that exceed
+/// 2 MiB in total.
+#[test]
+fn bounded_wait_flexible_http_request_delivers_responses_above_2mib() {
+    const RESPONSE_BODY_BYTES: usize = 1_500_000;
+
+    let env = application_subnet_with_payload_builder();
+    let canister = create_canister_with_cycles(
+        &env,
+        UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+        None,
+        INITIAL_CYCLES_BALANCE,
+    );
+    let args = FlexibleCanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: Some(2_000_000),
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        replication: Some(ReplicationCounts {
+            total_requests: 2,
+            min_responses: 2,
+            max_responses: 2,
+        }),
+    };
+    // Records the size of the reply, or the reject message.
+    let outcall = wasm()
+        .call_simple_with_cycles_and_best_effort_response(
+            IC_00,
+            Method::FlexibleHttpRequest,
+            call_args()
+                .other_side(args.encode())
+                .on_reply(
+                    wasm()
+                        .msg_arg_data_size()
+                        .int_to_blob()
+                        .append_to_global_data(),
+                )
+                .on_reject(wasm().reject_message().append_to_global_data()),
+            Cycles::new(100 * B),
+            MAX_CALL_TIMEOUT_SECONDS,
+        )
+        .reply()
+        .build();
+    let global_data = || {
+        let query = wasm().get_global_data().append_and_reply().build();
+        get_reply(env.query(canister, "query", query))
+    };
+
+    env.execute_ingress(canister, "update", outcall).unwrap();
+    env.tick();
+    let Some((id, context)) = env.canister_http_request_contexts().into_iter().next() else {
+        // Route the reject to the canister.
+        env.tick();
+        env.tick();
+        panic!(
+            "outcall rejected: {}",
+            String::from_utf8_lossy(&global_data())
+        );
+    };
+    let Replication::Flexible { committee, .. } = &context.replication else {
+        panic!("not a flexible outcall: {:?}", context.replication);
+    };
+
+    let response = CanisterHttpResponsePayload {
+        status: 200,
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: vec![0; RESPONSE_BODY_BYTES],
+    };
+    let content = CanisterHttpResponseContent::Success(Encode!(&response).unwrap());
+    env.mock_canister_http_response_for_nodes(
+        id.get(),
+        committee
+            .iter()
+            .map(|node_id| {
+                (
+                    *node_id,
+                    (content.clone(), CanisterHttpPaymentReceipt::default()),
+                )
+            })
+            .collect(),
+    );
+    // Include the responses in a block, route them to the canister and run the callback.
+    for _ in 0..5 {
+        env.execute_round();
+    }
+
+    let reply = Encode!(&FlexibleHttpRequestResult::Ok(vec![
+        response.clone(),
+        response
+    ]))
+    .unwrap();
+    assert!(reply.len() > 2 * 1024 * 1024);
+    let global_data = global_data();
+    assert_eq!(
+        global_data,
+        (reply.len() as u32).to_le_bytes(),
+        "{}",
+        String::from_utf8_lossy(&global_data)
+    );
 }
 
 #[test]

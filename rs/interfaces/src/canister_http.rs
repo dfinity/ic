@@ -171,6 +171,12 @@ pub enum InvalidCanisterHttpPayloadReason {
     },
     /// A ResponsesTooLarge error is invalid: the smallest responses actually fit.
     FlexibleResponsesNotTooLarge(CallbackId),
+    /// The OK responses of a flexible group exceed the request's limit on their total size.
+    FlexibleResponsesExceedLimit {
+        callback_id: CallbackId,
+        size: usize,
+        limit: usize,
+    },
     /// A figure an OutOfCycles error reports to the caller does not match the value
     /// recomputed from the request context and the signed receipts.
     OutOfCyclesFigureMismatch {

@@ -5,6 +5,7 @@ mod test {
     use axum::{
         Router,
         body::Body,
+        extract::DefaultBodyLimit,
         http::{HeaderValue, StatusCode},
         response::Response,
         routing::{delete, get, head, patch, post, put},
@@ -151,6 +152,10 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         body
     }
 
+    async fn handle_len(body: Bytes) -> String {
+        body.len().to_string()
+    }
+
     async fn handle_get() -> axum::Json<&'static str> {
         axum::Json("Hello")
     }
@@ -199,6 +204,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     fn router() -> Router {
         Router::new()
             .route("/post", post(handle_post))
+            .route("/len", post(handle_len).layer(DefaultBodyLimit::disable()))
             .route("/get", get(handle_get))
             .route("/invalid", get(handle_invalid))
             .route("/size", get(handle_size))
@@ -736,6 +742,52 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         let response = client.https_outcall(request).await.unwrap();
         let (http_response, _) = unwrap_response(response);
         assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+    }
+
+    /// The largest request and response of an outcall, of 4,000,000 bytes each for a
+    /// bounded-wait call, pass through the adapter's gRPC service.
+    #[tokio::test]
+    async fn test_largest_request_and_response() {
+        const MAX_BYTES: usize = 4_000_000;
+        const MAX_URL_BYTES: usize = 8_192;
+        // Leaves room for the response headers, which count against the limit.
+        const MAX_RESPONSE_BODY_BYTES: usize = MAX_BYTES - 1_024;
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        let server_config = Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            ..Default::default()
+        };
+
+        let server = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(server_config);
+
+        let mut url = format!("https://{server}/len?");
+        url.push_str(&"a".repeat(MAX_URL_BYTES - url.len()));
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url,
+            headers: Vec::new(),
+            method: HttpMethod::Post as i32,
+            body: vec![1; MAX_BYTES],
+            max_response_size_bytes: MAX_BYTES as u64,
+            ..Default::default()
+        });
+        let response = client.https_outcall(request).await.unwrap();
+        let (http_response, _) = unwrap_response(response);
+        assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+        assert_eq!(http_response.content, MAX_BYTES.to_string().into_bytes());
+
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url: format!("https://{server}/size"),
+            headers: Vec::new(),
+            method: HttpMethod::Get as i32,
+            body: MAX_RESPONSE_BODY_BYTES.to_string().into_bytes(),
+            max_response_size_bytes: MAX_BYTES as u64,
+            ..Default::default()
+        });
+        let response = client.https_outcall(request).await.unwrap();
+        let (http_response, _) = unwrap_response(response);
+        assert_eq!(http_response.status, StatusCode::OK.as_u16() as u32);
+        assert_eq!(http_response.content.len(), MAX_RESPONSE_BODY_BYTES);
     }
 
     #[tokio::test]

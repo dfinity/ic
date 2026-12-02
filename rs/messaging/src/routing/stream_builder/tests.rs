@@ -27,8 +27,9 @@ use ic_test_utilities_types::ids::{
 };
 use ic_test_utilities_types::messages::RequestBuilder;
 use ic_types::messages::{
-    CallbackId, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64, NO_DEADLINE, Payload, Refund,
-    RejectContext, Request, RequestOrResponse, Response, StreamMessage,
+    CallbackId, MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES,
+    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64, NO_DEADLINE, Payload, Refund, RejectContext, Request,
+    RequestOrResponse, Response, StreamMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::{RejectReason, RejectSignal, StreamIndex, StreamIndexedQueue};
@@ -1223,6 +1224,42 @@ fn build_streams_drops_refunds_at_engine_boundary() {
     }
 }
 
+/// Enqueues `response` into `LOCAL_SUBNET`'s own output queues, first pushing
+/// then popping the request it is a response to (which is what reserves the
+/// output queue slot).
+fn push_subnet_output_response(state: &mut ReplicatedState, response: Arc<Response>) {
+    state
+        .push_input(
+            RequestBuilder::new()
+                .sender(response.originator)
+                .receiver(response.respondent)
+                .sender_reply_callback(response.originator_reply_callback)
+                .payment(response.refund)
+                .deadline(response.deadline)
+                .build()
+                .into(),
+            &mut (i64::MAX / 2),
+        )
+        .unwrap();
+    state.pop_subnet_input().unwrap();
+
+    state.subnet_queues_mut().push_output_response(response);
+}
+
+/// Returns the canister messages routed into the stream to `subnet_id`.
+fn routed_messages(state: &ReplicatedState, subnet_id: SubnetId) -> Vec<StreamMessage> {
+    state
+        .streams()
+        .get(&subnet_id)
+        .map_or(Vec::new(), |stream| {
+            stream
+                .messages()
+                .iter()
+                .map(|(_, msg)| msg.clone())
+                .collect()
+        })
+}
+
 /// Tests around subnets that are cooling down.
 mod cooling_down {
     use super::*;
@@ -1422,48 +1459,12 @@ mod cooling_down {
         })
     }
 
-    /// Enqueues `response` into `LOCAL_SUBNET`'s own output queues, first pushing
-    /// then popping the request it is a response to (which is what reserves the
-    /// output queue slot).
-    fn push_subnet_output_response(state: &mut ReplicatedState, response: Arc<Response>) {
-        state
-            .push_input(
-                RequestBuilder::new()
-                    .sender(response.originator)
-                    .receiver(response.respondent)
-                    .sender_reply_callback(response.originator_reply_callback)
-                    .payment(response.refund)
-                    .deadline(response.deadline)
-                    .build()
-                    .into(),
-                &mut (i64::MAX / 2),
-            )
-            .unwrap();
-        state.pop_subnet_input().unwrap();
-
-        state.subnet_queues_mut().push_output_response(response);
-    }
-
     /// Asserts that no canister message was routed into the stream to `subnet_id`.
     fn assert_no_messages_routed(state: &ReplicatedState, subnet_id: SubnetId) {
         assert_eq!(
             Vec::<StreamMessage>::new(),
             routed_messages(state, subnet_id)
         );
-    }
-
-    /// Returns the canister messages routed into the stream to `subnet_id`.
-    fn routed_messages(state: &ReplicatedState, subnet_id: SubnetId) -> Vec<StreamMessage> {
-        state
-            .streams()
-            .get(&subnet_id)
-            .map_or(Vec::new(), |stream| {
-                stream
-                    .messages()
-                    .iter()
-                    .map(|(_, msg)| msg.clone())
-                    .collect()
-            })
     }
 
     /// Returns the raw contents of `sender`'s output queue to `receiver`.
@@ -2378,6 +2379,120 @@ fn build_streams_with_oversized_payloads() {
     });
 }
 
+/// Tests that a best-effort response from the management canister may only exceed
+/// `MAX_INTER_CANISTER_PAYLOAD_IN_BYTES` in the loopback stream, and only up to
+/// `MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES`.
+#[test]
+fn build_streams_with_large_best_effort_responses() {
+    with_test_replica_logger(|log| {
+        let local_canister = canister_test_id(0);
+        let remote_canister = canister_test_id(1);
+        let subnet = CanisterId::from(LOCAL_SUBNET);
+
+        let (stream_builder, mut provided_state, metrics_registry) = new_fixture(&log);
+        provided_state.metadata.modify_network_topology(|network_topology| {
+            network_topology.set_routing_table(
+                RoutingTable::try_from(btreemap! {
+                    CanisterIdRange{ start: local_canister, end: local_canister } => LOCAL_SUBNET,
+                    CanisterIdRange{ start: remote_canister, end: remote_canister } => REMOTE_SUBNET,
+                })
+                .unwrap(),
+            );
+        });
+
+        let response =
+            |originator: CanisterId, respondent: CanisterId, callback: u64, size: usize| Response {
+                originator,
+                respondent,
+                originator_reply_callback: CallbackId::from(callback),
+                refund: Cycles::new(callback as u128),
+                response_payload: Payload::Data(vec![0; size]),
+                deadline: SOME_DEADLINE,
+            };
+        let max_size = MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES.get() as usize;
+        // At the limit: routed as is.
+        let local = response(local_canister, subnet, 1, max_size);
+        // Above the limit: replaced with a reject response.
+        let local_oversized = response(local_canister, subnet, 2, max_size + 1);
+        // To another subnet: replaced with a reject response.
+        let remote = response(remote_canister, subnet, 3, max_size);
+        for rep in [&local, &local_oversized, &remote] {
+            push_subnet_output_response(&mut provided_state, Arc::new(rep.clone()));
+        }
+        // A canister's response gets no larger limit: replaced with a reject response.
+        let canister_response = response(
+            local_canister,
+            local_canister,
+            4,
+            MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64 as usize + 1,
+        );
+        provided_state.put_canister_states(canister_states_with_outputs(vec![
+            canister_response.clone(),
+        ]));
+
+        let result_state = stream_builder.build_streams(provided_state);
+
+        let routed = |subnet_id: SubnetId, callback: u64| {
+            routed_messages(&result_state, subnet_id)
+                .into_iter()
+                .find_map(|msg| match msg {
+                    StreamMessage::Response(rep)
+                        if rep.originator_reply_callback == CallbackId::from(callback) =>
+                    {
+                        Some(Response::clone(&rep))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let reject = |rep: &Response, code: RejectCode, message: String| Response {
+            response_payload: Payload::Reject(RejectContext::new(code, message)),
+            ..rep.clone()
+        };
+        assert_eq!(local, routed(LOCAL_SUBNET, 1));
+        assert_eq!(
+            reject(
+                &local_oversized,
+                RejectCode::CanisterError,
+                format!(
+                    "Canister {} violated contract: attempted to send a message of size {} exceeding the limit {}",
+                    subnet,
+                    local_oversized.payload_size_bytes(),
+                    MAX_BEST_EFFORT_SUBNET_RESPONSE_PAYLOAD_IN_BYTES
+                ),
+            ),
+            routed(LOCAL_SUBNET, 2)
+        );
+        assert_eq!(
+            reject(
+                &remote,
+                RejectCode::SysTransient,
+                format!(
+                    "Response of {} bytes exceeds the limit of {} bytes for a caller on another subnet",
+                    remote.payload_size_bytes(),
+                    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+                ),
+            ),
+            routed(REMOTE_SUBNET, 3)
+        );
+        assert_eq!(
+            reject(
+                &canister_response,
+                RejectCode::CanisterError,
+                format!(
+                    "Canister {} violated contract: attempted to send a message of size {} exceeding the limit {}",
+                    local_canister,
+                    canister_response.payload_size_bytes(),
+                    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+                ),
+            ),
+            routed(LOCAL_SUBNET, 4)
+        );
+        // Only the responses above their own limit are critical errors.
+        assert_eq_critical_errors(2, 0, 0, &metrics_registry);
+    });
+}
+
 /// Local subnet is splitting: a canister is migrating from local subnet to
 /// subnet B.
 #[test]
@@ -2828,7 +2943,7 @@ fn canister_states_with_outputs<M: Into<RequestOrResponse>>(msgs: Vec<M>) -> Can
                     rep.originator_reply_callback,
                     "".to_string(),
                     Cycles::new(0),
-                    NO_DEADLINE,
+                    rep.deadline,
                 );
                 push_input(canister_state, req.into());
                 canister_state.system_state.pop_input().unwrap();
