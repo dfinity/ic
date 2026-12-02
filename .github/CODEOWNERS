@@ -11,6 +11,7 @@
 /bin/fuzzing/             @dfinity/core-protocol
 
 # [Bazel]
+.bazeliskrc                        @dfinity/infra
 .bazelrc                           @dfinity/infra
 .bazelversion                      @dfinity/infra
 /bazel/                            @dfinity/infra

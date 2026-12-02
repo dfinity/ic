@@ -194,7 +194,7 @@ impl Step for WaitForHaltingCupStep {
             self.subnet_id,
             cup.height(),
             cup.content.registry_version(),
-            hex::encode(&cup.content.state_hash.get_ref().0),
+            hex::encode(cup.content.state_hash.get_ref()),
         );
 
         self.layout.write_halting_cup(self.subnet_id, &proto)
@@ -1087,4 +1087,26 @@ fn ensure_subnet_deleted(
         )));
     }
     Ok(())
+}
+
+/// Starts the services stopped for the download so the orchestrator can handle
+/// unassignment. Does nothing for services that are already running.
+pub(crate) struct StartSourceNodeStep {
+    pub(crate) node: ExecutionMode,
+    pub(crate) require_confirmation: bool,
+    pub(crate) logger: Logger,
+}
+
+impl Step for StartSourceNodeStep {
+    fn descr(&self) -> String {
+        format!("Start the crypto vault and orchestrator on {}.", self.node)
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        self.node.execute(
+            "sudo systemctl start ic-crypto-csp.socket ic-crypto-csp.service && sudo systemctl start ic-replica".to_string(),
+            self.require_confirmation.then_some(&self.logger),
+        )?;
+        Ok(())
+    }
 }
