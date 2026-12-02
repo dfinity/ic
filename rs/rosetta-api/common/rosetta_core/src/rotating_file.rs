@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 ///
 /// Only a regular file is rotated. A symlink is resolved, so its target is rotated and the link
 /// keeps pointing to the current file. Other files, such as `/dev/null` or a FIFO, are only
-/// appended to. On Unix, if the current file was deleted or renamed, the next write starts a new
-/// one at `path`, recreating its directory if needed.
+/// appended to. On Unix, if the current file is no longer at `path`, for example because something
+/// deleted or renamed it, the next write starts a new file there, recreating its directory if
+/// needed.
 pub struct RotatingFile {
     path: PathBuf,
     file: File,
@@ -107,29 +108,32 @@ impl RotatingFile {
         }
     }
 
-    /// Starts a new file at `path` if the current one is no longer linked into the file system,
-    /// so writes don't go to a deleted file.
+    /// Starts a new file at `path` if the current file is no longer there, so writes go where the
+    /// log is expected.
     #[cfg(unix)]
-    fn reopen_if_unlinked(&mut self) {
+    fn reopen_if_moved(&mut self) {
         use std::os::unix::fs::MetadataExt;
-        let unlinked = self
-            .file
-            .metadata()
-            .is_ok_and(|metadata| metadata.nlink() == 0);
-        if unlinked && let Ok(file) = self.open_new_file() {
+        let Ok(current) = self.file.metadata() else {
+            return;
+        };
+        let moved = match fs::metadata(&self.path) {
+            Ok(at_path) => (at_path.dev(), at_path.ino()) != (current.dev(), current.ino()),
+            Err(err) => err.kind() == ErrorKind::NotFound,
+        };
+        if moved && let Ok(file) = self.open_new_file() {
             self.len = file.metadata().map_or(0, |metadata| metadata.len());
             self.file = file;
         }
     }
 
     #[cfg(not(unix))]
-    fn reopen_if_unlinked(&mut self) {}
+    fn reopen_if_moved(&mut self) {}
 }
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.rotates && self.rotation_step.is_none() {
-            self.reopen_if_unlinked();
+            self.reopen_if_moved();
         }
         if self.rotates && self.len >= self.max_bytes {
             match self.rotate() {
@@ -379,6 +383,27 @@ mod tests {
         fs::remove_file(dir.path().join("log")).unwrap();
         file.write_all(b"c").unwrap();
         assert_eq!(contents(dir.path(), 1), vec![Some("c".into()), None]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_start_a_new_file_when_the_current_one_is_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = RotatingFile::new(dir.path().join("log"), 10, 1).unwrap();
+        file.write_all(b"ab").unwrap();
+        fs::rename(dir.path().join("log"), dir.path().join("log.old")).unwrap();
+        file.write_all(b"c").unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("log")).unwrap(), "c");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("log.old")).unwrap(),
+            "ab"
+        );
+
+        // Another file created at `log`, for example by an external log rotation, is appended to.
+        fs::rename(dir.path().join("log"), dir.path().join("log.old")).unwrap();
+        fs::write(dir.path().join("log"), "new").unwrap();
+        file.write_all(b"d").unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("log")).unwrap(), "newd");
     }
 
     #[test]
