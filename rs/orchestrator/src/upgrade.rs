@@ -4315,4 +4315,175 @@ mod tests {
             version
         ))
     }
+
+    /// Creates a file at `path`, along with any missing parent directories.
+    fn create_file(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"content").unwrap();
+    }
+
+    /// Returns the sorted names of the entries directly inside `dir`.
+    fn dir_entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn remove_dir_contents_except_keeps_only_excepted_entries() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        create_file(&dir.join("file"));
+        create_file(&dir.join("nested/dir/file"));
+        create_file(&dir.join("kept_file"));
+        create_file(&dir.join("kept_dir/file"));
+
+        remove_dir_contents_except(&dir, |path| {
+            path == dir.join("kept_file") || path == dir.join("kept_dir")
+        })
+        .unwrap();
+
+        assert_eq!(dir_entry_names(&dir), ["kept_dir", "kept_file"]);
+        assert_eq!(dir_entry_names(&dir.join("kept_dir")), ["file"]);
+    }
+
+    #[test]
+    fn remove_dir_contents_keeps_the_directory_and_can_be_repeated() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        create_file(&dir.join("file"));
+        create_file(&dir.join("nested/file"));
+
+        for _ in 0..2 {
+            remove_dir_contents(&dir).unwrap();
+            assert!(dir.exists());
+            assert_eq!(dir_entry_names(&dir), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn remove_dir_contents_succeeds_on_missing_directory() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("missing");
+
+        assert!(!dir.exists());
+        remove_dir_contents(&dir).unwrap();
+    }
+
+    #[test]
+    fn remove_dir_contents_fails_if_path_is_not_a_directory() {
+        let tmp = tempdir().unwrap();
+        let file = tmp.path().join("file");
+        create_file(&file);
+
+        assert!(remove_dir_contents(&file).is_err());
+        assert!(file.exists());
+    }
+
+    /// A node's on-disk subnet state in a temporary directory, with a replica config file
+    /// pointing at it.
+    struct NodeStateLayout {
+        _tmp: TempDir,
+        replica_config_file: PathBuf,
+        consensus_pool: PathBuf,
+        state_root: PathBuf,
+        page_deltas: PathBuf,
+        cup_path: PathBuf,
+        orchestrator_data_directory: PathBuf,
+    }
+
+    impl NodeStateLayout {
+        /// Creates the (empty) directories that `setup-permissions.sh` creates at boot, the
+        /// replica config file and a local CUP.
+        fn new() -> Self {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let consensus_pool = root.join("ic_consensus_pool");
+            let state_root = root.join("ic_state");
+            let page_deltas = state_root.join("page_deltas");
+            let cup_path = root.join("cups").join("cup.types.v1.CatchUpPackage.pb");
+            let orchestrator_data_directory = root.join("orchestrator");
+            std::fs::create_dir_all(&consensus_pool).unwrap();
+            std::fs::create_dir_all(&page_deltas).unwrap();
+            std::fs::create_dir_all(&orchestrator_data_directory).unwrap();
+            create_file(&cup_path);
+
+            let replica_config_file = root.join("ic.json5");
+            let replica_config = serde_json::json!({
+                "state_manager": { "state_root": state_root },
+                "artifact_pool": {
+                    "consensus_pool_path": consensus_pool,
+                    "ingress_pool_max_count": 1,
+                    "ingress_pool_max_bytes": 1,
+                },
+            });
+            std::fs::write(&replica_config_file, replica_config.to_string()).unwrap();
+
+            Self {
+                _tmp: tmp,
+                replica_config_file,
+                consensus_pool,
+                state_root,
+                page_deltas,
+                cup_path,
+                orchestrator_data_directory,
+            }
+        }
+
+        fn remove_node_state(&self) -> Result<(), String> {
+            remove_node_state(
+                self.replica_config_file.clone(),
+                self.cup_path.clone(),
+                self.orchestrator_data_directory.clone(),
+            )
+        }
+    }
+
+    #[test]
+    fn remove_node_state_deletes_the_subnet_state() {
+        let layout = NodeStateLayout::new();
+        create_file(&layout.consensus_pool.join("replica_version"));
+        create_file(&layout.consensus_pool.join("consensus").join("data.mdb"));
+        create_file(&layout.state_root.join("states_metadata.pbuf"));
+        create_file(
+            &layout
+                .state_root
+                .join("checkpoints")
+                .join("0000000000000064")
+                .join("system_metadata.pbuf"),
+        );
+        create_file(&layout.page_deltas.join("page_delta_file"));
+        let key_changes_metric = layout
+            .orchestrator_data_directory
+            .join(KEY_CHANGES_FILENAME);
+        create_file(&key_changes_metric);
+        let other_orchestrator_file = layout.orchestrator_data_directory.join("other_file");
+        create_file(&other_orchestrator_file);
+
+        layout.remove_node_state().unwrap();
+
+        assert_eq!(
+            dir_entry_names(&layout.consensus_pool),
+            Vec::<String>::new()
+        );
+        assert_eq!(dir_entry_names(&layout.state_root), ["page_deltas"]);
+        assert_eq!(dir_entry_names(&layout.page_deltas), Vec::<String>::new());
+        assert!(!layout.cup_path.exists());
+        assert!(!key_changes_metric.exists());
+        assert!(other_orchestrator_file.exists());
+    }
+
+    #[test]
+    fn remove_node_state_succeeds_if_consensus_pool_is_missing() {
+        let layout = NodeStateLayout::new();
+        std::fs::remove_dir(&layout.consensus_pool).unwrap();
+
+        layout.remove_node_state().unwrap();
+
+        assert!(!layout.cup_path.exists());
+        assert_eq!(dir_entry_names(&layout.state_root), ["page_deltas"]);
+    }
 }
