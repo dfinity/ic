@@ -877,17 +877,14 @@ async fn sync_and_trim_fs(logger: &ReplicaLogger) -> Result<(), String> {
 }
 
 /// Deletes everything inside `dir` except entries for which `except` returns true.
-/// A missing `dir`, or an entry that disappears in the meantime, counts as already deleted.
+/// The directory itself is kept.
 fn remove_dir_contents_except(
     dir: &Path,
     mut except: impl FnMut(&Path) -> bool,
 ) -> Result<(), String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(format!("Couldn't read the directory {dir:?}: {err:?}")),
-    };
-    for entry in entries {
+    for entry in std::fs::read_dir(dir)
+        .map_err(|err| format!("Couldn't read the directory {dir:?}: {err:?}"))?
+    {
         let entry = entry.map_err(|err| format!("Couldn't read an entry of {dir:?}: {err:?}"))?;
         let path = entry.path();
         if except(&path) {
@@ -896,23 +893,18 @@ fn remove_dir_contents_except(
         let file_type = entry
             .file_type()
             .map_err(|err| format!("Couldn't get the file type of {path:?}: {err:?}"))?;
-        let rem_result = if file_type.is_dir() {
+        if file_type.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
             std::fs::remove_file(&path)
-        };
-        match rem_result {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("Couldn't delete {path:?}: {err:?}"));
-            }
-            _ => {}
         }
+        .map_err(|err| format!("Couldn't delete {path:?}: {err:?}"))?;
     }
     Ok(())
 }
 
 /// Deletes everything inside `dir`.
-/// A missing `dir`, or an entry that disappears in the meantime, counts as already deleted.
+/// The directory itself is kept.
 fn remove_dir_contents(dir: &Path) -> Result<(), String> {
     remove_dir_contents_except(dir, |_| false)
 }
@@ -4366,12 +4358,12 @@ mod tests {
     }
 
     #[test]
-    fn remove_dir_contents_succeeds_on_missing_directory() {
+    fn remove_dir_contents_fails_on_missing_directory() {
         let tmp = tempdir().unwrap();
         let dir = tmp.path().join("missing");
 
         assert!(!dir.exists());
-        remove_dir_contents(&dir).unwrap();
+        assert!(remove_dir_contents(&dir).is_err());
     }
 
     #[test]
@@ -4422,20 +4414,39 @@ mod tests {
     }
 
     #[test]
-    fn remove_node_state_succeeds_if_consensus_pool_is_missing() {
+    fn remove_node_state_can_be_retried_after_failing_halfway() {
         let (config, tmp) = Config::temp_config();
-        let page_deltas = config
-            .state_manager
-            .state_root()
-            .join(config.state_manager.page_deltas_dirname());
-        std::fs::create_dir_all(&page_deltas).unwrap();
+        let state_root = config.state_manager.state_root();
+        let page_deltas = state_root.join(config.state_manager.page_deltas_dirname());
         let cup_path = tmp.path().join("cup.pb");
-        create_file(&cup_path);
-        assert!(!config.artifact_pool.consensus_pool_path.exists());
+        for file in [
+            &config
+                .artifact_pool
+                .consensus_pool_path
+                .join("replica_version"),
+            &state_root.join("states_metadata.pbuf"),
+            &cup_path,
+        ] {
+            create_file(file);
+        }
 
+        // With `page_deltas` being a file rather than a directory, emptying it fails. That step
+        // comes after emptying the consensus pool and the rest of the state, and before deleting
+        // the CUP.
+        create_file(&page_deltas);
+        let err = remove_node_state(&config, &cup_path, tmp.path()).unwrap_err();
+        assert!(err.contains("Couldn't read the directory"), "{err}");
+        assert!(cup_path.exists());
+
+        // Retrying succeeds
+        std::fs::remove_file(&page_deltas).unwrap();
+        std::fs::create_dir(&page_deltas).unwrap();
         remove_node_state(&config, &cup_path, tmp.path()).unwrap();
-
         assert!(!cup_path.exists());
-        assert!(page_deltas.is_dir());
+
+        // Retrying again fails because the CUP is gone. The upgrade loop should only call this
+        // function if there is a local CUP.
+        let err = remove_node_state(&config, &cup_path, tmp.path()).unwrap_err();
+        assert!(err.contains("Couldn't delete the CUP"), "{err}");
     }
 }
