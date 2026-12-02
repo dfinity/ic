@@ -3560,8 +3560,9 @@ fn certified_subnet_metrics(env: &StateMachine) -> (MixedHashTree, CryptoHashOfP
 /// The canisters' part of `SubnetMetrics::consumed_cycles_total_including_canisters_monotonic`
 /// is not persisted: `ReplicatedState::new_from_checkpoint` re-derives it from the
 /// canisters it loads, exactly as the refresh on every committed state does. The
-/// total is what `/subnet/<subnet_id>/metrics` certifies, so a replica restarting from a checkpoint has to certify byte-for-byte the same leaf
-/// as one that kept running.
+/// total is what `/subnet/<subnet_id>/metrics` certifies, so a replica restarting
+/// from a checkpoint has to certify byte-for-byte the same leaf as one that kept
+/// running.
 #[test]
 fn subnet_metrics_are_unchanged_across_a_restart() {
     let env = StateMachineBuilder::new()

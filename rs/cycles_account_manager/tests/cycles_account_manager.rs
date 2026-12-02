@@ -537,8 +537,8 @@ fn response_execution_cycles_match_response_execution_setting() {
             initial_balance,
             "unexpected balance after the adjustment for {context}"
         );
-        // The consumed cycles metrics report the adjusted prepayment as well. The
-        // counter is only updated once the prepayment is refunded, i.e. not yet.
+        // The prepayment does not count as consumed until it is refunded, i.e. not
+        // yet.
         assert_eq!(
             consumed_cycles_for_instructions(&system_state),
             NominalCycles::zero(),
