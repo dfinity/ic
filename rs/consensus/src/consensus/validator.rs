@@ -2,7 +2,7 @@
 //! artifacts.
 #![allow(clippy::result_large_err)]
 use crate::consensus::{
-    ConsensusMessageId, catchup_package_maker,
+    ConsensusMessageId, catchup_package_maker, check_protocol_version,
     metrics::ValidatorMetrics,
     status::{self, Status},
 };
@@ -875,11 +875,8 @@ impl Validator {
         pool_reader: &PoolReader<'_>,
         artifact: &S,
     ) -> ValidationResult<ValidatorError> {
-        let version = artifact.version();
-        let expected_version = self.replica_config.replica_version();
-        if version != expected_version {
-            return Err(InvalidArtifactReason::ReplicaVersionMismatch.into());
-        }
+        check_protocol_version(artifact.version(), self.replica_config.replica_version())
+            .map_err(|_| InvalidArtifactReason::ReplicaVersionMismatch)?;
         artifact.verify_signature(
             self.membership.as_ref(),
             self.crypto.as_ref(),
@@ -996,9 +993,12 @@ impl Validator {
         Signed<T, S>: SignatureVerify + ConsensusMessageHashable + Clone,
         T: NotaryIssued + HasVersion,
     {
-        let version = notary_issued.content.version();
-        let expected_version = self.replica_config.replica_version();
-        if version != expected_version {
+        if check_protocol_version(
+            notary_issued.content.version(),
+            self.replica_config.replica_version(),
+        )
+        .is_err()
+        {
             return Some(ChangeAction::RemoveFromUnvalidated(
                 notary_issued.into_message(),
             ));

@@ -912,6 +912,10 @@ pub struct HttpStatusResponse {
     pub replica_health_status: Option<ReplicaHealthStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certified_height: Option<Height>,
+    /// When the replica process started (epoch seconds). Temporary, for
+    /// upgrade observability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replica_start_time: Option<u64>,
 }
 
 fn to_authentication<C>(env: &HttpRequestEnvelope<C>) -> Result<Authentication, HttpRequestError> {

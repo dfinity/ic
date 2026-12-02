@@ -99,6 +99,7 @@ pub(crate) fn journald_log_path(logs_dir: &Path, target: &str) -> PathBuf {
 }
 
 pub(crate) fn logs_stream_task(group_ctx: GroupContext) -> () {
+    //std::thread::sleep(Duration::from_secs(60 * 60));
     let logger = group_ctx.logger().clone();
     debug!(logger, ">>> {LOGS_STREAM_TASK_NAME}");
     let rt: Runtime = tokio::runtime::Builder::new_multi_thread()

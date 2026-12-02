@@ -11,6 +11,7 @@ import "types/v1/artifact.proto";
 import "types/v1/canister_http.proto";
 import "types/v1/dkg.proto";
 import "types/v1/idkg.proto";
+import "types/v1/signature.proto";
 import "types/v1/types.proto";
 
 message CertificationMessage {
