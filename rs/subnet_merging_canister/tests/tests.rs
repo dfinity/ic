@@ -7,7 +7,7 @@ use ic_base_types::{PrincipalId, SubnetId};
 use ic_nns_constants::{GOVERNANCE_CANISTER_ID, REGISTRY_CANISTER_ID};
 use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
 use ic_protobuf::registry::subnet::v1::{
-    CatchUpPackageContents, GenesisArgs, RecoveryArgs, SubnetRecord,
+    CatchUpPackageContents, GenesisArgs, InitialNiDkgTranscriptRecord, RecoveryArgs, SubnetRecord,
     catch_up_package_contents::CupType,
 };
 use ic_protobuf::types::v1 as pb;
@@ -17,7 +17,10 @@ use ic_registry_keys::{
 };
 use ic_registry_transport::{
     delete, deserialize_atomic_mutate_response, deserialize_get_latest_version_response, insert,
-    pb::v1::{RegistryAtomicMutateRequest, RegistryMutation},
+    pb::v1::{
+        HighCapacityRegistryGetValueResponse, RegistryAtomicMutateRequest, RegistryGetValueRequest,
+        RegistryMutation, high_capacity_registry_get_value_response::Content,
+    },
     update, upsert,
 };
 use ic_state_manifest::{
@@ -98,6 +101,11 @@ const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
 /// The other registry versions of the merge follow it, see `Submission`.
 const MERGE_REGISTRY_VERSION: u64 = 100;
 
+/// The size of the DKG transcript of CUP contents that the registry canister
+/// holds in several chunks, which it does for values above about 1.3 MB, and
+/// which still fit into an ingress message to the NNS subnet (3.5 MB).
+const CHUNKED_CUP_CONTENTS_TRANSCRIPT_SIZE: usize = 2_500_000;
+
 fn private_key(seed: u8) -> PrivateKey {
     let mut bytes = [0; 32];
     bytes[31] = seed;
@@ -135,8 +143,9 @@ fn subnet_record_registry_value(halt_at_cup_height: bool) -> Vec<u8> {
 
 /// The registry value of the CUP contents of a subnet: the genesis CUP if
 /// `recovery` is `None`, and otherwise the CUP the subnet is recovered from,
-/// with the height, time and state hash of `recovery`.
-fn cup_contents_registry_value(recovery: Option<&CupInfo>) -> Vec<u8> {
+/// with the height, time and state hash of `recovery`. Its high-threshold DKG
+/// transcript is of `transcript_size` bytes.
+fn cup_contents_registry_value(recovery: Option<&CupInfo>, transcript_size: usize) -> Vec<u8> {
     let cup_type = match recovery {
         None => CupType::Genesis(GenesisArgs {}),
         Some(cup) => CupType::Recovery(RecoveryArgs {
@@ -147,6 +156,10 @@ fn cup_contents_registry_value(recovery: Option<&CupInfo>) -> Vec<u8> {
     };
     CatchUpPackageContents {
         cup_type: Some(cup_type),
+        initial_ni_dkg_transcript_high_threshold: Some(InitialNiDkgTranscriptRecord {
+            internal_csp_transcript: vec![1; transcript_size],
+            ..Default::default()
+        }),
         ..Default::default()
     }
     .encode_to_vec()
@@ -335,7 +348,7 @@ impl TestRegistry {
                     ),
                     insert(
                         cup_contents_registry_key(subnet_id),
-                        cup_contents_registry_value(None),
+                        cup_contents_registry_value(None, 0),
                     ),
                 ],
             );
@@ -360,10 +373,17 @@ impl TestRegistry {
     /// Adds the recovery of the destination subnet of `merge` from its merged
     /// CUP and the deletion of its source subnet.
     fn with_merge(self, merge: &Submission) -> Self {
-        self.with_recovery(
+        self.with_merge_of_transcript_size(merge, 0)
+    }
+
+    /// Like `with_merge`, with a DKG transcript of `transcript_size` bytes in
+    /// the CUP contents the destination subnet is recovered from.
+    fn with_merge_of_transcript_size(self, merge: &Submission, transcript_size: usize) -> Self {
+        self.with_recovery_of_transcript_size(
             merge.destination_subnet_id,
             merge.merged_registry_version,
             &merge.expected.merged_cup,
+            transcript_size,
         )
         .with_deletion(
             merge.source_subnet_id,
@@ -373,12 +393,24 @@ impl TestRegistry {
 
     /// Adds the recovery of `subnet_id` at registry version `version` from the
     /// CUP with the height, time and state hash of `cup`.
-    fn with_recovery(mut self, subnet_id: Principal, version: u64, cup: &CupInfo) -> Self {
+    fn with_recovery(self, subnet_id: Principal, version: u64, cup: &CupInfo) -> Self {
+        self.with_recovery_of_transcript_size(subnet_id, version, cup, 0)
+    }
+
+    /// Like `with_recovery`, with a DKG transcript of `transcript_size` bytes
+    /// in the CUP contents.
+    fn with_recovery_of_transcript_size(
+        mut self,
+        subnet_id: Principal,
+        version: u64,
+        cup: &CupInfo,
+        transcript_size: usize,
+    ) -> Self {
         self.add(
             version,
             [update(
                 cup_contents_registry_key(subnet_id),
-                cup_contents_registry_value(Some(cup)),
+                cup_contents_registry_value(Some(cup), transcript_size),
             )],
         );
         self
@@ -733,6 +765,29 @@ fn latest_registry_version(pic: &PocketIc) -> u64 {
     deserialize_get_latest_version_response(reply).unwrap()
 }
 
+/// The number of chunks in which the registry canister holds the value of `key`
+/// at registry version `version`, or `None` if it holds the value inline.
+fn registry_value_chunk_count(pic: &PocketIc, key: String, version: u64) -> Option<usize> {
+    let request = RegistryGetValueRequest {
+        version: Some(version),
+        key: key.into_bytes(),
+    };
+    let reply = pic
+        .query_call(
+            REGISTRY_CANISTER_ID.get().0,
+            Principal::anonymous(),
+            "get_value",
+            request.encode_to_vec(),
+        )
+        .unwrap();
+    let response = HighCapacityRegistryGetValueResponse::decode(reply.as_slice()).unwrap();
+    assert_eq!(response.error, None);
+    match response.content.unwrap() {
+        Content::LargeValueChunkKeys(keys) => Some(keys.chunk_content_sha256s.len()),
+        _ => None,
+    }
+}
+
 /// Applies `mutations` to the registry canister, as the governance canister.
 fn mutate_registry(pic: &PocketIc, mutations: Vec<RegistryMutation>) {
     let request = RegistryAtomicMutateRequest {
@@ -782,6 +837,30 @@ fn records_a_valid_merge() {
 
     // The merge stays recorded across upgrades.
     setup.upgrade();
+    assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
+}
+
+#[test]
+fn records_a_merge_whose_cup_contents_the_registry_holds_in_chunks() {
+    let keys = Keys::new();
+    let merge = Submission::new(&keys);
+    let registry = TestRegistry::new(&keys)
+        .with_merge_of_transcript_size(&merge, CHUNKED_CUP_CONTENTS_TRANSCRIPT_SIZE);
+    let setup = Setup::new(&registry);
+
+    // The canister has to fetch the CUP contents the destination subnet was
+    // recovered from in several chunks.
+    let chunk_count = registry_value_chunk_count(
+        &setup.pic,
+        cup_contents_registry_key(merge.destination_subnet_id),
+        merge.merged_registry_version,
+    );
+    assert!(
+        chunk_count.is_some_and(|chunk_count| chunk_count > 1),
+        "the registry canister holds the CUP contents in {chunk_count:?} chunks"
+    );
+
+    setup.upload_and_submit(&merge).unwrap();
     assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
 }
 
