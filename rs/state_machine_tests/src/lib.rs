@@ -191,7 +191,7 @@ use ic_xnet_payload_builder::{
 };
 
 use maplit::btreemap;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use rcgen::{CertificateParams, KeyPair};
 use serde::{Deserialize, Serialize};
 use slog::Level;
@@ -981,10 +981,10 @@ impl BatchPayloadBuilder for PocketQueryStatsPayloadBuilderImpl {
         &self,
         _height: Height,
         _proposal_context: &ProposalContext,
-        _payload: &[u8],
+        payload: &[u8],
         _past_payloads: &[PastPayload],
-    ) -> Result<(), PayloadValidationError> {
-        Ok(())
+    ) -> Result<NumBytes, PayloadValidationError> {
+        Ok(NumBytes::new(payload.len() as u64))
     }
 }
 
@@ -1002,17 +1002,17 @@ pub struct StateMachineNode {
 
 impl StateMachineNode {
     fn new(rng: &mut StdRng) -> Self {
-        let node_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let committee_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let dkg_dealing_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let idkg_mega_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let mut http_ip_addr_bytes = rng.r#gen::<[u8; 16]>();
+        let node_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let committee_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let dkg_dealing_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let idkg_mega_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let mut http_ip_addr_bytes = rng.random::<[u8; 16]>();
         http_ip_addr_bytes[0] = 0xe0; // make sure the ipv6 address has no special form
         let http_ip_addr = Ipv6Addr::from(http_ip_addr_bytes);
-        let mut xnet_ip_addr_bytes = rng.r#gen::<[u8; 16]>();
+        let mut xnet_ip_addr_bytes = rng.random::<[u8; 16]>();
         xnet_ip_addr_bytes[0] = 0xe0; // make sure the ipv6 address has no special form
         let xnet_ip_addr = Ipv6Addr::from(xnet_ip_addr_bytes);
-        let signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
+        let signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
         let pkcs8_bytes = signing_key.serialize_pkcs8(ic_ed25519::PrivateKeyFormat::Pkcs8v1);
         let root_key_pair: KeyPair = pkcs8_bytes.try_into().unwrap();
         Self {
@@ -1720,7 +1720,12 @@ impl StateMachineBuilder {
         let sm = self.build_internal();
         let subnet_id = sm.get_subnet_id();
         if routing_table.is_empty() {
-            routing_table_insert_subnet(&mut routing_table, subnet_id).unwrap();
+            routing_table_insert_subnet(
+                &mut routing_table,
+                subnet_id,
+                /* next_unallocated_canister_index = */ 0,
+            )
+            .unwrap();
         }
         if let Some(id_range) = extra_canister_range {
             routing_table
@@ -3723,7 +3728,15 @@ impl StateMachine {
             .expect("malformed routing table")
             .expect("missing routing table");
 
-        routing_table_insert_subnet(&mut routing_table, subnet_id).unwrap();
+        // This test registry does not track the canister ID allocation (unlike the
+        // registry canister), so the new subnet gets the canister IDs directly
+        // after the last range in the routing table.
+        routing_table_insert_subnet(
+            &mut routing_table,
+            subnet_id,
+            /* next_unallocated_canister_index = */ 0,
+        )
+        .unwrap();
         routing_table
             .assign_ranges(ranges.clone(), subnet_id)
             .expect("ranges are not well formed");
@@ -5294,7 +5307,7 @@ impl StateMachine {
             .unwrap_or_else(|| panic!("Canister {canister_id} not found"))
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .clone()
     }
 
@@ -5810,8 +5823,18 @@ pub fn two_subnets_with_config(
     let subnet_id2 = env2.get_subnet_id();
 
     let mut routing_table = RoutingTable::new();
-    routing_table_insert_subnet(&mut routing_table, subnet_id1).unwrap();
-    routing_table_insert_subnet(&mut routing_table, subnet_id2).unwrap();
+    let next_unallocated_canister_index = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_id1,
+        /* next_unallocated_canister_index = */ 0,
+    )
+    .unwrap();
+    routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_id2,
+        next_unallocated_canister_index,
+    )
+    .unwrap();
 
     // Set up subnet list for registry.
     let subnet_list = vec![subnet_id1, subnet_id2];

@@ -6,8 +6,8 @@ use crate::manifest::{
     compute_manifest, diff_manifest, file_chunk_range, files_with_same_inodes, files_with_sizes,
     filter_out_zero_chunks,
     hash::{ManifestHash, chunk_hasher},
-    hash_plan, manifest_hash, manifest_hash_v1, manifest_hash_v2, meta_manifest_hash,
-    observe_file_sizes, open_for_hashing, read_chunk, validate_chunk, validate_manifest,
+    hash_plan, manifest_hash, manifest_hash_v1, meta_manifest_hash, observe_file_sizes,
+    open_for_hashing, read_chunk, validate_chunk, validate_manifest,
     validate_manifest_internal_consistency, validate_meta_manifest, validate_sub_manifest,
 };
 use crate::state_sync::types::{
@@ -21,6 +21,7 @@ use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
     BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, UNVERIFIED_CHECKPOINT_MARKER,
 };
+use ic_state_manifest::manifest_hash_v2;
 use ic_test_utilities_tmpdir::tmpdir;
 use ic_types::state_sync::CURRENT_STATE_SYNC_VERSION;
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash};
@@ -650,7 +651,7 @@ fn simple_manifest_passes_validation() {
             Ok(()),
             validate_manifest(
                 &manifest,
-                &CryptoHashOfState::from(CryptoHash(expected_hash.to_vec()))
+                &CryptoHashOfState::from(CryptoHash::from(expected_hash))
             )
         );
     }
@@ -666,7 +667,7 @@ fn meta_manifest_passes_validation() {
             Ok(()),
             validate_meta_manifest(
                 &meta_manifest,
-                &CryptoHashOfState::from(CryptoHash(meta_manifest_hash(&meta_manifest).to_vec()))
+                &CryptoHashOfState::from(CryptoHash::from(meta_manifest_hash(&meta_manifest)))
             )
         );
     }
@@ -675,14 +676,14 @@ fn meta_manifest_passes_validation() {
 #[test]
 fn bad_root_hash_detected_for_meta_manifest() {
     for version in versions_from(StateSyncVersion::V2) {
-        let bogus_hash = CryptoHashOfState::from(CryptoHash(vec![1_u8; 32]));
+        let bogus_hash = CryptoHashOfState::from(CryptoHash::from([1_u8; 32]));
         let (file_table, chunk_table) = simple_file_table_and_chunk_table(version);
         let manifest = Manifest::new(version, file_table, chunk_table);
         let meta_manifest = build_meta_manifest(&manifest);
         assert_eq!(
             validate_meta_manifest(&meta_manifest, &bogus_hash),
             Err(ManifestValidationError::InvalidRootHash {
-                expected_hash: bogus_hash.get_ref().0.clone(),
+                expected_hash: bogus_hash.get_ref().as_ref().to_vec(),
                 actual_hash: meta_manifest_hash(&meta_manifest).to_vec(),
             })
         );
@@ -691,7 +692,7 @@ fn bad_root_hash_detected_for_meta_manifest() {
 
 #[test]
 fn bad_root_hash_detected() {
-    let bogus_hash = CryptoHashOfState::from(CryptoHash(vec![1_u8; 32]));
+    let bogus_hash = CryptoHashOfState::from(CryptoHash::from([1_u8; 32]));
     for (manifest_hash, manifest) in simple_manifest_all_supported_versions() {
         // Manifest is internally consistent
         assert_eq!(Ok(()), validate_manifest_internal_consistency(&manifest));
@@ -699,7 +700,7 @@ fn bad_root_hash_detected() {
         assert_eq!(
             validate_manifest(&manifest, &bogus_hash),
             Err(ManifestValidationError::InvalidRootHash {
-                expected_hash: bogus_hash.get_ref().0.clone(),
+                expected_hash: bogus_hash.get_ref().as_ref().to_vec(),
                 actual_hash: manifest_hash.to_vec(),
             })
         );
@@ -717,7 +718,7 @@ fn bad_file_hash_detected() {
             file_table,
             manifest.chunk_table.to_owned(),
         );
-        let root_hash = CryptoHashOfState::from(CryptoHash(manifest_hash.to_vec()));
+        let root_hash = CryptoHashOfState::from(CryptoHash::from(manifest_hash));
 
         assert_eq!(
             validate_manifest_internal_consistency(&manifest),
@@ -793,7 +794,7 @@ fn orphan_chunk_detected() {
             manifest.file_table.to_owned(),
             chunk_table,
         );
-        let root_hash = CryptoHashOfState::from(CryptoHash(manifest_hash.to_vec()));
+        let root_hash = CryptoHashOfState::from(CryptoHash::from(manifest_hash));
 
         match validate_manifest_internal_consistency(&manifest) {
             Err(ManifestValidationError::InconsistentManifest { .. }) => (),

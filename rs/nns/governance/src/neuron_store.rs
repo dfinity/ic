@@ -682,7 +682,8 @@ impl NeuronStore {
     }
 
     /// Returns the full neuron if the given principal is authorized - either it can vote for the
-    /// given neuron or any of its neuron managers.
+    /// given neuron, or it can (directly or indirectly) make ManageNeuron proposals for it (see
+    /// `can_principal_manage_neuron_via_proposals`).
     pub fn get_full_neuron(
         &self,
         neuron_id: NeuronId,
@@ -699,11 +700,9 @@ impl NeuronStore {
         // get_full_neuron is only called for the neurons that the caller has access to.
         let neuron_clone = self.with_neuron(&neuron_id, |neuron| neuron.clone())?;
 
-        if neuron_clone.is_authorized_to_vote(&principal_id) {
-            return Ok(neuron_clone);
-        }
-
-        if self.can_principal_vote_on_proposals_that_target_neuron(principal_id, &neuron_clone) {
+        let is_readable = neuron_clone.is_authorized_to_vote(&principal_id)
+            || self.can_principal_manage_neuron_via_proposals(principal_id, &neuron_clone)?;
+        if is_readable {
             Ok(neuron_clone)
         } else {
             Err(NeuronStoreError::not_authorized_to_get_full_neuron(
@@ -877,6 +876,54 @@ impl NeuronStore {
                 .following()
                 .get_followers_by_followee_and_category(&followee, topic)
         })
+    }
+
+    /// Returns whether `principal_id` is the controller or a hotkey of a neuron that manages
+    /// `neuron`, directly or indirectly.
+    ///
+    /// A neuron N is directly managed by neuron M if N follows M on the NeuronManagement topic
+    /// (i.e. M is a manager of N), because then M can make, and vote on, ManageNeuron proposals
+    /// for N. N is indirectly managed by neuron L if a manager M of N is in turn directly managed
+    /// by L, because then L can make a ManageNeuron proposal for M whose command is MakeProposal,
+    /// which makes M propose to manage N. Since proposals can be nested only once, there are no
+    /// further levels.
+    pub fn can_principal_manage_neuron_via_proposals(
+        &self,
+        principal_id: PrincipalId,
+        neuron: &Neuron,
+    ) -> Result<bool, NeuronStoreError> {
+        let is_neuron_of_principal = |neuron_id: &NeuronId| {
+            with_stable_neuron_indexes(|indexes| {
+                indexes.principal().contains_entry(neuron_id, principal_id)
+            })
+        };
+
+        // Check whether principal_id can directly "touch" neuron
+        // via proposal.
+        let managers = neuron.neuron_managers();
+        if managers.iter().any(is_neuron_of_principal) {
+            return Ok(true);
+        }
+
+        // Check whether principal_id can INDIRECTLY "touch" neuron via proposal.
+        for manager_id in &managers {
+            let is_manager_managed_by_principal = self.with_neuron_sections(
+                manager_id,
+                NeuronSections {
+                    followees: true,
+                    ..NeuronSections::NONE
+                },
+                |manager| manager.neuron_managers().iter().any(is_neuron_of_principal),
+            );
+            match is_manager_managed_by_principal {
+                Ok(true) => return Ok(true),
+                Ok(false) => (),
+                Err(NeuronStoreError::NeuronNotFound { .. }) => (),
+                Err(err) => return Err(err),
+            }
+        }
+
+        Ok(false)
     }
 
     // Gets all neuron ids associated with the given principal id (hot-key or controller).

@@ -8,11 +8,12 @@ use crate::{
     },
 };
 
-use ic_base_types::SubnetId;
+use ic_base_types::{RegistryVersion, SubnetId};
 use ic_cup_explorer::get_cup;
+use ic_interfaces_registry::RegistryClient;
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    IC_CHECKPOINTS_PATH, IC_DATA_PATH, Recovery,
+    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
@@ -24,6 +25,7 @@ use ic_recovery::{
     },
     util::{CheckpointHeight, DataLocation, ExecutionMode, SshUser, block_on},
 };
+use ic_registry_client_helpers::subnet::SubnetRegistry;
 use ic_state_layout::{CheckpointStatus, StateLayout};
 use ic_subnet_tools::{
     agent_helper::AgentHelper,
@@ -192,7 +194,7 @@ impl Step for WaitForHaltingCupStep {
             self.subnet_id,
             cup.height(),
             cup.content.registry_version(),
-            hex::encode(&cup.content.state_hash.get_ref().0),
+            hex::encode(cup.content.state_hash.get_ref()),
         );
 
         self.layout.write_halting_cup(self.subnet_id, &proto)
@@ -265,12 +267,18 @@ impl WaitForHaltingCupStep {
 
 /// Stops the replica and crypto vault of the node the state of a subnet is
 /// downloaded from, but only once the node holds a finished checkpoint at the
-/// height of the CUP the subnet halts at.
+/// height of the CUP the subnet halts at and has persisted its manifest.
 ///
 /// Holding the halting CUP does not imply holding the checkpoint at its
 /// height: the node may hold the CUP before it has written the checkpoint (e.g.
 /// if it got the CUP from its peers), and a checkpoint stays unverified while
 /// its files are still being written (or state-synced).
+///
+/// Nor does a finished checkpoint imply a persisted manifest: the state manager
+/// computes the manifest of a checkpoint only after verifying it, and persists
+/// it to `states_metadata.pbuf` once computed. [ValidateCupStep] reads the
+/// manifest from there, and a replica stopped before persisting it does not
+/// persist it until it is restarted.
 pub(crate) struct StopReplicaAtHaltingCheckpointStep {
     pub(crate) subnet_id: SubnetId,
     pub(crate) node: ExecutionMode,
@@ -285,7 +293,7 @@ impl Step for StopReplicaAtHaltingCheckpointStep {
     fn descr(&self) -> String {
         format!(
             "Wait until {} holds a finished checkpoint at the height of the CUP subnet {} halts \
-             at, then stop its replica and crypto vault.",
+             at and has persisted its manifest, then stop its replica and crypto vault.",
             self.node, self.subnet_id,
         )
     }
@@ -306,6 +314,23 @@ impl Step for StopReplicaAtHaltingCheckpointStep {
         info!(
             self.logger,
             "{} holds a finished checkpoint at height {height} of subnet {}",
+            self.node,
+            self.subnet_id,
+        );
+
+        wait_for(
+            &format!(
+                "{} persisted the manifest of the checkpoint at height {height} of subnet {}",
+                self.node, self.subnet_id,
+            ),
+            self.timeout,
+            self.poll_interval,
+            &self.logger,
+            || self.check_manifest_persisted(height),
+        )?;
+        info!(
+            self.logger,
+            "{} persisted the manifest of the checkpoint at height {height} of subnet {}",
             self.node,
             self.subnet_id,
         );
@@ -346,6 +371,31 @@ impl StopReplicaAtHaltingCheckpointStep {
                     self.node
                 )))
             }
+        }
+    }
+
+    /// Succeeds if the `states_metadata.pbuf` of the node holds the manifest of
+    /// the checkpoint at `height`. A remote node's file is copied to read it.
+    fn check_manifest_persisted(&self, height: Height) -> RecoveryResult<()> {
+        let states_metadata = PathBuf::from(IC_DATA_PATH)
+            .join(IC_STATE)
+            .join(STATES_METADATA);
+        let readable_states_metadata = match &self.node {
+            ExecutionMode::Local => states_metadata,
+            ExecutionMode::Remote(ssh_helper) => {
+                let copy = self.layout.node_states_metadata_file(self.subnet_id);
+                ssh_helper.rsync(ssh_helper.remote_path(&states_metadata), &copy)?;
+                copy
+            }
+        };
+
+        if state_tool_helper::has_persisted_manifest(&readable_states_metadata, height)? {
+            Ok(())
+        } else {
+            Err(RecoveryError::UnexpectedError(format!(
+                "{} has not persisted the manifest of the checkpoint at height {height} yet",
+                self.node
+            )))
         }
     }
 }
@@ -392,7 +442,7 @@ impl Step for DownloadStateStep {
             ExecutionMode::Local => {
                 // Unlike the `rsync --delete` of a download, `cp` keeps files
                 // that are only in a stale copy, which would then enter the
-                // recomputed manifest, so the checkpoint is copied afresh.
+                // merged state, so the checkpoint is copied afresh.
                 remove_dir(&self.layout.checkpoint_dir(self.target_subnet, height))?;
                 let data_includes = Recovery::get_ic_state_includes(
                     &self.logger,
@@ -442,8 +492,13 @@ impl Step for DownloadStateStep {
 /// Validates the CUP a subnet halted at, as recorded by [WaitForHaltingCupStep]
 /// from the node's public endpoint, and the state downloaded at its height: the
 /// subnet's public key is taken from the NNS signed state tree, the CUP
-/// signature is verified against it, and the manifest recomputed from the
-/// downloaded state has to match the state hash the CUP names.
+/// signature is verified against it, and the manifest the state manager
+/// persisted for the downloaded checkpoint has to match the state hash the CUP
+/// names.
+///
+/// The files of the downloaded checkpoint are not hashed here. They are covered
+/// by the manifest recomputed from the merged state, which has to match the
+/// manifest expected from the two manifests validated here.
 pub(crate) struct ValidateCupStep {
     pub(crate) subnet_id: SubnetId,
     pub(crate) target_subnet: TargetSubnet,
@@ -462,11 +517,8 @@ impl Step for ValidateCupStep {
     }
 
     fn exec(&self) -> RecoveryResult<()> {
-        // 1. Compute the manifest of the downloaded state. This comes before
-        // getting the state tree: hashing a large state can take longer than
-        // the certificate of the state tree stays fresh, and the validation
-        // below rejects a stale certificate.
-        info!(self.logger, "Computing the state manifest");
+        // 1. Get the manifest of the downloaded state.
+        info!(self.logger, "Reading the state manifest");
         // The checkpoint at the height of the halting CUP, whose state hash the
         // manifest is checked against.
         let height = read_cup_file(&self.layout.halting_cup_file(self.subnet_id))?.height();
@@ -479,7 +531,11 @@ impl Step for ValidateCupStep {
         }
         let manifest_path = self.layout.actual_manifest_file(self.subnet_id);
 
-        state_tool_helper::compute_manifest(&checkpoint_dir, &manifest_path)?;
+        state_tool_helper::read_persisted_manifest(
+            &self.layout.states_metadata_file(self.target_subnet),
+            height,
+            &manifest_path,
+        )?;
 
         // 2. Get the NNS signed State Tree and the subnet's public key.
         info!(self.logger, "Getting the NNS signed State Tree");
@@ -975,5 +1031,136 @@ impl Step for WaitForRecoveryCupStep {
         let state_hash = merged_state_hash(&self.layout)?;
 
         Recovery::wait_for_recovery_cup(&self.logger, self.node_ip, height, state_hash)
+    }
+}
+
+/// Waits until every subnet other than the source subnet has reached the
+/// registry version recorded by `CheckRoutingTableStep`, i.e. routes the
+/// canisters that used to be hosted by the source subnet to the destination
+/// subnet. Only then may the source subnet be deleted.
+pub(crate) struct CheckRegistryVersionOnAllSubnetsStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) registry_helper: RegistryHelper,
+    pub(crate) layout: Layout,
+    pub(crate) timeout: Duration,
+    pub(crate) poll_interval: Duration,
+    pub(crate) logger: Logger,
+}
+
+impl Step for CheckRegistryVersionOnAllSubnetsStep {
+    fn descr(&self) -> String {
+        format!(
+            "Wait until every subnet other than {} has reached the registry version the merge \
+             created, i.e. routes the canisters that used to be hosted by it to the destination \
+             subnet.",
+            self.source_subnet_id,
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        let registry_version = self
+            .layout
+            .read_merge_registry_version(self.source_subnet_id)?;
+
+        readiness::await_registry_version_on_all_subnets(
+            &self.registry_helper,
+            self.source_subnet_id,
+            registry_version,
+            self.timeout,
+            self.poll_interval,
+            &self.logger,
+        )
+    }
+}
+
+/// Waits until the registry no longer holds the source subnet, i.e. until the
+/// proposal deleting it has been executed. `ic-admin` returns once the proposal
+/// is submitted, which does not mean that it is adopted and executed.
+pub(crate) struct CheckSourceSubnetDeletedStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) registry_helper: RegistryHelper,
+    pub(crate) timeout: Duration,
+    pub(crate) poll_interval: Duration,
+    pub(crate) logger: Logger,
+}
+
+impl Step for CheckSourceSubnetDeletedStep {
+    fn descr(&self) -> String {
+        format!(
+            "Wait until the registry no longer holds subnet {}.",
+            self.source_subnet_id,
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        let source_subnet_id = self.source_subnet_id;
+        let registry_version = wait_for(
+            &format!("the registry no longer holds subnet {source_subnet_id}"),
+            self.timeout,
+            self.poll_interval,
+            &self.logger,
+            || {
+                let registry_version = self.registry_helper.latest_registry_version()?;
+                ensure_subnet_deleted(
+                    &*self.registry_helper.registry_client(),
+                    source_subnet_id,
+                    registry_version,
+                )?;
+                Ok(registry_version)
+            },
+        )?;
+
+        info!(
+            self.logger,
+            "Subnet {source_subnet_id} is gone from the registry as of version {registry_version}"
+        );
+        Ok(())
+    }
+}
+
+/// Fails unless the registry records `subnet_id` as deleted at
+/// `registry_version`, i.e. held its subnet record at an earlier version and
+/// holds none at this one. A subnet the registry never held is not deleted.
+fn ensure_subnet_deleted(
+    registry_client: &dyn RegistryClient,
+    subnet_id: SubnetId,
+    registry_version: RegistryVersion,
+) -> RecoveryResult<()> {
+    let deleted = registry_client
+        .is_subnet_deleted(subnet_id, registry_version)
+        .map_err(|err| {
+            RecoveryError::RegistryError(format!(
+                "Failed to check whether subnet {subnet_id} is deleted at registry version \
+                 {registry_version}: {err}"
+            ))
+        })?;
+    if !deleted {
+        return Err(RecoveryError::RegistryError(format!(
+            "The registry does not record subnet {subnet_id} as deleted at version \
+             {registry_version}"
+        )));
+    }
+    Ok(())
+}
+
+/// Starts the services stopped for the download so the orchestrator can handle
+/// unassignment. Does nothing for services that are already running.
+pub(crate) struct StartSourceNodeStep {
+    pub(crate) node: ExecutionMode,
+    pub(crate) require_confirmation: bool,
+    pub(crate) logger: Logger,
+}
+
+impl Step for StartSourceNodeStep {
+    fn descr(&self) -> String {
+        format!("Start the crypto vault and orchestrator on {}.", self.node)
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        self.node.execute(
+            "sudo systemctl start ic-crypto-csp.socket ic-crypto-csp.service && sudo systemctl start ic-replica".to_string(),
+            self.require_confirmation.then_some(&self.logger),
+        )?;
+        Ok(())
     }
 }
