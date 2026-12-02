@@ -27,6 +27,7 @@ pub struct RotatingFile {
     rotation_failed: bool,
     rename: fn(&Path, &Path) -> io::Result<()>,
     open: fn(&Path) -> io::Result<File>,
+    write_all: fn(&mut File, &[u8]) -> io::Result<()>,
 }
 
 impl RotatingFile {
@@ -51,6 +52,7 @@ impl RotatingFile {
             rotation_failed: false,
             rename: rename_if_exists,
             open: open_for_append,
+            write_all: File::write_all,
         })
     }
 
@@ -94,7 +96,13 @@ impl Write for RotatingFile {
                 Err(_) => {}
             }
         }
-        self.file.write_all(buf)?;
+        if let Err(err) = (self.write_all)(&mut self.file, buf) {
+            // Part of `buf` may have been written, so take the length from the file.
+            if let Ok(metadata) = self.file.metadata() {
+                self.len = metadata.len();
+            }
+            return Err(err);
+        }
         self.len += buf.len() as u64;
         Ok(buf.len())
     }
@@ -179,9 +187,21 @@ mod tests {
     }
 
     thread_local! {
+        static FAILING_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static FAILING_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static FAILING_RENAMES_TO: std::cell::Cell<(&'static str, usize)> =
             const { std::cell::Cell::new(("", 0)) };
+    }
+
+    /// While `FAILING_WRITES` is positive, decrements it, writes the first half of `buf` and fails.
+    /// Writes all of `buf` otherwise.
+    fn flaky_write_all(file: &mut File, buf: &[u8]) -> io::Result<()> {
+        if FAILING_WRITES.get() > 0 {
+            FAILING_WRITES.set(FAILING_WRITES.get() - 1);
+            file.write_all(&buf[..buf.len() / 2])?;
+            return Err(io::Error::other("injected failure"));
+        }
+        file.write_all(buf)
     }
 
     /// Fails while `FAILING_OPENS` is positive, decrementing it, and opens the file otherwise.
@@ -208,7 +228,21 @@ mod tests {
         let mut file = RotatingFile::new(dir.join("log"), max_bytes, keep).unwrap();
         file.rename = flaky_rename;
         file.open = flaky_open;
+        file.write_all = flaky_write_all;
         file
+    }
+
+    #[test]
+    fn should_count_what_a_failed_write_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = flaky_file(dir.path(), 4, 1);
+        file.write_all(b"ab").unwrap();
+
+        // Writes `cd` and fails, which fills the file to 4 bytes.
+        FAILING_WRITES.set(1);
+        assert!(file.write_all(b"cdef").is_err());
+        file.write_all(b"x").unwrap();
+        assert_eq!(contents(dir.path(), 1), some(&["x", "abcd"]));
     }
 
     #[test]
