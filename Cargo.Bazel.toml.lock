@@ -3600,7 +3600,6 @@ dependencies = [
  "ethnum",
  "evm_rpc_client",
  "evm_rpc_types",
- "file-rotate",
  "flate2",
  "fqdn",
  "fs_extra",
@@ -4451,16 +4450,6 @@ name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
-
-[[package]]
-name = "file-rotate"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e711fbe265749acba5d961df83d88664b0d50c15a398581b14019455480c1d31"
-dependencies = [
- "flate2",
- "jiff 1.0.3",
-]
 
 [[package]]
 name = "filetime"
