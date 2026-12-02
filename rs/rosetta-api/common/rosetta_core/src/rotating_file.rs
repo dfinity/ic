@@ -14,12 +14,19 @@ use std::path::{Path, PathBuf};
 /// If a rotation fails, the write still appends to the current file, and the next write resumes
 /// the rotation at the step that failed, so no file is renamed twice. The first of a run of
 /// failed rotations prints a warning to stderr.
+///
+/// Only a regular file is rotated. A symlink is resolved, so its target is rotated and the link
+/// keeps pointing to the current file. Other files, such as `/dev/null` or a FIFO, are only
+/// appended to. On Unix, if the current file was deleted or renamed, the next write starts a new
+/// one at `path`, recreating its directory if needed.
 pub struct RotatingFile {
     path: PathBuf,
     file: File,
     len: u64,
     max_bytes: u64,
     keep: usize,
+    /// Whether `path` is a regular file, which is rotated.
+    rotates: bool,
     /// The step at which an unfinished rotation resumes: `n` from `keep` down to 1 renames into
     /// `<path>.<n>`, and 0 starts the new file.
     rotation_step: Option<usize>,
@@ -41,13 +48,20 @@ impl RotatingFile {
         assert!(keep > 0, "keep must be at least 1");
         let path = path.into();
         let file = open_for_append(&path)?;
-        let len = file.metadata()?.len();
+        let metadata = file.metadata()?;
+        let rotates = metadata.is_file();
+        let path = if rotates {
+            fs::canonicalize(&path)?
+        } else {
+            path
+        };
         Ok(Self {
             path,
             file,
-            len,
+            len: metadata.len(),
             max_bytes,
             keep,
+            rotates,
             rotation_step: None,
             rotation_failed: false,
             rename: rename_if_exists,
@@ -74,21 +88,57 @@ impl RotatingFile {
             step -= 1;
         }
         self.rotation_step = Some(0);
-        self.file = (self.open)(&self.path)?;
+        self.file = self.open_new_file()?;
         self.rotation_step = None;
         self.len = 0;
         Ok(())
     }
+
+    /// Opens a new file at `path`, creating its directory if it was deleted.
+    fn open_new_file(&self) -> io::Result<File> {
+        match (self.open)(&self.path) {
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                if let Some(dir) = self.path.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                (self.open)(&self.path)
+            }
+            result => result,
+        }
+    }
+
+    /// Starts a new file at `path` if the current one is no longer linked into the file system,
+    /// so writes don't go to a deleted file.
+    #[cfg(unix)]
+    fn reopen_if_unlinked(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        let unlinked = self
+            .file
+            .metadata()
+            .is_ok_and(|metadata| metadata.nlink() == 0);
+        if unlinked && let Ok(file) = self.open_new_file() {
+            self.len = file.metadata().map_or(0, |metadata| metadata.len());
+            self.file = file;
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn reopen_if_unlinked(&mut self) {}
 }
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.len >= self.max_bytes {
+        if self.rotates && self.rotation_step.is_none() {
+            self.reopen_if_unlinked();
+        }
+        if self.rotates && self.len >= self.max_bytes {
             match self.rotate() {
                 Ok(()) => self.rotation_failed = false,
                 Err(err) if !self.rotation_failed => {
                     self.rotation_failed = true;
-                    eprintln!(
+                    // `eprintln!` would panic if stderr is closed, which would stop all logging.
+                    let _ = writeln!(
+                        io::stderr(),
                         "WARNING: failed to rotate {}, appending to the current file: {err}",
                         self.path.display()
                     );
@@ -285,6 +335,65 @@ mod tests {
                 "{failing_rename}"
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_rotate_the_target_of_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("target"), "").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("target"), dir.path().join("log")).unwrap();
+        let mut file = RotatingFile::new(dir.path().join("log"), 2, 1).unwrap();
+        for text in ["ab", "c"] {
+            file.write_all(text.as_bytes()).unwrap();
+        }
+        assert_eq!(
+            fs::read_link(dir.path().join("log")).unwrap(),
+            dir.path().join("target")
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("log")).unwrap(), "c");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("target.1")).unwrap(),
+            "ab"
+        );
+        assert!(!dir.path().join("log.1").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_only_append_to_files_that_are_not_regular() {
+        let mut file = RotatingFile::new("/dev/null", 1, 1).unwrap();
+        assert!(!file.rotates);
+        for text in ["a", "b"] {
+            file.write_all(text.as_bytes()).unwrap();
+        }
+        assert_eq!(file.rotation_step, None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_start_a_new_file_when_the_current_one_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = RotatingFile::new(dir.path().join("log"), 10, 1).unwrap();
+        file.write_all(b"ab").unwrap();
+        fs::remove_file(dir.path().join("log")).unwrap();
+        file.write_all(b"c").unwrap();
+        assert_eq!(contents(dir.path(), 1), vec![Some("c".into()), None]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_recreate_a_deleted_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("logs")).unwrap();
+        let mut file = RotatingFile::new(dir.path().join("logs/log"), 10, 1).unwrap();
+        file.write_all(b"ab").unwrap();
+        fs::remove_dir_all(dir.path().join("logs")).unwrap();
+        file.write_all(b"c").unwrap();
+        assert_eq!(
+            contents(&dir.path().join("logs"), 1),
+            vec![Some("c".into()), None]
+        );
     }
 
     #[test]
