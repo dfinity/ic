@@ -11,11 +11,7 @@ use ic_nervous_system_time_helpers::now_system_time;
 pub use ic_registry_canister_api::ApproveAddNodePayload;
 
 impl Registry {
-    /// Lets the node `payload.node_id` register itself: it may then call
-    /// `add_node` signed with its own node signing key, naming the caller in
-    /// `AddNodePayload::node_operator`. The caller must be a node operator.
-    ///
-    /// The approval expires after a while; see `node_registration_approvals`.
+    /// The caller must be a node operator. See `AddNodePayload::node_operator`.
     pub fn do_approve_add_node(&self, payload: ApproveAddNodePayload) -> Result<(), String> {
         let caller_id = dfn_core::api::caller();
         println!("{LOG_PREFIX}do_approve_add_node started: {payload:?} caller: {caller_id}");

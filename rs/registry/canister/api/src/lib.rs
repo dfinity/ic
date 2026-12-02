@@ -217,22 +217,18 @@ pub struct AddNodePayload {
     // accepted types.
     pub node_reward_type: Option<String>,
 
-    /// Who sends the request, and whom the node is added for.
-    ///
-    /// - `None`: a node operator sends the request, and the node is added for it.
-    /// - `Some(node_operator)`: the node itself sends the request, signed with
-    ///   `node_signing_pk`, and the node is added for `node_operator`. This
-    ///   node operator must have approved the node with `approve_add_node`
-    ///   beforehand.
+    /// - `None`: the caller is the node operator.
+    /// - `Some(node_operator)`: the caller is the node itself (signing with
+    ///   `node_signing_pk`), and `node_operator` must have approved it with
+    ///   `approve_add_node`.
     #[serde(default)]
     pub node_operator: Option<PrincipalId>,
 }
 
-/// The payload of `approve_add_node`, which a node operator sends to let a
-/// node register itself. See `AddNodePayload::node_operator`.
+/// See `AddNodePayload::node_operator`.
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
 pub struct ApproveAddNodePayload {
-    /// The node that may register itself. Required.
+    /// Required.
     pub node_id: Option<PrincipalId>,
 }
 

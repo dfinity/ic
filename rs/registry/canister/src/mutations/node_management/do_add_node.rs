@@ -256,8 +256,6 @@ impl Registry {
         // Check invariants and then apply mutations
         self.maybe_apply_mutation_internal(mutations);
 
-        // An approval is used up once the node is added, whoever sent the
-        // request.
         remove_node_registration_approval(node_operator_id, node_id);
 
         println!("{LOG_PREFIX}do_add_node finished: {payload:?}");
@@ -383,23 +381,9 @@ pub fn connection_endpoint_from_string(endpoint: &str) -> ConnectionEndpoint {
     }
 }
 
-/// Returns the node operator that a node is added for, after checking that the
-/// caller may add it.
-///
-/// There are two ways to call `add_node`:
-///
-/// - Without `payload.node_operator`, the caller is a node operator, and the
-///   node is added for it. (Whether the caller really is a node operator is
-///   checked later, when its record is looked up.)
-///
-/// - With `payload.node_operator`, the request must be signed with the node
-///   signing key in the payload, i.e. the caller must be the node itself. The
-///   named node operator must have approved the node using `approve_add_node`,
-///   and the node is added for that node operator.
-///
-/// This only derives the node ID from `payload.node_signing_pk`. Validating all
-/// the keys is expensive, so that happens later, once the caller is known to
-/// be allowed to add the node.
+/// Returns the node operator to add the node for. If `payload.node_operator` is
+/// set, checks that the caller is the node and has that node operator's
+/// approval. Full key validation is expensive and comes later.
 fn try_get_node_operator_id_for_add_node(
     payload: &AddNodePayload,
     caller_id: PrincipalId,
@@ -1719,8 +1703,7 @@ mod tests {
         registry
     }
 
-    /// Returns a payload that names `node_operator_id`, and the ID of the node
-    /// that must send it.
+    /// Returns a payload naming `node_operator_id`, and the node ID that must send it.
     fn prepare_node_signed_add_node_payload(
         node_operator_id: PrincipalId,
     ) -> (AddNodePayload, NodeId) {
@@ -1742,8 +1725,7 @@ mod tests {
         // Act
         let result = registry.do_add_node_(payload, node_id.get(), now);
 
-        // Assert: the node is added for the approving node operator, and the
-        // approval is used up.
+        // Assert
         assert_eq!(result, Ok(node_id));
         let node_record = registry.get_node_or_panic(node_id);
         assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
@@ -1791,8 +1773,7 @@ mod tests {
 
     #[test]
     fn should_fail_for_node_adding_itself_with_approval_by_other_node_operator() {
-        // Arrange: another node operator approves the node, but the payload
-        // names node_operator_id.
+        // Arrange: only another node operator approved the node.
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let other_node_operator_id = PrincipalId::new_user_test_id(1);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
@@ -1811,8 +1792,7 @@ mod tests {
 
     #[test]
     fn should_use_up_approval_when_node_operator_adds_approved_node() {
-        // Arrange: the node operator approves the node, but then sends
-        // add_node itself, without naming a node operator in the payload.
+        // Arrange: the node operator approves the node, then adds it itself.
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
@@ -1833,8 +1813,7 @@ mod tests {
 
     #[test]
     fn should_fail_if_node_operator_is_named_but_node_does_not_send_request() {
-        // Arrange: the node operator sends the request, but names itself in
-        // the payload, which is reserved for requests sent by the node.
+        // Arrange: the node operator sends a payload that names a node operator.
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);

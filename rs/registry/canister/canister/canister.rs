@@ -1253,12 +1253,10 @@ fn approve_add_node() {
     over(candid_one, approve_add_node_);
 }
 
-/// Lets a node register itself, by calling `add_node` signed with its own node
-/// signing key and naming the caller (a node operator) in
-/// `AddNodePayload::node_operator`.
+/// See `AddNodePayload::node_operator`.
 #[candid_method(update, rename = "approve_add_node")]
 fn approve_add_node_(payload: ApproveAddNodePayload) {
-    // Approvals are not part of the registry, so there is nothing to recertify.
+    // Approvals are not in the registry, so there is nothing to recertify.
     registry()
         .do_approve_add_node(payload)
         .unwrap_or_else(|error_message| {
