@@ -1,0 +1,56 @@
+#!/bin/sh
+#
+# The Bazelisk wrapper (see /.bazeliskrc). Bazelisk downloads the Bazel of .bazelversion and runs
+# this script instead of it, with BAZEL_REAL set to the downloaded binary. This script runs that
+# binary only if its SHA-256 is pinned below for the version in .bazelversion, so every bazel
+# command fails when the download is not the official Bazel release.
+#
+# When changing .bazelversion, replace the pins with those of the new version $v. For each
+# platform $p below: download bazel-$v-$p and bazel-$v-$p.sig from
+# https://releases.bazel.build/$v/release/, check the signature with Bazel's release key
+# (fingerprint 71A1 D0EF CFEB 6281 FD04 37C9 3D59 19B4 4845 7EE0) and pin the binary's sha256sum.
+# Also update the pin of Bazel's bash completion in ci/container/bazel-completion.sh.
+#
+# POSIX sh: this also runs on macOS.
+
+set -eu
+
+pins='
+2e14c55c298752d71e8a0bbd762665ffce5966c9ad00ec5d1a8b82a58e7bfa06  bazel-9.3.2-linux-x86_64
+13d5677509ac5e52f28139d76b1343e8a4aa494451558222599abbb86bff92cb  bazel-9.3.2-linux-arm64
+b6560debbfff9dfb6a52b7aea6fce1465f737790fe4b99c0bb2c6059390c0dbb  bazel-9.3.2-darwin-x86_64
+33fc3b489d159a86be0b465e9d1a58e5d03d2cc55faa87d8a19cd4de0a65f569  bazel-9.3.2-darwin-arm64
+'
+
+die() {
+    echo "ci/scripts/bazelisk/bazel: $*" >&2
+    exit 2
+}
+
+[ -n "${BAZEL_REAL:-}" ] || die "BAZEL_REAL is not set: run bazel (Bazelisk), not this script"
+
+version_file="$(dirname "$0")/../../../.bazelversion"
+version="$(cat "$version_file")" || die "can't read $version_file"
+
+if command -v sha256sum >/dev/null 2>&1; then
+    sum="$(sha256sum <"$BAZEL_REAL")" || die "can't hash $BAZEL_REAL"
+else
+    sum="$(shasum -a 256 <"$BAZEL_REAL")" || die "can't hash $BAZEL_REAL"
+fi
+sum="${sum%% *}"
+
+# The match starts at a newline and ends at the name, so $sum must be a whole pinned hash.
+case "$pins" in
+    *"
+$sum  bazel-$version-"*) ;;
+    *)
+        die "$BAZEL_REAL has SHA-256 '$sum', which is not pinned for Bazel $version in $0." \
+            "If .bazelversion changed, pin the new version's binaries there (see the top of $0)." \
+            "Otherwise this is not the official Bazel $version: delete $BAZEL_REAL to download it again."
+        ;;
+esac
+
+# Bazelisk sets BAZELISK_SKIP_WRAPPER for this script. Unset it so that a bazel which a `bazel run`
+# target starts also goes through this script.
+unset BAZELISK_SKIP_WRAPPER
+exec "$BAZEL_REAL" "$@"
