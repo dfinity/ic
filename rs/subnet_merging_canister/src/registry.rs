@@ -28,9 +28,6 @@ pub(crate) struct VersionedValue<T> {
 
 /// The threshold signing public key of `subnet_id` that the registry canister
 /// holds at registry version `version`.
-///
-/// The registry holds the public key a subnet signs with at every version, and
-/// keeps it at the versions before the subnet was deleted or got a new key.
 pub(crate) async fn subnet_public_key(
     subnet_id: Principal,
     version: u64,

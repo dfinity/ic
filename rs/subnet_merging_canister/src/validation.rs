@@ -53,8 +53,7 @@ pub(crate) fn parse_subnet_public_key(value: &[u8]) -> Result<BlsPublicKey, Stri
 // * either subnet halted at its CUP, as its subnet record at the registry
 //   version of the CUP has `halt_at_cup_height` set (`check_halts`): consensus
 //   decides whether a subnet halts at a CUP from its subnet record at the
-//   registry version of the CUP, so the subnet produces no block above the CUP,
-//   whatever later registry versions say, until it is recovered;
+//   registry version of the CUP;
 // * the destination subnet was recovered from the merged CUP, and from no other
 //   CUP after halting: its CUP contents were changed for a recovery at the
 //   given registry version, which the merged CUP is read from, and before that,
@@ -129,10 +128,10 @@ pub(crate) fn check_halts(subnet_record: &SubnetRecord, cup: &Cup) -> Result<(),
 /// If they were last changed exactly at the registry version of
 /// `destination_cup`, for a recovery, the subnet made `destination_cup` after
 /// that recovery, not before: the registry gives a recovered subnet a new
-/// public key at the version of its recovery (`do_recover_subnet`), so a CUP
-/// of that version that the subnet made before does not verify against the
-/// public key the registry holds at that version. Only a recovery with a
-/// `registry_store_uri`, as used to recover the NNS subnet, keeps the key.
+/// public key at the version of its recovery (`do_recover_subnet`, unless the
+/// recovery has a `registry_store_uri`), so a CUP of that version that the
+/// subnet made before does not verify against the public key the registry
+/// holds at that version.
 pub(crate) fn merged_cup_from_registry(
     merged_registry_version: u64,
     recovery: Option<VersionedValue<CatchUpPackageContents>>,
@@ -346,12 +345,7 @@ impl Cup {
 /// Decodes a protobuf encoded `types.v1.CatchUpPackage`.
 ///
 /// The parts of the CUP are read from its protobuf encoding, which is what a
-/// CUP signature signs, rather than from an `ic_types` `CatchUpPackage`: the
-/// conversion to the latter checks the hashes the CUP holds of its block and
-/// random beacon, which are computed through `std::hash::Hash`, whose encoding
-/// of `usize` (e.g. the length of a collection) depends on the pointer width,
-/// so that a canister (on `wasm32`) does not recompute the hashes a replica
-/// computes.
+/// CUP signature signs.
 fn decode_cup(bytes: &[u8]) -> Result<(pb::CatchUpPackage, Cup), String> {
     let proto = pb::CatchUpPackage::decode(bytes)
         .map_err(|err| format!("failed to decode the CUP: {err}"))?;
