@@ -30,7 +30,7 @@ use anyhow::{Context, Result, anyhow};
 use chunk::LockedChunk;
 use clap::Parser;
 use nix::errno::Errno;
-use policy::{Baseline, GIB, Limits, MIB, Sample, StopReason};
+use policy::{Baseline, GIB, Limits, MIB, Sample};
 use std::fmt::Display;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
@@ -123,13 +123,11 @@ fn run(args: &Args) -> Result<()> {
             .map(|id| scope.spawn(move || claim.work(id)))
             .collect();
 
-        // Unless it stopped early, the workers have finished.
-        let supervised = supervise(claim, &limits, &baseline, start, &workers);
-        if !matches!(supervised, Ok(None)) {
-            claim.stop_and_release();
-        }
+        let mut result = supervise(claim, &limits, &baseline, start, &workers);
+        // Stops the workers if they haven't finished, and releases the memory from this thread
+        // rather than leave that to them, as a busy guest may not run them for a while.
+        claim.stop_and_release();
 
-        let mut result = supervised.map(|_| ());
         for worker in workers {
             let worker_result = worker
                 .join()
@@ -140,7 +138,6 @@ fn run(args: &Args) -> Result<()> {
         result
     });
 
-    claim.release();
     let left = proc::read_meminfo()?.unaccepted.unwrap_or(0);
     log(format!(
         "claimed {} in {:.0} s; {} was accepted meanwhile, {} is left unaccepted",
@@ -156,9 +153,10 @@ fn run(args: &Args) -> Result<()> {
 struct Claim {
     chunk_size: NonZeroUsize,
     floor: u64,
+    /// Stops all workers. Workers that set it leave releasing the memory to the supervisor.
     stop: AtomicBool,
     chunks: Mutex<Vec<LockedChunk>>,
-    /// The total size of `chunks`, and of the chunks released early.
+    /// Memory locked so far, including that of chunks still being claimed or since released.
     claimed: AtomicU64,
 }
 
@@ -173,7 +171,7 @@ impl Claim {
         }
         let result = self.claim_chunks(id);
         if result.is_err() {
-            self.stop_and_release();
+            self.stop.store(true, Ordering::Relaxed);
         }
         result
     }
@@ -183,7 +181,7 @@ impl Claim {
             if proc::read_meminfo()?.unaccepted.unwrap_or(0) <= self.floor {
                 return Ok(());
             }
-            let chunk = match LockedChunk::new(self.chunk_size, &self.stop) {
+            let chunk = match LockedChunk::new(self.chunk_size, &self.stop, &self.claimed) {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => return Ok(()),
                 Err(err @ (Errno::ENOMEM | Errno::EAGAIN)) => {
@@ -192,47 +190,39 @@ impl Claim {
                         "worker {id}: stopping early and releasing all claimed memory: failed to \
                          claim memory: {err}"
                     ));
-                    self.stop_and_release();
+                    self.stop.store(true, Ordering::Relaxed);
                     return Ok(());
                 }
                 Err(err) => return Err(err).context("failed to claim memory"),
             };
             let mut chunks = self.chunks.lock().unwrap();
-            // Checked under the lock, so that `release` can't miss the chunk.
+            // Checked under the lock, so that `stop_and_release` can't miss the chunk.
             if self.stop.load(Ordering::Relaxed) {
                 return Ok(());
             }
             chunks.push(chunk);
-            // Pairs with the supervisor's load, which then sees memory accepted for this chunk.
-            self.claimed
-                .fetch_add(self.chunk_size.get() as u64, Ordering::Release);
         }
         Ok(())
-    }
-
-    /// Releases all claimed chunks.
-    fn release(&self) {
-        let chunks = std::mem::take(&mut *self.chunks.lock().unwrap());
-        drop(chunks);
     }
 
     /// Stops all workers, which then release the chunks they are claiming, and releases all claimed
     /// chunks right away.
     fn stop_and_release(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.release();
+        let chunks = std::mem::take(&mut *self.chunks.lock().unwrap());
+        drop(chunks);
     }
 }
 
-/// Checks every `POLL_INTERVAL` whether to stop early, until the workers finish. Returns why it
-/// stopped early, if it did.
+/// Checks every `POLL_INTERVAL` whether to stop early, until the workers finish or one of them
+/// stops them all.
 fn supervise(
     claim: &Claim,
     limits: &Limits,
     baseline: &Baseline,
     start: Instant,
     workers: &[ScopedJoinHandle<Result<()>>],
-) -> Result<Option<StopReason>> {
+) -> Result<()> {
     let mut pressure = match proc::read_memory_stall_us() {
         Ok(stall_us) => Some((stall_us, Instant::now())),
         Err(err) => {
@@ -242,8 +232,8 @@ fn supervise(
     };
     loop {
         thread::sleep(POLL_INTERVAL);
-        if workers.iter().all(|worker| worker.is_finished()) {
-            return Ok(None);
+        if claim.stop.load(Ordering::Relaxed) || workers.iter().all(|worker| worker.is_finished()) {
+            return Ok(());
         }
 
         let pressure_percent = match &mut pressure {
@@ -259,8 +249,8 @@ fn supervise(
             }
             None => None,
         };
-        // Read before `/proc/meminfo`, which then shows the acceptance of every chunk counted, so
-        // that chunks claimed in between can only lower the overdraw, not raise it.
+        // Read before `/proc/meminfo`, which then shows the acceptance of all memory counted, so
+        // that memory locked in between can only lower the overdraw, not raise it.
         let claimed = claim.claimed.load(Ordering::Acquire);
         let sample = Sample {
             unaccepted: proc::read_meminfo()?.unaccepted.unwrap_or(0),
@@ -272,7 +262,7 @@ fn supervise(
             log(format!(
                 "stopping early and releasing all claimed memory: {reason}"
             ));
-            return Ok(Some(reason));
+            return Ok(());
         }
     }
 }

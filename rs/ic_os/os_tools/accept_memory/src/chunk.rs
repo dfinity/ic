@@ -4,7 +4,7 @@ use nix::sys::mman::{MapFlags, ProtFlags, mlock, mmap_anonymous, munmap};
 use std::ffi::c_void;
 use std::num::NonZeroUsize;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// How much memory to lock per `mlock` call. While `mlock` faults pages in, it holds the process's
 /// memory map lock, which `munmap` must wait for; so releasing other chunks waits for at most this
@@ -24,9 +24,14 @@ unsafe impl Send for LockedChunk {}
 
 impl LockedChunk {
     /// Maps `len` bytes of anonymous memory and locks them in RAM, which makes the kernel allocate,
-    /// and so accept if need be, every page of it. Returns `None`, having released the memory, if
-    /// `stop` is set before all of it is locked.
-    pub fn new(len: NonZeroUsize, stop: &AtomicBool) -> nix::Result<Option<Self>> {
+    /// and so accept if need be, every page of it. Adds the memory to `locked` as it is locked, a
+    /// step at a time. Returns `None`, having released the memory, if `stop` is set before all of it
+    /// is locked.
+    pub fn new(
+        len: NonZeroUsize,
+        stop: &AtomicBool,
+        locked: &AtomicU64,
+    ) -> nix::Result<Option<Self>> {
         // SAFETY: A new private mapping, at an address that the kernel chooses, aliases nothing.
         let ptr = unsafe {
             mmap_anonymous(
@@ -59,9 +64,13 @@ impl LockedChunk {
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);
             }
+            let step = LOCK_STEP.min(chunk.len - offset);
             // SAFETY: `offset` is within the mapping, and locking only affects this chunk's own
             // mapping.
-            unsafe { mlock(ptr.byte_add(offset), LOCK_STEP.min(chunk.len - offset))? };
+            unsafe { mlock(ptr.byte_add(offset), step)? };
+            // Release, so that whoever reads the count with Acquire then sees the memory that the
+            // kernel accepted for this step.
+            locked.fetch_add(step as u64, Ordering::Release);
         }
 
         Ok(Some(chunk))
@@ -84,11 +93,13 @@ mod tests {
     #[test]
     fn locks_nothing_once_stopped() {
         let len = NonZeroUsize::new(2 * LOCK_STEP).unwrap();
+        let locked = AtomicU64::new(0);
         assert!(
-            LockedChunk::new(len, &AtomicBool::new(true))
+            LockedChunk::new(len, &AtomicBool::new(true), &locked)
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(locked.load(Ordering::Relaxed), 0);
     }
 
     /// Memory locked by this process, from `VmLck` in `/proc/self/status`.
@@ -124,9 +135,11 @@ mod tests {
             return;
         };
 
-        let chunk = LockedChunk::new(len, &AtomicBool::new(false))
+        let locked = AtomicU64::new(0);
+        let chunk = LockedChunk::new(len, &AtomicBool::new(false), &locked)
             .unwrap()
             .unwrap();
+        assert_eq!(locked.load(Ordering::Relaxed), len.get() as u64);
         assert_eq!(locked_bytes(), before + len.get() as u64);
         drop(chunk);
         assert_eq!(locked_bytes(), before);

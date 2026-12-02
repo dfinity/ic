@@ -29,7 +29,7 @@ pub struct Sample {
     /// The share of the last interval, in percent, during which a task stalled on memory, if the
     /// kernel reports memory pressure.
     pub pressure_percent: Option<f64>,
-    /// Memory claimed so far.
+    /// Memory locked so far, including that of chunks still being claimed.
     pub claimed: u64,
     pub elapsed: Duration,
 }
@@ -67,7 +67,7 @@ pub fn check(limits: &Limits, baseline: &Baseline, sample: &Sample) -> Option<St
         return Some(StopReason::MemoryPressure { percent });
     }
 
-    // Each chunk claimed should take memory that the kernel accepts for it, once the accepted free
+    // Memory claimed should be memory that the kernel accepts for it, once the accepted free
     // memory runs out. Memory that other processes allocate in the meantime makes the kernel accept
     // more, which only lowers the overdraw.
     let newly_accepted = baseline.unaccepted.saturating_sub(sample.unaccepted);
