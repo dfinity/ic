@@ -96,7 +96,6 @@ crate.spec(
 crate.spec(
     default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-consensus",
@@ -105,7 +104,6 @@ crate.spec(
 crate.spec(
     default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-eips",
@@ -114,7 +112,6 @@ crate.spec(
 crate.spec(
     default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-primitives",

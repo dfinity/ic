@@ -106,8 +106,14 @@ jobs:
           out="$RUNNER_TEMP/cargo-audit.txt"
           status=0
           # Fails on vulnerabilities and unmaintained crates; unsound and yanked crates are only listed.
+          # RUSTSEC-2026-0387 (crypto-bigint 0.5.5) is ignored because only a lockfile entry that is
+          # never built holds it: alloy-consensus's weak `k256?/serde` feature keeps k256 0.13 in the
+          # lockfile. The cargo-deny job above, which skips such entries, still fails if a crate that
+          # is built depends on crypto-bigint 0.5.
+          # TODO: remove the ignore once we upgrade to alloy releases on k256 0.14
+          # (alloy-rs/core#1147, alloy-rs/alloy#4445).
           "$RUNNER_TEMP/cargo-audit/cargo-audit" audit --color never --deny unmaintained \
-            --file Cargo.Bazel.toml.lock >"$out" 2>&1 || status=$?
+            --ignore RUSTSEC-2026-0387 --file Cargo.Bazel.toml.lock >"$out" 2>&1 || status=$?
           cat "$out"
           if [[ $status -eq 0 ]]; then
             result="passed"
