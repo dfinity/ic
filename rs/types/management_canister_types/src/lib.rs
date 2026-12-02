@@ -204,7 +204,7 @@ fn candid_error_to_user_error(err: candid::Error) -> UserError {
 
 /// A trait to be implemented by all structs that are used as payloads
 /// by IC00. Consumers encode and decode payloads through [`Payload`].
-pub trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
+pub(crate) trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
     /// Maximum size in bytes of the Candid encoding accepted by
     /// [`Payload::decode`].
     const MAX_ENCODED_SIZE: usize = usize::MAX;
@@ -224,9 +224,12 @@ pub trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
 /// Encapsulates Candid serialization of IC00 payloads so that consumers of
 /// IC00 don't need to explicitly depend on Candid.
 ///
-/// Implemented for every [`PayloadCandid`] by the blanket impl below, which
+/// Implemented for every `PayloadCandid` by the blanket impl below, which
 /// conflicts with any other impl, so `decode` always enforces
-/// `MAX_ENCODED_SIZE` before running `decode_candid`.
+/// `MAX_ENCODED_SIZE` before running `decode_candid`. `PayloadCandid` is
+/// private to this crate, so only payload types defined here implement
+/// `Payload`.
+#[allow(private_bounds)]
 pub trait Payload<'a>: PayloadCandid<'a> {
     fn encode(&self) -> Vec<u8>;
 
