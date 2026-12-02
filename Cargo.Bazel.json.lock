@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "d06b438038c1f012cde22ba91b895a1eabfd845bc1ad3c7b5271c97024063fc1",
+  "checksum": "8f2784a028dc41c96d31fd81d98df9ba45ce3ba4b8aa7566dc15071fdd7fe9d0",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
