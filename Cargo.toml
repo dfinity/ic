@@ -447,6 +447,7 @@ members = [
     "rs/state_layout",
     "rs/state_machine_tests",
     "rs/state_manager",
+    "rs/state_manager/manifest",
     "rs/state_tool",
     "rs/sys",
     "rs/test_utilities",

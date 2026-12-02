@@ -1,5 +1,5 @@
 use crate::bounded_bytes::{deserialize_bounded_option_blob, deserialize_bounded_text};
-use crate::{BoundedVec, DataSize, Payload};
+use crate::{BoundedVec, DataSize, PayloadCandid};
 use candid::{CandidType, Deserialize};
 use ic_base_types::PrincipalId;
 use serde::Serialize;
@@ -18,7 +18,7 @@ pub struct TransformArgs {
     pub context: Vec<u8>,
 }
 
-impl Payload<'_> for TransformArgs {}
+impl PayloadCandid<'_> for TransformArgs {}
 
 // Encapsulating the corresponding candid `func` type.
 candid::define_function!(pub TransformFunc : (TransformArgs) -> (CanisterHttpResponsePayload) query);
@@ -127,7 +127,7 @@ pub struct CanisterHttpRequestArgs {
     pub pricing_version: Option<u32>,
 }
 
-impl Payload<'_> for CanisterHttpRequestArgs {}
+impl PayloadCandid<'_> for CanisterHttpRequestArgs {}
 
 impl CanisterHttpRequestArgs {
     /// Return the principal id of the canister that supports the transform function,
@@ -171,7 +171,7 @@ pub struct FlexibleCanisterHttpRequestArgs {
     pub replication: Option<ReplicationCounts>,
 }
 
-impl Payload<'_> for FlexibleCanisterHttpRequestArgs {}
+impl PayloadCandid<'_> for FlexibleCanisterHttpRequestArgs {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -201,7 +201,7 @@ pub struct HttpHeader {
     pub value: String,
 }
 
-impl Payload<'_> for HttpHeader {}
+impl PayloadCandid<'_> for HttpHeader {}
 
 impl DataSize for HttpHeader {
     fn data_size(&self) -> usize {
@@ -242,7 +242,7 @@ pub struct CanisterHttpResponsePayload {
     pub body: Vec<u8>,
 }
 
-impl Payload<'_> for CanisterHttpResponsePayload {}
+impl PayloadCandid<'_> for CanisterHttpResponsePayload {}
 
 /// The result type for the `flexible_http_request` management canister endpoint.
 ///
@@ -344,6 +344,7 @@ pub struct FlexibleHttpNodeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Payload;
     use ic_error_types::{ErrorCode, UserError};
 
     #[test]
