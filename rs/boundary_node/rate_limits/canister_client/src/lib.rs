@@ -90,9 +90,22 @@ struct YamlRule {
 
 fn read_yaml_file(file_path: &PathBuf) -> Result<Vec<InputRule>, Error> {
     let yaml_str = fs::read_to_string(file_path).context("Unable to read file")?;
+    parse_yaml_rules(&yaml_str)
+}
 
+fn parse_yaml_rules(yaml_str: &str) -> Result<Vec<InputRule>, Error> {
+    let options = serde_saphyr::options! {
+        // Read plain `null`, `~` and empty values of string fields as text.
+        null_as_string: true,
+        // The fields of the flattened rule are buffered before they are deserialized, so
+        // their types are inferred. Infer only the YAML 1.2 spellings of `true` and `false`
+        // as booleans, and numbers with leading zeros or underscores as strings.
+        strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        underscored_numbers_as_strings: true,
+    };
     // Deserialize directly into `YamlRule` and transform `InputRule`
-    let yaml_rules: Vec<YamlRule> = serde_yaml::from_str(&yaml_str)?;
+    let yaml_rules: Vec<YamlRule> = serde_saphyr::from_str_with_options(yaml_str, options)?;
     let input_rules = yaml_rules
         .into_iter()
         .map(|entry| InputRule {
@@ -108,4 +121,99 @@ fn read_yaml_file(file_path: &PathBuf) -> Result<Vec<InputRule>, Error> {
         .collect();
 
     Ok(input_rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn describe(rules: &[InputRule]) -> Vec<String> {
+        rules
+            .iter()
+            .map(|rule| {
+                format!(
+                    "{} {:?} {}",
+                    rule.incident_id,
+                    rule.description,
+                    str::from_utf8(&rule.rule_raw).unwrap()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parses_the_sample_rules_file() {
+        let rules = parse_yaml_rules(include_str!("../ratelimits.yml")).unwrap();
+        assert_eq!(
+            describe(&rules),
+            vec![
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "Protecting Canister Method 1" {"canister_id":"ryjl3-tyaaa-aaaaa-aaaba-cai","subnet_id":null,"sender_id":null,"methods_regex":"^canister_method$","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"2500/1s"}"#,
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "Protecting Canister Method 1 and 2 for Calls" {"canister_id":"ryjl3-tyaaa-aaaaa-aaaba-cai","subnet_id":null,"sender_id":null,"methods_regex":"^(canister_method1|canister_method2)$","ip":null,"request_types":["call_v2"],"ip_prefix_group":null,"limit":"5/1m"}"#,
+            ]
+        );
+    }
+
+    // The fields of the flattened rule are buffered before they are deserialized, so their values
+    // go through YAML type inference. `incident_id` and `description` are read as strings.
+    #[test]
+    fn reads_unquoted_values_as_strings() {
+        let rules = parse_yaml_rules(
+            "\
+- canister_id: aaaaa-aa
+  methods_regex: on
+  limit: block
+  incident_id: 66485A09-F034-4781-972F-42B798C3F3C6
+  description: no
+- canister_id: aaaaa-aa
+  methods_regex: 0755
+  limit: pass
+  incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
+  description: 1.5
+- canister_id: aaaaa-aa
+  methods_regex: 1_000
+  limit: 1/1s
+  incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
+  description: ~
+- canister_id: aaaaa-aa
+  methods_regex: N
+  limit: 2/1s
+  incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
+  description:
+",
+        )
+        .unwrap();
+        assert_eq!(
+            describe(&rules),
+            vec![
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "no" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"on","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"block"}"#,
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "1.5" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"0755","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"pass"}"#,
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "~" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"1_000","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"1/1s"}"#,
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"N","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"2/1s"}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_values_of_the_wrong_type() {
+        for (field, value) in [
+            ("description", "[a]"),
+            ("methods_regex", "{a: b}"),
+            ("limit", "100"),
+        ] {
+            let mut rule = vec![
+                ("canister_id", "aaaaa-aa"),
+                ("limit", "block"),
+                ("incident_id", "66485a09-f034-4781-972f-42b798c3f3c6"),
+                ("description", "d"),
+            ];
+            rule.retain(|(f, _)| *f != field);
+            rule.push((field, value));
+            let yaml: String = rule
+                .iter()
+                .enumerate()
+                .map(|(i, (f, v))| format!("{} {f}: {v}\n", if i == 0 { "-" } else { " " }))
+                .collect();
+            assert!(parse_yaml_rules(&yaml).is_err(), "{yaml}");
+        }
+    }
 }

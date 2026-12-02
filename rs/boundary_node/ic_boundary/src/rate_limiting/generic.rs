@@ -599,7 +599,7 @@ mod test {
           limit: 20/1h
         "};
 
-        let rules: Vec<RateLimitRule> = serde_yaml::from_str(rules).unwrap();
+        let rules: Vec<RateLimitRule> = serde_saphyr::from_str(rules).unwrap();
         let opts = Options {
             tti: Duration::from_secs(10),
             max_shards: 10000,

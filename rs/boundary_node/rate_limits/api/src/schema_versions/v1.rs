@@ -245,16 +245,30 @@ impl RateLimitRule {
         serde_json::to_vec(self)
     }
 
-    pub fn to_bytes_yaml(&self) -> Result<Vec<u8>, serde_yaml::Error> {
-        serde_yaml::to_string(self).map(|x| x.into())
+    pub fn to_bytes_yaml(&self) -> Result<Vec<u8>, serde_saphyr::SerializeError> {
+        let options = serde_saphyr::ser_options! {
+            // Quote only strings that YAML 1.2 would read as another type, without a `%YAML`
+            // directive.
+            yaml_12: true,
+            no_lang_directive: true,
+            // Keep long strings on one line instead of folding them.
+            folded_wrap_chars: usize::MAX,
+        };
+        serde_saphyr::to_string_with_options(self, options).map(|x| x.into())
     }
 
     pub fn from_bytes_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
         serde_json::from_slice(bytes)
     }
 
-    pub fn from_bytes_yaml(bytes: &[u8]) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_slice(bytes)
+    pub fn from_bytes_yaml(bytes: &[u8]) -> Result<Self, serde_saphyr::Error> {
+        serde_saphyr::from_slice_with_options(
+            bytes,
+            serde_saphyr::options! {
+                // Single-line error messages, without an excerpt of the rule.
+                with_snippet: false,
+            },
+        )
     }
 }
 
@@ -278,11 +292,11 @@ mod test {
         );
 
         assert_eq!(
-            serde_yaml::from_slice::<Action>(b"block").unwrap(),
+            serde_saphyr::from_slice::<Action>(b"block").unwrap(),
             Action::Block,
         );
         assert_eq!(
-            serde_yaml::from_slice::<Action>(b"30/1h 1s").unwrap(),
+            serde_saphyr::from_slice::<Action>(b"30/1h 1s").unwrap(),
             Action::Limit(30, Duration::from_secs(3601))
         );
     }
@@ -429,7 +443,7 @@ mod test {
           limit: 100/1s
           "};
 
-        let rules: Vec<RateLimitRule> = serde_yaml::from_str(rules).unwrap();
+        let rules: Vec<RateLimitRule> = serde_saphyr::from_str(rules).unwrap();
 
         assert_eq!(
             rules,
@@ -542,7 +556,7 @@ mod test {
         - canister_id: aaaaa-zzz
           limit: 100/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("canister_id"));
 
         // Bad regex
@@ -551,7 +565,7 @@ mod test {
           methods_regex: foo(bar
           limit: 100/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("regex"));
 
         // Bad limits
@@ -559,42 +573,42 @@ mod test {
         - canister_id: aaaaa-aa
           limit: 100/
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: /100s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: /
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 0/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 1/0s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 1/1
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("limit"));
 
         // Bad request type
@@ -603,7 +617,7 @@ mod test {
           request_types: [blah]
           limit: 10/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
+        let rules = serde_saphyr::from_str::<Vec<RateLimitRule>>(rules);
         assert!(rules.unwrap_err().to_string().contains("request_type"));
 
         // Backwards compatibility for call_v2 (call) and call_v3 (sync_call)
@@ -625,7 +639,7 @@ mod test {
           limit: pass
           "};
 
-        let rules: Vec<RateLimitRule> = serde_yaml::from_str(rules).unwrap();
+        let rules: Vec<RateLimitRule> = serde_saphyr::from_str(rules).unwrap();
 
         assert_eq!(
             rules,
@@ -718,6 +732,111 @@ mod test {
                 }
                 Err(err) => assert_eq!(parsed, Err(err.to_string()), "input: {input:?}"),
             }
+        }
+    }
+
+    fn rule_with_all_fields() -> RateLimitRule {
+        RateLimitRule {
+            canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
+            subnet_id: Some(
+                Principal::from_text(
+                    "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                )
+                .unwrap(),
+            ),
+            sender_id: Some(Principal::from_text("2vxsx-fae").unwrap()),
+            methods_regex: Some(Regex::new("^(foo|bar)$").unwrap()),
+            ip: Some(IpNet::from_str("2001:db8::/32").unwrap()),
+            request_types: Some(vec![RequestType::QueryV2, RequestType::CallV3]),
+            ip_prefix_group: Some(IpPrefixes { v4: 24, v6: 64 }),
+            limit: Action::Limit(100, Duration::from_secs(3601)),
+        }
+    }
+
+    // A regex that YAML has to quote: it starts with a flow indicator and contains `: `,
+    // ` #`, both kinds of quotes and a backslash.
+    fn rule_with_special_characters() -> RateLimitRule {
+        RateLimitRule {
+            canister_id: Some(Principal::from_text("5s2ji-faaaa-aaaaa-qaaaq-cai").unwrap()),
+            methods_regex: Some(Regex::new(r#"[a-z]+: #"x" 'y' \.z"#).unwrap()),
+            ip: Some(IpNet::from_str("::1/128").unwrap()),
+            limit: Action::Block,
+            ..Default::default()
+        }
+    }
+
+    // The rate-limit canister stores rules as JSON (see `to_bytes_json`), which ic-boundary
+    // reads with `from_bytes_yaml`.
+    #[test]
+    fn test_json_rules() {
+        for rule in [rule_with_all_fields(), rule_with_special_characters()] {
+            let json = rule.to_bytes_json().unwrap();
+            assert_eq!(RateLimitRule::from_bytes_yaml(&json).unwrap(), rule);
+        }
+
+        let json = indoc! {r#"
+        {
+          "canister_id": "aaaaa-aa",
+          "methods_regex": "^caf\u00e9\\.\/x$",
+          "request_types": ["call", "query_v2"],
+          "ip": null,
+          "ip_prefix_group": {"v4": 24, "v6": 64},
+          "limit": "10/1m"
+        }
+        "#};
+        assert_eq!(
+            RateLimitRule::from_bytes_yaml(json.as_bytes()).unwrap(),
+            RateLimitRule {
+                canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
+                methods_regex: Some(Regex::new(r"^café\./x$").unwrap()),
+                request_types: Some(vec![RequestType::CallV2, RequestType::QueryV2]),
+                ip_prefix_group: Some(IpPrefixes { v4: 24, v6: 64 }),
+                limit: Action::Limit(10, Duration::from_secs(60)),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn test_to_bytes_yaml() {
+        for (rule, expected) in [
+            (
+                rule_with_all_fields(),
+                indoc! {"
+                canister_id: aaaaa-aa
+                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
+                sender_id: 2vxsx-fae
+                methods_regex: ^(foo|bar)$
+                ip: 2001:db8::/32
+                request_types:
+                - query_v2
+                - call_v3
+                ip_prefix_group:
+                  v4: 24
+                  v6: 64
+                limit: 100/1h 1s
+                "},
+            ),
+            (
+                rule_with_special_characters(),
+                indoc! {r#"
+                canister_id: 5s2ji-faaaa-aaaaa-qaaaq-cai
+                subnet_id: null
+                sender_id: null
+                methods_regex: "[a-z]+: #\"x\" 'y' \\.z"
+                ip: "::1/128"
+                request_types: null
+                ip_prefix_group: null
+                limit: block
+                "#},
+            ),
+        ] {
+            let yaml = String::from_utf8(rule.to_bytes_yaml().unwrap()).unwrap();
+            assert_eq!(yaml, expected);
+            assert_eq!(
+                RateLimitRule::from_bytes_yaml(yaml.as_bytes()).unwrap(),
+                rule
+            );
         }
     }
 }

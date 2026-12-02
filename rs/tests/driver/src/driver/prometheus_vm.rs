@@ -215,8 +215,8 @@ impl PrometheusVm {
 
             let dashboard_dir = match maybe_kustomization {
                 Some(file) => {
-                    let parsed: serde_yaml::Value =
-                        serde_yaml::from_str(&std::fs::read_to_string(file.path()).unwrap())?;
+                    let parsed: serde_json::Value =
+                        serde_saphyr::from_str(&std::fs::read_to_string(file.path()).unwrap())?;
 
                     parsed
                         .get("commonAnnotations")

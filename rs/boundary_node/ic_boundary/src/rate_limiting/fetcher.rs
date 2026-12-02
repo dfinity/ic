@@ -34,8 +34,14 @@ impl FetchesRules for FileFetcher {
             .await
             .context("unable to read rules file")?;
 
-        let rules: Vec<RateLimitRule> =
-            serde_yaml::from_slice(&data).context("unable to parse rules")?;
+        let rules: Vec<RateLimitRule> = serde_saphyr::from_slice_with_options(
+            &data,
+            serde_saphyr::options! {
+                // Single-line error messages, without an excerpt of the file.
+                with_snippet: false,
+            },
+        )
+        .context("unable to parse rules")?;
 
         Ok(rules)
     }
@@ -291,5 +297,66 @@ mod test {
                 }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn test_file_fetcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.yaml");
+        let file_fetcher = FileFetcher(path.clone());
+
+        // No file -> no rules
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        fs::write(
+            &path,
+            indoc! {"
+                # Comment
+                - canister_id: aaaaa-aa
+                  methods_regex: ^(foo|bar)$
+                  request_types: [query_v2, call]
+                  limit: 10/1m
+
+                - subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
+                  sender_id: 2vxsx-fae
+                  ip: 10.0.0.0/8
+                  ip_prefix_group:
+                    v4: 24
+                    v6: 64
+                  limit: 1/1s
+            "},
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            file_fetcher.fetch_rules().await.unwrap(),
+            vec![
+                RateLimitRule {
+                    canister_id: Some(principal!("aaaaa-aa")),
+                    methods_regex: Some(Regex::new("^(foo|bar)$").unwrap()),
+                    request_types: Some(vec![v1::RequestType::QueryV2, v1::RequestType::CallV2]),
+                    limit: v1::Action::Limit(10, Duration::from_secs(60)),
+                    ..Default::default()
+                },
+                RateLimitRule {
+                    subnet_id: Some(principal!(
+                        "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe"
+                    )),
+                    sender_id: Some(principal!("2vxsx-fae")),
+                    ip: Some("10.0.0.0/8".parse().unwrap()),
+                    ip_prefix_group: Some(v1::IpPrefixes { v4: 24, v6: 64 }),
+                    limit: v1::Action::Limit(1, Duration::from_secs(1)),
+                    ..Default::default()
+                },
+            ]
+        );
+
+        // An empty file -> no rules
+        fs::write(&path, "").await.unwrap();
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        // A rule without a filtering condition
+        fs::write(&path, "- limit: 10/1m\n").await.unwrap();
+        assert!(file_fetcher.fetch_rules().await.is_err());
     }
 }
