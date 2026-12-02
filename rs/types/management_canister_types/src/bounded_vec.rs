@@ -178,7 +178,7 @@ fn describe_sequence(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Payload;
+    use crate::{Payload, PayloadCandid};
     use ic_error_types::ErrorCode;
 
     #[test]
@@ -228,7 +228,7 @@ mod tests {
         // throw an error when the number of elements exceeds the maximum allowed.
         type BoundedLen = BoundedVec<MAX_ALLOWED_LEN, UNBOUNDED, UNBOUNDED, u8>;
 
-        impl Payload<'_> for BoundedLen {}
+        impl PayloadCandid<'_> for BoundedLen {}
 
         const MAX_ALLOWED_LEN: usize = 30;
         const TEST_START: usize = 20;
@@ -273,7 +273,7 @@ mod tests {
             // Arrange.
             type BoundedSize =
                 BoundedVec<UNBOUNDED, MAX_ALLOWED_TOTAL_DATA_SIZE, UNBOUNDED, Vec<u8>>;
-            impl Payload<'_> for BoundedSize {}
+            impl PayloadCandid<'_> for BoundedSize {}
             let element = vec![b'a'; ELEMENT_SIZE - std::mem::size_of::<Vec<u8>>()];
             let elements_count = aimed_total_size / element.data_size();
             let data = BoundedSize::new(vec![element; elements_count]);
@@ -312,7 +312,7 @@ mod tests {
             // Arrange.
             type BoundedSize =
                 BoundedVec<UNBOUNDED, UNBOUNDED, MAX_ALLOWED_ELEMENT_DATA_SIZE, Vec<u8>>;
-            impl Payload<'_> for BoundedSize {}
+            impl PayloadCandid<'_> for BoundedSize {}
             let element = vec![b'a'; element_size - std::mem::size_of::<Vec<u8>>()];
             let data = BoundedSize::new(vec![element; 42]);
 
