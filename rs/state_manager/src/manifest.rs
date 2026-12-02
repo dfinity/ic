@@ -31,7 +31,7 @@ use ic_state_layout::{
 };
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash, state_sync::StateSyncVersion};
 use ic_utils::thread::parallel_map;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaChaRng;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -904,7 +904,7 @@ fn hash_plan(
 fn sample_rehash(chunks: &mut [ChunkToHash], seed: u64, rehash_every_nth: u64) {
     let mut rng = ChaChaRng::seed_from_u64(seed);
     let rehash_every_nth = rehash_every_nth.max(1); // 0 will behave like 1
-    let offset = rng.gen_range(0..rehash_every_nth);
+    let offset = rng.random_range(0..rehash_every_nth);
     for chunk in chunks {
         if (chunk.index as u64).wrapping_add(offset) % rehash_every_nth == 0
             && let ChunkAction::UseHash(hash) = chunk.action
@@ -1217,9 +1217,9 @@ pub fn validate_manifest(
 
     let hash = manifest_hash(manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }
@@ -1390,7 +1390,7 @@ pub(crate) fn compute_bundled_manifest(manifest: Manifest) -> BundledManifest {
     } else {
         manifest_hash_v1(&manifest)
     };
-    let root_hash = CryptoHashOfState::from(CryptoHash(hash.to_vec()));
+    let root_hash = CryptoHashOfState::from(CryptoHash::from(hash));
     BundledManifest {
         root_hash,
         manifest,
@@ -1412,9 +1412,9 @@ pub fn validate_meta_manifest(
 
     let hash = meta_manifest_hash(meta_manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }
