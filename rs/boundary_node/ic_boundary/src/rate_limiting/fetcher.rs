@@ -118,7 +118,7 @@ impl FetchesRules for CanisterFetcher {
                     bail!("rule with id {} ({:?}) is None", x.rule_id, x.description);
                 };
 
-                let rule = RateLimitRule::from_bytes_yaml(&raw)
+                let rule = RateLimitRule::from_bytes_json(&raw)
                     .context(format!("unable to decode raw rule with id {}", x.rule_id))?;
 
                 Ok(rule)
@@ -156,34 +156,34 @@ mod test {
                         OutputRule {
                             rule_id: "foobar".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: aaaaa-aa
-                                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
-                                sender_id: 2vxsx-fae
-                                methods_regex: ^foo|bar$
-                                limit: block
-                            "}.into()),
+                            rule_raw: Some(indoc! {r#"
+                                {
+                                  "canister_id": "aaaaa-aa",
+                                  "subnet_id": "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                                  "sender_id": "2vxsx-fae",
+                                  "methods_regex": "^foo|bar$",
+                                  "limit": "block"
+                                }
+                            "#}.into()),
                             description: None
                         },
                         OutputRule {
                             rule_id: "foobaz".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: 5s2ji-faaaa-aaaaa-qaaaq-cai
-                                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
-                                methods_regex: ^baz|bax$
-                                limit: 1/10s
-                            "}.into()),
+                            rule_raw: Some(indoc! {r#"
+                                {
+                                  "canister_id": "5s2ji-faaaa-aaaaa-qaaaq-cai",
+                                  "subnet_id": "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                                  "methods_regex": "^baz|bax$",
+                                  "limit": "1/10s"
+                                }
+                            "#}.into()),
                             description: None
                         },
                         OutputRule {
                             rule_id: "deadbeef".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: aaaaa-aa
-                                methods_regex: ^foo|bax$
-                                limit: 10/1m
-                            "}.into()),
+                            rule_raw: Some(rule_nested_as_deep_as_the_canister_accepts()),
                             description: None
                         },
                     ],
@@ -192,6 +192,24 @@ mod test {
 
             Ok(Encode!(&resp).unwrap())
         }
+    }
+
+    /// A rule with an unknown field nested as deeply as the rate-limit canister accepts. The
+    /// canister stores any `rule_raw` that `serde_json` parses into a `Value`.
+    fn rule_nested_as_deep_as_the_canister_accepts() -> Vec<u8> {
+        let rule = |depth: usize| {
+            format!(
+                r#"{{"canister_id": "aaaaa-aa", "methods_regex": "^foo|bax$", "limit": "10/1m", "note": {}{}}}"#,
+                "[".repeat(depth),
+                "]".repeat(depth),
+            )
+            .into_bytes()
+        };
+        let depth = (1..)
+            .take_while(|&depth| serde_json::from_slice::<serde_json::Value>(&rule(depth)).is_ok())
+            .last()
+            .unwrap();
+        rule(depth)
     }
 
     struct FakeConfigFetcherBadSchema;
