@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "e7e10e324337b1aa8d29e94b93db084f5fea9dd0f80fac0f0f543c8e509a3ed4",
+  "checksum": "8720e747a4ac547c190ade0d8252163d0dad522fb93eeb28c81244dc2980dcd6",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16449,10 +16449,6 @@
             "target": "evm_rpc_types"
           },
           {
-            "id": "file-rotate 0.9.0",
-            "target": "file_rotate"
-          },
-          {
             "id": "flate2 1.1.11",
             "target": "flate2"
           },
@@ -20120,44 +20116,6 @@
         }
       ],
       "version": "0.3.0"
-    },
-    "file-rotate 0.9.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "flate2 1.1.11",
-            "target": "flate2"
-          },
-          {
-            "id": "jiff 1.0.3",
-            "target": "jiff"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "file_rotate",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "file-rotate",
-      "package_url": "https://github.com/kstrafe/file-rotate",
-      "repository": {
-        "Http": {
-          "sha256": "e711fbe265749acba5d961df83d88664b0d50c15a398581b14019455480c1d31",
-          "url": "https://static.crates.io/crates/file-rotate/0.9.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "file_rotate",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.9.0"
     },
     "filetime 0.2.30": {
       "build_script_attrs": {},
@@ -65545,7 +65503,6 @@
     "ethnum 1.5.3",
     "evm_rpc_client 0.4.0",
     "evm_rpc_types 3.1.1",
-    "file-rotate 0.9.0",
     "flate2 1.1.11",
     "fqdn 0.5.2",
     "fs_extra 1.3.0",
