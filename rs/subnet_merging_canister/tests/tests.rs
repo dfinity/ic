@@ -595,6 +595,8 @@ struct Setup {
     pic: PocketIc,
     canister_id: Principal,
     uploader: Principal,
+    /// Another whitelisted principal.
+    co_uploader: Principal,
     controller: Principal,
     init_args: InitArgs,
 }
@@ -613,6 +615,7 @@ impl Setup {
             .build();
         let controller = Principal::self_authenticating(b"controller");
         let uploader = Principal::self_authenticating(b"uploader");
+        let co_uploader = Principal::self_authenticating(b"co-uploader");
 
         registry.apply(&pic);
 
@@ -620,7 +623,7 @@ impl Setup {
         let canister_id = pic.create_canister_on_subnet(Some(controller), None, application_subnet);
         pic.add_cycles(canister_id, 100_000_000_000_000);
         let init_args = InitArgs {
-            whitelist: vec![uploader],
+            whitelist: vec![uploader, co_uploader],
         };
         pic.install_canister(
             canister_id,
@@ -632,6 +635,7 @@ impl Setup {
             pic,
             canister_id,
             uploader,
+            co_uploader,
             controller,
             init_args,
         }
@@ -835,7 +839,7 @@ fn records_a_valid_merge() {
     let err = setup.upload_and_submit(&merge).unwrap_err();
     assert!(err.contains("is already recorded"), "{err}");
 
-    // The merge stays recorded across upgrades.
+    // The merge stays recorded across upgrades of the canister.
     setup.upgrade();
     assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
 }
@@ -918,7 +922,40 @@ fn chunks_must_be_appended_in_order() {
 }
 
 #[test]
-fn rejects_merges_whose_artifacts_change_during_the_validation() {
+fn whitelisted_principals_share_the_staged_artifacts() {
+    let keys = Keys::new();
+    let merge = Submission::new(&keys);
+    let setup = Setup::new(&TestRegistry::new(&keys).with_merge(&merge));
+
+    // `uploader` stages the first chunk of each artifact, `co_uploader` the
+    // rest, and `co_uploader` submits the merge.
+    for (artifact, bytes) in &merge.artifacts {
+        let (first, rest) = bytes.split_at(bytes.len() / 2);
+        for (sender, offset, chunk) in [
+            (setup.uploader, 0, first),
+            (setup.co_uploader, first.len(), rest),
+        ] {
+            setup
+                .append_chunk(
+                    sender,
+                    &AppendChunkArgs {
+                        artifact: *artifact,
+                        offset: offset as u64,
+                        chunk: chunk.to_vec(),
+                    },
+                )
+                .unwrap();
+        }
+    }
+    setup
+        .update(setup.co_uploader, "submit_merge", &merge.args())
+        .unwrap();
+    assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
+    assert_eq!(setup.staged_sizes(), vec![]);
+}
+
+#[test]
+fn rejects_staging_and_submitting_during_the_validation() {
     let keys = Keys::new();
     // Large enough for the validation to take more instructions (about 5B) than
     // a round may (4B), i.e. several rounds.
@@ -932,8 +969,12 @@ fn rejects_merges_whose_artifacts_change_during_the_validation() {
     );
     let setup = Setup::new(&TestRegistry::new(&keys).with_merge(&merge));
     setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
+    let staged_sizes = setup.staged_sizes();
+    let (_, source_cup_size) = staged_sizes
+        .iter()
+        .find(|(artifact, _)| *artifact == Artifact::SourceCup)
+        .unwrap();
 
-    // The artifacts are discarded after the first round of the validation.
     let submission = setup
         .pic
         .submit_call(
@@ -944,18 +985,39 @@ fn rejects_merges_whose_artifacts_change_during_the_validation() {
         )
         .unwrap();
     setup.pic.tick();
-    setup.clear_staged();
-    let err = setup.pic.await_call(submission).unwrap_err().reject_message;
-    assert!(
-        err.contains("The staged artifacts changed during the validation."),
-        "{err}"
-    );
-    assert_eq!(setup.merge(merge.source_subnet_id), None);
 
-    // Submitting them anew succeeds.
-    setup.upload_in_chunks(&merge.artifacts, MAINNET_SIZED_CHUNK_SIZE);
-    setup.submit(&merge).unwrap();
+    // After the first round of the validation, no whitelisted principal can
+    // change the staged artifacts or submit another merge.
+    let append_chunk = AppendChunkArgs {
+        artifact: Artifact::SourceCup,
+        offset: *source_cup_size,
+        chunk: vec![1],
+    };
+    for sender in [setup.uploader, setup.co_uploader] {
+        for (method, result) in [
+            (
+                "append_chunk",
+                setup.update(sender, "append_chunk", &append_chunk),
+            ),
+            ("clear_staged", setup.update(sender, "clear_staged", &())),
+            (
+                "submit_merge",
+                setup.update(sender, "submit_merge", &merge.args()),
+            ),
+        ] {
+            let err = result.unwrap_err().reject_message;
+            assert!(
+                err.contains("A merge is being submitted."),
+                "{method}: {err}"
+            );
+        }
+    }
+    assert_eq!(setup.staged_sizes(), staged_sizes);
+
+    // The validation completes and records the merge.
+    setup.pic.await_call(submission).unwrap();
     assert_eq!(setup.merge(merge.source_subnet_id), Some(merge.expected));
+    assert_eq!(setup.staged_sizes(), vec![]);
 }
 
 #[test]
@@ -1024,6 +1086,10 @@ fn rejects_invalid_merges() {
         manifest_hash(&merged_manifest)
     );
 
+    let merged_root_hash_mismatch = format!(
+        "merged subnet {}: manifest: manifest root hash mismatch",
+        valid.destination_subnet_id
+    );
     let cases = vec![
         (
             "a missing artifact",
@@ -1173,7 +1239,7 @@ fn rejects_invalid_merges() {
                     Some(&keys.destination),
                 ),
             ),
-            "merged manifest: manifest root hash mismatch",
+            merged_root_hash_mismatch.as_str(),
         ),
         (
             "a merged CUP below the CUP of the destination subnet",
@@ -1315,7 +1381,7 @@ fn records_mainnet_sized_merges_within_the_instruction_limit() {
         steps.len()
     );
 
-    // The merge stays recorded across upgrades.
+    // The merge stays recorded across upgrades of the canister.
     setup.upgrade();
     assert_eq!(
         setup.merge(merge.source_subnet_id),

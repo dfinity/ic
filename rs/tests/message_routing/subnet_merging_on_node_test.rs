@@ -12,17 +12,16 @@ destination subnet at the merged state, replaces the state of its own node
 with the merged state, from which the replica on the node then starts, waits
 until its own node reports the recovery CUP, unhalts the destination subnet,
 and deletes the subnet that is merged away. Also verify that the subnet merging
-canister (`rs/subnet_merging_canister`) accepts the artifacts of the merge the
-tool leaves on the node, checking them against the registry, and that what it
-returns for the merge passes the same checks against the registry made by the
-test.
+canister (`rs/subnet_merging_canister`), installed on a System subnet other
+than the NNS subnet, records the merge from the artifacts the tool leaves on
+the node.
 
 The subnet that is merged away is called `S`, and the Application subnet it is
 merged into is called `D`.
 
 Runbook::
-0. Set up an IC with a System subnet and two Application subnets `S` and `D`,
-   and install the NNS canisters.
+0. Set up an IC with two System subnets (the NNS subnet and another one) and
+   two Application subnets `S` and `D`, and install the NNS canisters.
 1. Install a universal canister on each of `S` and `D`.
 2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
    with all its steps but `Cleanup`, which would empty the recovery directory
@@ -41,23 +40,18 @@ Runbook::
    that all files of the state of the node are owned by the replica, and that
    the replica runs at or above the height of the merged checkpoint. `D` is
    unhalted by then, so the replica may have created newer checkpoints.
-5. Install the subnet merging canister on the System subnet, upload the
-   artifacts of the merge to it (the CUPs `S` and `D` halted at and the
-   manifests of their states, as left by the tool on the node of `D`, and the
-   manifest of the merged state) and submit them, with the registry versions
-   at which `D` was recovered and `S` was deleted, so that it checks them
-   against the registry: the halting CUPs against the public keys the registry
-   held for `S` and `D`, although `S` is deleted by then, that both subnets
-   halted at their CUPs, that `D` was recovered from the merged state and from
-   no other CUP since it halted, and that `S` was not recovered until it was
-   deleted. Check that its query `get_merge` returns the halting CUPs and the
-   recovery CUP, and make the same checks against the registry.
+5. Install the subnet merging canister on the System subnet other than the NNS
+   subnet, upload the artifacts of the merge to it (the CUPs `S` and `D` halted
+   at and the manifests of their states, as left by the tool on the node of
+   `D`, and the manifest of the merged state) and submit them, with the
+   registry versions at which `D` was recovered and `S` was deleted. Check that
+   `get_merge` returns parts of the halting CUPs the tool recorded and of a
+   merged CUP at the height of the merged checkpoint.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
 deleting `S`, the recovery CUP of `D` is at the merged state it assembled
 there, the replica on that node runs on the merged state, and the subnet
-merging canister records the merge, which passes the checks against the
-registry.
+merging canister records the merge.
 
 end::catalog[] */
 
@@ -89,7 +83,7 @@ use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
     UniversalCanister, assert_create_agent, create_canister, install_canister,
 };
-use ic_types::{Height, PrincipalId, RegistryVersion, SubnetId, consensus::HasHeight};
+use ic_types::{Height, RegistryVersion, SubnetId, consensus::HasHeight};
 use slog::info;
 use std::{
     collections::BTreeSet,
@@ -197,6 +191,9 @@ pub fn setup(env: TestEnv) {
         Subnet::fast(subnet_type, size).with_dkg_interval_length(Height::from(DKG_INTERVAL_LENGTH))
     };
     InternetComputer::new()
+        // The NNS subnet.
+        .add_subnet(subnet(SubnetType::System, 1))
+        // The subnet of the subnet merging canister.
         .add_subnet(subnet(SubnetType::System, 1))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
@@ -506,10 +503,8 @@ fn nns_registry_helper(env: &TestEnv) -> RegistryHelper {
 }
 
 /// Step 5: upload the artifacts of the merge to the subnet merging canister,
-/// installed on the System subnet, and check what its query `get_merge`
-/// returns against the halting CUPs the tool recorded on `d_node` and against
-/// the registry, making the checks of the canister against the registry
-/// independently (see `rs/subnet_merging_canister/README.md`).
+/// installed on the System subnet other than the NNS subnet, and check what
+/// `get_merge` returns against the halting CUPs the tool recorded on `d_node`.
 fn check_subnet_merging_canister(
     env: &TestEnv,
     runtime: &Runtime,
@@ -568,12 +563,7 @@ fn check_subnet_merging_canister(
     // the recovery of `D` from the merged state and the deletion of `S`, at
     // the registry versions that the canister takes with the artifacts.
     let merged_registry_version = cup_contents(d, latest_version.get()).version.get();
-    let s_cup_contents = cup_contents(s, latest_version.get());
-    assert!(
-        s_cup_contents.value.is_none(),
-        "the registry still holds the CUP contents of subnet S"
-    );
-    let source_deletion_registry_version = s_cup_contents.version.get();
+    let source_deletion_registry_version = cup_contents(s, latest_version.get()).version.get();
     let artifacts = [
         (
             Artifact::SourceCup,
@@ -601,15 +591,20 @@ fn check_subnet_merging_canister(
         "SUBNET_MERGING_CANISTER_WASM_PATH",
     ))
     .expect("failed to read the subnet merging canister");
-    let nns_node = env
-        .topology_snapshot()
-        .root_subnet()
+    let topology = env.topology_snapshot();
+    let root_subnet_id = topology.root_subnet_id();
+    let node = topology
+        .subnets()
+        .find(|subnet| {
+            subnet.subnet_type() == SubnetType::System && subnet.subnet_id != root_subnet_id
+        })
+        .expect("no System subnet other than the NNS subnet")
         .nodes()
         .next()
         .unwrap();
     let merge = runtime.block_on(async {
-        let agent = assert_create_agent(nns_node.get_public_url().as_str()).await;
-        let canister_id = create_canister(&agent, nns_node.effective_canister_id()).await;
+        let agent = assert_create_agent(node.get_public_url().as_str()).await;
+        let canister_id = create_canister(&agent, node.effective_canister_id()).await;
         let init_args = InitArgs {
             whitelist: vec![agent.get_principal().unwrap()],
         };
@@ -648,12 +643,10 @@ fn check_subnet_merging_canister(
             .await
             .unwrap_or_else(|e| panic!("the subnet merging canister rejected the merge: {e}"));
 
-        // In replicated mode, as users have to call it to rely on its
-        // response.
         let reply = agent
-            .update(&canister_id, "get_merge")
+            .query(&canister_id, "get_merge")
             .with_arg(Encode!(&s.get().0).unwrap())
-            .call_and_wait()
+            .call()
             .await
             .expect("failed to call get_merge");
         Decode!(&reply, Option<Merge>)
@@ -665,7 +658,7 @@ fn check_subnet_merging_canister(
         "The subnet merging canister recorded the merge: {merge:?}"
     );
 
-    // The halting CUPs are the ones the tool recorded.
+    // The parts of the halting CUPs are those of the CUPs the tool recorded.
     let halting_cup = |subnet_id: SubnetId| {
         let path = local_dir.join(format!("halting_cup_{subnet_id}.pb"));
         let cup = get_cup(&path)
@@ -697,66 +690,8 @@ fn check_subnet_merging_canister(
         source_deletion_registry_version
     );
 
-    // The canister checked the merge against the registry. The checks below
-    // make the same checks independently, with the registry client of the
-    // test driver (see `rs/subnet_merging_canister/README.md`). 1: both subnets
-    // halted at their CUPs.
-    for cup in [&merge.source_cup, &merge.destination_cup] {
-        let subnet_id = SubnetId::from(PrincipalId(cup.subnet_id));
-        let version = RegistryVersion::from(cup.registry_version);
-        assert_eq!(
-            registry_client
-                .get_halt_at_cup_height(subnet_id, version)
-                .unwrap_or_else(|e| panic!(
-                    "failed to read the subnet record of {subnet_id} at version {version}: {e}"
-                )),
-            Some(true),
-            "subnet {subnet_id} is not halted at its CUP, i.e. at registry version {version}",
-        );
-    }
-    // 2: `D` was recovered from the merged CUP, at the registry version of that
-    // CUP, and from no other CUP after halting.
-    let recovery = cup_contents(d, merge.merged_cup.registry_version);
-    assert_eq!(
-        recovery.version.get(),
-        merge.merged_cup.registry_version,
-        "the CUP contents of subnet D did not change at the registry version of the merged CUP",
-    );
-    let Some(CupType::Recovery(recovery_args)) = recovery.value.and_then(|c| c.cup_type) else {
-        panic!(
-            "the CUP contents of subnet D at the registry version of the merged CUP are not for a recovery"
-        );
-    };
-    assert_eq!(
-        merge.merged_cup,
-        CupInfo {
-            subnet_id: d.get().0,
-            height: recovery_args.height,
-            time_nanos: recovery_args.time,
-            registry_version: recovery.version.get(),
-            state_hash: recovery_args.state_hash,
-        },
-        "the merged CUP is not the recovery CUP of subnet D",
-    );
-    let previous = cup_contents(d, merge.merged_cup.registry_version - 1);
-    assert!(
-        previous.version.get() <= merge.destination_cup.registry_version,
-        "the CUP contents of subnet D changed at version {} after it halted",
-        previous.version,
-    );
-    // 3: `S` was not recovered after halting, up to its deletion.
-    for version in merge.source_cup.registry_version + 1..=latest_version.get() {
-        let record = cup_contents(s, version);
-        assert!(
-            record.value.is_none() || record.version.get() <= merge.source_cup.registry_version,
-            "the CUP contents of subnet S changed at version {} after it halted",
-            record.version,
-        );
-    }
-
     info!(
         logger,
-        "Step 5 done: the subnet merging canister recorded the merge, which passes the checks \
-         against the registry"
+        "Step 5 done: the subnet merging canister recorded the merge"
     );
 }

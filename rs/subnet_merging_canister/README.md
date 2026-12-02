@@ -22,9 +22,9 @@ on any subnet of an IC whose NNS hosts the registry canister under that ID.
 
 ## Recording a merge
 
-A whitelisted principal stages the following artifacts (`Artifact`), each in
-chunks through `append_chunk`, as ingress messages are too small for whole
-manifests:
+Whitelisted principals jointly stage the following artifacts (`Artifact`),
+each in chunks through `append_chunk`, as ingress messages are too small for
+whole manifests:
 
 | Artifact | Encoding |
 |---|---|
@@ -35,8 +35,8 @@ manifests:
 `append_chunk` takes the offset of the chunk within the artifact, which has to
 be the number of bytes of the artifact staged so far, so that a retried call
 cannot append a chunk twice. `get_staged_sizes` returns the number of bytes
-staged per artifact and `clear_staged` discards everything the caller staged.
-Staged artifacts are kept on the heap and discarded by upgrades.
+staged per artifact and `clear_staged` discards all staged artifacts. Staged
+artifacts are kept on the heap and discarded by upgrades of the canister.
 
 Once the NNS has recovered the destination subnet from the merged state and
 deleted the source subnet, `submit_merge` takes the staged artifacts with
@@ -93,10 +93,11 @@ For mainnet-sized states, the checks still take more instructions than a single
 message may. `submit_merge` therefore runs them in steps, calling the canister
 itself (the hidden method `noop`) after each, so that each step runs in a
 message of its own. As the state of the canister is persisted at each of these
-calls, only the last step changes it, by recording the merge and discarding the
-staged artifacts. Each step checks that the caller did not change the staged
-artifacts since `submit_merge` was called, and `submit_merge` traps if the
-caller did. The test `records_mainnet_sized_merges_within_the_instruction_limit`
+calls, only the last step changes it (apart from the lock below), by recording
+the merge and discarding the staged artifacts. Until `submit_merge` completes,
+it holds a lock that rejects `append_chunk`, `clear_staged` and other calls to
+`submit_merge`, so that the staged artifacts do not change during the
+validation. The test `records_mainnet_sized_merges_within_the_instruction_limit`
 checks that each step of a merge of mainnet-sized states stays within the
 instruction limit of a message, and that two such merges are recorded, across an
 upgrade of the canister.

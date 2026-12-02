@@ -42,8 +42,8 @@ pub enum Artifact {
 #[derive(Clone, CandidType, Deserialize)]
 pub struct AppendChunkArgs {
     pub artifact: Artifact,
-    /// The number of bytes of `artifact` the caller has staged so far, i.e. the
-    /// offset of `chunk` within `artifact`. Makes retrying a call safe.
+    /// The number of bytes of `artifact` staged so far, i.e. the offset of
+    /// `chunk` within `artifact`. Makes retrying a call safe.
     pub offset: u64,
     #[serde(with = "serde_bytes")]
     pub chunk: Vec<u8>,
@@ -61,9 +61,10 @@ pub struct SubmitMergeArgs {
     pub source_deletion_registry_version: u64,
 }
 
-/// A CUP of a recorded merge: for the CUPs the source and destination subnets
-/// halted at, as read from their signed contents; for the merged CUP, as read
-/// from the CUP contents of the destination subnet in the registry.
+/// Parts of a CUP of a recorded merge (not the full CUP): for the CUPs the
+/// source and destination subnets halted at, as read from their signed
+/// contents; for the merged CUP, as read from the CUP contents of the
+/// destination subnet in the registry.
 #[derive(Clone, Debug, Eq, PartialEq, CandidType, Deserialize)]
 pub struct CupInfo {
     /// The subnet of the CUP.
@@ -81,7 +82,7 @@ pub struct CupInfo {
     pub state_hash: Vec<u8>,
 }
 
-/// The CUPs of a recorded merge.
+/// Parts of the CUPs of a recorded merge.
 #[derive(Clone, Debug, Eq, PartialEq, CandidType, Deserialize)]
 pub struct Merge {
     /// The CUP the source subnet halted at.
@@ -109,16 +110,16 @@ fn configure(InitArgs { whitelist }: InitArgs) {
     canister_state::set_config(whitelist);
 }
 
-/// Traps unless the caller is whitelisted, and returns the caller otherwise.
-fn whitelisted_caller() -> Principal {
+/// Traps unless the caller is whitelisted.
+fn check_whitelisted() {
     let caller = msg_caller();
     if !canister_state::is_whitelisted(&caller) {
         trap(format!("Caller {caller} is not whitelisted."));
     }
-    caller
 }
 
-/// Appends `chunk` to the bytes of `artifact` the caller has staged.
+/// Appends `chunk` to the staged bytes of `artifact`. All whitelisted
+/// principals stage into the same artifacts.
 #[update]
 fn append_chunk(
     AppendChunkArgs {
@@ -127,38 +128,40 @@ fn append_chunk(
         chunk,
     }: AppendChunkArgs,
 ) {
-    let caller = whitelisted_caller();
-    canister_state::append_chunk(caller, artifact, offset, chunk).unwrap_or_else(|err| trap(err));
+    check_whitelisted();
+    canister_state::append_chunk(artifact, offset, chunk).unwrap_or_else(|err| trap(err));
 }
 
-/// Discards everything the caller has staged.
+/// Discards all staged artifacts.
 #[update]
 fn clear_staged() {
-    let caller = whitelisted_caller();
-    canister_state::clear_staged(caller);
+    check_whitelisted();
+    canister_state::clear_staged().unwrap_or_else(|err| trap(err));
 }
 
-/// The number of bytes the caller has staged per artifact.
+/// The number of staged bytes per artifact.
 #[query]
 fn get_staged_sizes() -> Vec<(Artifact, u64)> {
-    let caller = whitelisted_caller();
-    canister_state::staged_sizes(caller)
+    check_whitelisted();
+    canister_state::staged_sizes()
 }
 
-/// Validates the artifacts the caller has staged as the artifacts of the
-/// merge of `source_subnet_id` into `destination_subnet_id`, and records the
-/// merge (its CUPs, not the artifacts), keyed by `source_subnet_id`, if they
+/// Validates the staged artifacts as the artifacts of the merge of
+/// `source_subnet_id` into `destination_subnet_id`, and records the merge
+/// (parts of its CUPs, not the artifacts), keyed by `source_subnet_id`, if they
 /// are valid. Traps (recording nothing and keeping everything staged)
-/// otherwise, as well as if the caller changes the staged artifacts before the
-/// validation completes.
+/// otherwise.
+///
+/// Holds a `SubmissionLock` until it completes, so that the staged artifacts
+/// do not change during the validation, and no other merge is submitted.
 ///
 /// For large states, the validation takes more instructions than a single
 /// message may. It is therefore split into steps, after each of which the
 /// canister calls itself (`noop`), so that the next step runs in a message of
 /// its own, with an instruction limit of its own. The state of the canister is
-/// persisted at each such call, even if a later step traps, so only the last
-/// step changes the state: it records the merge and discards the staged
-/// artifacts.
+/// persisted at each such call, even if a later step traps, so apart from the
+/// `SubmissionLock`, only the last step changes the state: it records the merge
+/// and discards the staged artifacts.
 #[update]
 async fn submit_merge(
     SubmitMergeArgs {
@@ -168,29 +171,22 @@ async fn submit_merge(
         source_deletion_registry_version,
     }: SubmitMergeArgs,
 ) {
-    let caller = whitelisted_caller();
+    check_whitelisted();
     check_not_recorded(source_subnet_id);
-    let Some(stamp) = canister_state::staging_stamp(caller) else {
-        trap("Nothing is staged.");
-    };
+    let lock = canister_state::SubmissionLock::acquire().unwrap_or_else(|err| trap(err));
     let source = |err: String| format!("source subnet {source_subnet_id}: {err}");
     let destination = |err: String| format!("destination subnet {destination_subnet_id}: {err}");
-    let merged = |err: String| format!("merged {err}");
+    let merged = |err: String| format!("merged subnet {destination_subnet_id}: {err}");
 
     check_distinct_subnets(source_subnet_id, destination_subnet_id).unwrap_or_else(invalid);
-    let source_cup = verified_halting_cup(caller, stamp, Artifact::SourceCup, source_subnet_id)
+    let source_cup = verified_halting_cup(Artifact::SourceCup, source_subnet_id)
         .await
         .map_err(source)
         .unwrap_or_else(invalid);
-    let destination_cup = verified_halting_cup(
-        caller,
-        stamp,
-        Artifact::DestinationCup,
-        destination_subnet_id,
-    )
-    .await
-    .map_err(destination)
-    .unwrap_or_else(invalid);
+    let destination_cup = verified_halting_cup(Artifact::DestinationCup, destination_subnet_id)
+        .await
+        .map_err(destination)
+        .unwrap_or_else(invalid);
     let merged_cup = recovery_cup(
         destination_subnet_id,
         merged_registry_version,
@@ -209,19 +205,14 @@ async fn submit_merge(
     .unwrap_or_else(invalid);
     end_step("checking the CUPs against the registry").await;
 
-    let source_manifest = validated_manifest(caller, stamp, Artifact::SourceManifest, &source_cup)
+    let source_manifest = validated_manifest(Artifact::SourceManifest, &source_cup)
         .map_err(source)
         .unwrap_or_else(invalid);
     end_step("validating the manifest of the source subnet").await;
 
-    let destination_manifest = validated_manifest(
-        caller,
-        stamp,
-        Artifact::DestinationManifest,
-        &destination_cup,
-    )
-    .map_err(destination)
-    .unwrap_or_else(invalid);
+    let destination_manifest = validated_manifest(Artifact::DestinationManifest, &destination_cup)
+        .map_err(destination)
+        .unwrap_or_else(invalid);
     end_step("validating the manifest of the destination subnet").await;
 
     let expected_merged_manifest =
@@ -233,7 +224,7 @@ async fn submit_merge(
 
     let expected_merged_manifest_version = expected_merged_manifest.version;
     let expected_merged_manifest = encode_manifest(&expected_merged_manifest);
-    with_staged(caller, stamp, Artifact::MergedManifest, |merged_manifest| {
+    with_staged(Artifact::MergedManifest, |merged_manifest| {
         check_merged(
             merged_manifest,
             &expected_merged_manifest,
@@ -243,29 +234,19 @@ async fn submit_merge(
         )
     });
     // The merged manifest is the expected one, so it has its version.
-    let merged_meta_manifest = staged_meta_manifest(
-        caller,
-        stamp,
-        Artifact::MergedManifest,
-        expected_merged_manifest_version,
-    );
+    let merged_meta_manifest =
+        staged_meta_manifest(Artifact::MergedManifest, expected_merged_manifest_version);
     check_root_hash(&merged_meta_manifest, &merged_cup)
         .map_err(merged)
         .unwrap_or_else(invalid);
 
-    // The checks hold for the artifacts as staged when `submit_merge` was
-    // called, as every step checks that the caller did not change them since.
-    // Another call may have recorded a merge of `source_subnet_id` since.
-    check_staging_unchanged(caller, stamp);
-    check_not_recorded(source_subnet_id);
     let merge = Merge {
         source_cup: source_cup.into_info(source_subnet_id),
         destination_cup: destination_cup.into_info(destination_subnet_id),
         merged_cup: merged_cup.into_info(destination_subnet_id),
         source_deletion_registry_version,
     };
-    canister_state::record_merge(source_subnet_id, merge);
-    canister_state::clear_staged(caller);
+    canister_state::record_merge(source_subnet_id, merge, &lock);
     log_step("checking the merged manifest and recording the merge");
     println!(
         "Recorded the merge of subnet {source_subnet_id} into subnet {destination_subnet_id}."
@@ -281,24 +262,13 @@ fn check_not_recorded(source_subnet_id: Principal) {
     }
 }
 
-/// Verifies `cup`, the CUP artifact of `subnet_id` that `caller` has staged,
-/// against the public key that the registry holds for `subnet_id` at the
-/// registry version of `cup`, and checks that `subnet_id` halts at `cup`,
-/// trapping if the staging of `caller` changed since it had `stamp`.
-///
-/// The registry holds the public key at that version even if `subnet_id` was
-/// deleted or got a new key since, e.g. when it was recovered.
-async fn verified_halting_cup(
-    caller: Principal,
-    stamp: u64,
-    cup: Artifact,
-    subnet_id: Principal,
-) -> Result<Cup, String> {
-    let registry_version = with_staged(caller, stamp, cup, |bytes| {
-        Ok(halting_cup_registry_version(bytes))
-    })?;
+/// Verifies `cup`, the staged CUP artifact of `subnet_id`, against the public
+/// key that the registry holds for `subnet_id` at the registry version of
+/// `cup`, and checks that `subnet_id` halts at `cup`.
+async fn verified_halting_cup(cup: Artifact, subnet_id: Principal) -> Result<Cup, String> {
+    let registry_version = with_staged(cup, |bytes| Ok(halting_cup_registry_version(bytes)))?;
     let subnet_public_key = registry::subnet_public_key(subnet_id, registry_version).await?;
-    let verified_cup = with_staged(caller, stamp, cup, |bytes| {
+    let verified_cup = with_staged(cup, |bytes| {
         Ok(verify_halting_cup(bytes, &subnet_public_key))
     })?;
     let subnet_record = registry::subnet_record(subnet_id, registry_version).await?;
@@ -352,58 +322,29 @@ async fn check_not_recovered_until_deleted(
     )
 }
 
-/// Decodes `manifest`, a manifest artifact `caller` has staged, and checks that
-/// its root hash is the state hash of `cup`, trapping if the staging of
-/// `caller` changed since it had `stamp`.
-fn validated_manifest(
-    caller: Principal,
-    stamp: u64,
-    manifest: Artifact,
-    cup: &Cup,
-) -> Result<Manifest, String> {
-    let decoded = with_staged(caller, stamp, manifest, |bytes| {
-        Ok(decode_manifest_of(bytes))
-    })?;
-    let meta_manifest = staged_meta_manifest(caller, stamp, manifest, decoded.version);
+/// Decodes the staged manifest artifact `manifest` and checks that its root
+/// hash is the state hash of `cup`.
+fn validated_manifest(manifest: Artifact, cup: &Cup) -> Result<Manifest, String> {
+    let decoded = with_staged(manifest, |bytes| Ok(decode_manifest_of(bytes)))?;
+    let meta_manifest = staged_meta_manifest(manifest, decoded.version);
     check_root_hash(&meta_manifest, cup)?;
     Ok(decoded)
 }
 
-/// The meta-manifest of `manifest`, a manifest artifact `caller` has staged,
-/// assuming that it is of `version`, trapping if the staging of `caller`
-/// changed since it had `stamp`.
-fn staged_meta_manifest(
-    caller: Principal,
-    stamp: u64,
-    manifest: Artifact,
-    version: StateSyncVersion,
-) -> MetaManifest {
-    check_staging_unchanged(caller, stamp);
-    canister_state::staged_meta_manifest(caller, manifest, version).unwrap_or_else(invalid)
-}
-
-/// Traps if the staging of `caller` changed since it had `stamp`.
-fn check_staging_unchanged(caller: Principal, stamp: u64) {
-    if canister_state::staging_stamp(caller) != Some(stamp) {
-        trap("The staged artifacts changed during the validation.");
-    }
+/// The meta-manifest of the staged manifest artifact `manifest`, assuming that
+/// it is of `version`.
+fn staged_meta_manifest(manifest: Artifact, version: StateSyncVersion) -> MetaManifest {
+    canister_state::staged_meta_manifest(manifest, version).unwrap_or_else(invalid)
 }
 
 fn invalid<T>(err: String) -> T {
     trap(format!("Invalid merge: {err}"))
 }
 
-/// Applies `check` to the bytes of `artifact` that `caller` has staged,
-/// trapping if the staging of `caller` changed since it had `stamp`, or if
-/// `artifact` is not staged or `check` fails.
-fn with_staged<T>(
-    caller: Principal,
-    stamp: u64,
-    artifact: Artifact,
-    check: impl FnOnce(&[u8]) -> Result<T, String>,
-) -> T {
-    check_staging_unchanged(caller, stamp);
-    canister_state::with_staged(caller, artifact, check)
+/// Applies `check` to the staged bytes of `artifact`, trapping if `artifact` is
+/// not staged or `check` fails.
+fn with_staged<T>(artifact: Artifact, check: impl FnOnce(&[u8]) -> Result<T, String>) -> T {
+    canister_state::with_staged(artifact, check)
         .and_then(|result| result)
         .unwrap_or_else(invalid)
 }
@@ -434,7 +375,8 @@ fn noop() {
     }
 }
 
-/// The CUPs of the merge of `source_subnet_id`, if that merge is recorded.
+/// Parts of the CUPs of the merge of `source_subnet_id`, if that merge is
+/// recorded.
 #[query]
 fn get_merge(source_subnet_id: Principal) -> Option<Merge> {
     canister_state::get_merge(&source_subnet_id)

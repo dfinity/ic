@@ -19,7 +19,7 @@ type Artifact = variant {
 
 type AppendChunkArgs = record {
   artifact : Artifact;
-  // The number of bytes of `artifact` the caller has staged so far.
+  // The number of bytes of `artifact` staged so far.
   offset : nat64;
   chunk : blob;
 };
@@ -35,9 +35,10 @@ type SubmitMergeArgs = record {
   source_deletion_registry_version : nat64;
 };
 
-// A CUP of a recorded merge: for the CUPs the source and destination subnets
-// halted at, as read from their signed contents; for the merged CUP, as read
-// from the CUP contents of the destination subnet in the registry.
+// Parts of a CUP of a recorded merge (not the full CUP): for the CUPs the
+// source and destination subnets halted at, as read from their signed
+// contents; for the merged CUP, as read from the CUP contents of the
+// destination subnet in the registry.
 type CupInfo = record {
   // The subnet of the CUP.
   subnet_id : principal;
@@ -53,7 +54,7 @@ type CupInfo = record {
   state_hash : blob;
 };
 
-// The CUPs of a recorded merge.
+// Parts of the CUPs of a recorded merge.
 type Merge = record {
   // The CUP the source subnet halted at.
   source_cup : CupInfo;
@@ -67,25 +68,25 @@ type Merge = record {
 };
 
 service : (InitArgs) -> {
-  // Appends `chunk` to the bytes of `artifact` the caller has staged.
+  // Appends `chunk` to the staged bytes of `artifact`. All whitelisted
+  // principals stage into the same artifacts.
   // Only for whitelisted principals.
   append_chunk : (AppendChunkArgs) -> ();
-  // Discards everything the caller has staged.
+  // Discards all staged artifacts.
   // Only for whitelisted principals.
   clear_staged : () -> ();
-  // The number of bytes the caller has staged per artifact.
+  // The number of staged bytes per artifact.
   // Only for whitelisted principals.
   get_staged_sizes : () -> (vec record { Artifact; nat64 }) query;
   // Validates the staged artifacts as those of the merge of the source subnet
   // into the destination subnet, records the merge (what `get_merge` returns),
   // keyed by the source subnet, and discards the staged artifacts.
-  // Traps, recording nothing, if they are invalid, or if the caller changes
-  // them before the validation, which takes several messages, completes.
+  // Traps, recording nothing, if they are invalid. Until it completes, which
+  // takes several messages, the staged artifacts cannot be changed and no
+  // other merge can be submitted.
   // Only for whitelisted principals.
   submit_merge : (SubmitMergeArgs) -> ();
-  // The CUPs of the merge of the given source subnet, if that merge is
-  // recorded. To rely on the response, call this in replicated mode (as an
-  // update call), as the response to a non-replicated query comes from a
-  // single node.
+  // Parts of the CUPs of the merge of the given source subnet, if that merge
+  // is recorded.
   get_merge : (principal) -> (opt Merge) query;
 };
