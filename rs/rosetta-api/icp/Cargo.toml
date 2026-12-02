@@ -15,6 +15,7 @@ base64 = { workspace = true }
 candid = { workspace = true }
 clap = { workspace = true }
 dfn_protobuf = { path = "../../rust_canisters/dfn_protobuf" }
+file-rotate = { workspace = true }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-crypto-sha2 = { path = "../../crypto/sha2/" }
@@ -40,7 +41,6 @@ num-bigint = { workspace = true }
 on_wire = { path = "../../rust_canisters/on_wire" }
 registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
-rolling-file = { workspace = true }
 rosetta-core = { path = "../common/rosetta_core" }
 rusqlite = { workspace = true, features = ["bundled"] }
 serde = { workspace = true }

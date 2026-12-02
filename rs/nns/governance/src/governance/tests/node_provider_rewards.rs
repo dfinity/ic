@@ -164,3 +164,39 @@ fn test_list_node_provider_rewards_api_with_paging_and_filters() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn test_day_after() {
+    use crate::governance::day_after;
+    use crate::pb::v1::DateUtc;
+    use ic_node_rewards_canister_api::DateUtc as ApiDateUtc;
+
+    for ((year, month, day), expected) in [
+        ((2025, 12, 31), (2026, 1, 1)),
+        ((2024, 2, 28), (2024, 2, 29)),
+        ((2024, 2, 29), (2024, 3, 1)),
+        ((2023, 2, 28), (2023, 3, 1)),
+        ((2025, 1, 31), (2025, 2, 1)),
+        ((2025, 4, 30), (2025, 5, 1)),
+        ((2025, 6, 15), (2025, 6, 16)),
+    ] {
+        assert_eq!(
+            day_after(DateUtc { year, month, day }),
+            ApiDateUtc {
+                year: Some(expected.0),
+                month: Some(expected.1),
+                day: Some(expected.2),
+            }
+        );
+    }
+}
+
+#[test]
+#[should_panic]
+fn test_day_after_invalid_date() {
+    crate::governance::day_after(crate::pb::v1::DateUtc {
+        year: 2023,
+        month: 2,
+        day: 29,
+    });
+}

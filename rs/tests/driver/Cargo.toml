@@ -14,7 +14,6 @@ bare_metal_deployment = { path = "../../ic_os/dev_test_tools/bare_metal_deployme
 bincode = { workspace = true }
 candid = { workspace = true }
 canister-test = { path = "../../rust_canisters/canister_test" }
-chrono = { workspace = true }
 clap = { workspace = true }
 config_tool = { path = "../../ic_os/config/tool", features = ["dev"] }
 config_types = { path = "../../ic_os/config/types" }
@@ -78,6 +77,7 @@ icp-ledger = { path = "../../ledger_suite/icp" }
 icrc-ledger-types = { path = "../../../packages/icrc-ledger-types" }
 inotify = { workspace = true }
 itertools = { workspace = true }
+jiff = { workspace = true }
 lazy_static = { workspace = true }
 libc = { workspace = true }
 macaddr = { workspace = true }

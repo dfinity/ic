@@ -13,7 +13,6 @@ candid = { workspace = true }
 canister-test = { path = "../../../rust_canisters/canister_test" }
 ic-agent = { workspace = true }
 futures = { workspace = true }
-chrono = { workspace = true }
 ic-base-types = { path = "../../../types/base_types" }
 ic-canister-client = { path = "../../../canister_client" }
 ic-config = { path = "../../../config" }
@@ -29,6 +28,7 @@ ic-registry-subnet-type = { path = "../../../registry/subnet_type" }
 ic-system-test-driver = { path = "../../driver" }
 ic-types = { path = "../../../types/types" }
 ic_consensus_threshold_sig_system_test_utils = { path = "../tecdsa/utils" }
+jiff = { workspace = true }
 leb128 = { workspace = true }
 prost = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }

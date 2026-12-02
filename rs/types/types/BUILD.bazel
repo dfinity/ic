@@ -51,7 +51,7 @@ rust_library(
         "@crate_index//:thiserror",
     ] + select({
         "@rules_rust//rust/platform:wasm32-unknown-unknown": [],
-        "//conditions:default": ["@crate_index//:chrono"],
+        "//conditions:default": ["@crate_index//:jiff"],
     }),
 )
 

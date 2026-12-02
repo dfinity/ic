@@ -283,7 +283,7 @@ fn run_create_proposal_texts(cmd: CreateProposalTexts) -> Result<()> {
 
     // Create proposals directory under ic_dir/../proposals/release-{ISO_DATE}
     let ic = ic_dir();
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
     let proposals_dir = ic
         .join("..")
         .join("proposals")
@@ -557,7 +557,10 @@ fn run_create_forum_post(cmd: CreateForumPost) -> Result<()> {
 
         copy(&output.stdout)?;
 
-        let title = format!("NNS Updates {}", chrono::Local::now().format("%Y-%m-%d"));
+        let title = format!(
+            "NNS Updates {}",
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
+        );
         let body =
             "Please paste the post in here! It should already be copied into your clipboard.";
         let mut url = Url::parse("https://forum.dfinity.org/new-topic")?;
@@ -587,7 +590,10 @@ fn run_create_forum_post(cmd: CreateForumPost) -> Result<()> {
 
         copy(&output.stdout)?;
 
-        let title = format!("SNS Updates {}", chrono::Local::now().format("%Y-%m-%d"));
+        let title = format!(
+            "SNS Updates {}",
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
+        );
         let body =
             "Please paste the post in here! It should already be copied into your clipboard.";
         let mut url = Url::parse("https://forum.dfinity.org/new-topic")?;
@@ -775,7 +781,7 @@ SNS: {}",
         press_enter_to_continue()?;
 
         // Create branch with today's date
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         let branch_name = format!("changelog-update-{today}");
         commit_all_into_branch(&branch_name)?;
 

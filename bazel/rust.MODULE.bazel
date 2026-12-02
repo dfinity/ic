@@ -307,28 +307,6 @@ crate.spec(
     version = "^1.0.0",
 )
 crate.spec(
-    default_features = False,
-    features = [
-        "alloc",
-        "clock",
-        "serde",
-    ],
-    package = "chrono",
-    version = "^0.4.42",
-)
-
-# Required because chrono uses canisters incompatible features
-crate.spec(
-    default_features = False,
-    features = [
-        "alloc",
-    ],
-    git = "https://github.com/chronotope/chrono.git",
-    package = "chrono",
-    package_alias = "chrono_canisters",
-    tag = "v0.4.44",
-)
-crate.spec(
     package = "ciborium",
     version = "^0.2.2",
 )
@@ -464,6 +442,10 @@ crate.spec(
 crate.spec(
     package = "evm_rpc_types",
     version = "^3.1.0",
+)
+crate.spec(
+    package = "file-rotate",
+    version = "^0.9.0",
 )
 crate.spec(
     package = "flate2",
@@ -910,8 +892,6 @@ crate.spec(
     version = "^0.15.0",
 )
 crate.spec(
-    default_features = False,
-    features = ["std"],
     package = "jiff",
     version = "^1.0.3",
 )
@@ -1349,10 +1329,6 @@ crate.spec(
     ],
     package = "rocksdb",
     version = "^0.25.0",
-)
-crate.spec(
-    package = "rolling-file",
-    version = "^0.2.0",
 )
 crate.spec(
     default_features = False,

@@ -8,7 +8,6 @@ documentation.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 ic-config = { path = "../config" }
 ic-crypto-utils-threshold-sig-der = { path = "../crypto/utils/threshold_sig_der" }
@@ -18,6 +17,7 @@ ic-recovery = { path = "../recovery" }
 ic-registry-client-helpers = { path = "../registry/helpers" }
 ic-registry-replicator = { path = "../orchestrator/registry_replicator" }
 ic-types = { path = "../types/types" }
+jiff = { workspace = true }
 rand = { workspace = true, features = ["thread_rng"] }
 reqwest = { workspace = true }
 serde = { workspace = true }

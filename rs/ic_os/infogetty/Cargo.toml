@@ -5,9 +5,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
+jiff = { workspace = true }
 libsystemd = { workspace = true }
 netdev = { workspace = true }
 nix = { workspace = true }
