@@ -1,18 +1,20 @@
 //! Assembles a manifest file by file, as the manifests of the states resulting
 //! from a subnet split or merge are derived from the manifests of their inputs.
 
-use super::hash::{ManifestHash, chunk_hasher, file_hasher};
-use super::{ManifestValidationError, validate_manifest_internal_consistency, write_chunk_hash};
-use crate::state_sync::types::{ChunkInfo, DEFAULT_CHUNK_SIZE, FileInfo, Manifest, ManifestData};
+use crate::hash::{ManifestHash, chunk_hasher, file_hasher};
+use crate::{
+    ChunkInfo, DEFAULT_CHUNK_SIZE, FileInfo, Manifest, ManifestData, ManifestValidationError,
+    validate_manifest_internal_consistency, write_chunk_hash,
+};
 use ic_types::state_sync::StateSyncVersion;
 use std::path::PathBuf;
 
-pub(super) struct ManifestBuilder {
+pub struct ManifestBuilder {
     manifest: ManifestData,
 }
 
 impl ManifestBuilder {
-    pub(super) fn new(version: StateSyncVersion) -> Self {
+    pub fn new(version: StateSyncVersion) -> Self {
         Self {
             manifest: ManifestData {
                 version,
@@ -24,12 +26,8 @@ impl ManifestBuilder {
 
     /// Builds the manifest, checking that it is internally consistent, e.g.
     /// that its files were appended in the order of their paths.
-    pub(super) fn build(self) -> Result<Manifest, ManifestValidationError> {
-        let manifest = Manifest::new(
-            self.manifest.version,
-            self.manifest.file_table,
-            self.manifest.chunk_table,
-        );
+    pub fn build(self) -> Result<Manifest, ManifestValidationError> {
+        let manifest = self.build_unchecked();
 
         // Sanity check.
         validate_manifest_internal_consistency(&manifest)?;
@@ -37,9 +35,18 @@ impl ManifestBuilder {
         Ok(manifest)
     }
 
+    /// Builds the manifest without checking that it is internally consistent.
+    pub fn build_unchecked(self) -> Manifest {
+        Manifest::new(
+            self.manifest.version,
+            self.manifest.file_table,
+            self.manifest.chunk_table,
+        )
+    }
+
     /// Appends `file_info` and `chunks` to `manifest`, adjusting chunk file indices
     /// as necessary.
-    pub(super) fn append(&mut self, file_info: &FileInfo, chunks: &[ChunkInfo]) {
+    pub fn append(&mut self, file_info: &FileInfo, chunks: &[ChunkInfo]) {
         for mut chunk_info in chunks.iter().cloned() {
             // Set the correct file index.
             chunk_info.file_index = self.manifest.file_table.len() as u32;
@@ -50,7 +57,7 @@ impl ManifestBuilder {
     }
 
     /// Appends a single-chunk file to the manifest.
-    pub(super) fn append_single_chunk_file(&mut self, path: &str, data: &[u8]) {
+    pub fn append_single_chunk_file(&mut self, path: &str, data: &[u8]) {
         assert!(data.len() <= DEFAULT_CHUNK_SIZE as usize);
         let mut file_hasher = file_hasher();
 
@@ -84,9 +91,7 @@ impl ManifestBuilder {
 
 /// The files of `manifest`, each with its chunks, in the order of the file
 /// table. Assumes that `manifest` is internally consistent.
-pub(super) fn files_with_chunks(
-    manifest: &Manifest,
-) -> impl Iterator<Item = (&FileInfo, &[ChunkInfo])> {
+pub fn files_with_chunks(manifest: &Manifest) -> impl Iterator<Item = (&FileInfo, &[ChunkInfo])> {
     let mut chunk_start = 0;
     manifest
         .file_table
