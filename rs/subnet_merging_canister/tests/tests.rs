@@ -177,7 +177,7 @@ fn cup(info: &CupInfo, key: Option<&PrivateKey>) -> Vec<u8> {
         content: CatchUpContent::new(
             HashedBlock::new(crypto_hash, block),
             genesis.content.random_beacon.clone(),
-            CryptoHashOfState::from(CryptoHash(info.state_hash.clone())),
+            CryptoHashOfState::from(CryptoHash::from(info.state_hash.clone())),
             None,
         ),
         signature: genesis.signature.clone(),
