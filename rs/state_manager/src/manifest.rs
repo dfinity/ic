@@ -31,7 +31,7 @@ use ic_state_layout::{
 };
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash, state_sync::StateSyncVersion};
 use ic_utils::thread::parallel_map;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaChaRng;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -915,7 +915,7 @@ fn rehash_window(chunks: &mut [ChunkToHash], seed: u64) {
         return;
     }
     let budget = total.div_ceil(REHASH_FRACTION).min(MAX_REHASH_BYTES);
-    let range_begin = ChaChaRng::seed_from_u64(seed).gen_range(0..total);
+    let range_begin = ChaChaRng::seed_from_u64(seed).random_range(0..total);
     let range_end = range_begin + budget;
     // Any part of the range past the last chunk wraps around to the first chunk,
     // up to `wrapped_end`.
@@ -1232,9 +1232,9 @@ pub fn validate_manifest(
 
     let hash = manifest_hash(manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }
@@ -1405,7 +1405,7 @@ pub(crate) fn compute_bundled_manifest(manifest: Manifest) -> BundledManifest {
     } else {
         manifest_hash_v1(&manifest)
     };
-    let root_hash = CryptoHashOfState::from(CryptoHash(hash.to_vec()));
+    let root_hash = CryptoHashOfState::from(CryptoHash::from(hash));
     BundledManifest {
         root_hash,
         manifest,
@@ -1427,9 +1427,9 @@ pub fn validate_meta_manifest(
 
     let hash = meta_manifest_hash(meta_manifest);
 
-    if root_hash.get_ref().0 != hash {
+    if root_hash.get_ref().as_ref() != hash {
         return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().0.clone(),
+            expected_hash: root_hash.get_ref().as_ref().to_vec(),
             actual_hash: hash.to_vec(),
         });
     }
