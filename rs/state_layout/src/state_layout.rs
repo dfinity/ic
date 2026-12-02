@@ -192,7 +192,6 @@ pub struct CanisterStateBits {
     pub executed: u64,
     pub interrupted_during_execution: u64,
     pub certified_data: Vec<u8>,
-    pub consumed_cycles: NominalCycles,
     pub consumed_cycles_monotonic: NominalCycles,
     pub stable_memory_size: NumWasmPages,
     pub heap_delta_debit: NumBytes,
@@ -201,7 +200,6 @@ pub struct CanisterStateBits {
     pub global_timer_nanos: Option<u64>,
     pub canister_version: u64,
     pub canister_creation_timestamp_nanos: Option<u64>,
-    pub consumed_cycles_by_use_cases: BTreeMap<CyclesUseCase, NominalCycles>,
     pub consumed_cycles_by_use_cases_monotonic: BTreeMap<CyclesUseCase, NominalCycles>,
     pub connection_metrics: BTreeMap<CanisterId, ConnectionMetrics>,
     pub instructions_executed: NumInstructions,
@@ -887,10 +885,15 @@ impl StateLayout {
         self.checkpoint(height)
     }
 
-    pub fn clone_checkpoint(&self, from: Height, to: Height) -> Result<(), LayoutError> {
+    pub fn clone_checkpoint(
+        &self,
+        from: Height,
+        to: Height,
+        thread_pool: Option<&mut scoped_threadpool::Pool>,
+    ) -> Result<(), LayoutError> {
         let src = self.checkpoints().join(Self::checkpoint_name(from));
         let dst = self.checkpoints().join(Self::checkpoint_name(to));
-        self.copy_and_sync_checkpoint(&Self::checkpoint_name(to), &src, &dst, None)
+        self.copy_and_sync_checkpoint(&Self::checkpoint_name(to), &src, &dst, thread_pool)
             .map_err(|io_err| {
                 if is_already_exists_err(&io_err) {
                     LayoutError::AlreadyExists(to)
