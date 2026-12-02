@@ -2762,9 +2762,13 @@ impl PocketIcSubnets {
                 let mut inlined_deltas = vec![];
                 for delta in high_capacity_deltas {
                     // Fetching a chunk blocks on a query to the registry
-                    // canister, which the runtime does not allow within
-                    // `Runtime::block_on`.
-                    let delta = futures::executor::block_on(dechunkify_delta(delta, self)).unwrap();
+                    // canister instead of suspending, so the future completes
+                    // when polled once. The runtime does not allow such a
+                    // blocking query within `Runtime::block_on`.
+                    let delta = dechunkify_delta(delta, self)
+                        .now_or_never()
+                        .expect("Fetching chunks from the registry canister does not suspend.")
+                        .unwrap();
                     inlined_deltas.push(delta);
                 }
                 let records = registry_deltas_to_registry_records(inlined_deltas).unwrap();
