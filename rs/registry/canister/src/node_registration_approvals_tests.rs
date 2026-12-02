@@ -56,12 +56,11 @@ fn test_approvals_of_different_node_operators_are_independent() {
     let later = now + Duration::from_secs(60);
     approve_node_registration(now, node_operator(1), node(1));
 
-    // Step 2: Run the code under test. Another node operator approves the same
-    // node, and then removes its approval.
+    // Step 2: Run the code under test. Node operator 2 approves and removes.
     approve_node_registration(later, node_operator(2), node(1));
     remove_node_registration_approval(node_operator(2), node(1));
 
-    // Step 3: Verify results. The first node operator's approval is untouched.
+    // Step 3: Verify results. Node operator 1 is unaffected.
     assert_eq!(
         get_node_registration_approval_expiration(node_operator(1), node(1)),
         Some(now + APPROVAL_LIFETIME),
@@ -72,8 +71,7 @@ fn test_approvals_of_different_node_operators_are_independent() {
     );
 }
 
-/// Node operator 1 approves nodes 0, 1, ... one second apart, until it has
-/// the maximum number of approvals. Returns when the last one was approved.
+/// Fills node operator 1's approvals, one second apart. Returns the last time.
 fn fill_up_approvals_of_node_operator_1(start: SystemTime) -> SystemTime {
     let mut now = start;
     for i in 0..MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64 {
@@ -94,8 +92,7 @@ fn test_approving_one_too_many_drops_oldest_approval() {
     // Step 2: Run the code under test.
     approve_node_registration(now, node_operator(1), new_node);
 
-    // Step 3: Verify results. Node 0 was approved first, so its approval is
-    // gone. The others, and the new one, remain.
+    // Step 3: Verify results. Only node 0, the oldest, is dropped.
     assert_eq!(
         get_node_registration_approval_expiration(node_operator(1), node(0)),
         None,
