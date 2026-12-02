@@ -2030,16 +2030,21 @@ impl SuspendedUtxos {
     /// Returns the suspended UTXO with the given outpoint, for the given account
     /// or without account, if any.
     ///
-    /// If there are several records for that outpoint, returns the one checked last,
-    /// so that its retry delay is not cut short.
+    /// If there are several records for that outpoint, returns the one with the latest
+    /// retry deadline, so that no retry delay is cut short. Retry delays depend on the
+    /// suspension reason, so the record checked last is not necessarily that one.
     pub fn find_by_outpoint(&self, outpoint: &OutPoint, account: &Account) -> Option<&Utxo> {
         self.utxos
             .get(account)
             .into_iter()
             .flat_map(|utxos| utxos.range(outpoint_range(outpoint)))
             .chain(self.utxos_without_account.range(outpoint_range(outpoint)))
+            .max_by_key(|(utxo, reason)| {
+                self.last_time_checked_cache
+                    .get(*utxo)
+                    .map(|last_time_checked| last_time_checked.saturating_add(reason.retry_delay()))
+            })
             .map(|(utxo, _reason)| utxo)
-            .max_by_key(|utxo| self.last_time_checked_cache.get(*utxo))
     }
 
     pub fn insert(

@@ -1569,69 +1569,95 @@ mod update_balance {
     }
 
     #[tokio::test]
-    async fn should_keep_retry_delay_of_last_checked_record_when_outpoint_suspended_several_times()
-    {
-        init_state_with_ecdsa_public_key();
-        let account = ledger_account();
-        let reason = SuspendedReason::Unchecked;
-        let utxo_before_reorg = quarantined_utxo();
-        let utxo_after_reorg = Utxo {
-            height: utxo_before_reorg.height + 1,
-            ..utxo_before_reorg.clone()
-        };
-        let mut runtime = MockCanisterRuntime::new();
-        use_ckbtc_event_logger(&mut runtime);
-        mock_constant_time(
-            &mut runtime,
-            NOW.checked_sub(Duration::from_secs(1)).unwrap(),
-            16,
-        );
-        // The record before the reorg could be retried, but the one after was checked recently.
-        mutate_state(|s| {
-            audit::suspend_unchecked_utxo(
-                s,
-                utxo_before_reorg.clone(),
-                account,
-                NOW.checked_sub(2 * reason.retry_delay()).unwrap(),
-                &runtime,
-            );
-            audit::suspend_unchecked_utxo(
-                s,
-                utxo_after_reorg.clone(),
-                account,
-                NOW.checked_sub(reason.retry_delay()).unwrap(),
+    async fn should_keep_latest_retry_deadline_when_outpoint_suspended_several_times() {
+        const HOUR: Duration = Duration::from_secs(3600);
+        let before = |duration: Duration| NOW.checked_sub(duration).unwrap();
+        // (reason and last check of the record before the reorg, same for the record after,
+        //  whether the record before the reorg has the latest retry deadline)
+        for (before_reorg, after_reorg, expect_before_reorg) in [
+            // Same reason: the record checked last has the latest retry deadline.
+            (
+                (SuspendedReason::Unchecked, before(2 * HOUR)),
+                (SuspendedReason::Unchecked, before(HOUR)),
+                false,
+            ),
+            // A quarantine (24 hours) checked first outlasts an unchecked suspension
+            // (1 hour) checked last.
+            (
+                (SuspendedReason::Quarantined, before(2 * HOUR)),
+                (SuspendedReason::Unchecked, before(HOUR)),
+                true,
+            ),
+        ] {
+            init_state_with_ecdsa_public_key();
+            let account = ledger_account();
+            let utxo_before_reorg = quarantined_utxo();
+            let utxo_after_reorg = Utxo {
+                height: utxo_before_reorg.height + 1,
+                ..utxo_before_reorg.clone()
+            };
+            let mut runtime = MockCanisterRuntime::new();
+            use_ckbtc_event_logger(&mut runtime);
+            mock_constant_time(&mut runtime, before(Duration::from_secs(1)), 16);
+            mutate_state(|s| {
+                for (utxo, (reason, last_time_checked)) in [
+                    (utxo_before_reorg.clone(), before_reorg),
+                    (utxo_after_reorg.clone(), after_reorg),
+                ] {
+                    match reason {
+                        SuspendedReason::Quarantined => {
+                            audit::quarantine_utxo(s, utxo, account, last_time_checked, &runtime)
+                        }
+                        SuspendedReason::Unchecked => audit::suspend_unchecked_utxo(
+                            s,
+                            utxo,
+                            account,
+                            last_time_checked,
+                            &runtime,
+                        ),
+                        SuspendedReason::ValueTooSmall => unreachable!(),
+                    }
+                }
+            });
+            let events_before: Vec<_> = events().map(|event| event.payload).collect();
+            let (expected_utxo, (expected_reason, expected_last_time_checked)) =
+                if expect_before_reorg {
+                    (utxo_before_reorg.clone(), before_reorg)
+                } else {
+                    (utxo_after_reorg.clone(), after_reorg)
+                };
+
+            mock_derive_user_address(&mut runtime, account);
+            mock_get_utxos_for_account(&mut runtime, account, vec![utxo_after_reorg.clone()]);
+            // No expectation on `check_transaction`: any call would fail the test.
+
+            let result = update_balance(
+                UpdateBalanceArgs {
+                    owner: Some(account.owner),
+                    subaccount: account.subaccount,
+                },
                 &runtime,
             )
-        });
-        let events_before: Vec<_> = events().map(|event| event.payload).collect();
+            .await;
 
-        mock_derive_user_address(&mut runtime, account);
-        mock_get_utxos_for_account(&mut runtime, account, vec![utxo_after_reorg.clone()]);
-        // No expectation on `check_transaction`: any call would fail the test.
-
-        let result = update_balance(
-            UpdateBalanceArgs {
-                owner: Some(account.owner),
-                subaccount: account.subaccount,
-            },
-            &runtime,
-        )
-        .await;
-
-        assert_eq!(
-            result,
-            Err(UpdateBalanceError::NoNewUtxos {
-                current_confirmations: None,
-                required_confirmations: 6,
-                pending_utxos: Some(vec![]),
-                suspended_utxos: Some(vec![SuspendedUtxo {
-                    utxo: utxo_after_reorg,
-                    reason,
-                    earliest_retry: NOW.as_nanos_since_unix_epoch(),
-                }]),
-            })
-        );
-        assert_has_no_new_events(&events_before);
+            assert_eq!(
+                result,
+                Err(UpdateBalanceError::NoNewUtxos {
+                    current_confirmations: None,
+                    required_confirmations: 6,
+                    pending_utxos: Some(vec![]),
+                    suspended_utxos: Some(vec![SuspendedUtxo {
+                        utxo: expected_utxo,
+                        reason: expected_reason,
+                        earliest_retry: expected_last_time_checked
+                            .saturating_add(expected_reason.retry_delay())
+                            .as_nanos_since_unix_epoch(),
+                    }]),
+                }),
+                "before reorg: {before_reorg:?}, after reorg: {after_reorg:?}"
+            );
+            assert_has_no_new_events(&events_before);
+        }
     }
 
     async fn test_suspended_utxo_last_time_checked_timestamp(utxo: Utxo, reason: SuspendedReason) {
