@@ -6627,7 +6627,6 @@ dependencies = [
  "futures-util",
  "hex",
  "http 1.5.0",
- "humantime",
  "ic-agent",
  "ic-base-types",
  "ic-bn-lib",
@@ -6655,6 +6654,7 @@ dependencies = [
  "ic-types",
  "indoc",
  "ipnet",
+ "jiff 1.0.3",
  "lazy_static",
  "maxminddb",
  "mockall",
@@ -11340,7 +11340,6 @@ dependencies = [
 name = "ic-nervous-system-humanize"
 version = "0.9.0"
 dependencies = [
- "humantime",
  "ic-nervous-system-proto",
  "lazy_static",
  "regex",
@@ -20763,7 +20762,6 @@ name = "rate-limits-api"
 version = "0.9.0"
 dependencies = [
  "candid",
- "humantime",
  "indoc",
  "ipnet",
  "regex",

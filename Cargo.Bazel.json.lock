@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "193124d8653bbf687e1ed491628dc5f551c2f1984522943016045c4d5cc19630",
+  "checksum": "4e73316800fd9c57e08ec4ee47d66027fe69ed2f26b8800ab57d0cb31aba6e36",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16498,10 +16498,6 @@
             "target": "http_body_util"
           },
           {
-            "id": "humantime 2.4.0",
-            "target": "humantime"
-          },
-          {
             "id": "hyper 1.13.0",
             "target": "hyper"
           },
@@ -16689,6 +16685,10 @@
           {
             "id": "itertools 0.15.0",
             "target": "itertools"
+          },
+          {
+            "id": "jiff 1.0.3",
+            "target": "jiff"
           },
           {
             "id": "json5 1.3.8",
@@ -65355,7 +65355,6 @@
     "http 1.5.0",
     "http-body 1.1.0",
     "http-body-util 0.1.5",
-    "humantime 2.4.0",
     "hyper 1.13.0",
     "hyper-rustls 0.27.10",
     "hyper-socks2 0.9.1",
@@ -65404,6 +65403,7 @@
     "intmap 3.1.3",
     "ipnet 2.12.3",
     "itertools 0.15.0",
+    "jiff 1.0.3",
     "json5 1.3.8",
     "jsonrpc 0.21.1",
     "k256 0.14.0",
