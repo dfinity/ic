@@ -2077,6 +2077,148 @@ fn test_rosetta_client_construction_api_flow() {
     });
 }
 
+/// A transaction built for one ledger is refused under the network of another, so that it can be
+/// neither reviewed nor submitted as a transaction in the other ledger's token.
+#[test]
+fn test_construction_api_rejects_transaction_for_another_ledger() {
+    let sender_keypair = Secp256k1KeyPair::generate(0);
+    let sender = sender_keypair.generate_principal_id().unwrap().0;
+    let spender = Secp256k1KeyPair::generate(1)
+        .generate_principal_id()
+        .unwrap()
+        .0;
+    let rt = Runtime::new().unwrap();
+    let decoy_ledger_builder = Icrc1LedgerBuilder::new(*TEST_LEDGER_CANISTER_ID)
+        .with_symbol("DECOY")
+        .with_initial_balance(sender, 1_000_000_000_000_u64);
+    let valuable_ledger_builder = Icrc1LedgerBuilder::new(*TEST_LEDGER_CANISTER_ID_OTHER)
+        .with_symbol("VALUABLE")
+        .with_initial_balance(sender, 1_000_000_000_000_u64);
+    let setup = Setup::builder()
+        .add_icrc1_ledger_builder(decoy_ledger_builder)
+        .add_icrc1_ledger_builder(valuable_ledger_builder)
+        .build(&rt);
+
+    let decoy_rosetta_builder =
+        RosettaLedgerTestingEnvironmentBuilder::new(&setup.icrc1_ledgers[0], setup.port)
+            .with_icrc1_symbol("DECOY".to_string());
+    let valuable_rosetta_builder =
+        RosettaLedgerTestingEnvironmentBuilder::new(&setup.icrc1_ledgers[1], setup.port)
+            .with_icrc1_symbol("VALUABLE".to_string());
+
+    rt.block_on(async {
+        let env = RosettaTestingEnvironmentBuilder::new(false, setup.port)
+            .add_rosetta_ledger_testing_env_builder(decoy_rosetta_builder)
+            .add_rosetta_ledger_testing_env_builder(valuable_rosetta_builder)
+            .build()
+            .await;
+        let client = &env.rosetta_client;
+        let decoy_network = env.rosetta_ledger_testing_envs[0]
+            .network_identifier
+            .clone();
+        let valuable_network = env.rosetta_ledger_testing_envs[1]
+            .network_identifier
+            .clone();
+        wait_for_rosetta_block(client, decoy_network.clone(), 0).await;
+        wait_for_rosetta_block(client, valuable_network.clone(), 0).await;
+
+        fn assert_other_ledger_error<T: std::fmt::Debug>(result: Result<T, Error>) {
+            let err = result.unwrap_err();
+            assert!(
+                format!("{err:?}").contains("not the ledger"),
+                "unexpected error: {err:?}"
+            );
+        }
+
+        // An unlimited approval on the valuable ledger.
+        let operations = client
+            .build_approve_operations(
+                &sender_keypair,
+                None,
+                spender.into(),
+                Nat::from(u64::MAX),
+                None,
+                valuable_network.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let payloads = client
+            .construction_payloads(
+                valuable_network.clone(),
+                operations,
+                Some(vec![(&sender_keypair).into()]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Under its own network the transaction is described in the valuable ledger's token.
+        let parsed = client
+            .construction_parse(
+                valuable_network.clone(),
+                payloads.unsigned_transaction.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(parsed.operations.iter().all(|operation| {
+            operation
+                .amount
+                .as_ref()
+                .is_none_or(|amount| amount.currency.symbol == "VALUABLE")
+        }));
+
+        // Under the decoy's network it is refused rather than described in the decoy's token.
+        assert_other_ledger_error(
+            client
+                .construction_parse(
+                    decoy_network.clone(),
+                    payloads.unsigned_transaction.clone(),
+                    false,
+                )
+                .await,
+        );
+
+        let signatures =
+            RosettaClient::sign_transaction(&sender_keypair, payloads.clone()).unwrap();
+        assert_other_ledger_error(
+            client
+                .construction_combine(
+                    decoy_network.clone(),
+                    payloads.unsigned_transaction.clone(),
+                    signatures.clone(),
+                )
+                .await,
+        );
+        let signed_transaction = client
+            .construction_combine(
+                valuable_network.clone(),
+                payloads.unsigned_transaction,
+                signatures,
+            )
+            .await
+            .unwrap()
+            .signed_transaction;
+
+        assert_other_ledger_error(
+            client
+                .construction_parse(decoy_network.clone(), signed_transaction.clone(), true)
+                .await,
+        );
+        assert_other_ledger_error(
+            client
+                .construction_hash(decoy_network.clone(), signed_transaction.clone())
+                .await,
+        );
+        assert_other_ledger_error(
+            client
+                .construction_submit(decoy_network, signed_transaction)
+                .await,
+        );
+    });
+}
+
 #[test]
 fn test_rosetta_client_binary() {
     let sender_keypair = EdKeypair::generate(0);
