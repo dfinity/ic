@@ -11,17 +11,18 @@ use std::path::{Path, PathBuf};
 /// `<path>.<keep>`, then renames the file to `<path>.1` and starts a new one. Rotated files that
 /// don't exist, for example because something deleted them, are skipped.
 ///
-/// A write fails if the rotation it starts fails, and the next write tries again. Once the file has
-/// been renamed to `<path>.1`, a retry only tries to start the new file, so retries don't shift
-/// the rotated files again.
+/// A write fails if the rotation it starts fails, and the next write resumes the rotation at the
+/// step that failed, so a retry never renames a file a second time.
 pub struct RotatingFile {
     path: PathBuf,
     file: File,
     len: u64,
     max_bytes: u64,
     keep: usize,
-    /// Whether a rotation renamed the file but couldn't start a new one yet.
-    renamed: bool,
+    /// The step at which an unfinished rotation resumes: `n` from `keep` down to 1 renames into
+    /// `<path>.<n>`, and 0 starts the new file.
+    rotation_step: Option<usize>,
+    rename: fn(&Path, &Path) -> io::Result<()>,
     open: fn(&Path) -> io::Result<File>,
 }
 
@@ -43,7 +44,8 @@ impl RotatingFile {
             len,
             max_bytes,
             keep,
-            renamed: false,
+            rotation_step: None,
+            rename: rename_if_exists,
             open: open_for_append,
         })
     }
@@ -55,15 +57,19 @@ impl RotatingFile {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
-        if !self.renamed {
-            for n in (2..=self.keep).rev() {
-                rename_if_exists(&self.rotated_path(n - 1), &self.rotated_path(n))?;
-            }
-            rename_if_exists(&self.path, &self.rotated_path(1))?;
-            self.renamed = true;
+        let mut step = self.rotation_step.unwrap_or(self.keep);
+        while step > 0 {
+            self.rotation_step = Some(step);
+            let from = match step {
+                1 => self.path.clone(),
+                _ => self.rotated_path(step - 1),
+            };
+            (self.rename)(&from, &self.rotated_path(step))?;
+            step -= 1;
         }
+        self.rotation_step = Some(0);
         self.file = (self.open)(&self.path)?;
-        self.renamed = false;
+        self.rotation_step = None;
         self.len = 0;
         Ok(())
     }
@@ -160,6 +166,8 @@ mod tests {
 
     thread_local! {
         static FAILING_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static FAILING_RENAMES_TO: std::cell::Cell<(&'static str, usize)> =
+            const { std::cell::Cell::new(("", 0)) };
     }
 
     /// Fails while `FAILING_OPENS` is positive, decrementing it, and opens the file otherwise.
@@ -171,11 +179,28 @@ mod tests {
         open_for_append(path)
     }
 
+    /// Fails a rename into the file named by `FAILING_RENAMES_TO` while its count is positive,
+    /// decrementing the count, and renames otherwise.
+    fn flaky_rename(from: &Path, to: &Path) -> io::Result<()> {
+        let (name, count) = FAILING_RENAMES_TO.get();
+        if count > 0 && to.file_name().is_some_and(|file_name| file_name == name) {
+            FAILING_RENAMES_TO.set((name, count - 1));
+            return Err(io::Error::other("injected failure"));
+        }
+        rename_if_exists(from, to)
+    }
+
+    fn flaky_file(dir: &Path, max_bytes: u64, keep: usize) -> RotatingFile {
+        let mut file = RotatingFile::new(dir.join("log"), max_bytes, keep).unwrap();
+        file.rename = flaky_rename;
+        file.open = flaky_open;
+        file
+    }
+
     #[test]
     fn should_not_shift_rotated_files_again_when_starting_the_new_file_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let mut file = RotatingFile::new(dir.path().join("log"), 1, 3).unwrap();
-        file.open = flaky_open;
+        let mut file = flaky_file(dir.path(), 1, 3);
         for text in ["a", "b", "c"] {
             file.write_all(text.as_bytes()).unwrap();
         }
@@ -189,6 +214,28 @@ mod tests {
             contents(dir.path(), 4),
             [some(&["g", "c", "b", "a"]), vec![None]].concat()
         );
+    }
+
+    #[test]
+    fn should_resume_a_rotation_at_the_rename_that_failed() {
+        for failing_rename in ["log.3", "log.2", "log.1"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut file = flaky_file(dir.path(), 1, 3);
+            for text in ["a", "b", "c"] {
+                file.write_all(text.as_bytes()).unwrap();
+            }
+
+            FAILING_RENAMES_TO.set((failing_rename, 2));
+            for text in ["d", "e"] {
+                assert!(file.write_all(text.as_bytes()).is_err(), "{failing_rename}");
+            }
+            file.write_all(b"f").unwrap();
+            assert_eq!(
+                contents(dir.path(), 4),
+                [some(&["f", "c", "b", "a"]), vec![None]].concat(),
+                "{failing_rename}"
+            );
+        }
     }
 
     #[test]
