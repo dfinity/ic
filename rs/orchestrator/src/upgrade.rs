@@ -8,6 +8,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use guest_upgrade_server::DiskEncryptionKeyExchangeServerAgent;
+use ic_config::{Config, ConfigSource};
 use ic_consensus_cup_utils::get_master_public_keys;
 use ic_http_utils::file_downloader::FileDownloader;
 use ic_image_upgrader::{
@@ -29,7 +30,7 @@ use std::{
     collections::BTreeMap,
     ffi::{CString, OsString},
     os::unix::ffi::OsStrExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
@@ -865,6 +866,47 @@ async fn sync_and_trim_fs(logger: &ReplicaLogger) -> Result<(), String> {
     }
 }
 
+/// Deletes everything inside `dir` except entries for which `except` returns true.
+/// A missing `dir`, or an entry that disappears in the meantime, counts as already deleted.
+fn remove_dir_contents_except(
+    dir: &Path,
+    mut except: impl FnMut(&Path) -> bool,
+) -> Result<(), String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(format!("Couldn't read the directory {dir:?}: {err:?}")),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("Couldn't read an entry of {dir:?}: {err:?}"))?;
+        let path = entry.path();
+        if except(&path) {
+            continue;
+        }
+        let file_type = entry
+            .file_type()
+            .map_err(|err| format!("Couldn't get the file type of {path:?}: {err:?}"))?;
+        let rem_result = if file_type.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match rem_result {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("Couldn't delete {path:?}: {err:?}"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Deletes everything inside `dir`.
+/// A missing `dir`, or an entry that disappears in the meantime, counts as already deleted.
+fn remove_dir_contents(dir: &Path) -> Result<(), String> {
+    remove_dir_contents_except(dir, |_| false)
+}
+
 /// Deletes the subnet state consisting of the consensus pool, execution state,
 /// the local CUP and the persisted error metric of threshold key changes.
 fn remove_node_state(
@@ -872,8 +914,6 @@ fn remove_node_state(
     cup_path: PathBuf,
     orchestrator_data_directory: PathBuf,
 ) -> Result<(), String> {
-    use ic_config::{Config, ConfigSource};
-    use std::fs::{remove_dir_all, remove_file};
     let tmpdir = tempfile::Builder::new()
         .prefix("ic_config")
         .tempdir()
@@ -884,12 +924,14 @@ fn remove_node_state(
     );
 
     let consensus_pool_path = config.artifact_pool.consensus_pool_path;
-    remove_dir_all(&consensus_pool_path).map_err(|err| {
-        format!("Couldn't delete the consensus pool at {consensus_pool_path:?}: {err:?}")
-    })?;
+    // Do not call `remove_dir_all(consensus_pool_path)` to stay idempotent: in case a previous
+    // iteration of the loop managed to delete the consensus pool but not the state,
+    // `remove_dir_all` would attempt to delete a directory that does not exist and return an error.
+    // Instead, we delete the *contents* of the directory.
+    remove_dir_contents(&consensus_pool_path)?;
 
     let state_path = config.state_manager.state_root();
-
+    let page_deltas = state_path.join(config.state_manager.page_deltas_dirname());
     // We have to explicitly delete child sub-directories and files from the state_root,
     // instead of calling remove_dir_all(state_path) because
     // deleting the "page_deltas" directory results in a SELinux issue: upon deletion of
@@ -897,73 +939,17 @@ fn remove_node_state(
     // re-creation, the SELinux rights of the creator are applied, not the "old" ones.
     // Deleting the page_deltas directory would thus remove the sandbox capacity to
     // do IO in the page delta files.
-    for entry in std::fs::read_dir(state_path.as_path()).map_err(|err| {
-        format!(
-            "Error iterating through dir {:?}, because {:?}",
-            state_path.as_path(),
-            err
-        )
-    })? {
-        let en = entry
-            .as_ref()
-            .expect("Getting reference of dir entry failed.");
-        // If this isn't the page deltas directory, it's safe to delete.
-        if en
-            .file_name()
-            .into_string()
-            .expect("Converting file name to string failed.")
-            != config.state_manager.page_deltas_dirname()
-        {
-            if en
-                .file_type()
-                .expect("IO error fetching file type.")
-                .is_dir()
-            {
-                remove_dir_all(en.path())
-            } else {
-                std::fs::remove_file(en.path())
-            }
-            .map_err(|err| {
-                format!(
-                    "Couldn't delete the path {:?}, because {:?}",
-                    en.path(),
-                    err
-                )
-            })?;
-        } else {
-            // Look into the page_deltas/ directory and delete any possible leftover files.
-            for entry in std::fs::read_dir(
-                state_path
-                    .as_path()
-                    .join(config.state_manager.page_deltas_dirname()),
-            )
-            .map_err(|err| {
-                format!(
-                    "Error iterating through dir {:?}, because {:?}",
-                    state_path.as_path(),
-                    err
-                )
-            })? {
-                std::fs::remove_file(entry.expect("Error getting file under page_delta/.").path())
-                    .map_err(|err| {
-                        format!(
-                            "Couldn't delete the file {:?}, because {:?}",
-                            en.path(),
-                            err
-                        )
-                    })?;
-            }
-        }
-    }
+    remove_dir_contents_except(&state_path, |path| path == page_deltas)?;
+    remove_dir_contents(&page_deltas)?;
 
-    remove_file(&cup_path)
+    std::fs::remove_file(&cup_path)
         .map_err(|err| format!("Couldn't delete the CUP at {cup_path:?}: {err:?}"))?;
 
     let key_changed_metric = orchestrator_data_directory.join(KEY_CHANGES_FILENAME);
     if key_changed_metric.try_exists().map_err(|err| {
         format!("Failed to check if {key_changed_metric:?} exists, because {err:?}")
     })? {
-        remove_file(&key_changed_metric).map_err(|err| {
+        std::fs::remove_file(&key_changed_metric).map_err(|err| {
             format!("Couldn't delete the key changes metric at {key_changed_metric:?}: {err:?}")
         })?;
     }
