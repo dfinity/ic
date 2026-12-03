@@ -103,16 +103,19 @@ pub(crate) fn is_whitelisted(principal: &Principal) -> bool {
 }
 
 /// Held by `submit_merge` while it validates the staged artifacts, which
-/// cannot be changed in the meantime. At most one call holds it at a time.
+/// cannot be changed in the meantime, and briefly by the methods that change
+/// the staged artifacts. At most one call holds it at a time.
 ///
 /// Released when dropped, which also happens if `submit_merge` traps after its
-/// first inter-canister call, as the CDK then drops its future. If it traps
-/// before, acquiring the lock is rolled back with the rest of the message.
+/// first inter-canister call. If it traps before, acquiring the lock is rolled
+/// back with the rest of the message.
 pub(crate) struct SubmissionLock(());
 
 impl SubmissionLock {
     pub(crate) fn acquire() -> Result<Self, String> {
-        check_not_submitting()?;
+        if SUBMISSION_LOCKED.get() {
+            return Err("A merge is being submitted.".to_string());
+        }
         SUBMISSION_LOCKED.set(true);
         Ok(Self(()))
     }
@@ -124,17 +127,9 @@ impl Drop for SubmissionLock {
     }
 }
 
-fn check_not_submitting() -> Result<(), String> {
-    if SUBMISSION_LOCKED.get() {
-        return Err("A merge is being submitted.".to_string());
-    }
-    Ok(())
-}
-
 /// Appends `chunk` to the staged bytes of `artifact`, if these are `offset`
 /// bytes.
 pub(crate) fn append_chunk(artifact: Artifact, offset: u64, chunk: Vec<u8>) -> Result<(), String> {
-    check_not_submitting()?;
     STAGED.with_borrow_mut(|staged| {
         let staged_artifact = staged
             .entry(artifact)
@@ -151,10 +146,8 @@ pub(crate) fn append_chunk(artifact: Artifact, offset: u64, chunk: Vec<u8>) -> R
 }
 
 /// Discards all staged artifacts.
-pub(crate) fn clear_staged() -> Result<(), String> {
-    check_not_submitting()?;
+pub(crate) fn clear_staged() {
     STAGED.with_borrow_mut(BTreeMap::clear);
-    Ok(())
 }
 
 /// Applies `f` to the staged bytes of `artifact`.
@@ -189,8 +182,8 @@ pub(crate) fn staged_sizes() -> Vec<(Artifact, u64)> {
 }
 
 /// Records `merge`, keyed by `source_subnet_id`, and discards all staged
-/// artifacts, which `submit_merge` validated under `_lock`.
-pub(crate) fn record_merge(source_subnet_id: Principal, merge: Merge, _lock: &SubmissionLock) {
+/// artifacts.
+pub(crate) fn record_merge(source_subnet_id: Principal, merge: Merge) {
     MERGES.with_borrow_mut(|merges| merges.insert(source_subnet_id, merge));
     STAGED.with_borrow_mut(BTreeMap::clear);
 }

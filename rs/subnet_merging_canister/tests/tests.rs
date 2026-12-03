@@ -59,8 +59,8 @@ use std::path::PathBuf;
 const CHUNK_SIZE: usize = 100;
 
 /// The size of the chunks that the artifacts of a mainnet-sized merge are
-/// uploaded in: as large as an ingress message to an application subnet
-/// (2 MiB) allows, with room for the rest of the message.
+/// uploaded in: as large as an ingress message to any subnet (at least 2 MiB)
+/// allows, with room for the rest of the message.
 const MAINNET_SIZED_CHUNK_SIZE: usize = 1_900_000;
 
 /// The number of canisters on each of the two subnets of a mainnet-sized merge,
@@ -94,13 +94,13 @@ const SUBNETS_REGISTRY_VERSION: u64 = 90;
 /// next CUP, below the registry versions of the CUPs of the merges.
 const HALT_REGISTRY_VERSION: u64 = 95;
 
-/// The registry version at which the destination subnet gets a new key in the
-/// registry canister, as when a subnet is recovered with a new key.
-const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
-
 /// The registry version of the CUP of the source subnet of `Submission::new`.
 /// The other registry versions of the merge follow it, see `Submission`.
 const MERGE_REGISTRY_VERSION: u64 = 100;
+
+/// The registry version at which the destination subnet gets a new key in the
+/// registry canister, as when a subnet is recovered with a new key.
+const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
 
 /// The size of the DKG transcript of CUP contents that the registry canister
 /// holds in several chunks, which it does for values above about 1.3 MB, and
@@ -603,16 +603,15 @@ struct Setup {
 }
 
 impl Setup {
-    /// Installs the subnet merging canister on an application subnet, next to
-    /// an NNS subnet with the registry canister, to which `registry` is
-    /// applied.
+    /// Installs the subnet merging canister on a system subnet, next to an NNS
+    /// subnet with the registry canister, to which `registry` is applied.
     fn new(registry: &TestRegistry) -> Self {
         let pic = PocketIcBuilder::new()
             .with_icp_features(IcpFeatures {
                 registry: Some(IcpFeaturesConfig::DefaultConfig),
                 ..Default::default()
             })
-            .with_application_subnet()
+            .with_system_subnet()
             .build();
         let controller = Principal::self_authenticating(b"controller");
         let uploader = Principal::self_authenticating(b"uploader");
@@ -620,8 +619,8 @@ impl Setup {
 
         registry.apply(&pic);
 
-        let application_subnet = pic.topology().get_app_subnets()[0];
-        let canister_id = pic.create_canister_on_subnet(Some(controller), None, application_subnet);
+        let system_subnet = pic.topology().get_system_subnets()[0];
+        let canister_id = pic.create_canister_on_subnet(Some(controller), None, system_subnet);
         pic.add_cycles(canister_id, 100_000_000_000_000);
         let init_args = InitArgs {
             whitelist: vec![uploader, co_uploader],

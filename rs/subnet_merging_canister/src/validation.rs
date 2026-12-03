@@ -41,37 +41,6 @@ pub(crate) fn parse_subnet_public_key(value: &[u8]) -> Result<BlsPublicKey, Stri
     })
 }
 
-// The checks of a merge, split into steps that `submit_merge` runs in separate
-// messages, as a merge of large states takes more instructions than a single
-// message may. The records of the registry that they look at are looked up in
-// the registry canister (see `crate::registry`). Together, they check that the
-// artifacts are those of the merge of a source subnet into a destination
-// subnet, and that the destination subnet was recovered from the merged state:
-// * the CUP of either subnet is signed with the public key that the registry
-//   holds for the subnet at the registry version of the CUP
-//   (`halting_cup_registry_version` and `verify_halting_cup`);
-// * either subnet halted at its CUP, as its subnet record at the registry
-//   version of the CUP has `halt_at_cup_height` set (`check_halts`): consensus
-//   decides whether a subnet halts at a CUP from its subnet record at the
-//   registry version of the CUP;
-// * the destination subnet was recovered from the merged CUP, and from no other
-//   CUP after halting: its CUP contents were changed for a recovery at the
-//   given registry version, which the merged CUP is read from, and before that,
-//   last changed before the registry version of its CUP
-//   (`merged_cup_from_registry`);
-// * the source subnet was not recovered after halting: its CUP contents were
-//   last changed before the registry version of its CUP until they were
-//   deleted, with the subnet, at the given registry version
-//   (`check_source_deleted`);
-// * the root hash of the manifest of either subnet is the state hash of its CUP
-//   (`decode_manifest_of` and `check_root_hash`);
-// * the root hash of the merged manifest is the state hash of the merged CUP
-//   (`check_root_hash`), and the merged manifest is the result of merging the
-//   manifests of the two subnets (`merge` and `check_merged`);
-// * the merged CUP is above the CUPs of the two subnets, in height and in time,
-//   as the merged state is newer than the states it is merged from
-//   (`check_merged`).
-
 /// Checks that the source and destination subnets of a merge differ.
 pub(crate) fn check_distinct_subnets(
     source_subnet_id: Principal,
@@ -85,21 +54,18 @@ pub(crate) fn check_distinct_subnets(
     Ok(())
 }
 
-/// The registry version of `cup`, the CUP a subnet halted at, i.e. the version
-/// at which the registry holds the public key that `cup` is signed with.
-pub(crate) fn halting_cup_registry_version(cup: &[u8]) -> Result<u64, String> {
+/// The registry version of `cup`, i.e. the version at which the registry holds
+/// the public key that `cup` is signed with.
+pub(crate) fn cup_registry_version(cup: &[u8]) -> Result<u64, String> {
     decode_cup(cup)
         .map(|(_, cup)| cup.registry_version)
         .map_err(|err| format!("CUP: {err}"))
 }
 
-/// Verifies `cup`, the CUP a subnet halted at, against `subnet_public_key`, the
-/// public key of the subnet.
-pub(crate) fn verify_halting_cup(
-    cup: &[u8],
-    subnet_public_key: &BlsPublicKey,
-) -> Result<Cup, String> {
-    verify_cup(cup, subnet_public_key).map_err(|err| format!("CUP: {err}"))
+/// Verifies `cup`, a CUP of a subnet, against `subnet_public_key`, the public
+/// key of the subnet.
+pub(crate) fn verify_cup(cup: &[u8], subnet_public_key: &BlsPublicKey) -> Result<Cup, String> {
+    decode_verified_cup(cup, subnet_public_key).map_err(|err| format!("CUP: {err}"))
 }
 
 /// Checks that `subnet_record`, the subnet record of a subnet at the registry
@@ -361,7 +327,7 @@ fn decode_cup(bytes: &[u8]) -> Result<(pb::CatchUpPackage, Cup), String> {
 
 /// Decodes a protobuf encoded `types.v1.CatchUpPackage` and verifies that it is
 /// signed with `subnet_public_key`.
-fn verify_cup(bytes: &[u8], subnet_public_key: &BlsPublicKey) -> Result<Cup, String> {
+fn decode_verified_cup(bytes: &[u8], subnet_public_key: &BlsPublicKey) -> Result<Cup, String> {
     let (proto, cup) = decode_cup(bytes)?;
     let message = CatchUpContentProtobufBytes::from(&proto).as_signed_bytes();
     verify_bls_signature(&proto.signature, &message, subnet_public_key)

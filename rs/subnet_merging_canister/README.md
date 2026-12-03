@@ -17,8 +17,7 @@ The init and post-upgrade argument (`InitArgs`) sets `whitelist`, the principals
 allowed to upload and submit artifacts.
 
 The canister looks up the public keys, subnet records and CUP contents of
-subnets in the registry canister (`rwlgt-iiaaa-aaaaa-aaaaa-cai`), so it can run
-on any subnet of an IC whose NNS hosts the registry canister under that ID.
+subnets in the registry canister (`rwlgt-iiaaa-aaaaa-aaaaa-cai`).
 
 ## Recording a merge
 
@@ -39,8 +38,8 @@ staged per artifact and `clear_staged` discards all staged artifacts. Staged
 artifacts are kept on the heap and discarded by upgrades of the canister.
 
 Once the NNS has recovered the destination subnet from the merged state and
-deleted the source subnet, `submit_merge` takes the staged artifacts with
-`source_subnet_id`, `destination_subnet_id`, `merged_registry_version` (the
+deleted the source subnet, a whitelisted principal calls `submit_merge`, which
+takes the staged artifacts with `source_subnet_id`, `destination_subnet_id`, `merged_registry_version` (the
 registry version at which the `catch_up_package_contents` registry record of the
 destination subnet was changed for its recovery) and
 `source_deletion_registry_version` (the registry version at which the source
@@ -90,11 +89,11 @@ the merged manifest: it compares its encoding with the encoding of the result
 of merging the manifests of the two subnets.
 
 For large states, validation can exceed the instruction limit of a single
-message. The registry checks span several calls. Before each manifest step,
+message. The registry checks span several messages. Before each manifest step,
 `submit_merge` calls the canister itself (the hidden method `noop`) so that the
-step runs in a fresh message. Each call persists the canister state.
-Only the last step changes it (apart from the lock below), by recording
-the merge and discarding the staged artifacts. Until `submit_merge` completes,
+step runs in a fresh message. Each message persists the canister state, even if
+a later step traps. Hence, only the last step changes it (apart from the lock
+below), by recording the merge and discarding the staged artifacts. Until `submit_merge` completes,
 it holds a lock that rejects `append_chunk`, `clear_staged` and other calls to
 `submit_merge`, so that the staged artifacts do not change during the
 validation. The test `records_mainnet_sized_merges_within_the_instruction_limit`
