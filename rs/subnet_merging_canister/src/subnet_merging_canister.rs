@@ -4,8 +4,7 @@ use crate::canister_state;
 use crate::registry;
 use crate::validation::{
     Cup, check_distinct_subnets, check_halts, check_merged, check_root_hash, check_source_deleted,
-    decode_manifest_of, halting_cup_registry_version, merge, merged_cup_from_registry,
-    verify_halting_cup,
+    cup_registry_version, decode_manifest_of, merge, merged_cup_from_registry, verify_cup,
 };
 use candid::{CandidType, Deserialize, Principal};
 use ic_cdk::{
@@ -129,6 +128,7 @@ fn append_chunk(
     }: AppendChunkArgs,
 ) {
     check_whitelisted();
+    let _lock = acquire_submission_lock();
     canister_state::append_chunk(artifact, offset, chunk).unwrap_or_else(|err| trap(err));
 }
 
@@ -136,7 +136,8 @@ fn append_chunk(
 #[update]
 fn clear_staged() {
     check_whitelisted();
-    canister_state::clear_staged().unwrap_or_else(|err| trap(err));
+    let _lock = acquire_submission_lock();
+    canister_state::clear_staged();
 }
 
 /// The number of staged bytes per artifact.
@@ -156,11 +157,11 @@ fn get_staged_sizes() -> Vec<(Artifact, u64)> {
 /// do not change during the validation, and no other merge is submitted.
 ///
 /// For large states, validation can exceed the instruction limit of a single
-/// message. The registry checks span several calls. The canister calls itself
-/// (`noop`) before each manifest step to give it a fresh instruction budget.
-/// Each call persists the canister state, even if a later step traps. Apart
-/// from the `SubmissionLock`, only the last step changes the state by recording
-/// the merge and discarding the staged artifacts.
+/// message. The registry checks span several messages. The canister calls
+/// itself (`noop`) before each manifest step to give it a fresh instruction
+/// budget. Each message persists the canister state, even if a later step
+/// traps. Hence, apart from the `SubmissionLock`, only the last step changes
+/// the state, by recording the merge and discarding the staged artifacts.
 #[update]
 async fn submit_merge(
     SubmitMergeArgs {
@@ -172,7 +173,7 @@ async fn submit_merge(
 ) {
     check_whitelisted();
     check_not_recorded(source_subnet_id);
-    let lock = canister_state::SubmissionLock::acquire().unwrap_or_else(|err| trap(err));
+    let _lock = acquire_submission_lock();
     let source = |err: String| format!("source subnet {source_subnet_id}: {err}");
     let destination = |err: String| format!("destination subnet {destination_subnet_id}: {err}");
     let merged = |err: String| format!("merged CUP of subnet {destination_subnet_id}: {err}");
@@ -221,7 +222,6 @@ async fn submit_merge(
     drop((source_manifest, destination_manifest));
     end_step("merging the manifests").await;
 
-    let expected_merged_manifest_version = expected_merged_manifest.version;
     let expected_bytes = encode_manifest(&expected_merged_manifest);
     with_staged(Artifact::MergedManifest, |merged_manifest| {
         check_merged(
@@ -232,11 +232,9 @@ async fn submit_merge(
             &destination_cup,
         )
     });
-    // Include freeing the merged file table in the final instruction count.
-    drop((expected_merged_manifest, expected_bytes));
     // The merged manifest is the expected one, so it has its version.
     let merged_meta_manifest =
-        staged_meta_manifest(Artifact::MergedManifest, expected_merged_manifest_version);
+        staged_meta_manifest(Artifact::MergedManifest, expected_merged_manifest.version);
     check_root_hash(&merged_meta_manifest, &merged_cup)
         .map_err(merged)
         .unwrap_or_else(invalid);
@@ -247,11 +245,19 @@ async fn submit_merge(
         merged_cup: merged_cup.into_info(destination_subnet_id),
         source_deletion_registry_version,
     };
-    canister_state::record_merge(source_subnet_id, merge, &lock);
+    canister_state::record_merge(source_subnet_id, merge);
     println!(
         "Recorded the merge of subnet {source_subnet_id} into subnet {destination_subnet_id}."
     );
+    // Drop explicitly to include freeing the merged file table in the final
+    // instruction count.
+    drop((expected_merged_manifest, expected_bytes));
     log_step("checking the merged manifest and recording the merge");
+}
+
+/// Acquires the `SubmissionLock`, trapping if a merge is being submitted.
+fn acquire_submission_lock() -> canister_state::SubmissionLock {
+    canister_state::SubmissionLock::acquire().unwrap_or_else(|err| trap(err))
 }
 
 /// Traps if a merge of `source_subnet_id` is recorded.
@@ -267,11 +273,9 @@ fn check_not_recorded(source_subnet_id: Principal) {
 /// key that the registry holds for `subnet_id` at the registry version of
 /// `cup`, and checks that `subnet_id` halts at `cup`.
 async fn verified_halting_cup(cup: Artifact, subnet_id: Principal) -> Result<Cup, String> {
-    let registry_version = with_staged(cup, |bytes| Ok(halting_cup_registry_version(bytes)))?;
+    let registry_version = with_staged(cup, |bytes| Ok(cup_registry_version(bytes)))?;
     let subnet_public_key = registry::subnet_public_key(subnet_id, registry_version).await?;
-    let verified_cup = with_staged(cup, |bytes| {
-        Ok(verify_halting_cup(bytes, &subnet_public_key))
-    })?;
+    let verified_cup = with_staged(cup, |bytes| Ok(verify_cup(bytes, &subnet_public_key)))?;
     let subnet_record = registry::subnet_record(subnet_id, registry_version).await?;
     check_halts(&subnet_record, &verified_cup)?;
     Ok(verified_cup)
