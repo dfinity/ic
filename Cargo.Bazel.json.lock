@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "c96be7bb940b423a7ebd2c58e0df92f06749041b4bd57e75c77e0db9a2fbc6fa",
+  "checksum": "0f1dd03a9460170f76acef50d8552607f40359b9a18f5655e99ac2b00f4e2ac3",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16757,10 +16757,6 @@
           {
             "id": "itertools 0.15.0",
             "target": "itertools"
-          },
-          {
-            "id": "jiff 1.0.3",
-            "target": "jiff"
           },
           {
             "id": "json5 1.3.8",
@@ -65606,7 +65602,6 @@
     "intmap 3.1.3",
     "ipnet 2.12.3",
     "itertools 0.15.0",
-    "jiff 1.0.3",
     "json5 1.3.8",
     "jsonrpc 0.21.1",
     "k256 0.14.0",

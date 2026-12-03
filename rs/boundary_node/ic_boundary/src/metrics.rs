@@ -30,10 +30,10 @@ use ic_bn_lib::{
     pubsub::Broker,
 };
 use ic_types::{CanisterId, SubnetId, messages::ReplicaHealthStatus};
-use jiff::Timestamp;
 use serde_json::json;
 use sha3::{Digest, Sha3_256};
 use tikv_jemalloc_ctl::{epoch, stats};
+use time::{OffsetDateTime, macros::format_description};
 use tokio_util::sync::CancellationToken;
 use tower_http::request_id::RequestId;
 use tracing::info;
@@ -661,7 +661,7 @@ pub async fn metrics_middleware(
             .zip(canister_id)
             .and_then(|(broker, id)| broker.topic_get(&id))
         {
-            let ts = format_timestamp(Timestamp::now());
+            let ts = format_timestamp(OffsetDateTime::now_utc());
             let client_id = hash_fn(&format!("{sender}{remote_addr}"));
 
             let msg = json!({
@@ -694,14 +694,16 @@ pub async fn metrics_middleware(
     Response::from_parts(parts, body)
 }
 
-/// Formats `ts` in RFC 3339 format in UTC with nine fractional digits, or none if they're all
-/// zero, e.g. `2024-02-29T23:59:59.500000000Z` or `2000-02-29T00:00:00Z`.
-fn format_timestamp(ts: Timestamp) -> String {
-    if ts.subsec_nanosecond() == 0 {
-        ts.to_string()
+/// Formats `ts`, which is in UTC, in RFC 3339 format with nine fractional digits, or none if
+/// they're all zero, e.g. `2024-02-29T23:59:59.500000000Z` or `2000-02-29T00:00:00Z`.
+fn format_timestamp(ts: OffsetDateTime) -> String {
+    let format = if ts.nanosecond() == 0 {
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z")
     } else {
-        format!("{ts:.9}")
-    }
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]Z")
+    };
+    ts.format(format)
+        .expect("a date-time in the supported range can be formatted")
 }
 
 #[derive(Clone)]
@@ -870,7 +872,7 @@ mod test {
     #[test]
     fn test_format_timestamp() {
         for ((secs, nanos), expected) in [
-            ((0, 0), "1970-01-01T00:00:00Z"),
+            ((0_i64, 0_u32), "1970-01-01T00:00:00Z"),
             ((0, 1), "1970-01-01T00:00:00.000000001Z"),
             ((1_700_000_000, 0), "2023-11-14T22:13:20Z"),
             ((1_700_000_000, 1), "2023-11-14T22:13:20.000000001Z"),
@@ -893,8 +895,9 @@ mod test {
                 "9999-12-30T21:59:59.999999999Z",
             ),
         ] {
+            let nanos = i128::from(secs) * 1_000_000_000 + i128::from(nanos);
             assert_eq!(
-                format_timestamp(Timestamp::new(secs, nanos).unwrap()),
+                format_timestamp(OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap()),
                 expected
             );
         }
