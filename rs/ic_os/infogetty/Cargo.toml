@@ -7,9 +7,9 @@ edition.workspace = true
 anyhow = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
-jiff = { workspace = true }
 libsystemd = { workspace = true }
 netdev = { workspace = true }
 nix = { workspace = true }
 rustix = { workspace = true }
 signal-hook = { workspace = true }
+time = { workspace = true, features = ["macros"] }

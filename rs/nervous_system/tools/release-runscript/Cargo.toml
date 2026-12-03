@@ -15,5 +15,5 @@ anyhow = { workspace = true }
 clap = { workspace = true }
 colored = { workspace = true }
 itertools = { workspace = true }
-jiff = { workspace = true }
+time = { workspace = true }
 url = { workspace = true }

@@ -9,7 +9,6 @@ use ic_recovery::{
 };
 use ic_registry_client_helpers::{node::NodeRegistry, subnet::SubnetRegistry};
 use ic_types::{ReplicaVersion, SubnetId};
-use jiff::{SignedDuration, Timestamp, fmt::rfc2822, tz::TimeZone};
 use rand::seq::SliceRandom;
 use slog::{Logger, debug, error, info, warn};
 use std::{
@@ -22,6 +21,9 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
+};
+use time::{
+    OffsetDateTime, UtcOffset, format_description::well_known::Rfc2822, macros::format_description,
 };
 
 const SPOOL_RSYNC_RETRY_DELAY: Duration = Duration::from_mins(1);
@@ -521,7 +523,8 @@ impl BackupHelper {
     }
 
     fn dump_log_file(&self, start_height: u64, stdout: &String) -> anyhow::Result<()> {
-        let log_file_name = replay_log_file_name(&self.subnet_id, Timestamp::now(), start_height);
+        let log_file_name =
+            replay_log_file_name(&self.subnet_id, OffsetDateTime::now_utc(), start_height);
         let logs_dir = self.logs_dir();
         let file_name = logs_dir.join(log_file_name);
         debug!(self.log, "Write replay log to: {file_name:?}");
@@ -695,7 +698,8 @@ impl BackupHelper {
         };
         debug!(self.log, "[#{}] State archived!", self.thread_id);
 
-        write_timestamp(&archive_last_dir, Timestamp::now()).map_err(|err| err.to_string())?;
+        write_timestamp(&archive_last_dir, OffsetDateTime::now_utc())
+            .map_err(|err| err.to_string())?;
         self.log_disk_stats(true)
     }
 
@@ -811,7 +815,7 @@ impl BackupHelper {
                     .into_string()
                     .expect("replica version entry in work directory is missing or invalid");
                 debug!(self.log, "Packing artifacts of {}", replica_version);
-                let now = Timestamp::now();
+                let now = OffsetDateTime::now_utc();
                 let (top_height, _) = fetch_top_height(&pack_dir);
                 let packed_file = format!(
                     "{work_dir_str}/{}",
@@ -959,11 +963,10 @@ impl BackupHelper {
 
         // Cold store if the timestamp of the state is at least one day newer than the newest state
         // in the cold storage.
-        hot_storage_timestamp.duration_since(cold_storage_timestamp)
-            >= SignedDuration::from_hours(24)
+        hot_storage_timestamp - cold_storage_timestamp >= time::Duration::hours(24)
     }
 
-    fn cold_storage_newest_state_timestamp(&self) -> anyhow::Result<Timestamp> {
+    fn cold_storage_newest_state_timestamp(&self) -> anyhow::Result<OffsetDateTime> {
         let last_height = last_dir_height(&self.cold_storage_states_dir(), 10);
 
         state_dir_timestamp(&self.cold_storage_states_dir().join(last_height.to_string()))
@@ -1097,36 +1100,52 @@ pub(crate) fn retrieve_replica_version_last_replayed(
     current_replica_version
 }
 
-fn state_dir_timestamp(dir: &Path) -> anyhow::Result<Timestamp> {
+fn state_dir_timestamp(dir: &Path) -> anyhow::Result<OffsetDateTime> {
     let path = dir.join(TIMESTAMP_FILE_NAME);
     let timestamp_str =
         std::fs::read_to_string(&path).context("Failed to read the timestamp file")?;
-    rfc2822::DateTimeParser::new()
-        .parse_timestamp(timestamp_str.trim())
-        .context("Failed to parse the timestamp")
+    let timestamp_str = timestamp_str.trim();
+    let timestamp =
+        OffsetDateTime::parse(timestamp_str, &Rfc2822).context("Failed to parse the timestamp")?;
+    // `time` doesn't check that the day of the week, if given, is that of the date. A timestamp
+    // that `time` parsed and that starts with a letter starts with the day's 3-letter name.
+    if let Some(day_name) = timestamp_str.get(..3)
+        && day_name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !timestamp.weekday().to_string()[..3].eq_ignore_ascii_case(day_name)
+    {
+        bail!("Failed to parse the timestamp: {timestamp_str} is not on a {day_name}");
+    }
+    Ok(timestamp)
 }
 
-fn replay_log_file_name(subnet_id: &SubnetId, now: Timestamp, start_height: u64) -> String {
+fn replay_log_file_name(subnet_id: &SubnetId, now: OffsetDateTime, start_height: u64) -> String {
     format!(
         "{}_{:010}_{:012}.log",
         subnet_id,
-        now.as_second(),
+        now.unix_timestamp(),
         start_height
     )
 }
 
-fn packed_artifacts_file_name(now: Timestamp, top_height: u64, replica_version: &str) -> String {
+fn packed_artifacts_file_name(
+    now: OffsetDateTime,
+    top_height: u64,
+    replica_version: &str,
+) -> String {
     format!(
         "{:010}_{top_height:012}_{replica_version}.txz",
-        now.as_second()
+        now.unix_timestamp()
     )
 }
 
-fn write_timestamp(dir: &Path, timestamp: Timestamp) -> anyhow::Result<()> {
-    let timestamp_str = format!(
-        "{}\n",
-        rfc2822::to_string(&timestamp.to_zoned_datetime(TimeZone::UTC))?
-    );
+/// Writes `timestamp` in UTC in RFC 2822 format, e.g. `Thu, 1 Jan 1970 00:00:00 +0000`.
+fn write_timestamp(dir: &Path, timestamp: OffsetDateTime) -> anyhow::Result<()> {
+    let timestamp_str = timestamp
+        .to_offset(UtcOffset::UTC)
+        .format(format_description!(
+            "[weekday repr:short], [day padding:none] [month repr:short] [year] \
+         [hour]:[minute]:[second] +0000\n"
+        ))?;
     let mut file =
         File::create(dir.join(TIMESTAMP_FILE_NAME)).context("Error creating timestamp file")?;
     file.write_all(timestamp_str.as_bytes())
@@ -1153,7 +1172,7 @@ mod tests {
     #[test]
     fn timestamped_file_names_test() {
         let subnet_id = SubnetId::from(PrincipalId::from_str(FAKE_SUBNET_ID).unwrap());
-        let now = Timestamp::new(1_709_164_800, 999_999_999).unwrap();
+        let now = OffsetDateTime::from_unix_timestamp_nanos(1_709_164_800_999_999_999).unwrap();
         assert_eq!(
             replay_log_file_name(&subnet_id, now, 4_000),
             format!("{FAKE_SUBNET_ID}_1709164800_000000004000.log")
@@ -1163,7 +1182,7 @@ mod tests {
             "1709164800_000000004000_replica_version_1.txz"
         );
 
-        let now = Timestamp::from_second(12_345).unwrap();
+        let now = OffsetDateTime::from_unix_timestamp(12_345).unwrap();
         assert_eq!(
             replay_log_file_name(&subnet_id, now, 1),
             format!("{FAKE_SUBNET_ID}_0000012345_000000000001.log")
@@ -1183,34 +1202,42 @@ mod tests {
             (1_709_164_800, "Thu, 29 Feb 2024 00:00:00 +0000\n"),
             (1_767_225_599, "Wed, 31 Dec 2025 23:59:59 +0000\n"),
         ] {
-            write_timestamp(dir.as_ref(), Timestamp::new(seconds, 999_999_999).unwrap()).unwrap();
+            let timestamp = OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+                + time::Duration::nanoseconds(999_999_999);
+            write_timestamp(dir.as_ref(), timestamp).unwrap();
             assert_eq!(
                 std::fs::read_to_string(dir.as_ref().join(TIMESTAMP_FILE_NAME)).unwrap(),
                 content
             );
             assert_eq!(
                 state_dir_timestamp(dir.as_ref()).unwrap(),
-                Timestamp::from_second(seconds).unwrap()
+                OffsetDateTime::from_unix_timestamp(seconds).unwrap()
             );
         }
 
         for (content, seconds) in [
             ("Thu, 29 Feb 2024 02:00:00 +0200\n", 1_709_164_800),
+            ("Fri, 1 Mar 2024 01:00:00 +0200", 1_709_247_600),
+            ("thu, 29 Feb 2024 00:00:00 +0000", 1_709_164_800),
+            ("THU, 29 Feb 2024 00:00:00 +0000", 1_709_164_800),
             ("Thu, 29 Feb 2024 00:00:00 GMT", 1_709_164_800),
             ("Thu, 29 Feb 2024 00:00:00 -0000", 1_709_164_800),
             ("29 Feb 2024 00:00:00 +0000", 1_709_164_800),
+            ("29 Feb 2024 00:00:00 +0000 (Thu, 29 Feb)", 1_709_164_800),
             ("Thu, 01 Feb 2024 00:00 +0000", 1_706_745_600),
         ] {
             std::fs::write(dir.as_ref().join(TIMESTAMP_FILE_NAME), content).unwrap();
             assert_eq!(
                 state_dir_timestamp(dir.as_ref()).unwrap(),
-                Timestamp::from_second(seconds).unwrap(),
+                OffsetDateTime::from_unix_timestamp(seconds).unwrap(),
                 "{content}"
             );
         }
 
         for content in [
             "Fri, 29 Feb 2024 00:00:00 +0000",
+            "fri, 29 Feb 2024 00:00:00 +0000",
+            "Thu, 1 Mar 2024 01:00:00 +0200",
             "2024-02-29T00:00:00Z",
             "",
         ] {
@@ -1319,7 +1346,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = Timestamp::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
 
         for height in [0, 10, 20, 30, 40, 50] {
             let dir = backup_helper.archive_dir().join(height.to_string());
@@ -1362,7 +1389,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = Timestamp::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
         for height in [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] {
             let dir = backup_helper.archive_dir().join(height.to_string());
             create_dir_all(&dir).unwrap();
@@ -1411,7 +1438,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = Timestamp::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
         for height in [0, 10] {
             let dir = backup_helper.archive_dir().join(height.to_string());
             create_dir_all(&dir).unwrap();

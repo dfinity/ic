@@ -12,7 +12,6 @@ use crate::driver::test_env::{RequiredHostFeaturesFromCmdLine, TestEnvAttribute}
 use crate::driver::test_env_api::HasFarmUrl;
 use anyhow::Result;
 use ic_crypto_sha2::Sha256;
-use jiff::Timestamp;
 use reqwest::blocking::{Client, RequestBuilder, multipart};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -21,6 +20,7 @@ use slog::{Logger, error, warn};
 use std::fmt;
 use std::io::Write;
 use thiserror::Error;
+use time::OffsetDateTime;
 use url::Url;
 
 pub type FarmResult<T> = Result<T, FarmError>;
@@ -424,7 +424,7 @@ pub enum ClaimResult {
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
 pub struct FileExpiration {
     #[serde(default, with = "crate::util::rfc3339::zulu::option")]
-    pub expiration: Option<Timestamp>,
+    pub expiration: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
@@ -903,16 +903,12 @@ mod tests {
                 r#"{"expiration":"2024-02-29 01:02:03Z"}"#,
                 Some(1_709_168_523_000_000_000),
             ),
-            (
-                r#"{"expiration":"2024-02-29T01:02:03+0000"}"#,
-                Some(1_709_168_523_000_000_000),
-            ),
             (r#"{"expiration":null}"#, None),
             (r#"{}"#, None),
         ] {
             let expiration: FileExpiration = serde_json::from_str(json).unwrap();
             assert_eq!(
-                expiration.expiration.map(|t| t.as_nanosecond()),
+                expiration.expiration.map(|t| t.unix_timestamp_nanos()),
                 nanos,
                 "{json}"
             );
@@ -920,6 +916,7 @@ mod tests {
 
         for json in [
             r#"{"expiration":"2024-02-29T01:02:03"}"#,
+            r#"{"expiration":"2024-02-29T01:02:03+0000"}"#,
             r#"{"expiration":"Thu, 29 Feb 2024 01:02:03 +0000"}"#,
             r#"{"expiration":1709168523}"#,
         ] {
@@ -948,7 +945,7 @@ mod tests {
             ),
         ] {
             let expiration = FileExpiration {
-                expiration: Some(Timestamp::from_nanosecond(nanos).unwrap()),
+                expiration: Some(OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap()),
             };
             assert_eq!(serde_json::to_string(&expiration).unwrap(), json);
         }

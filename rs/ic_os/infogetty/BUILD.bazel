@@ -16,11 +16,11 @@ rust_binary(
         "@crate_index//:anyhow",
         "@crate_index//:clap",
         "@crate_index//:crossterm",
-        "@crate_index//:jiff",
         "@crate_index//:libsystemd",
         "@crate_index//:netdev",
         "@crate_index//:nix",
         "@crate_index//:rustix",
         "@crate_index//:signal-hook",
+        "@crate_index//:time",
     ],
 )
