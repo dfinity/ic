@@ -365,10 +365,7 @@ impl HttpsOutcallsService for CanisterHttp {
 
             let status = http_resp.status().as_u16() as u32;
 
-            let mut headers_size_bytes = 0;
-            for (k, v) in http_resp.headers() {
-                headers_size_bytes += k.as_str().len() + v.len();
-            }
+            let headers_size_bytes = header_map_size(http_resp.headers());
 
             total_downloaded_bytes += headers_size_bytes as u64;
 
@@ -443,10 +440,18 @@ impl HttpsOutcallsService for CanisterHttp {
                         }
                     }
                 })?;
-                if let Ok(data) = frame.into_data() {
-                    // Counted as they arrive, so they count even if the body fails later.
-                    total_downloaded_bytes += data.len() as u64;
-                    body_bytes.extend_from_slice(&data);
+                match frame.into_data() {
+                    Ok(data) => {
+                        // Counted as they arrive, so they count even if the body fails later.
+                        total_downloaded_bytes += data.len() as u64;
+                        body_bytes.extend_from_slice(&data);
+                    }
+                    // The only other frame kind is trailers, which always come last.
+                    Err(frame) => {
+                        if let Some(trailers) = frame.trailers_ref() {
+                            total_downloaded_bytes += header_map_size(trailers) as u64;
+                        }
+                    }
                 }
             }
 
@@ -474,6 +479,14 @@ impl HttpsOutcallsService for CanisterHttp {
             result: Some(http_result),
         }))
     }
+}
+
+/// The size of `headers`: the bytes of every name and value.
+fn header_map_size(headers: &HeaderMap) -> usize {
+    headers
+        .iter()
+        .map(|(name, value)| name.as_str().len() + value.len())
+        .sum()
 }
 
 #[allow(clippy::result_large_err)]
