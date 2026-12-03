@@ -28,17 +28,12 @@ use ic_types::{
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     convert::TryInto,
     sync::{Arc, Mutex},
 };
 
-pub type CanisterHttpAdapterClient = Box<
-    dyn NonBlockingChannel<
-            CanisterHttpRequest,
-            Response = (CanisterHttpResponse, CanisterHttpPaymentReceipt),
-        > + Send,
->;
+pub type CanisterHttpAdapterClient = Box<dyn CanisterHttpClient>;
 
 /// [`CanisterHttpPoolManagerImpl`] implements the pool and state monitoring
 /// functionality that is necessary to ensure that http requests are made and
@@ -56,6 +51,9 @@ pub struct CanisterHttpPoolManagerImpl {
     replica_config: ReplicaConfig,
     socks_proxy: SocksProxyCache,
     requested_id_cache: RefCell<BTreeSet<CallbackId>>,
+    /// For each HTTP stream this node runs, how many request body bytes were
+    /// handed to the client so far.
+    handed_body_bytes: RefCell<BTreeMap<HttpStreamId, u64>>,
     metrics: CanisterHttpPoolManagerMetrics,
     log: ReplicaLogger,
 }
@@ -96,7 +94,50 @@ impl CanisterHttpPoolManagerImpl {
             metrics,
             log,
             requested_id_cache: RefCell::new(BTreeSet::new()),
+            handed_body_bytes: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// Hands the client the running HTTP streams that this node runs, with the
+    /// request body bytes it was not handed before.
+    fn sync_streams(&self, state: &ReplicatedState) {
+        let own_node = self.replica_config.node_id;
+        let socks_proxy_addrs = self.socks_proxy.addrs();
+        let mut handed_body_bytes = self.handed_body_bytes.borrow_mut();
+        let streams: Vec<_> = state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .iter()
+            .filter(|(_, stream)| stream.node == own_node && stream.is_running())
+            .map(|(id, stream)| {
+                let handed = handed_body_bytes.entry(*id).or_insert(stream.sent);
+                let start = (*handed).max(stream.sent);
+                let outbox: Vec<u8> = stream
+                    .outbox()
+                    .iter()
+                    .skip((start - stream.sent) as usize)
+                    .copied()
+                    .collect();
+                *handed = start + outbox.len() as u64;
+                HttpStreamSync {
+                    id: *id,
+                    request: Arc::clone(&stream.request),
+                    made_progress: stream.made_progress(),
+                    outbox,
+                    outbox_offset: start,
+                    body_complete: stream.body_complete,
+                    inbox_capacity: stream.inbox_capacity,
+                    inbox_free: stream.inbox_free(),
+                    socks_proxy_addrs: socks_proxy_addrs.as_ref().clone(),
+                }
+            })
+            .collect();
+        handed_body_bytes.retain(|id, _| streams.iter().any(|stream| stream.id == *id));
+        self.http_adapter_shim
+            .lock()
+            .unwrap()
+            .sync_streams(streams);
     }
 
     /// Purge shares of responses for requests that have already been processed,
@@ -581,7 +622,9 @@ impl CanisterHttpPoolManagerImpl {
         change_set.extend(self.purge_shares_of_processed_requests(&state, canister_http_pool));
 
         // Make any requests that need to be made and create shares from responses
-        // that are now available.
+        // that are now available. Streams are synced first, so that the client
+        // knows the stream of every slot it is sent.
+        self.sync_streams(&state);
         self.make_new_requests(&state, canister_http_pool);
         change_set.extend(self.create_shares_from_responses(&state));
 
@@ -683,6 +726,8 @@ pub mod test {
             ) -> Result<(CanisterHttpResponse, CanisterHttpPaymentReceipt), TryReceiveError>;
         }
     }
+
+    impl CanisterHttpClient for MockNonBlockingChannel<CanisterHttpRequest> {}
 
     fn state_with_pending_http_calls(
         http_calls: BTreeMap<CallbackId, CanisterHttpRequestContext>,

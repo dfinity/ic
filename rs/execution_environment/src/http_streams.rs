@@ -419,8 +419,9 @@ fn apply(stream: &mut HttpStream, update: HttpStreamUpdate) -> Result<(), String
 }
 
 /// Opens a slot for stream `id` if it is running, has none and its budget
-/// can fund one; a slot that the whole free inbox does not fit into is made
-/// smaller. Otherwise marks the stream as waiting for funds.
+/// can fund one; otherwise marks the stream as waiting for funds. A slot
+/// takes as many bytes as the inbox has room for, up to [`MAX_SLOT_BYTES`]:
+/// the node answers a slot early only when the inbox has grown since.
 fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     let time = state.time();
     let cost_schedule = env.cost_schedule(state);
@@ -430,37 +431,19 @@ fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     if !stream.is_running() || stream.slot.is_some() {
         return;
     }
-    let budget = stream.budget;
     let node = stream.node;
-    let fits = |max_bytes: u64| {
-        let (base_fee, allowance) = env.slot_cost(state, node, max_bytes);
-        base_fee.real() + allowance <= budget
-    };
-    let mut max_bytes = MAX_SLOT_BYTES.min(stream.inbox_free());
-    if !fits(max_bytes) {
-        if !fits(0) {
-            let stream = state
-                .metadata
-                .subnet_call_context_manager
-                .http_streams
-                .get_mut(&id)
-                .expect("the stream exists");
-            stream.unfunded_since.get_or_insert(time);
-            return;
-        }
-        // The largest update the budget can fund.
-        let (mut low, mut high) = (0, max_bytes);
-        while low < high {
-            let mid = low + (high - low).div_ceil(2);
-            if fits(mid) {
-                low = mid;
-            } else {
-                high = mid - 1;
-            }
-        }
-        max_bytes = low;
-    }
+    let max_bytes = MAX_SLOT_BYTES.min(stream.inbox_free());
     let (base_fee, allowance) = env.slot_cost(state, node, max_bytes);
+    if base_fee.real() + allowance > stream.budget {
+        let stream = state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .get_mut(&id)
+            .expect("the stream exists");
+        stream.unfunded_since.get_or_insert(time);
+        return;
+    }
     let owner = stream.owner;
     let context = CanisterHttpRequestContext {
         kind: CanisterHttpContextKind::StreamSlot { stream: id },

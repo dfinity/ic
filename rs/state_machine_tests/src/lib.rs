@@ -151,9 +151,9 @@ use ic_types::{
         ValidationContext, XNetPayload,
     },
     canister_http::{
-        CanisterHttpPaymentReceipt, CanisterHttpRequestContext, CanisterHttpRequestId,
-        CanisterHttpResponse, CanisterHttpResponseContent, CanisterHttpResponseMetadata,
-        CanisterHttpResponseReceipt,
+        CanisterHttpContextKind, CanisterHttpPaymentReceipt, CanisterHttpRequestContext,
+        CanisterHttpRequestId, CanisterHttpResponse, CanisterHttpResponseContent,
+        CanisterHttpResponseMetadata, CanisterHttpResponseReceipt,
     },
     consensus::{
         block_maker::SubnetRecords,
@@ -5339,7 +5339,25 @@ impl StateMachine {
     }
 
     /// Returns canister HTTP request contexts from internal subnet call context manager.
+    /// Slots of HTTP streams are left out, see [`Self::http_stream_slots`].
     pub fn canister_http_request_contexts(
+        &self,
+    ) -> BTreeMap<CallbackId, CanisterHttpRequestContext> {
+        self.unanswered_canister_http_contexts()
+            .into_iter()
+            .filter(|(_, context)| context.kind == CanisterHttpContextKind::Outcall)
+            .collect()
+    }
+
+    /// Returns the open slots of HTTP streams.
+    pub fn http_stream_slots(&self) -> BTreeMap<CallbackId, CanisterHttpRequestContext> {
+        self.unanswered_canister_http_contexts()
+            .into_iter()
+            .filter(|(_, context)| context.kind != CanisterHttpContextKind::Outcall)
+            .collect()
+    }
+
+    fn unanswered_canister_http_contexts(
         &self,
     ) -> BTreeMap<CallbackId, CanisterHttpRequestContext> {
         let request_ids_already_made: BTreeSet<_> = self

@@ -1,17 +1,38 @@
 //! Canister Http related public interfaces.
 use crate::validation::ValidationError;
+use ic_interfaces_adapter_client::NonBlockingChannel;
 use ic_protobuf::proxy::ProxyDecodeError;
 use ic_types::{
     NodeId,
     artifact::CanisterHttpResponseId,
     canister_http::{
-        CanisterHttpResponse, CanisterHttpResponseArtifact, CanisterHttpResponseShare,
+        CanisterHttpPaymentReceipt, CanisterHttpRequest, CanisterHttpResponse,
+        CanisterHttpResponseArtifact, CanisterHttpResponseShare, HttpStreamSync,
     },
     consensus::Threshold,
     crypto::{CryptoError, CryptoHashOf},
     messages::CallbackId,
 };
 use ic_types_cycles::Cycles;
+
+/// The client that makes this node's HTTP outcalls and runs its HTTP streams.
+///
+/// Outcalls and slots of streams are both sent as [`CanisterHttpRequest`]s;
+/// their responses come back with the node's payment receipt.
+pub trait CanisterHttpClient:
+    NonBlockingChannel<
+        CanisterHttpRequest,
+        Response = (CanisterHttpResponse, CanisterHttpPaymentReceipt),
+    > + Send
+{
+    /// Hands over the streams this node runs, as of the latest replicated
+    /// state: opens sessions for new streams, passes on new request body
+    /// bytes and the room in each stream's inbox, and closes the sessions of
+    /// streams that are missing from `streams`.
+    ///
+    /// A client that runs no streams ignores them.
+    fn sync_streams(&self, _streams: Vec<HttpStreamSync>) {}
+}
 
 #[derive(Debug)]
 pub enum InvalidCanisterHttpPayloadReason {

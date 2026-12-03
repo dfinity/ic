@@ -1,4 +1,5 @@
 use crate::metrics::Metrics;
+use crate::stream::StreamSessions;
 use candid::{Decode, Encode};
 use ic_error_types::{RejectCode, UserError};
 use ic_https_outcalls_pricing::{
@@ -9,8 +10,9 @@ use ic_https_outcalls_service::{
     HttpsOutcallResult, https_outcall_result,
     https_outcalls_service_client::HttpsOutcallsServiceClient,
 };
-use ic_interfaces::execution_environment::{
-    TransformExecutionInput, TransformExecutionService, TransformStart,
+use ic_interfaces::{
+    canister_http::CanisterHttpClient,
+    execution_environment::{TransformExecutionInput, TransformExecutionService, TransformStart},
 };
 use ic_interfaces_adapter_client::{NonBlockingChannel, SendError, TryReceiveError};
 use ic_logger::{ReplicaLogger, info, warn};
@@ -21,8 +23,9 @@ use ic_metrics::MetricsRegistry;
 use ic_types::{
     CanisterId, CountBytes, NumBytes, NumInstructions,
     canister_http::{
-        CanisterHttpHeader, CanisterHttpMethod, CanisterHttpPaymentReceipt, CanisterHttpReject,
-        CanisterHttpRequest, CanisterHttpRequestContext, CanisterHttpResponse,
+        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpMethod,
+        CanisterHttpPaymentReceipt, CanisterHttpReject, CanisterHttpRequest,
+        CanisterHttpRequestContext, CanisterHttpResponse, HttpStreamSync,
         CanisterHttpResponseContent, MAX_CANISTER_HTTP_RESPONSE_BYTES,
         MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES, Replication, Transform,
         validate_http_headers_and_body,
@@ -64,7 +67,10 @@ impl NonBlockingChannel<CanisterHttpRequest> for BrokenCanisterHttpClient {
     }
 }
 
+impl CanisterHttpClient for BrokenCanisterHttpClient {}
+
 /// The interface provides two non-blocking function - "send" and "try_receive".
+/// Slots of HTTP streams are handed to the sessions of their streams.
 pub struct CanisterHttpAdapterClientImpl {
     rt_handle: Handle,
     grpc_channel: Channel,
@@ -77,6 +83,7 @@ pub struct CanisterHttpAdapterClientImpl {
     /// The response time to charge for instead of the time an outcall actually
     /// took, if any. See [`Self::without_response_time_charge`].
     charged_response_time: Option<Duration>,
+    streams: StreamSessions,
 }
 
 impl CanisterHttpAdapterClientImpl {
@@ -91,7 +98,15 @@ impl CanisterHttpAdapterClientImpl {
         let (tx, rx) = channel(inflight_requests);
         let metrics = Metrics::new(&metrics_registry);
         let pricing_factory = PricingFactory::new(&metrics_registry, log.clone());
+        let streams = StreamSessions::new(
+            rt_handle.clone(),
+            grpc_channel.clone(),
+            tx.clone(),
+            pricing_factory.clone(),
+            log.clone(),
+        );
         Self {
+            streams,
             rt_handle,
             grpc_channel,
             tx,
@@ -114,7 +129,14 @@ impl CanisterHttpAdapterClientImpl {
     /// charges for none.
     pub fn without_response_time_charge(mut self) -> Self {
         self.charged_response_time = Some(Duration::ZERO);
+        self.streams.charge_response_time(Duration::ZERO);
         self
+    }
+}
+
+impl CanisterHttpClient for CanisterHttpAdapterClientImpl {
+    fn sync_streams(&self, streams: Vec<HttpStreamSync>) {
+        self.streams.sync(streams);
     }
 }
 
@@ -128,6 +150,10 @@ impl NonBlockingChannel<CanisterHttpRequest> for CanisterHttpAdapterClientImpl {
         &self,
         canister_http_request: CanisterHttpRequest,
     ) -> Result<(), SendError<CanisterHttpRequest>> {
+        if let CanisterHttpContextKind::StreamSlot { stream } = canister_http_request.context.kind {
+            self.streams.slot(stream, canister_http_request);
+            return Ok(());
+        }
         // Accept the request iff we can secure capacity for sending the response back.
         let permit = match self.tx.clone().try_reserve_owned() {
             Ok(permit) => permit,
@@ -668,7 +694,8 @@ mod tests {
     use super::*;
     use ic_https_outcalls_pricing::CanisterCyclesCostSchedule;
     use ic_https_outcalls_service::{
-        HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult,
+        HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, HttpsStreamClientMessage,
+        HttpsStreamServerMessage,
         https_outcalls_service_server::{HttpsOutcallsService, HttpsOutcallsServiceServer},
     };
     use ic_interfaces::execution_environment::{QueryExecutionError, QueryExecutionResponse};
@@ -725,6 +752,15 @@ mod tests {
                 Some(Err((code, msg))) => Err(Status::new(code, msg)),
                 None => std::future::pending().await,
             }
+        }
+
+        type HttpsStreamStream = futures::stream::Empty<Result<HttpsStreamServerMessage, Status>>;
+
+        async fn https_stream(
+            &self,
+            _request: Request<tonic::Streaming<HttpsStreamClientMessage>>,
+        ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+            Err(Status::unimplemented("streams are not served by this mock"))
         }
     }
 

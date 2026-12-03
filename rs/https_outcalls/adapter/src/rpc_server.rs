@@ -1,4 +1,5 @@
 use crate::Config;
+use crate::stream::{Outbound, Streams};
 use crate::metrics::{
     AdapterMetrics, LABEL_BODY_RECEIVE_SIZE, LABEL_CONNECT, LABEL_DOWNLOAD,
     LABEL_HEADER_RECEIVE_SIZE, LABEL_HTTP_METHOD, LABEL_REQUEST_HEADERS, LABEL_RESPONSE_HEADERS,
@@ -8,7 +9,7 @@ use core::convert::TryFrom;
 use futures::TryFutureExt;
 use http::{HeaderName, HeaderValue, Uri, header::USER_AGENT};
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body, Incoming};
 use hyper::{
     Method,
     body::Bytes,
@@ -25,7 +26,7 @@ use hyper_util::rt::{TokioExecutor, TokioTimer};
 use ic_https_outcalls_service::{
     CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod,
     HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
-    https_outcalls_service_server::HttpsOutcallsService,
+    HttpsStreamClientMessage, https_outcalls_service_server::HttpsOutcallsService,
 };
 use ic_logger::{ReplicaLogger, debug, info};
 use ic_metrics::MetricsRegistry;
@@ -53,7 +54,7 @@ const USER_AGENT_ADAPTER: &str = "ic/1.0";
 const MAX_HEADER_LIST_SIZE: u32 = 52 * 1024;
 
 /// The maximum number of times we will try to connect to a SOCKS proxy.
-const MAX_SOCKS_PROXY_TRIES: usize = 2;
+pub(crate) const MAX_SOCKS_PROXY_TRIES: usize = 2;
 
 /// How long a connection may stay idle in a client's pool before it is closed.
 pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -69,10 +70,11 @@ pub struct CanisterHttp {
     logger: ReplicaLogger,
     metrics: AdapterMetrics,
     http_connect_timeout_secs: u64,
+    streams: Arc<Streams>,
 }
 
 /// Returns a TCP connector that gives up connecting after `connect_timeout_secs`.
-fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
+pub(crate) fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
     let mut http_connector = HttpConnector::new();
     http_connector.enforce_http(false);
     http_connector.set_connect_timeout(Some(Duration::from_secs(connect_timeout_secs)));
@@ -80,9 +82,12 @@ fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
 }
 
 /// Returns an outcalls client that opens its connections through `connector`.
-fn build_client<C>(connector: C) -> Client<HttpsConnector<C>, OutboundRequestBody>
+pub(crate) fn build_client<C, B>(connector: C) -> Client<HttpsConnector<C>, B>
 where
     HttpsConnector<C>: Connect + Clone,
+    B: Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let builder = HttpsConnectorBuilder::new()
         .with_native_roots()
@@ -101,11 +106,17 @@ where
 
 impl CanisterHttp {
     pub fn new(config: Config, logger: ReplicaLogger, metrics: &MetricsRegistry) -> Self {
+        let metrics = AdapterMetrics::new(metrics);
         Self {
             client: build_client(http_connector(config.http_connect_timeout_secs)),
             cache: Arc::new(RwLock::new(BTreeMap::new())),
+            streams: Arc::new(Streams::new(
+                config.http_connect_timeout_secs,
+                logger.clone(),
+                metrics.clone(),
+            )),
             logger,
-            metrics: AdapterMetrics::new(metrics),
+            metrics,
             http_connect_timeout_secs: config.http_connect_timeout_secs,
         }
     }
@@ -474,10 +485,19 @@ impl HttpsOutcallsService for CanisterHttp {
             result: Some(http_result),
         }))
     }
+
+    type HttpsStreamStream = Outbound;
+
+    async fn https_stream(
+        &self,
+        request: Request<tonic::Streaming<HttpsStreamClientMessage>>,
+    ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+        Ok(Response::new(self.streams.serve(request.into_inner())))
+    }
 }
 
 #[allow(clippy::result_large_err)]
-fn validate_headers(raw_headers: Vec<HttpHeader>) -> Result<HeaderMap, Status> {
+pub(crate) fn validate_headers(raw_headers: Vec<HttpHeader>) -> Result<HeaderMap, Status> {
     // Check we are within limit for number of headers.
     if raw_headers.len() > HEADERS_LIMIT {
         return Err(Status::new(
@@ -521,7 +541,7 @@ fn validate_headers(raw_headers: Vec<HttpHeader>) -> Result<HeaderMap, Status> {
 }
 
 /// Adds a fallback user agent header if not already present in headermap
-fn add_fallback_user_agent_header(header_map: &mut HeaderMap) {
+pub(crate) fn add_fallback_user_agent_header(header_map: &mut HeaderMap) {
     if !header_map
         .iter()
         .map(|h| h.0.as_str().to_lowercase())
