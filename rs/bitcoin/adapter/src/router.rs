@@ -113,8 +113,8 @@ where
                 result = blockchain_manager_rx.recv() => {
                     let command = result.expect("Receiving should not fail because the sender part of the channel is never closed.");
                     match command {
-                        BlockchainManagerRequest::EnqueueNewBlocksToDownload(next_headers) => {
-                            blockchain_manager.enqueue_new_blocks_to_download(next_headers);
+                        BlockchainManagerRequest::EnqueueNewBlocksToDownload { most_work_chain, other } => {
+                            blockchain_manager.enqueue_new_blocks_to_download(most_work_chain, other);
                         }
                         BlockchainManagerRequest::PruneBlocks(anchor, processed_block_hashes) => {
                             blockchain_manager.prune_blocks(anchor, processed_block_hashes);
