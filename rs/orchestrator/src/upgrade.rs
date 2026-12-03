@@ -235,6 +235,9 @@ impl Upgrade {
                                 // we will trust the registry and go ahead with removing the node's state
                                 // including the broken local CUP.
 
+                                // Update the assignment first. If removing state below fails, we
+                                // would not want to stay stuck at `Unknown` even though we know at
+                                // this point that we are unassigned.
                                 *self.subnet_assignment.write().unwrap() =
                                     SubnetAssignment::Unassigned;
 
@@ -359,13 +362,17 @@ impl Upgrade {
             UnassignmentDecision::Later => OrchestratorControlFlow::Leaving(subnet_id),
             UnassignmentDecision::Now => {
                 // We are no longer part of the subnet.
-                *self.subnet_assignment.write().unwrap() = SubnetAssignment::Unassigned;
 
                 self.stop_children()?;
 
                 self.remove_state().await.inspect_err(|_| {
                     self.metrics.critical_error_state_removal_failed.inc();
                 })?;
+
+                // Update the assignment last. If stopping children or removing state above failed,
+                // let us keep our assignment to `Assigned` until we successfully performed the
+                // steps above.
+                *self.subnet_assignment.write().unwrap() = SubnetAssignment::Unassigned;
 
                 return Ok(OrchestratorControlFlow::Unassigned);
             }
