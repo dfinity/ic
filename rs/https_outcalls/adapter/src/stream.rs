@@ -30,7 +30,7 @@ use ic_logger::{ReplicaLogger, debug};
 use parking_lot::{Mutex, RwLock};
 use rand::seq::SliceRandom;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     convert::Infallible,
     pin::Pin,
     sync::Arc,
@@ -46,10 +46,14 @@ pub(crate) type Outbound = futures_mpsc::Receiver<Result<HttpsStreamServerMessag
 /// the response is no longer read, which slows the server down.
 const OUTBOUND_CAPACITY: usize = 16;
 
-/// A request body fed from a channel. Counts the bytes it hands to the
-/// connection.
+/// How many request body chunks may wait for the connection.
+const BODY_CHUNKS: usize = 16;
+
+/// A request body fed from a channel, after the chunks a connection attempt
+/// replays. Counts the bytes it hands to the connection.
 pub(crate) struct ChannelBody {
-    chunks: mpsc::UnboundedReceiver<Bytes>,
+    replay: VecDeque<Bytes>,
+    chunks: mpsc::Receiver<Bytes>,
     sent: Arc<watch::Sender<u64>>,
     /// The length of the body, if it was complete when the attempt started.
     len: Option<u64>,
@@ -63,15 +67,17 @@ impl Body for ChannelBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        match self.chunks.poll_recv(cx) {
-            Poll::Ready(Some(chunk)) => {
-                let len = chunk.len() as u64;
-                self.sent.send_modify(|sent| *sent += len);
-                Poll::Ready(Some(Ok(Frame::data(chunk))))
-            }
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Pending => Poll::Pending,
-        }
+        let chunk = match self.replay.pop_front() {
+            Some(chunk) => chunk,
+            None => match self.chunks.poll_recv(cx) {
+                Poll::Ready(Some(chunk)) => chunk,
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Pending => return Poll::Pending,
+            },
+        };
+        let len = chunk.len() as u64;
+        self.sent.send_modify(|sent| *sent += len);
+        Poll::Ready(Some(Ok(Frame::data(chunk))))
     }
 
     fn is_end_stream(&self) -> bool {
@@ -95,7 +101,7 @@ struct BodyFeed {
     /// sent.
     replay: Option<Vec<Bytes>>,
     complete: bool,
-    current: Option<mpsc::UnboundedSender<Bytes>>,
+    current: Option<mpsc::Sender<Bytes>>,
 }
 
 impl BodyFeed {
@@ -111,13 +117,13 @@ impl BodyFeed {
         feed
     }
 
-    fn push(&mut self, chunk: Bytes) {
+    /// Records `chunk` for replay while connecting and returns where to send
+    /// it, if a connection attempt takes more of the body.
+    fn push(&mut self, chunk: Bytes) -> Option<mpsc::Sender<Bytes>> {
         if let Some(replay) = &mut self.replay {
-            replay.push(chunk.clone());
+            replay.push(chunk);
         }
-        if let Some(current) = &self.current {
-            let _ = current.send(chunk);
-        }
+        self.current.clone()
     }
 
     fn finish(&mut self) {
@@ -127,20 +133,15 @@ impl BodyFeed {
 
     /// A body for a new connection attempt, starting with the chunks so far.
     fn attach(&mut self, sent: &Arc<watch::Sender<u64>>) -> ChannelBody {
-        let (sender, chunks) = mpsc::unbounded_channel();
-        for chunk in self.replay.iter().flatten() {
-            let _ = sender.send(chunk.clone());
-        }
+        let (sender, chunks) = mpsc::channel(BODY_CHUNKS);
+        let replay: VecDeque<Bytes> = self.replay.iter().flatten().cloned().collect();
         // Without a sender the body ends after the chunks so far.
         self.current = (!self.complete).then_some(sender);
-        let len = self.complete.then(|| {
-            self.replay
-                .iter()
-                .flatten()
-                .map(|chunk| chunk.len() as u64)
-                .sum()
-        });
+        let len = self
+            .complete
+            .then(|| replay.iter().map(|chunk| chunk.len() as u64).sum());
         ChannelBody {
+            replay,
             chunks,
             sent: Arc::clone(sent),
             len,
@@ -256,7 +257,13 @@ impl Streams {
                 while let Ok(Some(message)) = inbound.message().await {
                     match message.message {
                         Some(https_stream_client_message::Message::Body(body)) => {
-                            feed.lock().push(Bytes::from(body))
+                            let chunk = Bytes::from(body);
+                            let sender = feed.lock().push(chunk.clone());
+                            // A full body channel holds up reading from the
+                            // replica, which slows its writes down.
+                            if let Some(sender) = sender {
+                                let _ = sender.send(chunk).await;
+                            }
                         }
                         Some(https_stream_client_message::Message::BodyEnd(_)) => {
                             feed.lock().finish()

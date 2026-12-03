@@ -115,6 +115,7 @@ impl Ic00MethodPermissions {
             | Ic00Method::HttpStreamRead
             | Ic00Method::HttpStreamWrite
             | Ic00Method::HttpStreamClose
+            | Ic00Method::HttpStreamList
             | Ic00Method::RawRand => Self {
                 method,
                 allow_remote_subnet_sender: false,

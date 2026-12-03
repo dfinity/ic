@@ -881,6 +881,7 @@ mod tests {
             let stream = manager.push_http_stream(HttpStream::new(
                 caller,
                 0,
+                None,
                 node,
                 Arc::new(HttpStreamRequest {
                     url: "https://example.com".to_string(),

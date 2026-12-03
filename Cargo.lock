@@ -13796,6 +13796,7 @@ dependencies = [
  "arbitrary",
  "assert_matches",
  "bit-vec 0.10.2",
+ "bytes",
  "criterion",
  "criterion-time",
  "ic-base-types",

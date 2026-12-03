@@ -3,7 +3,7 @@ use super::subnet_call_context_manager::{
     DELIVERED_CANISTER_HTTP_REQUEST_CONTEXT_TIMEOUT, EcdsaArguments, EcdsaMatchedPreSignature,
     InstallCodeCall, PreSignatureStash, RawRandContext, ReshareChainKeyContext, SchnorrArguments,
     SchnorrMatchedPreSignature, SetupInitialDkgContext, SignWithThresholdContext, StopCanisterCall,
-    SubnetCallContext, SubnetCallContextManager, ThresholdArguments,
+    SubnetCallContext, SubnetCallContextManager, ThresholdArguments, http_stream::HttpStream,
 };
 use super::*;
 use crate::metadata_state::testing::SystemMetadataTesting;
@@ -39,8 +39,8 @@ use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_test_utilities_types::xnet::{StreamHeaderBuilder, StreamSliceBuilder};
 use ic_types::batch::BlockmakerMetrics;
 use ic_types::canister_http::{
-    CanisterHttpMethod, CanisterHttpRequestContext, PricingVersion, RefundStatus, Replication,
-    Transform,
+    CanisterHttpMethod, CanisterHttpRequestContext, HttpStreamRequest, PricingVersion,
+    RefundStatus, Replication, Transform,
 };
 use ic_types::consensus::idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature};
 use ic_types::consensus::upgrade::UpgradePermitAction;
@@ -898,6 +898,7 @@ fn subnet_call_contexts_metric() {
             (&[("type", "raw_rand")], 0),
             (&[("type", "install_code")], 0),
             (&[("type", "stop_canister")], 0),
+            (&[("type", "http_stream")], 0),
         ]),
         fetch_int_gauge_vec(&observe(&fresh_state()), SUBNET_CALL_CONTEXTS)
     );
@@ -1023,6 +1024,42 @@ fn subnet_call_contexts_metric() {
             )
             .len()
     );
+    assert_eq!(
+        MetricVec::new(),
+        nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
+    );
+
+    // HTTP streams are counted until they are removed.
+    let mut state = fresh_state();
+    let stream = state
+        .metadata
+        .subnet_call_context_manager
+        .push_http_stream(HttpStream::new(
+            canister_test_id(1),
+            0,
+            None,
+            node_test_id(1),
+            Arc::new(HttpStreamRequest {
+                url: "https://".to_string(),
+                method: CanisterHttpMethod::GET,
+                headers: Arc::new(Vec::new()),
+            }),
+            UNIX_EPOCH,
+            1024,
+            1024,
+            Vec::new(),
+            true,
+            Cycles::zero(),
+        ));
+    assert_eq!(
+        metric_vec(&[(&[("type", "http_stream")], 1)]),
+        nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
+    );
+    state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .remove(&stream);
     assert_eq!(
         MetricVec::new(),
         nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))

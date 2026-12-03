@@ -81,7 +81,9 @@ use strum_macros::{EnumCount, EnumIter};
 mod stream;
 
 pub use stream::{
-    HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync, HttpStreamUpdate, head_bytes,
+    HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync,
+    HttpStreamUpdate, MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES, MAX_HTTP_STREAMS_PER_SUBNET,
+    head_bytes,
 };
 
 /// Time after which a response is considered timed out and a timeout error will be returned to execution
@@ -719,10 +721,15 @@ impl CanisterHttpRequestContext {
         NumBytes::from(request_size as u64)
     }
 
-    /// The time after which consensus times the request out: the protocol timeout or,
-    /// for a bounded-wait call, a second past its deadline if that comes first. The
+    /// The time after which consensus times the request out. For a slot of an
+    /// HTTP stream that is [`HTTP_STREAM_SLOT_TIMEOUT`] after it was opened.
+    /// Otherwise it is the protocol timeout or, for a bounded-wait call, a
+    /// second past its deadline if that comes first. The
     /// extra second lets the caller's callback expire first, with `SYS_UNKNOWN`.
     pub fn effective_deadline(&self) -> Time {
+        if let CanisterHttpContextKind::StreamSlot { .. } = self.kind {
+            return self.time + HTTP_STREAM_SLOT_TIMEOUT;
+        }
         let protocol_timeout = self.time + CANISTER_HTTP_TIMEOUT_INTERVAL;
         if self.request.deadline == NO_DEADLINE {
             protocol_timeout

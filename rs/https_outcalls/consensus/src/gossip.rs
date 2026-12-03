@@ -7,13 +7,19 @@ use ic_interfaces::{
 };
 use ic_interfaces_state_manager::StateReader;
 use ic_replicated_state::ReplicatedState;
-use ic_types::{artifact::CanisterHttpResponseId, messages::CallbackId};
+use ic_types::{
+    artifact::CanisterHttpResponseId, canister_http::MAX_HTTP_STREAMS_PER_SUBNET,
+    messages::CallbackId,
+};
 use std::{collections::BTreeSet, sync::Arc};
 
 // We are aiming for about 100 req/s for http outcalls. Assuming that the priority function gets
 // called about once every 3 seconds, we do not expect the number of requests to grow from one call
-// to another by about 100 http outcalls + 15 other management canister calls per second.
-const MAX_NUMBER_OF_REQUESTS_AHEAD: u64 = 3 * (100 + 15);
+// to another by more than 100 http outcalls + 15 other management canister calls per second, plus
+// the slots of HTTP streams: a stream opens at most one slot every two rounds, at up to about 3
+// rounds per second.
+const MAX_NUMBER_OF_REQUESTS_AHEAD: u64 =
+    3 * (100 + 15 + MAX_HTTP_STREAMS_PER_SUBNET as u64 * 3 / 2);
 
 /// The canonical implementation of [`BouncerFactory`]
 pub struct CanisterHttpGossipImpl {

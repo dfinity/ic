@@ -575,6 +575,7 @@ fn validate_sender(
             | Ic00Method::HttpStreamRead
             | Ic00Method::HttpStreamWrite
             | Ic00Method::HttpStreamClose
+            | Ic00Method::HttpStreamList
             | Ic00Method::ECDSAPublicKey
             | Ic00Method::RawRand
             | Ic00Method::SetupInitialDKG

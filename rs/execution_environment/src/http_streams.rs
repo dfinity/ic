@@ -10,19 +10,24 @@ use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_interfaces::execution_environment::RegistryExecutionSettings;
 use ic_management_canister_types_private::{
     CanisterChangeDetails, CanisterInstallMode, CanisterStatusType, EmptyBlob, HttpStreamArgs,
-    HttpStreamFailure, HttpStreamInfo, HttpStreamOpenArgs, HttpStreamOpenResult,
-    HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
+    HttpStreamFailure, HttpStreamInfo, HttpStreamListEntry, HttpStreamListResult,
+    HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs, HttpStreamReadResult,
+    HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
     ReplicatedState,
-    metadata_state::subnet_call_context_manager::{SubnetCallContext, http_stream::HttpStream},
+    metadata_state::subnet_call_context_manager::{
+        SubnetCallContext,
+        http_stream::{HttpStream, WriteError},
+    },
 };
 use ic_types::{
-    CanisterId, NodeId, NumBytes, NumberOfNodes,
+    CanisterId, NodeId, NumBytes, NumberOfNodes, Time,
     canister_http::{
-        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpRequestContext, HttpStreamId,
-        HttpStreamRequest, HttpStreamUpdate, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion,
+        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpRequestContext,
+        HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamRequest, HttpStreamUpdate,
+        MAX_CANISTER_HTTP_RESPONSE_BYTES, MAX_HTTP_STREAMS_PER_SUBNET, PricingVersion,
         RefundStatus, Replication, validate_http_headers_and_body,
     },
     messages::{CallbackId, NO_DEADLINE, Payload, Request},
@@ -45,13 +50,21 @@ pub(crate) const MIN_INBOX_BYTES: u64 = 64 * KIB;
 /// The most response bytes a single update can carry.
 pub(crate) const MAX_SLOT_BYTES: u64 = MAX_CANISTER_HTTP_RESPONSE_BYTES;
 pub(crate) const MAX_STREAMS_PER_CANISTER: usize = 100;
-pub(crate) const MAX_STREAMS_PER_SUBNET: usize = 1_000;
 pub(crate) const MAX_STREAMS_PER_NODE: usize = 200;
 /// The most buffer bytes all streams of a subnet can reserve.
 pub(crate) const MAX_RESERVED_BYTES_PER_SUBNET: u64 = 256 * MIB;
+/// The most bytes a reply of the management canister can have.
+const MAX_REPLY_BYTES: u64 = 2 * MIB;
 /// How long a running stream may wait for its budget to fund a slot before it
 /// fails.
 pub(crate) const UNFUNDED_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long a stream may go without a read or write by its owner before it is
+/// closed.
+pub(crate) const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long an ended or failed stream is kept for its owner to read.
+pub(crate) const FINISHED_RETENTION: Duration = Duration::from_secs(5 * 60);
+/// How many slots in a row may time out before the stream fails.
+pub(crate) const MAX_SLOT_TIMEOUTS: u32 = 3;
 
 /// The method name of the stand-in request of a slot. Nothing replies to it.
 const SLOT_METHOD_NAME: &str = "http_stream_slot";
@@ -123,17 +136,19 @@ fn reject(message: impl ToString) -> UserError {
 fn info(stream: &HttpStream) -> HttpStreamInfo {
     HttpStreamInfo {
         status: stream.status.clone(),
+        received: stream.received(),
+        written: stream.written(),
         outbox_free: stream.outbox_free(),
         budget: candid::Nat::from(stream.budget.get()),
     }
 }
 
 /// Returns the stream `id` if `caller` owns it.
-fn owned_stream<'a>(
-    state: &'a mut ReplicatedState,
+fn owned_stream(
+    state: &mut ReplicatedState,
     caller: CanisterId,
     id: u64,
-) -> Result<&'a mut HttpStream, UserError> {
+) -> Result<&mut HttpStream, UserError> {
     state
         .metadata
         .subnet_call_context_manager
@@ -177,9 +192,9 @@ pub(crate) fn open(
     }
 
     let streams = &state.metadata.subnet_call_context_manager.http_streams;
-    if streams.len() >= MAX_STREAMS_PER_SUBNET {
+    if streams.len() >= MAX_HTTP_STREAMS_PER_SUBNET {
         return Err(reject(format!(
-            "The subnet already has the maximum of {MAX_STREAMS_PER_SUBNET} HTTP streams."
+            "The subnet already has the maximum of {MAX_HTTP_STREAMS_PER_SUBNET} HTTP streams."
         )));
     }
     if streams
@@ -247,6 +262,7 @@ pub(crate) fn open(
     let stream = HttpStream::new(
         caller,
         owner_version,
+        args.tag,
         node,
         request,
         state.time(),
@@ -287,21 +303,48 @@ pub(crate) fn read(
     payment: Cycles,
     args: HttpStreamReadArgs,
 ) -> Result<Vec<u8>, UserError> {
+    let time = state.time();
     let stream = owned_stream(state, caller, args.stream)?;
+    let head = stream.head().cloned();
+    // The data has to fit into the reply next to the head and the rest.
+    let empty_reply = HttpStreamReadResult {
+        head: head.clone(),
+        offset: u64::MAX,
+        data: vec![],
+        info: HttpStreamInfo {
+            budget: candid::Nat::from(u128::MAX),
+            ..info(stream)
+        },
+    };
+    let max_data = MAX_REPLY_BYTES.saturating_sub(empty_reply.encode().len() as u64 + 16);
+    let (offset, data) = stream
+        .read(args.ack, args.max_bytes.unwrap_or(u64::MAX).min(max_data))
+        .map_err(|received| {
+            reject(format!(
+                "Acknowledged {} response body bytes, but only {received} were received.",
+                args.ack
+            ))
+        })?;
     stream.budget += payment;
-    let items = stream.read(args.max_bytes.unwrap_or(u64::MAX));
+    stream.last_owner_call = time;
     let mut info = info(stream);
-    // Reading the last items of a finished stream removes it.
-    if !stream.is_running() && stream.inbox_is_empty() && stream.slot.is_none() {
+    // Acknowledging all data of a finished stream removes it.
+    if !stream.is_running() && stream.all_acknowledged() && stream.slot.is_none() {
         info.budget = candid::Nat::from(0_u8);
         remove(state, HttpStreamId::from(args.stream));
     } else {
         open_slot(env, state, HttpStreamId::from(args.stream));
     }
-    Ok(HttpStreamReadResult { items, info }.encode())
+    Ok(HttpStreamReadResult {
+        head,
+        offset,
+        data,
+        info,
+    }
+    .encode())
 }
 
-/// Executes `http_stream_write`.
+/// Executes `http_stream_write`. The payment tops up the stream's budget.
 pub(crate) fn write(
     env: &Env,
     state: &mut ReplicatedState,
@@ -309,6 +352,7 @@ pub(crate) fn write(
     payment: Cycles,
     args: HttpStreamWriteArgs,
 ) -> Result<Vec<u8>, UserError> {
+    let time = state.time();
     let stream = owned_stream(state, caller, args.stream)?;
     if !stream.is_running() {
         return Err(reject(format!(
@@ -316,31 +360,32 @@ pub(crate) fn write(
             args.stream
         )));
     }
-    if stream.body_complete {
-        return Err(reject(format!(
-            "The request body of HTTP stream {} is already complete.",
-            args.stream
-        )));
-    }
-    if args.data.len() as u64 > stream.outbox_free() {
-        return Err(reject(format!(
-            "{} bytes do not fit into the {} free outbox bytes of HTTP stream {}.",
-            args.data.len(),
-            stream.outbox_free(),
-            args.stream
-        )));
-    }
+    stream
+        .write(args.offset, &args.data, args.complete)
+        .map_err(|err| match err {
+            WriteError::Gap { written } => reject(format!(
+                "The write is at offset {}, but only {written} request body bytes were written.",
+                args.offset
+            )),
+            WriteError::Complete => reject(format!(
+                "The request body of HTTP stream {} is already complete.",
+                args.stream
+            )),
+            WriteError::Full { free } => reject(format!(
+                "The new bytes do not fit into the {free} free outbox bytes of HTTP stream {}.",
+                args.stream
+            )),
+        })?;
     stream.budget += payment;
-    stream.write(&args.data);
-    stream.body_complete = args.complete;
+    stream.last_owner_call = time;
     let response = info(stream).encode();
     open_slot(env, state, HttpStreamId::from(args.stream));
     Ok(response)
 }
 
 /// Executes `http_stream_close`, refunding the stream's budget. An open slot
-/// stays until its update or timeout arrives; its unspent allowance then goes
-/// to the owner.
+/// stays until its update or timeout arrives, which is then discarded; its
+/// unspent allowance goes to the owner.
 pub(crate) fn close(
     state: &mut ReplicatedState,
     caller: CanisterId,
@@ -351,15 +396,36 @@ pub(crate) fn close(
     Ok(EmptyBlob.encode())
 }
 
-/// Applies the answer to slot `callback` of stream `id` and opens the
-/// stream's next slot.
+/// Executes `http_stream_list`: the caller's streams.
+pub(crate) fn list(state: &ReplicatedState, caller: CanisterId) -> Vec<u8> {
+    HttpStreamListResult(
+        state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .iter()
+            .filter(|(_, stream)| stream.owner == caller)
+            .map(|(id, stream)| HttpStreamListEntry {
+                stream: id.get(),
+                tag: stream.tag.clone(),
+                status: stream.status.clone(),
+            })
+            .collect(),
+    )
+    .encode()
+}
+
+/// Applies the answer to slot `callback` of stream `id`, opened at
+/// `slot_opened`, and opens the stream's next slot.
 pub(crate) fn apply_update(
     env: &Env,
     state: &mut ReplicatedState,
     id: HttpStreamId,
     callback: CallbackId,
+    slot_opened: Time,
     payload: &Payload,
 ) {
+    let time = state.time();
     let Some(stream) = state
         .metadata
         .subnet_call_context_manager
@@ -380,59 +446,40 @@ pub(crate) fn apply_update(
         Payload::Data(bytes) => {
             let applied = HttpStreamUpdate::decode(bytes)
                 .map_err(|err| format!("could not decode the update: {err}"))
-                .and_then(|update| apply(stream, update));
-            if let Err(err) = applied {
-                stream.status = HttpStreamStatus::Failed(HttpStreamFailure {
-                    code: RejectCode::SysFatal as u32,
-                    message: format!("The node of the stream sent an invalid update: {err}"),
-                });
+                .and_then(|update| stream.apply(update, time));
+            match applied {
+                Ok(()) => stream.slot_timeouts = 0,
+                Err(err) => stream.finish(
+                    HttpStreamStatus::Failed(HttpStreamFailure {
+                        code: RejectCode::SysFatal as u32,
+                        message: format!("The node of the stream sent an invalid update: {err}"),
+                    }),
+                    time,
+                ),
             }
         }
-        Payload::Reject(context) => {
-            stream.status = HttpStreamStatus::Failed(HttpStreamFailure {
+        // Consensus timed the slot out: the node did not answer it in time.
+        Payload::Reject(_) if time >= slot_opened + HTTP_STREAM_SLOT_TIMEOUT => {
+            stream.slot_timeouts += 1;
+            if stream.slot_timeouts >= MAX_SLOT_TIMEOUTS {
+                stream.finish(
+                    HttpStreamStatus::Failed(HttpStreamFailure {
+                        code: RejectCode::SysTransient as u32,
+                        message: "The node of the stream is unavailable.".to_string(),
+                    }),
+                    time,
+                );
+            }
+        }
+        Payload::Reject(context) => stream.finish(
+            HttpStreamStatus::Failed(HttpStreamFailure {
                 code: context.code() as u32,
                 message: context.message().clone(),
-            });
-        }
+            }),
+            time,
+        ),
     }
     open_slot(env, state, id);
-}
-
-/// Applies `update` to `stream`, or explains why the update is invalid.
-fn apply(stream: &mut HttpStream, update: HttpStreamUpdate) -> Result<(), String> {
-    if update.inbox_bytes() > stream.inbox_free() {
-        return Err(format!(
-            "{} bytes do not fit into the {} free inbox bytes",
-            update.inbox_bytes(),
-            stream.inbox_free()
-        ));
-    }
-    if update.sent < stream.sent || update.sent > stream.written() {
-        return Err(format!(
-            "{} request body bytes reported as sent, but {} were sent before and {} written",
-            update.sent,
-            stream.sent,
-            stream.written()
-        ));
-    }
-    let head_received = update.head.is_some();
-    match (&stream.status, head_received) {
-        (HttpStreamStatus::Connecting, false) if !update.data.is_empty() || update.end => {
-            return Err("data before the response head".to_string());
-        }
-        (HttpStreamStatus::Open, true) => return Err("a second response head".to_string()),
-        _ => {}
-    }
-    if let Some(head) = update.head {
-        stream.push_head(head);
-        stream.status = HttpStreamStatus::Open;
-    }
-    stream.push_data(update.data);
-    stream.acknowledge_sent(update.sent);
-    if update.end {
-        stream.status = HttpStreamStatus::Ended;
-    }
-    Ok(())
 }
 
 /// Opens a slot for stream `id` if it is running, has none and its budget
@@ -561,11 +608,15 @@ fn code_replaced_since(state: &ReplicatedState, canister: CanisterId, version: u
 
 /// Upkeep of all streams, once per round:
 ///  - closes the streams of owners that were deleted or stopped, or whose
-///    code was removed or replaced other than by an upgrade, refunding the
-///    budget to the owner;
+///    code was removed or replaced other than by an upgrade, of owners that
+///    did not read or write for [`INACTIVITY_TIMEOUT`], and of nodes that left
+///    the subnet;
+///  - removes streams [`FINISHED_RETENTION`] after they ended or failed;
 ///  - opens slots for running streams that have none, e.g. after a refund
 ///    topped up their budget;
 ///  - fails streams that waited too long for their budget to fund a slot.
+///
+/// Every removal refunds the stream's budget to its owner.
 pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
     let time = state.time();
     let ids: Vec<_> = state
@@ -577,15 +628,20 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
         .collect();
     for id in ids {
         let stream = &state.metadata.subnet_call_context_manager.http_streams[&id];
-        let (owner, owner_version) = (stream.owner, stream.owner_version);
+        let owner = stream.owner;
         let owner_gone = match state.canister_state(&owner) {
             None => true,
             Some(canister) => {
                 canister.status() != CanisterStatusType::Running
-                    || code_replaced_since(state, owner, owner_version)
+                    || code_replaced_since(state, owner, stream.owner_version)
             }
         };
-        if owner_gone {
+        let inactive = time.saturating_duration_since(stream.last_owner_call) >= INACTIVITY_TIMEOUT;
+        let node_left = !env.registry_settings.node_ids.contains(&stream.node);
+        let expired = stream
+            .finished_at
+            .is_some_and(|finished| time.saturating_duration_since(finished) >= FINISHED_RETENTION);
+        if owner_gone || inactive || node_left || expired {
             remove(state, id);
             continue;
         }
@@ -599,11 +655,13 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
         if let Some(since) = stream.unfunded_since
             && time.saturating_duration_since(since) >= UNFUNDED_TIMEOUT
         {
-            stream.unfunded_since = None;
-            stream.status = HttpStreamStatus::Failed(HttpStreamFailure {
-                code: RejectCode::SysTransient as u32,
-                message: "The stream's budget could not fund it for too long.".to_string(),
-            });
+            stream.finish(
+                HttpStreamStatus::Failed(HttpStreamFailure {
+                    code: RejectCode::SysTransient as u32,
+                    message: "The stream's budget could not fund it for too long.".to_string(),
+                }),
+                time,
+            );
         }
     }
 }

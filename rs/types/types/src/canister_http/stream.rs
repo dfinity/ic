@@ -19,18 +19,34 @@ use candid::{CandidType, Decode, Encode};
 use ic_management_canister_types_private::{HttpStreamHead, decoder_config};
 use phantom_newtype::Id;
 use serde::Deserialize;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 pub struct HttpStreamIdTag;
 /// Identifies an HTTP stream on its subnet.
 pub type HttpStreamId = Id<HttpStreamIdTag, u64>;
 
+/// How long a slot may stay unanswered before it times out. An empty update
+/// keeps the slot of a quiet stream from timing out.
+pub const HTTP_STREAM_SLOT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// The most open HTTP streams a subnet can have.
+pub const MAX_HTTP_STREAMS_PER_SUBNET: usize = 1_000;
+
+/// The most bytes of response header names and values a stream accepts.
+pub const MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES: u64 = 48 * 1024;
+
 /// What the node running a stream reports about it in answer to one slot.
+///
+/// Every part can be repeated safely: a head is taken only once, data that was
+/// received before is skipped, and `sent` and `end` are states, not increments.
+/// So the node can report again what an update whose slot timed out carried.
 #[derive(Clone, Eq, PartialEq, Debug, Default, CandidType, Deserialize)]
 pub struct HttpStreamUpdate {
-    /// The response head. Reported once, before any data.
+    /// The response head.
     pub head: Option<HttpStreamHead>,
-    /// The response body bytes received since the previous update.
+    /// The offset of `data` in the response body.
+    pub offset: u64,
+    /// Response body bytes, starting at `offset`.
     #[serde(with = "serde_bytes")]
     pub data: Vec<u8>,
     /// The number of request body bytes sent so far, counted from the start of
@@ -83,6 +99,12 @@ pub struct HttpStreamSync {
     /// request body bytes were reported as sent. A node that lost such a
     /// stream's session cannot resume it.
     pub made_progress: bool,
+    /// Whether the state has the response head.
+    pub head_received: bool,
+    /// The response body bytes the state has.
+    pub received: u64,
+    /// The request body bytes the state has as sent.
+    pub sent: u64,
     /// Request body bytes that were not handed over before, starting at
     /// `outbox_offset` bytes into the body.
     pub outbox: Vec<u8>,
@@ -110,6 +132,7 @@ mod tests {
                     value: "text/event-stream".to_string(),
                 }],
             }),
+            offset: 3,
             data: b"data: 1\n\n".to_vec(),
             sent: 12,
             end: false,

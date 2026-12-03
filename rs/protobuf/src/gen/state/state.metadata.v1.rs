@@ -304,21 +304,6 @@ pub struct HttpStreamHead {
     #[prost(message, repeated, tag = "2")]
     pub headers: ::prost::alloc::vec::Vec<HttpHeader>,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct HttpStreamItem {
-    #[prost(oneof = "http_stream_item::Item", tags = "1, 2")]
-    pub item: ::core::option::Option<http_stream_item::Item>,
-}
-/// Nested message and enum types in `HttpStreamItem`.
-pub mod http_stream_item {
-    #[derive(Clone, PartialEq, ::prost::Oneof)]
-    pub enum Item {
-        #[prost(message, tag = "1")]
-        Head(super::HttpStreamHead),
-        #[prost(bytes, tag = "2")]
-        Data(::prost::alloc::vec::Vec<u8>),
-    }
-}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HttpStreamFailure {
     #[prost(uint32, tag = "1")]
@@ -363,28 +348,40 @@ pub struct HttpStream {
     pub opened_at_nanos: u64,
     #[prost(message, optional, tag = "8")]
     pub status: ::core::option::Option<HttpStreamStatus>,
-    #[prost(message, repeated, tag = "9")]
-    pub inbox: ::prost::alloc::vec::Vec<HttpStreamItem>,
-    #[prost(uint64, tag = "10")]
-    pub inbox_capacity: u64,
+    #[prost(message, optional, tag = "9")]
+    pub head: ::core::option::Option<HttpStreamHead>,
+    /// Response body bytes not yet acknowledged, from offset `acknowledged`.
+    #[prost(bytes = "vec", repeated, tag = "10")]
+    pub inbox: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
     #[prost(uint64, tag = "11")]
-    pub received: u64,
-    #[prost(bytes = "vec", tag = "12")]
-    pub outbox: ::prost::alloc::vec::Vec<u8>,
-    #[prost(uint64, tag = "13")]
-    pub outbox_capacity: u64,
+    pub acknowledged: u64,
+    #[prost(uint64, tag = "12")]
+    pub inbox_capacity: u64,
+    /// Request body bytes not yet reported as sent, from offset `sent`.
+    #[prost(bytes = "vec", repeated, tag = "13")]
+    pub outbox: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
     #[prost(uint64, tag = "14")]
     pub sent: u64,
-    #[prost(bool, tag = "15")]
+    #[prost(uint64, tag = "15")]
+    pub outbox_capacity: u64,
+    #[prost(bool, tag = "16")]
     pub body_complete: bool,
-    #[prost(message, optional, tag = "16")]
+    #[prost(message, optional, tag = "17")]
     pub budget: ::core::option::Option<super::super::queues::v1::Cycles>,
-    #[prost(uint64, optional, tag = "17")]
-    pub slot: ::core::option::Option<u64>,
     #[prost(uint64, optional, tag = "18")]
+    pub slot: ::core::option::Option<u64>,
+    #[prost(uint32, tag = "19")]
+    pub slot_timeouts: u32,
+    #[prost(uint64, tag = "20")]
+    pub last_owner_call_nanos: u64,
+    #[prost(uint64, optional, tag = "21")]
     pub unfunded_since_nanos: ::core::option::Option<u64>,
-    #[prost(uint64, tag = "19")]
+    #[prost(uint64, optional, tag = "22")]
+    pub finished_at_nanos: ::core::option::Option<u64>,
+    #[prost(uint64, tag = "23")]
     pub owner_version: u64,
+    #[prost(bytes = "vec", optional, tag = "24")]
+    pub tag: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReshareChainKeyContext {

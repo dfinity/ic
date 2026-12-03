@@ -100,12 +100,12 @@ impl CanisterHttpPoolManagerImpl {
 
     /// Hands the client the running HTTP streams that this node runs, with the
     /// request body bytes it was not handed before.
-    fn sync_streams(&self, state: &ReplicatedState) {
+    fn sync_streams(&self, state: &ReplicatedState, socks_proxy_addrs: &[String]) {
         let streams = streams_to_sync(
             state,
             self.replica_config.node_id,
             &mut self.handed_body_bytes.borrow_mut(),
-            self.socks_proxy.addrs().as_ref(),
+            socks_proxy_addrs,
         );
         self.http_adapter_shim.lock().unwrap().sync_streams(streams);
     }
@@ -230,6 +230,7 @@ impl CanisterHttpPoolManagerImpl {
         &self,
         state: &ReplicatedState,
         canister_http_pool: &dyn CanisterHttpPool,
+        socks_proxy_addrs: &[String],
     ) {
         let _time = self
             .metrics
@@ -242,9 +243,13 @@ impl CanisterHttpPoolManagerImpl {
             .subnet_call_context_manager
             .canister_http_request_contexts;
 
+        let outcalls = http_requests
+            .values()
+            .filter(|context| context.kind == CanisterHttpContextKind::Outcall)
+            .count();
         self.metrics
             .in_flight_requests
-            .set(http_requests.len().try_into().unwrap());
+            .set(outcalls.try_into().unwrap());
 
         let request_ids_in_pool: BTreeSet<_> = canister_http_pool
             .get_validated_shares()
@@ -261,8 +266,6 @@ impl CanisterHttpPoolManagerImpl {
             .union(&self.requested_id_cache.borrow())
             .cloned()
             .collect();
-
-        let socks_proxy_addrs = self.socks_proxy.addrs();
 
         for (id, context) in http_requests {
             // Only make a request if this node belongs to the request's committee
@@ -281,7 +284,7 @@ impl CanisterHttpPoolManagerImpl {
                     .send(CanisterHttpRequest {
                         id: *id,
                         context: context.clone(),
-                        socks_proxy_addrs: socks_proxy_addrs.as_ref().clone(),
+                        socks_proxy_addrs: socks_proxy_addrs.to_vec(),
                         dispatch_time: state.time(),
                     })
                 {
@@ -594,8 +597,9 @@ impl CanisterHttpPoolManagerImpl {
         // Make any requests that need to be made and create shares from responses
         // that are now available. Streams are synced first, so that the client
         // knows the stream of every slot it is sent.
-        self.sync_streams(&state);
-        self.make_new_requests(&state, canister_http_pool);
+        let socks_proxy_addrs = self.socks_proxy.addrs();
+        self.sync_streams(&state, &socks_proxy_addrs);
+        self.make_new_requests(&state, canister_http_pool, &socks_proxy_addrs);
         change_set.extend(self.create_shares_from_responses(&state));
 
         // Attempt to validate unvalidated shares
@@ -647,19 +651,21 @@ fn streams_to_sync(
         .iter()
         .filter(|(_, stream)| stream.node == own_node && stream.is_running())
         .map(|(id, stream)| {
-            let handed = handed_body_bytes.entry(*id).or_insert(stream.sent);
-            let start = (*handed).max(stream.sent);
+            let handed = handed_body_bytes.entry(*id).or_insert(stream.sent());
+            let start = (*handed).max(stream.sent());
             let outbox: Vec<u8> = stream
                 .outbox()
-                .iter()
-                .skip((start - stream.sent) as usize)
-                .copied()
+                .flat_map(|chunk| chunk.iter().copied())
+                .skip((start - stream.sent()) as usize)
                 .collect();
             *handed = start + outbox.len() as u64;
             HttpStreamSync {
                 id: *id,
                 request: Arc::clone(&stream.request),
                 made_progress: stream.made_progress(),
+                head_received: stream.head().is_some(),
+                received: stream.received(),
+                sent: stream.sent(),
                 outbox,
                 outbox_offset: start,
                 body_complete: stream.body_complete,
@@ -749,6 +755,7 @@ pub mod test {
             HttpStream::new(
                 ic_test_utilities_types::ids::canister_test_id(1),
                 0,
+                None,
                 node,
                 Arc::new(HttpStreamRequest {
                     url: "https://example.com".to_string(),
@@ -783,8 +790,12 @@ pub mod test {
             .http_streams
             .get_mut(&own)
             .unwrap();
-        own_stream.acknowledge_sent(3);
-        own_stream.write(b" world");
+        let sent = HttpStreamUpdate {
+            sent: 3,
+            ..Default::default()
+        };
+        own_stream.apply(sent, UNIX_EPOCH).unwrap();
+        own_stream.write(5, b" world", false).unwrap();
         let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
         assert_eq!(synced[0].outbox, b" world");
         assert_eq!(synced[0].outbox_offset, 5);
@@ -4691,7 +4702,11 @@ pub mod test {
 
                 let canister_http_pool =
                     CanisterHttpPoolImpl::new(MetricsRegistry::new(), no_op_logger());
-                pool_manager.make_new_requests(&pool_manager.latest_state(), &canister_http_pool);
+                pool_manager.make_new_requests(
+                    &pool_manager.latest_state(),
+                    &canister_http_pool,
+                    &pool_manager.socks_proxy.addrs(),
+                );
 
                 // Only the request that is still awaiting a response was dispatched.
                 assert_eq!(

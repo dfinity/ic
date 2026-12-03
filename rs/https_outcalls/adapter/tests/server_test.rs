@@ -1260,7 +1260,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             });
     }
 
-    // Spawn grpc server and return canister http client
     /// Opens a stream and returns the sender of further client messages and the
     /// server messages.
     async fn open_stream(
@@ -1269,26 +1268,24 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         body: &[u8],
         body_end: bool,
     ) -> (
-        futures::channel::mpsc::UnboundedSender<HttpsStreamClientMessage>,
+        futures::channel::mpsc::Sender<HttpsStreamClientMessage>,
         tonic::Streaming<HttpsStreamServerMessage>,
     ) {
-        use https_stream_client_message::Message;
-        let (sender, receiver) = futures::channel::mpsc::unbounded();
-        let send = |message| {
-            sender
-                .unbounded_send(HttpsStreamClientMessage {
-                    message: Some(message),
-                })
-                .unwrap()
-        };
-        send(Message::Open(HttpsStreamOpen {
-            url,
-            headers: vec![],
-            method: HttpMethod::Post as i32,
-            socks_proxy_addrs: vec![],
-            body: body.to_vec(),
-            body_complete: body_end,
-        }));
+        let (mut sender, receiver) = futures::channel::mpsc::channel(16);
+        sender
+            .try_send(HttpsStreamClientMessage {
+                message: Some(https_stream_client_message::Message::Open(
+                    HttpsStreamOpen {
+                        url,
+                        headers: vec![],
+                        method: HttpMethod::Post as i32,
+                        socks_proxy_addrs: vec![],
+                        body: body.to_vec(),
+                        body_complete: body_end,
+                    },
+                )),
+            })
+            .unwrap();
         let messages = client.https_stream(receiver).await.unwrap().into_inner();
         (sender, messages)
     }
@@ -1355,7 +1352,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     async fn test_stream_sends_request_body_as_it_is_written() {
         let url = start_server(CERT_INIT.get_or_init(generate_certs));
         let mut client = spawn_grpc_server(stream_config());
-        let (sender, mut messages) =
+        let (mut sender, mut messages) =
             open_stream(&mut client, format!("https://{url}/echo"), b"hello", false).await;
         use https_stream_server_message::Message;
         // The server echoes the first part before the request body is complete.
@@ -1373,7 +1370,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             https_stream_client_message::Message::BodyEnd(true),
         ] {
             sender
-                .unbounded_send(HttpsStreamClientMessage {
+                .try_send(HttpsStreamClientMessage {
                     message: Some(message),
                 })
                 .unwrap();
@@ -1429,6 +1426,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         );
     }
 
+    // Spawn grpc server and return canister http client
     fn spawn_grpc_server(config: Config) -> HttpsOutcallsServiceClient<Channel> {
         ic_https_outcalls_adapter::start_server(
             &no_op_logger(),

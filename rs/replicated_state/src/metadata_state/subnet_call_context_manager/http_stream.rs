@@ -2,8 +2,9 @@
 //!
 //! See [`ic_types::canister_http::HttpStreamUpdate`] for how a stream's node
 //! reports on it.
+use bytes::Bytes;
 use ic_management_canister_types_private::{
-    HttpHeader, HttpStreamFailure, HttpStreamHead, HttpStreamItem, HttpStreamStatus,
+    HttpHeader, HttpStreamFailure, HttpStreamHead, HttpStreamStatus,
 };
 use ic_protobuf::{
     proxy::{ProxyDecodeError, try_from_option_field},
@@ -13,7 +14,8 @@ use ic_protobuf::{
 use ic_types::{
     CanisterId, NodeId, Time,
     canister_http::{
-        CanisterHttpHeader, CanisterHttpMethod, HttpStreamId, HttpStreamRequest, head_bytes,
+        CanisterHttpHeader, CanisterHttpMethod, HttpStreamId, HttpStreamRequest, HttpStreamUpdate,
+        head_bytes,
     },
     messages::CallbackId,
     node_id_into_protobuf, node_id_try_from_protobuf,
@@ -24,37 +26,61 @@ use std::{collections::VecDeque, sync::Arc};
 /// An HTTP stream: one HTTP request and its response, made by `node`, with
 /// the request body written into the outbox by the owner and the response read
 /// from the inbox by the owner.
+///
+/// The buffers are kept as reference-counted chunks, so that copies of the
+/// state share them.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct HttpStream {
     pub owner: CanisterId,
     /// The owner's canister version when the stream was opened.
     pub owner_version: u64,
+    /// Chosen by the owner at open.
+    pub tag: Option<Vec<u8>>,
     /// The node that runs the stream's HTTP session.
     pub node: NodeId,
     pub request: Arc<HttpStreamRequest>,
     pub opened_at: Time,
     pub status: HttpStreamStatus,
-    /// The response head and body bytes delivered but not yet read. Holds at
-    /// most a head followed by one data item.
-    inbox: VecDeque<HttpStreamItem>,
-    /// The inbox bytes in use, see [`item_bytes`].
-    inbox_bytes: u64,
+    /// The response head, once received. It takes inbox space for the
+    /// lifetime of the stream.
+    head: Option<HttpStreamHead>,
+    /// Response body bytes received but not yet acknowledged, starting at
+    /// body offset `acknowledged`.
+    inbox: VecDeque<Bytes>,
+    acknowledged: u64,
+    received: u64,
     pub inbox_capacity: u64,
-    /// The response body bytes delivered so far.
-    pub received: u64,
-    /// The request body bytes written but not yet reported as sent.
-    outbox: VecDeque<u8>,
+    /// Request body bytes written but not yet reported as sent, starting at
+    /// body offset `sent`.
+    outbox: VecDeque<Bytes>,
+    sent: u64,
+    written: u64,
     pub outbox_capacity: u64,
-    /// The request body bytes reported as sent so far.
-    pub sent: u64,
-    /// Whether the request body is complete, i.e. no more writes are accepted.
+    /// Whether the request body is complete, i.e. no more data is accepted.
     pub body_complete: bool,
     /// The cycles that fund the stream's slots.
     pub budget: Cycles,
     /// The stream's open slot, if any.
     pub slot: Option<CallbackId>,
+    /// How many slots in a row timed out.
+    pub slot_timeouts: u32,
+    /// When the owner last read or wrote.
+    pub last_owner_call: Time,
     /// Since when the stream has been waiting for its budget to fund a slot.
     pub unfunded_since: Option<Time>,
+    /// When the stream ended or failed.
+    pub finished_at: Option<Time>,
+}
+
+/// Why a write was not accepted.
+#[derive(Clone, Eq, PartialEq, Debug)]
+pub enum WriteError {
+    /// The write starts after the end of the body written so far.
+    Gap { written: u64 },
+    /// The body was completed before.
+    Complete,
+    /// The new bytes do not fit into the outbox.
+    Full { free: u64 },
 }
 
 impl HttpStream {
@@ -62,6 +88,7 @@ impl HttpStream {
     pub fn new(
         owner: CanisterId,
         owner_version: u64,
+        tag: Option<Vec<u8>>,
         node: NodeId,
         request: Arc<HttpStreamRequest>,
         opened_at: Time,
@@ -71,24 +98,35 @@ impl HttpStream {
         body_complete: bool,
         budget: Cycles,
     ) -> Self {
+        let written = body.len() as u64;
         Self {
             owner,
             owner_version,
+            tag,
             node,
             request,
             opened_at,
             status: HttpStreamStatus::Connecting,
+            head: None,
             inbox: VecDeque::new(),
-            inbox_bytes: 0,
-            inbox_capacity,
+            acknowledged: 0,
             received: 0,
-            outbox: body.into(),
-            outbox_capacity,
+            inbox_capacity,
+            outbox: if body.is_empty() {
+                VecDeque::new()
+            } else {
+                VecDeque::from([Bytes::from(body)])
+            },
             sent: 0,
+            written,
+            outbox_capacity,
             body_complete,
             budget,
             slot: None,
+            slot_timeouts: 0,
+            last_owner_call: opened_at,
             unfunded_since: None,
+            finished_at: None,
         }
     }
 
@@ -100,37 +138,61 @@ impl HttpStream {
         )
     }
 
+    /// Ends or fails the stream at `time`.
+    pub fn finish(&mut self, status: HttpStreamStatus, time: Time) {
+        self.status = status;
+        self.finished_at = Some(time);
+        self.unfunded_since = None;
+    }
+
     /// Whether the stream got past opening: a response head arrived or request
     /// body bytes were reported as sent.
     pub fn made_progress(&self) -> bool {
-        !matches!(self.status, HttpStreamStatus::Connecting) || self.sent > 0
+        self.head.is_some() || self.sent > 0
     }
 
-    pub fn inbox_bytes(&self) -> u64 {
-        self.inbox_bytes
+    pub fn head(&self) -> Option<&HttpStreamHead> {
+        self.head.as_ref()
     }
 
-    pub fn inbox_free(&self) -> u64 {
-        self.inbox_capacity.saturating_sub(self.inbox_bytes)
+    /// The response body bytes delivered so far.
+    pub fn received(&self) -> u64 {
+        self.received
     }
 
-    pub fn inbox_is_empty(&self) -> bool {
-        self.inbox.is_empty()
+    /// The response body bytes the owner acknowledged.
+    pub fn acknowledged(&self) -> u64 {
+        self.acknowledged
     }
 
-    /// The request body bytes written but not yet reported as sent.
-    pub fn outbox(&self) -> &VecDeque<u8> {
-        &self.outbox
-    }
-
-    pub fn outbox_free(&self) -> u64 {
-        self.outbox_capacity
-            .saturating_sub(self.outbox.len() as u64)
+    /// The request body bytes reported as sent.
+    pub fn sent(&self) -> u64 {
+        self.sent
     }
 
     /// The request body bytes written so far.
     pub fn written(&self) -> u64 {
-        self.sent + self.outbox.len() as u64
+        self.written
+    }
+
+    /// The inbox bytes in use: the head and the unacknowledged data.
+    pub fn inbox_bytes(&self) -> u64 {
+        self.head.as_ref().map_or(0, head_bytes) + (self.received - self.acknowledged)
+    }
+
+    pub fn inbox_free(&self) -> u64 {
+        self.inbox_capacity.saturating_sub(self.inbox_bytes())
+    }
+
+    pub fn outbox_free(&self) -> u64 {
+        self.outbox_capacity
+            .saturating_sub(self.written - self.sent)
+    }
+
+    /// The request body bytes written but not yet reported as sent, starting
+    /// at body offset [`Self::sent`].
+    pub fn outbox(&self) -> impl Iterator<Item = &Bytes> {
+        self.outbox.iter()
     }
 
     /// The buffer bytes the stream reserves.
@@ -138,77 +200,134 @@ impl HttpStream {
         self.inbox_capacity + self.outbox_capacity
     }
 
-    /// Appends `data` to the outbox. The caller checks that it fits.
-    pub fn write(&mut self, data: &[u8]) {
-        self.outbox.extend(data);
+    /// Whether the owner acknowledged everything that was received.
+    pub fn all_acknowledged(&self) -> bool {
+        self.acknowledged == self.received
+    }
+
+    /// Drops the inbox data below body offset `ack` and returns the data from
+    /// there on, at most `max_bytes`, with its offset. An `ack` beyond the data
+    /// received is an error that returns the bytes received.
+    pub fn read(&mut self, ack: u64, max_bytes: u64) -> Result<(u64, Vec<u8>), u64> {
+        if ack > self.received {
+            return Err(self.received);
+        }
+        let mut drop = ack.saturating_sub(self.acknowledged);
+        while drop > 0 {
+            let front = self.inbox.front_mut().expect("received bytes are buffered");
+            if drop >= front.len() as u64 {
+                drop -= front.len() as u64;
+                self.inbox.pop_front();
+            } else {
+                *front = front.slice(drop as usize..);
+                drop = 0;
+            }
+        }
+        self.acknowledged = self.acknowledged.max(ack);
+        let mut data = Vec::new();
+        for chunk in &self.inbox {
+            let take = (max_bytes.saturating_sub(data.len() as u64) as usize).min(chunk.len());
+            data.extend_from_slice(&chunk[..take]);
+            if data.len() as u64 >= max_bytes {
+                break;
+            }
+        }
+        Ok((self.acknowledged, data))
+    }
+
+    /// Accepts `data` written at body offset `offset`: bytes past the end of
+    /// the body written so far are appended if they fit, and bytes already
+    /// written are taken as a repeat. `complete` ends the body.
+    pub fn write(&mut self, offset: u64, data: &[u8], complete: bool) -> Result<(), WriteError> {
+        if offset > self.written {
+            return Err(WriteError::Gap {
+                written: self.written,
+            });
+        }
+        let new = &data[(self.written - offset).min(data.len() as u64) as usize..];
+        if self.body_complete {
+            return if new.is_empty() {
+                Ok(())
+            } else {
+                Err(WriteError::Complete)
+            };
+        }
+        if new.len() as u64 > self.outbox_free() {
+            return Err(WriteError::Full {
+                free: self.outbox_free(),
+            });
+        }
+        if !new.is_empty() {
+            self.outbox.push_back(Bytes::copy_from_slice(new));
+            self.written += new.len() as u64;
+        }
+        self.body_complete = complete;
+        Ok(())
+    }
+
+    /// Applies `update`, or explains why it is invalid: data must not start
+    /// past what was received, must fit into the inbox and must follow the
+    /// head, and the request body cannot have been sent beyond what was
+    /// written.
+    pub fn apply(&mut self, update: HttpStreamUpdate, time: Time) -> Result<(), String> {
+        if update.sent > self.written {
+            return Err(format!(
+                "{} request body bytes reported as sent, but only {} were written",
+                update.sent, self.written
+            ));
+        }
+        if update.offset > self.received {
+            return Err(format!(
+                "data at offset {}, but only {} bytes were received",
+                update.offset, self.received
+            ));
+        }
+        let head = match (&self.head, update.head) {
+            (None, Some(head)) => Some(head),
+            (_, _) => None,
+        };
+        let skip = (self.received - update.offset).min(update.data.len() as u64) as usize;
+        let data = &update.data[skip..];
+        let new_bytes = head.as_ref().map_or(0, head_bytes) + data.len() as u64;
+        if new_bytes > self.inbox_free() {
+            return Err(format!(
+                "{new_bytes} bytes do not fit into the {} free inbox bytes",
+                self.inbox_free()
+            ));
+        }
+        if self.head.is_none() && head.is_none() && (!data.is_empty() || update.end) {
+            return Err("data before the response head".to_string());
+        }
+        if let Some(head) = head {
+            self.head = Some(head);
+            self.status = HttpStreamStatus::Open;
+        }
+        if !data.is_empty() {
+            self.inbox.push_back(Bytes::copy_from_slice(data));
+            self.received += data.len() as u64;
+        }
+        self.acknowledge_sent(update.sent);
+        if update.end {
+            self.finish(HttpStreamStatus::Ended, time);
+        }
+        Ok(())
     }
 
     /// Records that the request body was sent up to `sent` bytes, dropping
-    /// those bytes from the outbox. The caller checks that `sent` lies between
-    /// `self.sent` and `self.written()`.
-    pub fn acknowledge_sent(&mut self, sent: u64) {
-        let newly_sent = sent.saturating_sub(self.sent) as usize;
-        self.outbox.drain(..newly_sent.min(self.outbox.len()));
+    /// those bytes from the outbox.
+    fn acknowledge_sent(&mut self, sent: u64) {
+        let mut drop = sent.saturating_sub(self.sent);
+        while drop > 0 {
+            let front = self.outbox.front_mut().expect("written bytes are buffered");
+            if drop >= front.len() as u64 {
+                drop -= front.len() as u64;
+                self.outbox.pop_front();
+            } else {
+                *front = front.slice(drop as usize..);
+                drop = 0;
+            }
+        }
         self.sent = self.sent.max(sent);
-    }
-
-    /// Appends the response head to the inbox.
-    pub fn push_head(&mut self, head: HttpStreamHead) {
-        self.inbox_bytes += head_bytes(&head);
-        self.inbox.push_back(HttpStreamItem::Head(head));
-    }
-
-    /// Appends response body bytes to the inbox.
-    pub fn push_data(&mut self, data: Vec<u8>) {
-        if data.is_empty() {
-            return;
-        }
-        self.inbox_bytes += data.len() as u64;
-        self.received += data.len() as u64;
-        match self.inbox.back_mut() {
-            Some(HttpStreamItem::Data(buffered)) => buffered.extend(data),
-            _ => self.inbox.push_back(HttpStreamItem::Data(data)),
-        }
-    }
-
-    /// Removes and returns inbox items, oldest first, with at most `max_bytes`
-    /// bytes of data. A head is always returned once it is next.
-    pub fn read(&mut self, max_bytes: u64) -> Vec<HttpStreamItem> {
-        let mut items = Vec::new();
-        let mut data_budget = max_bytes;
-        loop {
-            let chunk = match self.inbox.front_mut() {
-                None => break,
-                Some(HttpStreamItem::Head(_)) => {
-                    let head = self.inbox.pop_front().expect("the front item exists");
-                    self.inbox_bytes -= item_bytes(&head);
-                    items.push(head);
-                    continue;
-                }
-                Some(HttpStreamItem::Data(_)) if data_budget == 0 => break,
-                Some(HttpStreamItem::Data(data)) if data_budget < data.len() as u64 => {
-                    let rest = data.split_off(data_budget as usize);
-                    std::mem::replace(data, rest)
-                }
-                Some(HttpStreamItem::Data(_)) => match self.inbox.pop_front() {
-                    Some(HttpStreamItem::Data(data)) => data,
-                    _ => unreachable!("the front item is data"),
-                },
-            };
-            self.inbox_bytes -= chunk.len() as u64;
-            data_budget -= chunk.len() as u64;
-            items.push(HttpStreamItem::Data(chunk));
-        }
-        items
-    }
-}
-
-/// The inbox bytes an item takes: the header names and values of a head, the
-/// bytes of data.
-pub fn item_bytes(item: &HttpStreamItem) -> u64 {
-    match item {
-        HttpStreamItem::Head(head) => head_bytes(head),
-        HttpStreamItem::Data(data) => data.len() as u64,
     }
 }
 
@@ -234,9 +353,8 @@ fn headers_from_proto(headers: Vec<pb_metadata::HttpHeader>) -> Vec<HttpHeader> 
 
 impl HttpStream {
     pub fn to_proto(&self, id: HttpStreamId) -> pb_metadata::HttpStream {
-        use pb_metadata::{http_stream_item::Item, http_stream_status::Status};
-        let stream = self;
-        let status = match &stream.status {
+        use pb_metadata::http_stream_status::Status;
+        let status = match &self.status {
             HttpStreamStatus::Connecting => Status::Connecting(()),
             HttpStreamStatus::Open => Status::Open(()),
             HttpStreamStatus::Ended => Status::Ended(()),
@@ -247,12 +365,13 @@ impl HttpStream {
         };
         pb_metadata::HttpStream {
             id: id.get(),
-            owner: Some(pb_types::CanisterId::from(stream.owner)),
-            owner_version: stream.owner_version,
-            node: Some(node_id_into_protobuf(stream.node)),
-            url: stream.request.url.clone(),
-            http_method: pb_metadata::HttpMethod::from(&stream.request.method).into(),
-            headers: stream
+            owner: Some(pb_types::CanisterId::from(self.owner)),
+            owner_version: self.owner_version,
+            tag: self.tag.clone(),
+            node: Some(node_id_into_protobuf(self.node)),
+            url: self.request.url.clone(),
+            http_method: pb_metadata::HttpMethod::from(&self.request.method).into(),
+            headers: self
                 .request
                 .headers
                 .iter()
@@ -261,43 +380,38 @@ impl HttpStream {
                     value: header.value.clone(),
                 })
                 .collect(),
-            opened_at_nanos: stream.opened_at.as_nanos_since_unix_epoch(),
+            opened_at_nanos: self.opened_at.as_nanos_since_unix_epoch(),
             status: Some(pb_metadata::HttpStreamStatus {
                 status: Some(status),
             }),
-            inbox: stream
-                .inbox
-                .iter()
-                .map(|item| pb_metadata::HttpStreamItem {
-                    item: Some(match item {
-                        HttpStreamItem::Head(head) => Item::Head(pb_metadata::HttpStreamHead {
-                            status: head.status.into(),
-                            headers: headers_to_proto(&head.headers),
-                        }),
-                        HttpStreamItem::Data(data) => Item::Data(data.clone()),
-                    }),
-                })
-                .collect(),
-            inbox_capacity: stream.inbox_capacity,
-            received: stream.received,
-            outbox: stream.outbox.iter().copied().collect(),
-            outbox_capacity: stream.outbox_capacity,
-            sent: stream.sent,
-            body_complete: stream.body_complete,
-            budget: Some(stream.budget.into()),
-            slot: stream.slot.map(|slot| slot.get()),
-            unfunded_since_nanos: stream
+            head: self.head.as_ref().map(|head| pb_metadata::HttpStreamHead {
+                status: head.status.into(),
+                headers: headers_to_proto(&head.headers),
+            }),
+            inbox: self.inbox.iter().map(|chunk| chunk.to_vec()).collect(),
+            acknowledged: self.acknowledged,
+            inbox_capacity: self.inbox_capacity,
+            outbox: self.outbox.iter().map(|chunk| chunk.to_vec()).collect(),
+            sent: self.sent,
+            outbox_capacity: self.outbox_capacity,
+            body_complete: self.body_complete,
+            budget: Some(self.budget.into()),
+            slot: self.slot.map(|slot| slot.get()),
+            slot_timeouts: self.slot_timeouts,
+            last_owner_call_nanos: self.last_owner_call.as_nanos_since_unix_epoch(),
+            unfunded_since_nanos: self
                 .unfunded_since
+                .map(|time| time.as_nanos_since_unix_epoch()),
+            finished_at_nanos: self
+                .finished_at
                 .map(|time| time.as_nanos_since_unix_epoch()),
         }
     }
-}
 
-impl HttpStream {
     pub fn from_proto(
         stream: pb_metadata::HttpStream,
     ) -> Result<(HttpStreamId, HttpStream), ProxyDecodeError> {
-        use pb_metadata::{http_stream_item::Item, http_stream_status::Status};
+        use pb_metadata::http_stream_status::Status;
         let owner = CanisterId::try_from(
             stream
                 .owner
@@ -324,33 +438,32 @@ impl HttpStream {
             }),
             None => return Err(ProxyDecodeError::MissingField("HttpStream::status")),
         };
-        let mut inbox = VecDeque::new();
-        for item in stream.inbox {
-            inbox.push_back(
-                match item
-                    .item
-                    .ok_or(ProxyDecodeError::MissingField("HttpStreamItem::item"))?
-                {
-                    Item::Head(head) => HttpStreamItem::Head(HttpStreamHead {
-                        status: u16::try_from(head.status).map_err(|err| {
-                            ProxyDecodeError::ValueOutOfRange {
-                                typ: "HttpStreamHead::status",
-                                err: err.to_string(),
-                            }
-                        })?,
-                        headers: headers_from_proto(head.headers),
-                    }),
-                    Item::Data(data) => HttpStreamItem::Data(data),
-                },
-            );
-        }
-        let inbox_bytes = inbox.iter().map(item_bytes).sum();
+        let head = stream
+            .head
+            .map(|head| {
+                Ok::<_, ProxyDecodeError>(HttpStreamHead {
+                    status: u16::try_from(head.status).map_err(|err| {
+                        ProxyDecodeError::ValueOutOfRange {
+                            typ: "HttpStreamHead::status",
+                            err: err.to_string(),
+                        }
+                    })?,
+                    headers: headers_from_proto(head.headers),
+                })
+            })
+            .transpose()?;
+        let inbox: VecDeque<Bytes> = stream.inbox.into_iter().map(Bytes::from).collect();
+        let outbox: VecDeque<Bytes> = stream.outbox.into_iter().map(Bytes::from).collect();
+        let received =
+            stream.acknowledged + inbox.iter().map(|chunk| chunk.len() as u64).sum::<u64>();
+        let written = stream.sent + outbox.iter().map(|chunk| chunk.len() as u64).sum::<u64>();
         let budget: Cycles = try_from_option_field(stream.budget, "HttpStream::budget")?;
         Ok((
             HttpStreamId::from(stream.id),
             HttpStream {
                 owner,
                 owner_version: stream.owner_version,
+                tag: stream.tag,
                 node,
                 request: Arc::new(HttpStreamRequest {
                     url: stream.url,
@@ -368,18 +481,25 @@ impl HttpStream {
                 }),
                 opened_at: Time::from_nanos_since_unix_epoch(stream.opened_at_nanos),
                 status,
+                head,
                 inbox,
-                inbox_bytes,
+                acknowledged: stream.acknowledged,
+                received,
                 inbox_capacity: stream.inbox_capacity,
-                received: stream.received,
-                outbox: stream.outbox.into(),
-                outbox_capacity: stream.outbox_capacity,
+                outbox,
                 sent: stream.sent,
+                written,
+                outbox_capacity: stream.outbox_capacity,
                 body_complete: stream.body_complete,
                 budget,
                 slot: stream.slot.map(CallbackId::from),
+                slot_timeouts: stream.slot_timeouts,
+                last_owner_call: Time::from_nanos_since_unix_epoch(stream.last_owner_call_nanos),
                 unfunded_since: stream
                     .unfunded_since_nanos
+                    .map(Time::from_nanos_since_unix_epoch),
+                finished_at: stream
+                    .finished_at_nanos
                     .map(Time::from_nanos_since_unix_epoch),
             },
         ))
@@ -391,10 +511,15 @@ mod tests {
     use super::*;
     use ic_test_utilities_types::ids::{canister_test_id, node_test_id};
 
+    fn time(nanos: u64) -> Time {
+        Time::from_nanos_since_unix_epoch(nanos)
+    }
+
     fn stream() -> HttpStream {
         HttpStream::new(
             canister_test_id(1),
             5,
+            Some(b"tag".to_vec()),
             node_test_id(2),
             Arc::new(HttpStreamRequest {
                 url: "https://example.com".to_string(),
@@ -404,7 +529,7 @@ mod tests {
                     value: "b".to_string(),
                 }]),
             }),
-            Time::from_nanos_since_unix_epoch(7),
+            time(7),
             100,
             50,
             b"hello".to_vec(),
@@ -423,59 +548,118 @@ mod tests {
         }
     }
 
-    #[test]
-    fn inbox_accounting() {
-        let mut stream = stream();
-        stream.push_head(head());
-        stream.push_data(b"abc".to_vec());
-        stream.push_data(b"defg".to_vec());
-        assert_eq!(stream.inbox_bytes(), 22 + 7);
-        assert_eq!(stream.inbox_free(), 100 - 29);
-        assert_eq!(stream.received, 7);
+    fn update(head: Option<HttpStreamHead>, offset: u64, data: &[u8]) -> HttpStreamUpdate {
+        HttpStreamUpdate {
+            head,
+            offset,
+            data: data.to_vec(),
+            sent: 0,
+            end: false,
+        }
+    }
 
-        assert_eq!(
-            stream.read(2),
-            vec![
-                HttpStreamItem::Head(head()),
-                HttpStreamItem::Data(b"ab".to_vec())
-            ]
-        );
-        assert_eq!(stream.inbox_bytes(), 5);
-        assert_eq!(stream.read(0), vec![]);
-        assert_eq!(
-            stream.read(u64::MAX),
-            vec![HttpStreamItem::Data(b"cdefg".to_vec())]
-        );
-        assert_eq!(stream.inbox_bytes(), 0);
-        assert!(stream.inbox_is_empty());
+    fn outbox(stream: &HttpStream) -> Vec<u8> {
+        stream.outbox().flat_map(|chunk| chunk.to_vec()).collect()
     }
 
     #[test]
-    fn outbox_accounting() {
+    fn updates_are_applied_once_and_in_order() {
         let mut stream = stream();
-        stream.write(b" world");
-        assert_eq!(stream.written(), 11);
-        assert_eq!(stream.outbox_free(), 50 - 11);
-        stream.acknowledge_sent(6);
-        assert_eq!(stream.sent, 6);
         assert_eq!(
-            stream.outbox().iter().copied().collect::<Vec<_>>(),
-            b"world"
+            stream.apply(update(None, 0, b"abc"), time(8)),
+            Err("data before the response head".to_string())
         );
+        stream
+            .apply(update(Some(head()), 0, b"abc"), time(8))
+            .unwrap();
+        assert_eq!(stream.status, HttpStreamStatus::Open);
+        // A repeated update, here with more data, adds only what is new.
+        stream
+            .apply(update(Some(head()), 0, b"abcdefg"), time(9))
+            .unwrap();
+        assert_eq!(stream.received(), 7);
+        assert_eq!(stream.inbox_bytes(), 22 + 7);
+        assert!(stream.apply(update(None, 8, b"x"), time(9)).is_err());
+    }
+
+    #[test]
+    fn reads_acknowledge_by_offset() {
+        let mut stream = stream();
+        stream
+            .apply(update(Some(head()), 0, b"abc"), time(8))
+            .unwrap();
+        stream.apply(update(None, 3, b"defg"), time(8)).unwrap();
+        assert_eq!(stream.read(0, 2), Ok((0, b"ab".to_vec())));
+        // A repeated read returns the same data.
+        assert_eq!(stream.read(0, 2), Ok((0, b"ab".to_vec())));
+        assert_eq!(stream.read(2, 100), Ok((2, b"cdefg".to_vec())));
+        assert_eq!(stream.inbox_bytes(), 22 + 5);
+        assert_eq!(stream.read(7, 100), Ok((7, vec![])));
+        assert!(stream.all_acknowledged());
+        assert_eq!(stream.inbox_free(), 100 - 22);
+        assert_eq!(stream.read(8, 100), Err(7));
+    }
+
+    #[test]
+    fn writes_name_their_offset() {
+        let mut stream = stream();
+        assert_eq!(
+            stream.write(6, b"x", false),
+            Err(WriteError::Gap { written: 5 })
+        );
+        // The end of the body so far, then a repeat that adds nothing.
+        stream.write(5, b" world", false).unwrap();
+        stream.write(5, b" world", false).unwrap();
         assert_eq!(stream.written(), 11);
+        // A repeat that adds bytes appends only those.
+        stream.write(8, b"rld!", true).unwrap();
+        assert_eq!(stream.written(), 12);
+        assert!(stream.body_complete);
+        // A repeat of the completing write is accepted; new bytes are not.
+        stream.write(8, b"rld!", true).unwrap();
+        assert_eq!(stream.write(12, b"?", false), Err(WriteError::Complete));
+        assert_eq!(outbox(&stream), b"hello world!");
+        let sent = HttpStreamUpdate {
+            sent: 7,
+            ..Default::default()
+        };
+        stream.apply(sent, time(8)).unwrap();
+        assert_eq!(outbox(&stream), b"orld!");
+        assert_eq!(stream.outbox_free(), 50 - 5);
+        let too_much = HttpStreamUpdate {
+            sent: 13,
+            ..Default::default()
+        };
+        assert!(stream.apply(too_much, time(8)).is_err());
+    }
+
+    #[test]
+    fn writes_must_fit() {
+        let mut stream = stream();
+        assert_eq!(
+            stream.write(5, &[0; 46], false),
+            Err(WriteError::Full { free: 45 })
+        );
     }
 
     #[test]
     fn proto_round_trip() {
         let mut stream = stream();
-        stream.push_head(head());
-        stream.push_data(b"abc".to_vec());
-        stream.status = HttpStreamStatus::Failed(HttpStreamFailure {
-            code: 2,
-            message: "reset".to_string(),
-        });
+        stream
+            .apply(update(Some(head()), 0, b"abc"), time(8))
+            .unwrap();
+        stream.read(1, 0).unwrap();
+        stream.write(5, b"!", true).unwrap();
+        stream.finish(
+            HttpStreamStatus::Failed(HttpStreamFailure {
+                code: 2,
+                message: "reset".to_string(),
+            }),
+            time(10),
+        );
         stream.slot = Some(CallbackId::from(9));
-        stream.unfunded_since = Some(Time::from_nanos_since_unix_epoch(11));
+        stream.slot_timeouts = 2;
+        stream.unfunded_since = Some(time(11));
         let id = HttpStreamId::from(3);
 
         let (decoded_id, decoded) = HttpStream::from_proto(stream.to_proto(id)).unwrap();
