@@ -7,7 +7,7 @@ use crate::{
     AbortedControllerRecovery, CYCLES_COST_PER_MIGRATION, EventType, MIN_DURATION_UNTIL_FROZEN,
     ManagedMemoryAllocation, RecoveryState, RequestState, ValidationError,
     canister_state::{
-        MethodGuard,
+        CanisterGuard, MethodGuard,
         aborted_controller_recoveries::insert_aborted_controller_recovery,
         events::insert_event,
         requests::{insert_request, list_by, remove_request},
@@ -467,18 +467,23 @@ pub async fn process_all_failed() {
     let Ok(_guard) = MethodGuard::new("failed") else {
         return;
     };
-    let mut tasks = vec![];
     let requests = list_by(|r| matches!(r, RequestState::Failed { .. }));
     if requests.is_empty() {
         return;
     }
     println!("Entering `failed` with {} pending requests", requests.len());
-    for request in requests.iter() {
-        tasks.push(process_failed(request.clone()));
-    }
+    let tasks = requests.into_iter().map(|state| async move {
+        // A manual retry may still be using an earlier recovery record for either
+        // canister. Skip this request until the next tick if either lock is held.
+        let migrated = CanisterGuard::new(state.request().migrated_canister).ok()?;
+        let replaced = CanisterGuard::new(state.request().replaced_canister).ok()?;
+        let result = process_failed(state.clone()).await;
+        // Keep both guards until transition has written the new recovery records.
+        Some((state, result, [migrated, replaced]))
+    });
     let results = join_all(tasks).await;
     let mut success_counter = 0;
-    for (req, res) in zip(requests, results) {
+    for (req, res, _guards) in results.into_iter().flatten() {
         if res.is_success() {
             success_counter += 1;
         }

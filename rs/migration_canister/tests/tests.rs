@@ -82,6 +82,7 @@ enum RetryControllerRecoveryError {
     NotFound(Reserved),
     CallerNotAuthorized(Reserved),
     RetryInProgress(Reserved),
+    RateLimited(Reserved),
     Failed { reason: String },
 }
 

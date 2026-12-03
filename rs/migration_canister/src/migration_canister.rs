@@ -12,7 +12,7 @@ use strum::Display;
 use crate::{
     RequestState, ValidationError,
     canister_state::{
-        CanisterGuard, ValidationGuard,
+        ApiCallGuard, CanisterGuard,
         aborted_controller_recoveries::{
             get_aborted_controller_recovery, num_aborted_controller_recoveries,
             remove_aborted_controller_recovery,
@@ -69,8 +69,7 @@ async fn migrate_canister(args: MigrateCanisterArgs) -> Result<(), Option<Valida
     if migrations_disabled() {
         return Err(Some(ValidationError::MigrationsDisabled(Reserved)));
     }
-    // Prevent too many interleaved validations.
-    let Ok(_guard) = ValidationGuard::new() else {
+    let Some(_guard) = ApiCallGuard::for_validation() else {
         return Err(Some(ValidationError::RateLimited(Reserved)));
     };
     if rate_limited() {
@@ -145,8 +144,10 @@ pub enum RetryControllerRecoveryError {
     NotFound(Reserved),
     /// Only the original controllers of the given canister may retry its controller recovery.
     CallerNotAuthorized(Reserved),
-    /// Another retry of the controller recovery of the given canister is in progress.
+    /// Another retry, automatic recovery, or migration validation holds the canister lock.
     RetryInProgress(Reserved),
+    /// The concurrency limit for migration validations and controller recovery retries is reached.
+    RateLimited(Reserved),
     /// Restoring the original controllers did not succeed, e.g., because the subnet
     /// of the given canister does not have enough memory or a call to the management canister
     /// failed. The controller recovery can be retried later.
@@ -170,11 +171,14 @@ async fn retry_controller_recovery(
             Reserved,
         )));
     }
-    // Prevent concurrent retries for the same canister.
+    // Hold the same lock as automatic recovery through removal of the stored record.
     let Ok(_guard) = CanisterGuard::new(canister_id) else {
         return Err(Some(RetryControllerRecoveryError::RetryInProgress(
             Reserved,
         )));
+    };
+    let Some(_call_guard) = ApiCallGuard::for_recovery_retry() else {
+        return Err(Some(RetryControllerRecoveryError::RateLimited(Reserved)));
     };
     // Controller recovery resumes from the number of changes in canister history recorded
     // when it was aborted (see `controller_recovery` for why it must not start over).
