@@ -3942,9 +3942,8 @@ impl HttpsOutcallsService for SingleResponseAdapter {
         }
     }
 
-    type HttpsStreamStream = futures::stream::Empty<
-        Result<ic_https_outcalls_service::HttpsStreamServerMessage, Status>,
-    >;
+    type HttpsStreamStream =
+        futures::stream::Empty<Result<ic_https_outcalls_service::HttpsStreamServerMessage, Status>>;
 
     async fn https_stream(
         &self,

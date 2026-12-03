@@ -44,14 +44,10 @@ impl AdapterMetrics {
                 "requests_total",
                 "Total number of requests served by adapter",
             ),
-            streams: metrics_registry.int_counter(
-                "streams_total",
-                "Total number of streams served by adapter",
-            ),
-            open_streams: metrics_registry.int_gauge(
-                "open_streams",
-                "Number of streams being served by adapter",
-            ),
+            streams: metrics_registry
+                .int_counter("streams_total", "Total number of streams served by adapter"),
+            open_streams: metrics_registry
+                .int_gauge("open_streams", "Number of streams being served by adapter"),
             requests_socks: metrics_registry.int_counter(
                 "requests_socks_total",
                 "Total number of requests served via a SOCKS proxy",

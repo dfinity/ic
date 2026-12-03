@@ -458,7 +458,10 @@ mod tests {
         assert_eq!(stream.outbox_free(), 50 - 11);
         stream.acknowledge_sent(6);
         assert_eq!(stream.sent, 6);
-        assert_eq!(stream.outbox().iter().copied().collect::<Vec<_>>(), b"world");
+        assert_eq!(
+            stream.outbox().iter().copied().collect::<Vec<_>>(),
+            b"world"
+        );
         assert_eq!(stream.written(), 11);
     }
 

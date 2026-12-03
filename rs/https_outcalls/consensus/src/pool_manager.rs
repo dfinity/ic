@@ -107,10 +107,7 @@ impl CanisterHttpPoolManagerImpl {
             &mut self.handed_body_bytes.borrow_mut(),
             self.socks_proxy.addrs().as_ref(),
         );
-        self.http_adapter_shim
-            .lock()
-            .unwrap()
-            .sync_streams(streams);
+        self.http_adapter_shim.lock().unwrap().sync_streams(streams);
     }
 
     /// Purge shares of responses for requests that have already been processed,
@@ -796,7 +793,11 @@ pub mod test {
         assert_eq!(synced[0].outbox_offset, 11);
 
         // Once the stream is gone, so is its record of handed bytes.
-        state.metadata.subnet_call_context_manager.http_streams.remove(&own);
+        state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .remove(&own);
         assert!(streams_to_sync(&state, own_node, &mut handed, &[]).is_empty());
         assert!(handed.is_empty());
     }

@@ -114,7 +114,10 @@ mod tests {
             sent: 12,
             end: false,
         };
-        assert_eq!(HttpStreamUpdate::decode(&update.encode()), Ok(update.clone()));
+        assert_eq!(
+            HttpStreamUpdate::decode(&update.encode()),
+            Ok(update.clone())
+        );
         assert_eq!(update.inbox_bytes(), 12 + 17 + 9);
     }
 

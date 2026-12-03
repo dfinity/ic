@@ -8,7 +8,9 @@ use ic_types::messages::CallbackId;
 use ic_types::{
     CanisterId, Time,
     batch::CanisterHttpSpent,
-    canister_http::{CanisterHttpContextKind, CanisterHttpRequestContext, HttpStreamId, RefundStatus},
+    canister_http::{
+        CanisterHttpContextKind, CanisterHttpRequestContext, HttpStreamId, RefundStatus,
+    },
 };
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, HTTPOutcalls, NominalCycles,

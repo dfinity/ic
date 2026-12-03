@@ -1,10 +1,10 @@
 use crate::Config;
-use crate::stream::{Outbound, Streams};
 use crate::metrics::{
     AdapterMetrics, LABEL_BODY_RECEIVE_SIZE, LABEL_CONNECT, LABEL_DOWNLOAD,
     LABEL_HEADER_RECEIVE_SIZE, LABEL_HTTP_METHOD, LABEL_REQUEST_HEADERS, LABEL_RESPONSE_HEADERS,
     LABEL_UPLOAD, LABEL_URL_PARSE,
 };
+use crate::stream::{Outbound, Streams};
 use core::convert::TryFrom;
 use futures::TryFutureExt;
 use http::{HeaderName, HeaderValue, Uri, header::USER_AGENT};
@@ -25,8 +25,8 @@ use hyper_util::client::legacy::{
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use ic_https_outcalls_service::{
     CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod,
-    HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
-    HttpsStreamClientMessage, https_outcalls_service_server::HttpsOutcallsService,
+    HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, HttpsStreamClientMessage,
+    https_outcall_result, https_outcalls_service_server::HttpsOutcallsService,
 };
 use ic_logger::{ReplicaLogger, debug, info};
 use ic_metrics::MetricsRegistry;

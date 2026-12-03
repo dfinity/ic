@@ -64,6 +64,11 @@ message HttpsStreamOpen {
   repeated HttpHeader headers = 2;
   HttpMethod method = 3;
   repeated string socks_proxy_addrs = 4;
+  // The first request body bytes.
+  bytes body = 5;
+  // Whether `body` is the whole request body. Its length is then sent as the
+  // content length.
+  bool body_complete = 6;
 }
 
 message HttpsStreamClientMessage {

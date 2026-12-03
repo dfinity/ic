@@ -17,7 +17,7 @@ use crate::rpc_server::{
 use futures::{SinkExt, channel::mpsc as futures_mpsc};
 use http::{HeaderMap, Method, Uri};
 use http_body_util::BodyExt;
-use hyper::body::{Body, Bytes, Frame, Incoming};
+use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper_rustls::HttpsConnector;
 use hyper_socks2::SocksConnector;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
@@ -51,6 +51,8 @@ const OUTBOUND_CAPACITY: usize = 16;
 pub(crate) struct ChannelBody {
     chunks: mpsc::UnboundedReceiver<Bytes>,
     sent: Arc<watch::Sender<u64>>,
+    /// The length of the body, if it was complete when the attempt started.
+    len: Option<u64>,
 }
 
 impl Body for ChannelBody {
@@ -71,6 +73,17 @@ impl Body for ChannelBody {
             Poll::Pending => Poll::Pending,
         }
     }
+
+    fn is_end_stream(&self) -> bool {
+        self.len == Some(0)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self.len {
+            Some(len) => SizeHint::with_exact(len),
+            None => SizeHint::default(),
+        }
+    }
 }
 
 /// The request body received from the replica so far, fed to the body of the
@@ -86,11 +99,16 @@ struct BodyFeed {
 }
 
 impl BodyFeed {
-    fn connecting() -> Self {
-        Self {
+    fn connecting(body: Vec<u8>, complete: bool) -> Self {
+        let mut feed = Self {
             replay: Some(Vec::new()),
             ..Default::default()
+        };
+        if !body.is_empty() {
+            feed.push(Bytes::from(body));
         }
+        feed.complete = complete;
+        feed
     }
 
     fn push(&mut self, chunk: Bytes) {
@@ -115,9 +133,17 @@ impl BodyFeed {
         }
         // Without a sender the body ends after the chunks so far.
         self.current = (!self.complete).then_some(sender);
+        let len = self.complete.then(|| {
+            self.replay
+                .iter()
+                .flatten()
+                .map(|chunk| chunk.len() as u64)
+                .sum()
+        });
         ChannelBody {
             chunks,
             sent: Arc::clone(sent),
+            len,
         }
     }
 
@@ -171,7 +197,10 @@ impl Streams {
 
     /// Serves a stream: runs its request in the background and returns the
     /// messages for the replica.
-    pub(crate) fn serve(self: &Arc<Self>, inbound: Streaming<HttpsStreamClientMessage>) -> Outbound {
+    pub(crate) fn serve(
+        self: &Arc<Self>,
+        inbound: Streaming<HttpsStreamClientMessage>,
+    ) -> Outbound {
         let (outbound, receiver) = futures_mpsc::channel(OUTBOUND_CAPACITY);
         let streams = Arc::clone(self);
         tokio::spawn(async move { streams.run(inbound, outbound).await });
@@ -205,14 +234,21 @@ impl Streams {
         let head = match self.request_head(&open) {
             Ok(head) => head,
             Err(err) => {
-                let _ = send(&mut outbound, server_message(https_stream_server_message::Message::Error(err))).await;
+                let _ = send(
+                    &mut outbound,
+                    server_message(https_stream_server_message::Message::Error(err)),
+                )
+                .await;
                 return;
             }
         };
 
         // Passes the request body on, and notices when the replica ends the
         // stream.
-        let feed = Arc::new(Mutex::new(BodyFeed::connecting()));
+        let feed = Arc::new(Mutex::new(BodyFeed::connecting(
+            open.body.clone(),
+            open.body_complete,
+        )));
         let (ended, mut stream_ended) = oneshot::channel::<()>();
         let forwarder = tokio::spawn({
             let feed = Arc::clone(&feed);
@@ -301,7 +337,10 @@ impl Streams {
             status: response.status().as_u16() as u32,
             headers,
         });
-        if send(&mut outbound, server_message(head_message)).await.is_err() {
+        if send(&mut outbound, server_message(head_message))
+            .await
+            .is_err()
+        {
             return;
         }
 
@@ -519,10 +558,12 @@ fn server_message(message: https_stream_server_message::Message) -> HttpsStreamS
 }
 
 fn error(kind: CanisterHttpErrorKind, message: String) -> HttpsStreamServerMessage {
-    server_message(https_stream_server_message::Message::Error(CanisterHttpError {
-        kind: kind as i32,
-        message,
-    }))
+    server_message(https_stream_server_message::Message::Error(
+        CanisterHttpError {
+            kind: kind as i32,
+            message,
+        },
+    ))
 }
 
 async fn send(
