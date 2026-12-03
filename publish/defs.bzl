@@ -142,12 +142,12 @@ def _artifact_bundle_impl(ctx):
         },
         outputs = [bundle_root],
         tools = [ctx.executable._sha256],
-        # The bundle is a tree artifact whose children are absolute symlinks into the
-        # execroot (see `ln -s` below). Such symlinks only resolve on the machine that
-        # produced them, so the action must neither run remotely nor be served from the
-        # remote cache: either would materialize dangling symlinks under
-        # Build-without-the-Bytes (BwoB). Setting this here applies to every artifact_bundle
-        # target, so callers don't need `tags = ["no-remote"]` on each one.
+        # The bundle holds copies of its inputs (see `cp` below) and is built locally: under
+        # Build-without-the-Bytes (BwoB), symlinks to the inputs or a bundle from the remote
+        # cache would get remote metadata, which `bazel run` distrusts for the runfiles of
+        # the uploader (.github/actions/upload-artifacts runs it with --check_up_to_date).
+        # Setting this here applies to every artifact_bundle target, so callers don't need
+        # `tags = ["no-remote"]` on each one.
         execution_requirements = {"no-remote": ""},
         command = """
         set -euo pipefail
@@ -163,7 +163,7 @@ def _artifact_bundle_impl(ctx):
             {sha256} "$input" "$output"
             cat "$output" >> "$out_checksums"
             echo " $(basename $input)" >> "$out_checksums"
-            ln -s "$( realpath "$input" )" "$outdir/$(basename $input)"
+            cp "$input" "$outdir/$(basename "$input")"
         done
 
         sort -o "$out_checksums" -k 2 "$out_checksums"
@@ -173,8 +173,8 @@ def _artifact_bundle_impl(ctx):
     # Return the output file
     return [DefaultInfo(files = depset([bundle_root]))]
 
-# A rule that re-exports symlinks to all the inputs as well
-# as an extra file 'SHA256SUMS' containing the checksums of inputs.
+# A rule that bundles copies of all the inputs together with
+# an extra file 'SHA256SUMS' containing the checksums of inputs.
 artifact_bundle = rule(
     implementation = _artifact_bundle_impl,
     attrs = {
