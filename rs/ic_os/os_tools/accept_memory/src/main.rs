@@ -8,9 +8,9 @@
 //!
 //! This service claims memory in chunks and locks them in RAM, until little is left unaccepted:
 //! as the accepted free memory runs out, the kernel accepts more to back each chunk. It then
-//! releases all of it, now accepted, back to the kernel. Its workers run only on otherwise idle
-//! CPUs, and a few suffice, as the host accepts memory at a fixed rate however many vCPUs ask.
-//! It leaves a reserve unaccepted, for other processes to allocate in the meantime, and stops
+//! releases all of it, now accepted, back to the kernel. It runs at the lowest normal priority,
+//! with a few workers, which suffice as the host accepts memory at a fixed rate however many vCPUs
+//! ask. It leaves a reserve unaccepted, for other processes to allocate in the meantime, and stops
 //! early, releasing all of it, if
 //!
 //! * other processes stall on memory;
@@ -119,6 +119,9 @@ fn run(args: &Args) -> Result<()> {
     };
     let result = thread::scope(|scope| {
         let claim = &claim;
+        // The workers run at the service's niceness, as this thread does, not at the idle
+        // scheduling policy: releasing memory waits for any worker that is locking memory (see
+        // `LockedChunk::new`), and a busy guest might not run an idle worker for a long time.
         let workers: Vec<_> = (0..args.workers)
             .map(|id| scope.spawn(move || claim.work(id)))
             .collect();
@@ -163,12 +166,6 @@ struct Claim {
 impl Claim {
     /// Claims chunks until there is little left unaccepted, or the supervisor stops it.
     fn work(&self, id: u64) -> Result<()> {
-        if let Err(err) = run_only_when_idle() {
-            log(format!(
-                "worker {id}: failed to switch to the idle scheduling policy, running at the \
-                 service's niceness instead: {err}"
-            ));
-        }
         let result = self.claim_chunks(id);
         if result.is_err() {
             self.stop.store(true, Ordering::Relaxed);
@@ -265,24 +262,6 @@ fn supervise(
             return Ok(());
         }
     }
-}
-
-/// Moves the calling thread to the idle scheduling policy, so that it runs only on CPUs that
-/// nothing else needs.
-#[cfg(target_os = "linux")]
-fn run_only_when_idle() -> std::io::Result<()> {
-    let param = libc::sched_param { sched_priority: 0 };
-    // SAFETY: `param` is a valid `sched_param`, and PID 0 is the calling thread.
-    if unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &param) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn run_only_when_idle() -> std::io::Result<()> {
-    Ok(())
 }
 
 /// Logs to the journal and the console, with the time since boot.

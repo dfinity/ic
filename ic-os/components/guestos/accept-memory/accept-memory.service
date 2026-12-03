@@ -4,8 +4,7 @@ Description=Accept all of a TEE guest's memory in the background
 ConditionKernelCommandLine=dfinity.tee
 
 [Service]
-# In the background (`simple`), as it takes minutes. Its workers switch themselves to the idle
-# scheduling policy; the rest of it stays responsive enough to release memory under pressure.
+# In the background (`simple`), as it takes minutes, and at the lowest normal priority.
 Type=simple
 ExecStart=/opt/ic/bin/accept_memory
 Nice=19
