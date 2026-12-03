@@ -7,7 +7,7 @@ use crate::common::constants::STATUS_COMPLETED;
 use crate::common::storage::types::RosettaBlock;
 use crate::common::types::OperationType;
 use crate::common::{
-    constants::{NODE_VERSION, ROSETTA_VERSION},
+    constants::{API_VERSION, NODE_VERSION},
     storage::storage_client::StorageClient,
     types::Error,
     utils::utils::{
@@ -43,7 +43,7 @@ pub fn network_list(ledger_ids: &[Principal]) -> NetworkListResponse {
 pub fn network_options(ledger_id: &Principal) -> NetworkOptionsResponse {
     NetworkOptionsResponse {
         version: Version {
-            rosetta_version: ROSETTA_VERSION.to_string(),
+            rosetta_version: API_VERSION.to_string(),
             node_version: NODE_VERSION.to_string(),
             middleware_version: None,
             metadata: None,
