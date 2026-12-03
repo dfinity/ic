@@ -60,9 +60,9 @@ rust_test_suite(
         "//rs/nervous_system/integration_tests:nervous_system_integration_tests",
         "@crate_index//:candid",
         "@crate_index//:ic-management-canister-types",
-        "@crate_index//:jiff",
         "@crate_index//:serde",
         "@crate_index//:serde_json",
+        "@crate_index//:time",
         "@crate_index//:tokio",
     ] + select({
         "@rules_rust//rust/platform:wasm32-unknown-unknown": [],

@@ -44,7 +44,6 @@ use crate::driver::{
     test_setup::GroupSetup,
 };
 use crate::util::{block_on, rfc3339::to_rfc3339};
-use jiff::Timestamp;
 use slog::{Logger, info, warn};
 use std::{
     borrow::Cow,
@@ -53,6 +52,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use time::{OffsetDateTime, macros::format_description};
 
 /// Map from an unallowed log phrase to its set of exclusion phrases, as stored
 /// in `SystemTestGroup::unallowed_log_patterns`.
@@ -156,8 +156,13 @@ fn check_elasticsearch(
             return None;
         }
     };
-    let hits =
-        fetch_elasticsearch_lines(logger, group_name, start_time, Timestamp::now(), patterns)?;
+    let hits = fetch_elasticsearch_lines(
+        logger,
+        group_name,
+        start_time,
+        OffsetDateTime::now_utc(),
+        patterns,
+    )?;
     if hits.is_empty() {
         return None;
     }
@@ -392,8 +397,16 @@ fn render_realtime_timestamp(realtime_us: Option<&str>) -> String {
     };
     raw.parse::<i64>()
         .ok()
-        .and_then(|micros| Timestamp::from_microsecond(micros).ok())
-        .map(|timestamp| format!("{timestamp:.6}"))
+        .and_then(|micros| {
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()
+        })
+        .and_then(|timestamp| {
+            timestamp
+                .format(format_description!(
+                    "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z"
+                ))
+                .ok()
+        })
         .unwrap_or_else(|| raw.to_string())
 }
 
@@ -451,8 +464,8 @@ fn panic_with_report(group_name: &str, report: &str) -> ! {
 fn fetch_elasticsearch_lines(
     logger: &Logger,
     group_name: &str,
-    start_time: Timestamp,
-    end_time: Timestamp,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     patterns: &UnallowedLogPatterns,
 ) -> Option<Vec<LogLine>> {
     let body = elasticsearch_search_body(group_name, start_time, end_time, patterns);
@@ -532,8 +545,8 @@ fn fetch_elasticsearch_lines(
 /// The ElasticSearch search request body of [`fetch_elasticsearch_lines`].
 fn elasticsearch_search_body(
     group_name: &str,
-    start_time: Timestamp,
-    end_time: Timestamp,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     patterns: &UnallowedLogPatterns,
 ) -> serde_json::Value {
     // One `should` clause per pattern: match_phrase on the pattern, minus match_phrase on
@@ -946,8 +959,8 @@ mod tests {
             "panicked".to_string(),
             BTreeSet::from(["canister".to_string()]),
         )]);
-        let start = Timestamp::from_nanosecond(1_709_164_800_000_000_000).unwrap();
-        let end = Timestamp::from_nanosecond(1_709_168_523_123_456_789).unwrap();
+        let start = OffsetDateTime::from_unix_timestamp_nanos(1_709_164_800_000_000_000).unwrap();
+        let end = OffsetDateTime::from_unix_timestamp_nanos(1_709_168_523_123_456_789).unwrap();
         assert_eq!(
             elasticsearch_search_body("group", start, end, &patterns),
             serde_json::json!({
@@ -989,7 +1002,7 @@ mod tests {
                 "2024-02-29T00:00:00.123456780+00:00",
             ),
         ] {
-            let time = Timestamp::from_nanosecond(nanos).unwrap();
+            let time = OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap();
             let body = elasticsearch_search_body("group", time, time, &patterns);
             let range = &body["query"]["bool"]["must"][1]["range"]["timestamp"];
             assert_eq!(range["gte"], expected);

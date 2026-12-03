@@ -77,7 +77,6 @@ icp-ledger = { path = "../../ledger_suite/icp" }
 icrc-ledger-types = { path = "../../../packages/icrc-ledger-types" }
 inotify = { workspace = true }
 itertools = { workspace = true }
-jiff = { workspace = true }
 lazy_static = { workspace = true }
 libc = { workspace = true }
 macaddr = { workspace = true }
@@ -104,7 +103,7 @@ slog-term = { workspace = true }
 ssh2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["macros", "parsing"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }

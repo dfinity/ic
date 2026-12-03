@@ -1,56 +1,69 @@
 //! RFC 3339 formatting of timestamps in UTC. Fractional seconds have 3, 6 or 9 digits, whichever
 //! is the fewest that represent the timestamp exactly, and are omitted when they are zero.
 
-use jiff::{Timestamp, tz::Offset};
 use serde::{Deserialize, Deserializer, Serializer, de::Error};
+use time::{
+    OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339, macros::format_description,
+};
 
 /// Formats `timestamp` with a `+00:00` offset, e.g. `2024-02-29T01:02:03.123+00:00`.
-pub fn to_rfc3339(timestamp: Timestamp) -> String {
-    format!(
-        "{:.*}",
-        fraction_digits(timestamp),
-        timestamp.display_with_offset(Offset::UTC)
-    )
+pub fn to_rfc3339(timestamp: OffsetDateTime) -> String {
+    format!("{}+00:00", utc_date_time(timestamp))
 }
 
 /// Formats `timestamp` with a `Z` offset, e.g. `2024-02-29T01:02:03.123Z`.
-pub fn to_rfc3339_zulu(timestamp: Timestamp) -> String {
-    format!("{:.*}", fraction_digits(timestamp), timestamp)
+pub fn to_rfc3339_zulu(timestamp: OffsetDateTime) -> String {
+    format!("{}Z", utc_date_time(timestamp))
 }
 
-fn fraction_digits(timestamp: Timestamp) -> usize {
-    match timestamp.as_nanosecond().rem_euclid(1_000_000_000) {
-        0 => 0,
-        nanos if nanos % 1_000_000 == 0 => 3,
-        nanos if nanos % 1_000 == 0 => 6,
-        _ => 9,
+/// The date and time of `timestamp` in UTC, without the offset.
+fn utc_date_time(timestamp: OffsetDateTime) -> String {
+    let timestamp = timestamp.to_offset(UtcOffset::UTC);
+    let seconds = timestamp
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]"
+        ))
+        .expect("a date-time in the supported range can be formatted");
+    match timestamp.nanosecond() {
+        0 => seconds,
+        nanos if nanos % 1_000_000 == 0 => format!("{seconds}.{:03}", nanos / 1_000_000),
+        nanos if nanos % 1_000 == 0 => format!("{seconds}.{:06}", nanos / 1_000),
+        nanos => format!("{seconds}.{nanos:09}"),
     }
 }
 
-/// Serializes a [`Timestamp`] with [`to_rfc3339_zulu`] and deserializes it from RFC 3339 with
-/// any offset. For use with `#[serde(with = "...")]`.
+/// Parses an RFC 3339 timestamp with any offset into UTC.
+fn parse(timestamp: &str) -> Result<OffsetDateTime, String> {
+    OffsetDateTime::parse(timestamp, &Rfc3339)
+        .map_err(|err| err.to_string())?
+        .checked_to_offset(UtcOffset::UTC)
+        .ok_or_else(|| format!("{timestamp} is out of range in UTC"))
+}
+
+/// Serializes an [`OffsetDateTime`] with [`to_rfc3339_zulu`] and deserializes it into UTC from
+/// RFC 3339 with any offset. For use with `#[serde(with = "...")]`.
 pub mod zulu {
     use super::*;
 
     pub fn serialize<S: Serializer>(
-        timestamp: &Timestamp,
+        timestamp: &OffsetDateTime,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&to_rfc3339_zulu(*timestamp))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(D::Error::custom)
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<OffsetDateTime, D::Error> {
+        parse(&String::deserialize(deserializer)?).map_err(D::Error::custom)
     }
 
-    /// The same for an `Option<Timestamp>`, with `None` as `null`.
+    /// The same for an `Option<OffsetDateTime>`, with `None` as `null`.
     pub mod option {
         use super::*;
 
         pub fn serialize<S: Serializer>(
-            timestamp: &Option<Timestamp>,
+            timestamp: &Option<OffsetDateTime>,
             serializer: S,
         ) -> Result<S::Ok, S::Error> {
             match timestamp {
@@ -61,9 +74,9 @@ pub mod zulu {
 
         pub fn deserialize<'de, D: Deserializer<'de>>(
             deserializer: D,
-        ) -> Result<Option<Timestamp>, D::Error> {
+        ) -> Result<Option<OffsetDateTime>, D::Error> {
             Option::<String>::deserialize(deserializer)?
-                .map(|timestamp| timestamp.parse().map_err(D::Error::custom))
+                .map(|timestamp| parse(&timestamp).map_err(D::Error::custom))
                 .transpose()
         }
     }
@@ -98,9 +111,23 @@ mod tests {
                 "1969-12-31T23:59:59.999Z",
             ),
         ] {
-            let timestamp = Timestamp::from_nanosecond(nanos).unwrap();
+            let timestamp = OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap();
             assert_eq!(to_rfc3339(timestamp), rfc3339);
             assert_eq!(to_rfc3339_zulu(timestamp), zulu);
         }
+    }
+
+    #[test]
+    fn formats_in_utc() {
+        let timestamp = OffsetDateTime::parse("2024-02-29T03:02:03.5+02:00", &Rfc3339).unwrap();
+        assert_eq!(to_rfc3339_zulu(timestamp), "2024-02-29T01:02:03.500Z");
+    }
+
+    #[test]
+    fn parses_into_utc() {
+        let timestamp = parse("9999-12-31T22:59:59.5-01:00").unwrap();
+        assert_eq!(timestamp.offset(), UtcOffset::UTC);
+        assert_eq!(to_rfc3339_zulu(timestamp), "9999-12-31T23:59:59.500Z");
+        assert!(parse("9999-12-31T23:00:00-01:00").is_err());
     }
 }

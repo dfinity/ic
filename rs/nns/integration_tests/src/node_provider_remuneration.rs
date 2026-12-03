@@ -1075,14 +1075,13 @@ fn calculate_expected_rewards_days(
     end_rewards_timestamp: u64,
 ) -> u64 {
     let utc_date = |timestamp_seconds: u64| {
-        jiff::Timestamp::from_second(timestamp_seconds as i64)
+        time::OffsetDateTime::from_unix_timestamp(timestamp_seconds as i64)
             .unwrap()
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .date()
     };
     let rewards_start_date = utc_date(start_rewards_timestamp);
     let reward_end_date = utc_date(end_rewards_timestamp - ONE_DAY_SECONDS);
-    (reward_end_date - rewards_start_date).get_days() as u64 + 1
+    (reward_end_date - rewards_start_date).whole_days() as u64 + 1
 }
 
 // Helper function to add a node and return its NodeId

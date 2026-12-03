@@ -393,7 +393,8 @@ pub fn tecdsa_performance_test(env: TestEnv, apply_network_settings: bool) {
             "Minimal expected number of success calls {}", min_expected_success_calls,
         );
 
-        let timestamp = ic_system_test_driver::util::rfc3339::to_rfc3339(jiff::Timestamp::now());
+        let timestamp =
+            ic_system_test_driver::util::rfc3339::to_rfc3339(time::OffsetDateTime::now_utc());
 
         let benchmark_name = std::env::var("BENCHMARK_NAME").unwrap_or_else(|e| {
             error!(

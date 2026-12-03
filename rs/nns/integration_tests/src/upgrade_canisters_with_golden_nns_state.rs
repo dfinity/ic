@@ -748,18 +748,18 @@ mod sanity_check {
 
     // E.g. passing 2025-12-31 returns 2026-01-01.
     fn next_date(date: &DateUtc) -> DateUtc {
-        let date = jiff::civil::Date::new(
-            i16::try_from(date.year).unwrap(),
-            i8::try_from(date.month).unwrap(),
-            i8::try_from(date.day).unwrap(),
+        let date = time::Date::from_calendar_date(
+            i32::try_from(date.year).unwrap(),
+            time::Month::try_from(u8::try_from(date.month).unwrap()).unwrap(),
+            u8::try_from(date.day).unwrap(),
         )
         .unwrap();
 
-        let result = date.tomorrow().unwrap();
+        let result = date.next_day().unwrap();
 
         DateUtc {
             year: result.year() as u32,
-            month: result.month() as u32,
+            month: u8::from(result.month()) as u32,
             day: result.day() as u32,
         }
     }

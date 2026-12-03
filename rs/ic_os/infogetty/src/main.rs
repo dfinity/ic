@@ -11,7 +11,6 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use jiff::Timestamp;
 use libsystemd::logging::{Priority, journal_print};
 use netdev::Interface;
 use nix::unistd::Group;
@@ -22,6 +21,7 @@ use rustix::process::{getpid, ioctl_tiocsctty};
 use rustix::stdio::{dup2_stderr, dup2_stdin, dup2_stdout, stdin};
 use rustix::termios::{QueueSelector, tcflush, tcgetsid, tcsetpgrp};
 use signal_hook::consts::SIGHUP;
+use time::{OffsetDateTime, macros::format_description};
 
 const LIMITED_CONSOLE_USER: &str = "limited-console";
 
@@ -120,9 +120,11 @@ fn display_info(wait_for_keypress: bool) -> Result<()> {
 
 fn refresh_loop(wait_for_keypress: bool) -> Result<()> {
     loop {
-        let timestamp = Timestamp::now()
-            .strftime("%Y-%m-%d %H:%M:%S GMT")
-            .to_string();
+        let timestamp = OffsetDateTime::now_utc()
+            .format(format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second] GMT"
+            ))
+            .context("Failed to format the time")?;
         let prompt = wait_for_keypress.then(|| "Press ENTER to activate console".to_string());
 
         let mut screen = String::new();

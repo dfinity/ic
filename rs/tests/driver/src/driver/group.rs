@@ -38,7 +38,6 @@ use crate::driver::{
 use anyhow::{Result, bail};
 use clap::Parser;
 use itertools::Itertools;
-use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use slog::{Logger, debug, info, trace};
@@ -48,6 +47,7 @@ use std::{
     iter::once,
     time::Duration,
 };
+use time::OffsetDateTime;
 use tokio::runtime::{Builder, Handle, Runtime};
 
 const DEFAULT_TIMEOUT_PER_TEST: Duration = Duration::from_secs(60 * 10); // 10 minutes
@@ -224,11 +224,11 @@ impl TestEnvAttribute for SetupResult {
 }
 
 /// The time at which the test group started, persisted during setup so that teardown tasks
-/// (which run in separate child processes where `Timestamp::now()` would otherwise reflect only
+/// (which run in separate child processes where `OffsetDateTime::now_utc()` would otherwise reflect only
 /// the teardown process start) can query log backends for the full test duration.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct GroupStartTime(
-    #[serde(with = "crate::util::rfc3339::zulu")] pub(crate) Timestamp,
+    #[serde(with = "crate::util::rfc3339::zulu")] pub(crate) OffsetDateTime,
 );
 
 impl TestEnvAttribute for GroupStartTime {
@@ -808,7 +808,7 @@ impl SystemTestGroup {
     fn make_plan(self, rh: &Handle, group_ctx: GroupContext) -> Result<Plan<Box<dyn Task>>> {
         let logger = group_ctx.logger();
         debug!(logger, "SystemTestGroup.make_plan");
-        let start_time = Timestamp::now();
+        let start_time = OffsetDateTime::now_utc();
 
         let quiet = group_ctx.quiet;
 
@@ -1481,7 +1481,8 @@ mod tests {
                 r#""2024-02-29T01:02:03.123456789Z""#,
             ),
         ] {
-            let start_time = GroupStartTime(Timestamp::from_nanosecond(nanos).unwrap());
+            let start_time =
+                GroupStartTime(OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap());
             assert_eq!(serde_json::to_string(&start_time).unwrap(), json);
             assert_eq!(
                 serde_json::from_str::<GroupStartTime>(json).unwrap().0,
