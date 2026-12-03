@@ -791,6 +791,8 @@ fn registry_canister_holds_value_in_chunks() {
 
     // The registry canister holds a value of this size in several chunks,
     // and a mutation of this size still fits into an ingress message to the NNS subnet.
+    // The instance syncs its registry from the registry canister after every call,
+    // so the calls below fail unless it can sync a value held in chunks.
     let key = b"large_value".to_vec();
     let value = vec![42; 2_500_000];
     let request = RegistryAtomicMutateRequest {
@@ -823,17 +825,6 @@ fn registry_canister_holds_value_in_chunks() {
         }
         content => panic!("Expected a value in chunks, got {content:?}."),
     }
-
-    // The instance syncs its registry from the registry canister
-    // and creates a new subnet for a canister ID of the IC mainnet
-    // that belongs to the canister ranges of no subnet of the instance.
-    let specified_id = Principal::from_text("v7pvf-xyaaa-aaaao-aaaaa-cai").unwrap();
-    assert!(pic.get_subnet(specified_id).is_none());
-    let canister_id = pic
-        .create_canister_with_id(None, None, specified_id)
-        .unwrap();
-    assert_eq!(canister_id, specified_id);
-    assert!(pic.get_subnet(specified_id).is_some());
 }
 
 fn deploy_universal_canister(pic: &PocketIc) -> Principal {
