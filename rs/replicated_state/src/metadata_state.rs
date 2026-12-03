@@ -9,6 +9,7 @@ use self::subnet_schedule::SubnetSchedule;
 use crate::CanisterQueues;
 use crate::CanisterState;
 use crate::CheckpointLoadingMetrics;
+use crate::NoOpUpgradePermitMetrics;
 use crate::UpgradePermitMetrics;
 use ic_base_types::{CanisterId, SnapshotId};
 use ic_btc_replica_types::BlockBlob;
@@ -2411,6 +2412,24 @@ impl UpgradeState {
                 }
             }
         }
+    }
+
+    /// Total reboot slots held, by staying and leaving members alike.
+    pub fn slots_in_use(&self) -> usize {
+        self.unauthorized_upgrade_requests.len() + self.rebooting_nodes.len()
+    }
+
+    /// Slots in use after applying the given block actions at `height`.
+    pub fn slots_in_use_after(&self, actions: &[UpgradePermitAction], height: Height) -> usize {
+        let mut next = self.clone();
+        next.apply(
+            actions,
+            height,
+            &ic_logger::no_op_logger(),
+            &NoOpUpgradePermitMetrics,
+        );
+
+        next.slots_in_use()
     }
 }
 

@@ -476,7 +476,7 @@ mod crypto_hash_stability {
     /// Test stability of UpgradeAuthorizationShare hash output
     #[test]
     fn upgrade_authorization_share_stability() {
-        let data: UpgradeAuthorizationShare = Signed {
+        let data = UpgradeAuthorizationShare {
             content: UpgradeAuthorizationContent {
                 requestor: NodeId::from(PrincipalId::new_node_test_id(42)),
                 request_height: Height::from(42),
