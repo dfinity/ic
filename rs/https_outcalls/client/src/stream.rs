@@ -228,6 +228,8 @@ impl Session {
     /// i.e. until `commands` is closed.
     async fn run(mut self, stream: HttpStreamSync, mut commands: UnboundedReceiver<Command>) {
         let (to_adapter, outbound) = futures_mpsc::unbounded();
+        // The body so far goes with the request head, so that a complete body is
+        // sent with its length.
         let _ = to_adapter.unbounded_send(client_message(
             https_stream_client_message::Message::Open(HttpsStreamOpen {
                 url: stream.request.url.clone(),
@@ -242,10 +244,11 @@ impl Session {
                     .collect(),
                 method: http_method(stream.request.method) as i32,
                 socks_proxy_addrs: stream.socks_proxy_addrs.clone(),
+                body: stream.outbox.clone(),
+                body_complete: stream.body_complete,
             }),
         ));
-        let mut body_end_sent = false;
-        forward_body(&to_adapter, &stream, &mut body_end_sent);
+        let mut body_end_sent = stream.body_complete;
 
         let mut client = HttpsOutcallsServiceClient::new(self.grpc_channel.clone());
         let mut inbound: Option<Streaming<HttpsStreamServerMessage>> =
@@ -254,7 +257,10 @@ impl Session {
                 Err(status) => {
                     self.error = Some((
                         RejectCode::SysTransient,
-                        format!("Failed to reach the HTTPS outcalls adapter: {}", status.message()),
+                        format!(
+                            "Failed to reach the HTTPS outcalls adapter: {}",
+                            status.message()
+                        ),
                     ));
                     None
                 }
@@ -308,9 +314,7 @@ impl Session {
     /// Whether to read more from the adapter: at most an inbox worth of the
     /// response is buffered.
     fn can_buffer(&self) -> bool {
-        !self.end
-            && self.error.is_none()
-            && (self.data.len() as u64) < self.inbox_capacity
+        !self.end && self.error.is_none() && (self.data.len() as u64) < self.inbox_capacity
     }
 
     fn receive(&mut self, message: HttpsStreamServerMessage) {
@@ -361,10 +365,12 @@ impl Session {
             return;
         };
         let max_bytes = slot.max_bytes();
-        let head_bytes = self.head.as_ref().map_or(0, |head| encoded_size(&HttpStreamUpdate {
-            head: Some(head.clone()),
-            ..Default::default()
-        }));
+        let head_bytes = self.head.as_ref().map_or(0, |head| {
+            encoded_size(&HttpStreamUpdate {
+                head: Some(head.clone()),
+                ..Default::default()
+            })
+        });
         if self.head.is_some() && head_bytes > max_bytes && head_bytes > self.inbox_capacity {
             self.error = Some((
                 RejectCode::SysFatal,
@@ -389,8 +395,8 @@ impl Session {
         // The slot is too small for what is buffered, and the inbox has room
         // for more by now: answer it right away so that the next slot is
         // bigger.
-        let too_small = (head_bytes + self.data.len() as u64) > max_bytes
-            && self.inbox_free > max_bytes;
+        let too_small =
+            (head_bytes + self.data.len() as u64) > max_bytes && self.inbox_free > max_bytes;
         let due = self.error.is_some()
             || (self.head.is_some() && head_bytes <= max_bytes)
             || reportable_data
@@ -402,7 +408,8 @@ impl Session {
             return;
         }
         let slot = self.slot.take().expect("checked above");
-        let answer = if self.data.is_empty() && self.head.is_none()
+        let answer = if self.data.is_empty()
+            && self.head.is_none()
             && let Some((code, message)) = self.error.take()
         {
             reject(&self.pricing_factory, &slot.request, code, message)
@@ -506,9 +513,9 @@ fn forward_body(
     body_end_sent: &mut bool,
 ) {
     if !stream.outbox.is_empty() {
-        let _ = to_adapter.unbounded_send(client_message(https_stream_client_message::Message::Body(
-            stream.outbox.clone(),
-        )));
+        let _ = to_adapter.unbounded_send(client_message(
+            https_stream_client_message::Message::Body(stream.outbox.clone()),
+        ));
     }
     if stream.body_complete && !*body_end_sent {
         *body_end_sent = true;
@@ -583,13 +590,13 @@ mod tests {
             &self,
             _request: Request<HttpsOutcallRequest>,
         ) -> Result<Response<HttpsOutcallResult>, Status> {
-            Err(Status::unimplemented("only streams are served by this mock"))
+            Err(Status::unimplemented(
+                "only streams are served by this mock",
+            ))
         }
 
-        type HttpsStreamStream = futures::stream::BoxStream<
-            'static,
-            Result<HttpsStreamServerMessage, Status>,
-        >;
+        type HttpsStreamStream =
+            futures::stream::BoxStream<'static, Result<HttpsStreamServerMessage, Status>>;
 
         async fn https_stream(
             &self,
@@ -794,6 +801,9 @@ mod tests {
         let CanisterHttpResponseContent::Success(content) = response.content else {
             panic!("unexpected reject {:?}", response.content);
         };
-        assert_eq!(HttpStreamUpdate::decode(&content).unwrap(), HttpStreamUpdate::default());
+        assert_eq!(
+            HttpStreamUpdate::decode(&content).unwrap(),
+            HttpStreamUpdate::default()
+        );
     }
 }

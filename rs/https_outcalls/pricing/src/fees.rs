@@ -368,7 +368,10 @@ pub fn max_usage_fee(
 /// The most a slot of an HTTP stream can cost beyond its base fee, when its
 /// update carries at most `max_response_bytes`: the [`max_usage_fee`] of a
 /// non-replicated outcall without a transform.
-pub fn max_stream_slot_usage_fee(max_response_bytes: NumBytes, subnet_size: NumberOfNodes) -> Cycles {
+pub fn max_stream_slot_usage_fee(
+    max_response_bytes: NumBytes,
+    subnet_size: NumberOfNodes,
+) -> Cycles {
     usage_fee(
         ReplicationKind::NonReplicated,
         MAX_RESPONSE_TIME,

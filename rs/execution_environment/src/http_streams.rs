@@ -10,9 +10,8 @@ use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_interfaces::execution_environment::RegistryExecutionSettings;
 use ic_management_canister_types_private::{
     CanisterChangeDetails, CanisterInstallMode, CanisterStatusType, EmptyBlob, HttpStreamArgs,
-    HttpStreamFailure,
-    HttpStreamInfo, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
-    HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
+    HttpStreamFailure, HttpStreamInfo, HttpStreamOpenArgs, HttpStreamOpenResult,
+    HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
@@ -22,9 +21,9 @@ use ic_replicated_state::{
 use ic_types::{
     CanisterId, NodeId, NumBytes, NumberOfNodes,
     canister_http::{
-        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpRequestContext,
-        HttpStreamId, HttpStreamRequest, HttpStreamUpdate, MAX_CANISTER_HTTP_RESPONSE_BYTES,
-        PricingVersion, RefundStatus, Replication, validate_http_headers_and_body,
+        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpRequestContext, HttpStreamId,
+        HttpStreamRequest, HttpStreamUpdate, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion,
+        RefundStatus, Replication, validate_http_headers_and_body,
     },
     messages::{CallbackId, NO_DEADLINE, Payload, Request},
 };
@@ -183,7 +182,11 @@ pub(crate) fn open(
             "The subnet already has the maximum of {MAX_STREAMS_PER_SUBNET} HTTP streams."
         )));
     }
-    if streams.values().filter(|stream| stream.owner == caller).count() >= MAX_STREAMS_PER_CANISTER
+    if streams
+        .values()
+        .filter(|stream| stream.owner == caller)
+        .count()
+        >= MAX_STREAMS_PER_CANISTER
     {
         return Err(reject(format!(
             "Canister {caller} already has the maximum of {MAX_STREAMS_PER_CANISTER} HTTP streams."
@@ -200,7 +203,13 @@ pub(crate) fn open(
         .node_ids
         .iter()
         .copied()
-        .filter(|node| streams.values().filter(|stream| stream.node == *node).count() < MAX_STREAMS_PER_NODE)
+        .filter(|node| {
+            streams
+                .values()
+                .filter(|stream| stream.node == *node)
+                .count()
+                < MAX_STREAMS_PER_NODE
+        })
         .choose(rng)
         .ok_or_else(|| reject("No node can take another HTTP stream."))?;
     let owner_version = state
@@ -227,7 +236,13 @@ pub(crate) fn open(
     let request = Arc::new(HttpStreamRequest {
         url: args.url,
         method: args.method.into(),
-        headers: Arc::new(headers.iter().cloned().map(CanisterHttpHeader::from).collect()),
+        headers: Arc::new(
+            headers
+                .iter()
+                .cloned()
+                .map(CanisterHttpHeader::from)
+                .collect(),
+        ),
     });
     let stream = HttpStream::new(
         caller,
@@ -427,7 +442,12 @@ fn apply(stream: &mut HttpStream, update: HttpStreamUpdate) -> Result<(), String
 fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     let time = state.time();
     let cost_schedule = env.cost_schedule(state);
-    let Some(stream) = state.metadata.subnet_call_context_manager.http_streams.get(&id) else {
+    let Some(stream) = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .get(&id)
+    else {
         return;
     };
     if !stream.is_running() || stream.slot.is_some() {
@@ -452,7 +472,10 @@ fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
         request: Arc::new(Request {
             receiver: CanisterId::ic_00(),
             sender: owner,
-            sender_reply_callback: state.metadata.subnet_call_context_manager.next_callback_id(),
+            sender_reply_callback: state
+                .metadata
+                .subnet_call_context_manager
+                .next_callback_id(),
             payment: Cycles::zero(),
             method_name: SLOT_METHOD_NAME.to_string(),
             method_payload: vec![],

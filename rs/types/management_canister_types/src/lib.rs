@@ -26,8 +26,8 @@ pub use http::{
     TransformContext, TransformFunc,
 };
 pub use http_stream::{
-    HTTP_STREAM_WRITE_MAX_SIZE, HttpStreamArgs, HttpStreamFailure, HttpStreamHead,
-    HttpStreamInfo, HttpStreamItem, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
+    HTTP_STREAM_WRITE_MAX_SIZE, HttpStreamArgs, HttpStreamFailure, HttpStreamHead, HttpStreamInfo,
+    HttpStreamItem, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
     HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs,
 };
 use ic_base_types::{

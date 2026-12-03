@@ -228,10 +228,18 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         Body::from_stream(body.into_data_stream())
     }
 
+    /// Returns the length the request announced, if any.
+    async fn handle_content_length(headers: axum::http::HeaderMap) -> String {
+        headers
+            .get(axum::http::header::CONTENT_LENGTH)
+            .map_or("none".to_string(), |len| len.to_str().unwrap().to_string())
+    }
+
     fn router() -> Router {
         Router::new()
             .route("/events", post(handle_events))
             .route("/echo", post(handle_echo))
+            .route("/content_length", post(handle_content_length))
             .route("/post", post(handle_post))
             .route("/get", get(handle_get))
             .route("/invalid", get(handle_invalid))
@@ -1278,11 +1286,9 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             headers: vec![],
             method: HttpMethod::Post as i32,
             socks_proxy_addrs: vec![],
+            body: body.to_vec(),
+            body_complete: body_end,
         }));
-        send(Message::Body(body.to_vec()));
-        if body_end {
-            send(Message::BodyEnd(true));
-        }
         let messages = client.https_stream(receiver).await.unwrap().into_inner();
         (sender, messages)
     }
@@ -1376,6 +1382,20 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         assert_eq!(reported.data, b" world");
         assert_eq!(reported.sent, 11);
         assert!(reported.end);
+    }
+
+    #[tokio::test]
+    async fn test_stream_announces_the_length_of_a_complete_body() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, messages) = open_stream(
+            &mut client,
+            format!("https://{url}/content_length"),
+            b"abc",
+            true,
+        )
+        .await;
+        assert_eq!(collect(messages).await.data, b"3");
     }
 
     #[tokio::test]

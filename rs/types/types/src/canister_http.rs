@@ -81,8 +81,7 @@ use strum_macros::{EnumCount, EnumIter};
 mod stream;
 
 pub use stream::{
-    HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync, HttpStreamUpdate,
-    head_bytes,
+    HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync, HttpStreamUpdate, head_bytes,
 };
 
 /// Time after which a response is considered timed out and a timeout error will be returned to execution

@@ -6,13 +6,14 @@ use ic_config::{
 };
 use ic_error_types::{ErrorCode, RejectCode};
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, HttpHeader, HttpMethod, HttpStreamArgs,
-    HttpStreamHead, HttpStreamInfo, HttpStreamItem, HttpStreamOpenArgs, HttpStreamOpenResult,
-    HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, IC_00,
-    Method, Payload,
+    BoundedHttpHeaders, HttpHeader, HttpMethod, HttpStreamArgs, HttpStreamHead, HttpStreamInfo,
+    HttpStreamItem, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
+    HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, IC_00, Method, Payload,
 };
 use ic_registry_subnet_type::SubnetType;
-use ic_state_machine_tests::{PayloadBuilder, StateMachine, StateMachineBuilder, StateMachineConfig};
+use ic_state_machine_tests::{
+    PayloadBuilder, StateMachine, StateMachineBuilder, StateMachineConfig,
+};
 use ic_types::{
     CanisterId,
     canister_http::{CanisterHttpContextKind, HttpStreamId, HttpStreamUpdate, Replication},
@@ -133,7 +134,11 @@ fn slot(env: &StateMachine, stream: u64) -> CallbackId {
                 }
         })
         .collect();
-    assert_eq!(slots.len(), 1, "expected exactly one slot of stream {stream}");
+    assert_eq!(
+        slots.len(),
+        1,
+        "expected exactly one slot of stream {stream}"
+    );
     slots[0].0
 }
 
@@ -228,7 +233,10 @@ fn stream_delivers_response_and_sends_request_body() {
     // Reading the last data removes the stream and refunds its budget.
     let balance = env.cycle_balance(canister);
     let result = read(&env, canister, stream);
-    assert_eq!(result.items, vec![HttpStreamItem::Data(b"data: 2\n\n".to_vec())]);
+    assert_eq!(
+        result.items,
+        vec![HttpStreamItem::Data(b"data: 2\n\n".to_vec())]
+    );
     assert_eq!(result.info.status, HttpStreamStatus::Ended);
     env.tick();
     assert!(env.cycle_balance(canister) > balance + T);
@@ -368,7 +376,9 @@ fn close_refunds_the_budget() {
     assert!(env.cycle_balance(canister) > balance + 30 * T);
     // The slot stays until it is answered; its answer is dropped.
     let slot = slot(&env, stream);
-    env.execute_payload(PayloadBuilder::new().http_stream_update(slot, &HttpStreamUpdate::default()));
+    env.execute_payload(
+        PayloadBuilder::new().http_stream_update(slot, &HttpStreamUpdate::default()),
+    );
     assert!(env.http_stream_slots().is_empty());
 }
 
@@ -404,7 +414,10 @@ fn reinstall_closes_streams_but_upgrade_does_not() {
     env.upgrade_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
         .unwrap();
     env.tick();
-    assert_eq!(read(&env, canister, stream).info.status, HttpStreamStatus::Connecting);
+    assert_eq!(
+        read(&env, canister, stream).info.status,
+        HttpStreamStatus::Connecting
+    );
 
     env.reinstall_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
         .unwrap();

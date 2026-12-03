@@ -25,8 +25,8 @@ use ic_types::{
     canister_http::{
         CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpMethod,
         CanisterHttpPaymentReceipt, CanisterHttpReject, CanisterHttpRequest,
-        CanisterHttpRequestContext, CanisterHttpResponse, HttpStreamSync,
-        CanisterHttpResponseContent, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+        CanisterHttpRequestContext, CanisterHttpResponse, CanisterHttpResponseContent,
+        HttpStreamSync, MAX_CANISTER_HTTP_RESPONSE_BYTES,
         MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES, Replication, Transform,
         validate_http_headers_and_body,
     },

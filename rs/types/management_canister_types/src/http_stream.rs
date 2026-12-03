@@ -1,11 +1,11 @@
 //! Payloads of the HTTP stream methods of the management canister:
 //! `http_stream_open`, `http_stream_read`, `http_stream_write` and
 //! `http_stream_close`.
+use crate::PayloadCandid;
 use crate::bounded_bytes::{
     deserialize_bounded_blob, deserialize_bounded_option_blob, deserialize_bounded_text,
 };
 use crate::http::{BoundedHttpHeaders, HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod};
-use crate::PayloadCandid;
 use candid::{CandidType, Deserialize};
 use serde::Serialize;
 
