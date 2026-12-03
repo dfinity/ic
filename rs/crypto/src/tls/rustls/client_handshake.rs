@@ -1,7 +1,7 @@
 use crate::tls::rustls::cert_resolver::StaticCertResolver;
-use crate::tls::rustls::certified_key;
 use crate::tls::rustls::csp_server_signing_key::CspServerEd25519SigningKey;
 use crate::tls::rustls::node_cert_verifier::NodeServerCertVerifier;
+use crate::tls::rustls::{certified_key, node_crypto_provider};
 use crate::tls::tls_cert_from_registry;
 use ic_crypto_internal_csp::key_id::KeyId;
 use ic_crypto_internal_csp::vault::api::CspVault;
@@ -9,11 +9,7 @@ use ic_crypto_tls_interfaces::{SomeOrAllNodes, TlsConfigError};
 use ic_interfaces_registry::RegistryClient;
 use ic_types::{NodeId, RegistryVersion};
 use rustls::{
-    ClientConfig, SignatureScheme,
-    client::ResolvesClientCert,
-    crypto::aws_lc_rs::cipher_suite::{TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384},
-    sign::CertifiedKey,
-    version::TLS13,
+    ClientConfig, SignatureScheme, client::ResolvesClientCert, sign::CertifiedKey, version::TLS13,
 };
 use std::sync::Arc;
 
@@ -34,11 +30,8 @@ pub fn client_config(
         registry_client,
         registry_version,
     );
-    let mut crypto_provider = rustls::crypto::aws_lc_rs::default_provider();
-    crypto_provider.cipher_suites = vec![TLS13_AES_256_GCM_SHA384, TLS13_AES_128_GCM_SHA256];
-
     Ok(
-        ClientConfig::builder_with_provider(Arc::new(crypto_provider))
+        ClientConfig::builder_with_provider(Arc::new(node_crypto_provider()))
             .with_protocol_versions(&[&TLS13])
             .expect("Valid rustls client config.")
             .dangerous()
