@@ -79,10 +79,11 @@ const MAINNET_SIZED_CANISTER_FILES: [(&str, u64); 5] = [
     ("vmemory_0.bin", 5 * DEFAULT_CHUNK_SIZE as u64),
 ];
 
-/// The maximum number of instructions an update call may take on an
-/// application subnet (`MAX_INSTRUCTIONS_PER_MESSAGE` in
-/// `rs/config/src/subnet_config.rs`). System subnets allow more.
-const MAX_INSTRUCTIONS_PER_UPDATE_CALL: u64 = 40_000_000_000;
+/// The maximum number of instructions a step of `submit_merge` may take on an
+/// application subnet (system subnets allow more): the limit of a message
+/// (`MAX_INSTRUCTIONS_PER_MESSAGE` in `rs/config/src/subnet_config.rs`) less
+/// the 5% that a callback leaves for its cleanup.
+const MAX_INSTRUCTIONS_PER_STEP: u64 = 38_000_000_000;
 
 /// The registry version at which the registry canister gets the records of the
 /// subnets of the tests (their public keys, subnet records and CUP contents),
@@ -1084,7 +1085,7 @@ fn rejects_invalid_merges() {
     );
 
     let merged_root_hash_mismatch = format!(
-        "merged subnet {}: manifest: manifest root hash mismatch",
+        "merged CUP of subnet {}: manifest: manifest root hash mismatch",
         valid.destination_subnet_id
     );
     let cases = vec![
@@ -1218,7 +1219,25 @@ fn rejects_invalid_merges() {
                 merged_registry_version: later_recovery_version,
                 ..valid.clone()
             },
-            "were changed at version 102, after the registry version 101 of its CUP",
+            "were changed at version 102, not before the registry version 101 of its CUP",
+        ),
+        (
+            "a destination subnet recovered at the registry version of its CUP",
+            Submission {
+                merged_registry_version: later_recovery_version,
+                ..valid.clone()
+            }
+            .with(
+                Artifact::DestinationCup,
+                cup(
+                    &CupInfo {
+                        registry_version: valid.merged_registry_version,
+                        ..destination_cup.clone()
+                    },
+                    Some(&keys.destination),
+                ),
+            ),
+            "were changed at version 102, not before the registry version 102 of its CUP",
         ),
         (
             "a recovery of the destination subnet to another state",
@@ -1297,7 +1316,7 @@ fn rejects_invalid_merges() {
                 source_deletion_registry_version: recovered_source_deletion_version,
                 ..valid.clone()
             },
-            "were changed at version 104, after the registry version 100 of its CUP",
+            "were changed at version 104, not before the registry version 100 of its CUP",
         ),
     ];
 
@@ -1380,14 +1399,14 @@ fn records_mainnet_sized_merges_within_the_instruction_limit() {
             .expect("instruction count decreased");
         total = *cumulative;
         println!(
-            "{step}: {instructions} instructions, {:.1}% of the limit of an update call on an \
+            "{step}: {instructions} instructions, {:.1}% of the limit of a step on an \
              application subnet",
-            100.0 * instructions as f64 / MAX_INSTRUCTIONS_PER_UPDATE_CALL as f64
+            100.0 * instructions as f64 / MAX_INSTRUCTIONS_PER_STEP as f64
         );
         assert!(
-            instructions <= MAX_INSTRUCTIONS_PER_UPDATE_CALL,
+            instructions <= MAX_INSTRUCTIONS_PER_STEP,
             "{step} took {instructions} instructions, more than the limit of \
-             {MAX_INSTRUCTIONS_PER_UPDATE_CALL}"
+             {MAX_INSTRUCTIONS_PER_STEP}"
         );
     }
     println!(
