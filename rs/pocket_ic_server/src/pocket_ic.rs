@@ -93,7 +93,7 @@ use ic_nns_delegation_manager::{NNSDelegationBuilder, NNSDelegationReader};
 use ic_nns_governance_api::{NetworkEconomics, Neuron, neuron::DissolveState};
 use ic_nns_governance_init::GovernanceCanisterInitPayloadBuilder;
 use ic_nns_handler_root::init::RootCanisterInitPayloadBuilder;
-use ic_registry_canister_api::GetChunkRequest;
+use ic_registry_canister_api::{Chunk, GetChunkRequest};
 use ic_registry_client::client::RegistryClientImpl;
 use ic_registry_client_helpers::routing_table::RoutingTableRegistry;
 use ic_registry_nns_data_provider::registry::registry_deltas_to_registry_records;
@@ -2761,9 +2761,13 @@ impl PocketIcSubnets {
                     deserialize_get_changes_since_response(res).unwrap();
                 let mut inlined_deltas = vec![];
                 for delta in high_capacity_deltas {
-                    let delta = self
-                        .runtime
-                        .block_on(dechunkify_delta(delta, self))
+                    // Fetching a chunk blocks on a query to the registry
+                    // canister instead of suspending, so the future completes
+                    // when polled once. The runtime does not allow such a
+                    // blocking query within `Runtime::block_on`.
+                    let delta = dechunkify_delta(delta, self)
+                        .now_or_never()
+                        .expect("Fetching chunks from the registry canister does not suspend.")
                         .unwrap();
                     inlined_deltas.push(delta);
                 }
@@ -2950,7 +2954,10 @@ impl GetChunk for PocketIcSubnets {
             )
             .unwrap();
         match wasm_result {
-            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Vec<u8>, String>).unwrap(),
+            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Chunk, String>)
+                .unwrap()?
+                .content
+                .ok_or_else(|| "The registry canister returned no chunk content.".to_string()),
             WasmResult::Reject(err) => {
                 panic!("Unexpected reject from registry canister: {}", err)
             }
