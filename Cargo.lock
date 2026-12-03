@@ -6033,6 +6033,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15"
 
 [[package]]
+name = "humantime-vendored"
+version = "2.4.0"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6628,6 +6632,7 @@ dependencies = [
  "futures-util",
  "hex",
  "http 1.5.0",
+ "humantime-vendored",
  "ic-agent",
  "ic-base-types",
  "ic-bn-lib",
@@ -11340,6 +11345,7 @@ dependencies = [
 name = "ic-nervous-system-humanize"
 version = "0.9.0"
 dependencies = [
+ "humantime-vendored",
  "ic-nervous-system-proto",
  "lazy_static",
  "regex",
@@ -20779,6 +20785,7 @@ name = "rate-limits-api"
 version = "0.9.0"
 dependencies = [
  "candid",
+ "humantime-vendored",
  "indoc",
  "ipnet",
  "regex",
