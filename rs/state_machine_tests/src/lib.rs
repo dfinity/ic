@@ -153,7 +153,7 @@ use ic_types::{
     canister_http::{
         CanisterHttpContextKind, CanisterHttpPaymentReceipt, CanisterHttpRequestContext,
         CanisterHttpRequestId, CanisterHttpResponse, CanisterHttpResponseContent,
-        CanisterHttpResponseMetadata, CanisterHttpResponseReceipt,
+        CanisterHttpResponseMetadata, CanisterHttpResponseReceipt, HttpStreamUpdate,
     },
     consensus::{
         block_maker::SubnetRecords,
@@ -5745,6 +5745,15 @@ impl PayloadBuilder {
         self.consensus_responses.push(ConsensusResponse::new(
             callback,
             MsgPayload::Data(payload.encode()),
+        ));
+        self
+    }
+
+    /// Answers the slot `callback` of an HTTP stream with `update`.
+    pub fn http_stream_update(mut self, callback: CallbackId, update: &HttpStreamUpdate) -> Self {
+        self.consensus_responses.push(ConsensusResponse::new(
+            callback,
+            MsgPayload::Data(update.encode()),
         ));
         self
     }

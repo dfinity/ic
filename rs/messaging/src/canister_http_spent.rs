@@ -862,6 +862,73 @@ mod tests {
         assert_errors(&[], &metrics_registry);
     }
 
+    /// The refund of a slot of an HTTP stream goes back into the stream's
+    /// budget while the stream is open, and to the stream's owner once it is
+    /// closed. The spend is reported as consumed by the owner either way.
+    #[test]
+    fn slot_refund_goes_to_the_stream_budget_while_the_stream_is_open() {
+        use ic_replicated_state::metadata_state::subnet_call_context_manager::http_stream::HttpStream;
+        use ic_types::canister_http::{CanisterHttpContextKind, HttpStreamRequest};
+
+        let allowance = Cycles::new(1_000);
+        let spent = Cycles::new(400);
+        for stream_is_open in [true, false] {
+            let node = node_test_id(1);
+            let (mut state, caller) = setup(Some((Replication::NonReplicated(node), allowance)));
+            let manager = &mut state.metadata.subnet_call_context_manager;
+            let stream = manager.push_http_stream(HttpStream::new(
+                caller,
+                0,
+                node,
+                Arc::new(HttpStreamRequest {
+                    url: "https://example.com".to_string(),
+                    method: CanisterHttpMethod::GET,
+                    headers: Arc::new(vec![]),
+                }),
+                UNIX_EPOCH,
+                1_000,
+                1_000,
+                vec![],
+                true,
+                Cycles::zero(),
+            ));
+            manager
+                .delivered_canister_http_request_contexts
+                .get_mut(&CALLBACK)
+                .unwrap()
+                .kind = CanisterHttpContextKind::StreamSlot { stream };
+            if !stream_is_open {
+                manager.http_streams.remove(&stream);
+            }
+            let (_, metrics) = metrics();
+
+            let report = CanisterHttpSpent {
+                initial: vec![CanisterHttpInitialSpent {
+                    callback: CALLBACK,
+                    amount: spent,
+                    nodes: BTreeSet::from([node]),
+                }],
+                asynchronous: vec![],
+            };
+            deliver_canister_http_spent(&mut state, &report, &no_op_logger(), &metrics);
+
+            let budget = state
+                .metadata
+                .subnet_call_context_manager
+                .http_streams
+                .get(&stream)
+                .map(|stream| stream.budget);
+            if stream_is_open {
+                assert_eq!(budget, Some(Cycles::new(600)));
+                assert_eq!(refunded(&state, caller), Cycles::zero());
+            } else {
+                assert_eq!(budget, None);
+                assert_eq!(refunded(&state, caller), Cycles::new(600));
+            }
+            assert_eq!(consumed(&state, caller), spent.get());
+        }
+    }
+
     /// An asynchronous report on a normal subnet pools `allowance − spent` for
     /// each reporting node and reports the per-node spend as consumed. Only the
     /// reporting nodes are accounted; the rest are refunded on timeout.

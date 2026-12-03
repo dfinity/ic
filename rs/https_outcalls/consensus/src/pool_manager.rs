@@ -101,39 +101,12 @@ impl CanisterHttpPoolManagerImpl {
     /// Hands the client the running HTTP streams that this node runs, with the
     /// request body bytes it was not handed before.
     fn sync_streams(&self, state: &ReplicatedState) {
-        let own_node = self.replica_config.node_id;
-        let socks_proxy_addrs = self.socks_proxy.addrs();
-        let mut handed_body_bytes = self.handed_body_bytes.borrow_mut();
-        let streams: Vec<_> = state
-            .metadata
-            .subnet_call_context_manager
-            .http_streams
-            .iter()
-            .filter(|(_, stream)| stream.node == own_node && stream.is_running())
-            .map(|(id, stream)| {
-                let handed = handed_body_bytes.entry(*id).or_insert(stream.sent);
-                let start = (*handed).max(stream.sent);
-                let outbox: Vec<u8> = stream
-                    .outbox()
-                    .iter()
-                    .skip((start - stream.sent) as usize)
-                    .copied()
-                    .collect();
-                *handed = start + outbox.len() as u64;
-                HttpStreamSync {
-                    id: *id,
-                    request: Arc::clone(&stream.request),
-                    made_progress: stream.made_progress(),
-                    outbox,
-                    outbox_offset: start,
-                    body_complete: stream.body_complete,
-                    inbox_capacity: stream.inbox_capacity,
-                    inbox_free: stream.inbox_free(),
-                    socks_proxy_addrs: socks_proxy_addrs.as_ref().clone(),
-                }
-            })
-            .collect();
-        handed_body_bytes.retain(|id, _| streams.iter().any(|stream| stream.id == *id));
+        let streams = streams_to_sync(
+            state,
+            self.replica_config.node_id,
+            &mut self.handed_body_bytes.borrow_mut(),
+            self.socks_proxy.addrs().as_ref(),
+        );
         self.http_adapter_shim
             .lock()
             .unwrap()
@@ -661,6 +634,48 @@ impl CanisterHttpPoolManagerImpl {
     }
 }
 
+/// The running HTTP streams that `own_node` runs, each with the request body
+/// bytes that were not handed over before, according to `handed_body_bytes`,
+/// which is updated accordingly.
+fn streams_to_sync(
+    state: &ReplicatedState,
+    own_node: NodeId,
+    handed_body_bytes: &mut BTreeMap<HttpStreamId, u64>,
+    socks_proxy_addrs: &[String],
+) -> Vec<HttpStreamSync> {
+    let streams: Vec<_> = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .iter()
+        .filter(|(_, stream)| stream.node == own_node && stream.is_running())
+        .map(|(id, stream)| {
+            let handed = handed_body_bytes.entry(*id).or_insert(stream.sent);
+            let start = (*handed).max(stream.sent);
+            let outbox: Vec<u8> = stream
+                .outbox()
+                .iter()
+                .skip((start - stream.sent) as usize)
+                .copied()
+                .collect();
+            *handed = start + outbox.len() as u64;
+            HttpStreamSync {
+                id: *id,
+                request: Arc::clone(&stream.request),
+                made_progress: stream.made_progress(),
+                outbox,
+                outbox_offset: start,
+                body_complete: stream.body_complete,
+                inbox_capacity: stream.inbox_capacity,
+                inbox_free: stream.inbox_free(),
+                socks_proxy_addrs: socks_proxy_addrs.to_vec(),
+            }
+        })
+        .collect();
+    handed_body_bytes.retain(|id, _| streams.iter().any(|stream| stream.id == *id));
+    streams
+}
+
 impl<T: CanisterHttpPool> PoolMutationsProducer<T> for CanisterHttpPoolManagerImpl {
     type Mutations = CanisterHttpChangeSet;
 
@@ -728,6 +743,63 @@ pub mod test {
     }
 
     impl CanisterHttpClient for MockNonBlockingChannel<CanisterHttpRequest> {}
+
+    #[test]
+    fn streams_to_sync_hands_over_new_body_bytes_of_own_streams() {
+        use ic_replicated_state::metadata_state::subnet_call_context_manager::http_stream::HttpStream;
+        let own_node = node_test_id(1);
+        let stream = |node, body: &[u8]| {
+            HttpStream::new(
+                ic_test_utilities_types::ids::canister_test_id(1),
+                0,
+                node,
+                Arc::new(HttpStreamRequest {
+                    url: "https://example.com".to_string(),
+                    method: CanisterHttpMethod::POST,
+                    headers: Arc::new(vec![]),
+                }),
+                UNIX_EPOCH,
+                100,
+                100,
+                body.to_vec(),
+                false,
+                Cycles::zero(),
+            )
+        };
+        let mut state = ReplicatedState::new(subnet_test_id(0), SubnetType::Application);
+        let manager = &mut state.metadata.subnet_call_context_manager;
+        let own = manager.push_http_stream(stream(own_node, b"hello"));
+        manager.push_http_stream(stream(node_test_id(2), b"other"));
+        let mut handed = BTreeMap::new();
+
+        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].id, own);
+        assert_eq!(synced[0].outbox, b"hello");
+        assert_eq!(synced[0].outbox_offset, 0);
+
+        // The node sent 3 bytes and the owner wrote more: only the new bytes are
+        // handed over.
+        let own_stream = state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .get_mut(&own)
+            .unwrap();
+        own_stream.acknowledge_sent(3);
+        own_stream.write(b" world");
+        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        assert_eq!(synced[0].outbox, b" world");
+        assert_eq!(synced[0].outbox_offset, 5);
+        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        assert!(synced[0].outbox.is_empty());
+        assert_eq!(synced[0].outbox_offset, 11);
+
+        // Once the stream is gone, so is its record of handed bytes.
+        state.metadata.subnet_call_context_manager.http_streams.remove(&own);
+        assert!(streams_to_sync(&state, own_node, &mut handed, &[]).is_empty());
+        assert!(handed.is_empty());
+    }
 
     fn state_with_pending_http_calls(
         http_calls: BTreeMap<CallbackId, CanisterHttpRequestContext>,

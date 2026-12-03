@@ -18,8 +18,10 @@ mod test {
     use ic_https_outcalls_adapter::{Config, IncomingSource, POOL_IDLE_TIMEOUT};
     use ic_https_outcalls_service::{
         CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpMethod,
-        HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
-        https_outcalls_service_client::HttpsOutcallsServiceClient,
+        HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, HttpsStreamClientMessage,
+        HttpsStreamOpen, HttpsStreamServerMessage, https_outcall_result,
+        https_outcalls_service_client::HttpsOutcallsServiceClient, https_stream_client_message,
+        https_stream_server_message,
     };
     use ic_logger::replica_logger::no_op_logger;
     use ic_metrics::MetricsRegistry;
@@ -212,8 +214,24 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         body
     }
 
+    /// Streams three events, `delay_ms` apart.
+    async fn handle_events(delay_ms: String) -> Body {
+        let delay = std::time::Duration::from_millis(delay_ms.parse().unwrap());
+        Body::from_stream(futures::stream::iter(1..=3).then(move |event| async move {
+            tokio::time::sleep(delay).await;
+            Ok::<_, std::io::Error>(Bytes::from(format!("data: {event}\n\n")))
+        }))
+    }
+
+    /// Streams the request body back as it arrives.
+    async fn handle_echo(body: Body) -> Body {
+        Body::from_stream(body.into_data_stream())
+    }
+
     fn router() -> Router {
         Router::new()
+            .route("/events", post(handle_events))
+            .route("/echo", post(handle_echo))
             .route("/post", post(handle_post))
             .route("/get", get(handle_get))
             .route("/invalid", get(handle_invalid))
@@ -1059,7 +1077,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     }
 
     /// Returns a port on 127.0.0.1 that nothing listens on.
-    #[cfg(feature = "http")]
     fn closed_local_port() -> u16 {
         std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -1236,6 +1253,162 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     }
 
     // Spawn grpc server and return canister http client
+    /// Opens a stream and returns the sender of further client messages and the
+    /// server messages.
+    async fn open_stream(
+        client: &mut HttpsOutcallsServiceClient<Channel>,
+        url: String,
+        body: &[u8],
+        body_end: bool,
+    ) -> (
+        futures::channel::mpsc::UnboundedSender<HttpsStreamClientMessage>,
+        tonic::Streaming<HttpsStreamServerMessage>,
+    ) {
+        use https_stream_client_message::Message;
+        let (sender, receiver) = futures::channel::mpsc::unbounded();
+        let send = |message| {
+            sender
+                .unbounded_send(HttpsStreamClientMessage {
+                    message: Some(message),
+                })
+                .unwrap()
+        };
+        send(Message::Open(HttpsStreamOpen {
+            url,
+            headers: vec![],
+            method: HttpMethod::Post as i32,
+            socks_proxy_addrs: vec![],
+        }));
+        send(Message::Body(body.to_vec()));
+        if body_end {
+            send(Message::BodyEnd(true));
+        }
+        let messages = client.https_stream(receiver).await.unwrap().into_inner();
+        (sender, messages)
+    }
+
+    /// What a stream reported, up to its end or failure.
+    #[derive(Debug, Default)]
+    struct Reported {
+        status: Option<u32>,
+        data: Vec<u8>,
+        data_messages: usize,
+        sent: u64,
+        end: bool,
+        error: Option<CanisterHttpError>,
+    }
+
+    async fn collect(mut messages: tonic::Streaming<HttpsStreamServerMessage>) -> Reported {
+        use https_stream_server_message::Message;
+        let mut reported = Reported::default();
+        while let Some(message) = messages.message().await.unwrap() {
+            match message.message.unwrap() {
+                Message::Head(head) => reported.status = Some(head.status),
+                Message::Data(data) => {
+                    reported.data.extend(data);
+                    reported.data_messages += 1;
+                }
+                Message::Sent(sent) => reported.sent = sent,
+                Message::End(_) => {
+                    reported.end = true;
+                    break;
+                }
+                Message::Error(error) => {
+                    reported.error = Some(error);
+                    break;
+                }
+            }
+        }
+        reported
+    }
+
+    fn stream_config() -> Config {
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn test_stream_delivers_response_as_it_arrives() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, messages) =
+            open_stream(&mut client, format!("https://{url}/events"), b"50", true).await;
+        let reported = collect(messages).await;
+        assert_eq!(reported.status, Some(StatusCode::OK.as_u16() as u32));
+        assert_eq!(reported.data, b"data: 1\n\ndata: 2\n\ndata: 3\n\n");
+        // The events arrive one by one.
+        assert!(reported.data_messages >= 3, "{reported:?}");
+        assert_eq!(reported.sent, 2);
+        assert!(reported.end);
+    }
+
+    #[tokio::test]
+    async fn test_stream_sends_request_body_as_it_is_written() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let (sender, mut messages) =
+            open_stream(&mut client, format!("https://{url}/echo"), b"hello", false).await;
+        use https_stream_server_message::Message;
+        // The server echoes the first part before the request body is complete.
+        let mut echoed = Vec::new();
+        while echoed.len() < 5 {
+            match messages.message().await.unwrap().unwrap().message.unwrap() {
+                Message::Data(data) => echoed.extend(data),
+                Message::Head(_) | Message::Sent(_) => {}
+                message => panic!("unexpected message {message:?}"),
+            }
+        }
+        assert_eq!(echoed, b"hello");
+        for message in [
+            https_stream_client_message::Message::Body(b" world".to_vec()),
+            https_stream_client_message::Message::BodyEnd(true),
+        ] {
+            sender
+                .unbounded_send(HttpsStreamClientMessage {
+                    message: Some(message),
+                })
+                .unwrap();
+        }
+        let reported = collect(messages).await;
+        assert_eq!(reported.data, b" world");
+        assert_eq!(reported.sent, 11);
+        assert!(reported.end);
+    }
+
+    #[tokio::test]
+    async fn test_stream_outlives_request_timeout() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(Config {
+            http_request_timeout_secs: 1,
+            ..stream_config()
+        });
+        let (_sender, messages) =
+            open_stream(&mut client, format!("https://{url}/events"), b"600", true).await;
+        let reported = collect(messages).await;
+        assert_eq!(reported.data, b"data: 1\n\ndata: 2\n\ndata: 3\n\n");
+        assert!(reported.end);
+    }
+
+    #[tokio::test]
+    async fn test_stream_reports_connection_failure() {
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, messages) = open_stream(
+            &mut client,
+            format!("https://127.0.0.1:{}/events", closed_local_port()),
+            b"",
+            true,
+        )
+        .await;
+        let reported = collect(messages).await;
+        assert_eq!(
+            reported.error.unwrap().kind,
+            CanisterHttpErrorKind::Connection as i32
+        );
+    }
+
     fn spawn_grpc_server(config: Config) -> HttpsOutcallsServiceClient<Channel> {
         ic_https_outcalls_adapter::start_server(
             &no_op_logger(),
