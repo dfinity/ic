@@ -625,3 +625,45 @@ mod utxo_set {
 
     }
 }
+
+mod find_by_outpoint {
+    use crate::state::find_by_outpoint;
+    use crate::test_fixtures::utxo;
+    use ic_btc_interface::{OutPoint, Utxo};
+    use maplit::btreeset;
+
+    // The lookup relies on the derived `Ord` of `Utxo` (defined in `ic-btc-interface`)
+    // comparing `outpoint` first.
+    #[test]
+    fn should_find_utxo_by_outpoint_whatever_its_value_and_height() {
+        let outpoint = OutPoint {
+            vout: 5,
+            ..utxo().outpoint
+        };
+        let with_vout = |vout: u32, value: u64, height: u32| Utxo {
+            outpoint: OutPoint {
+                vout,
+                ..outpoint.clone()
+            },
+            value,
+            height,
+        };
+        let lower = with_vout(outpoint.vout - 1, u64::MAX, u32::MAX);
+        let higher = with_vout(outpoint.vout + 1, u64::MIN, u32::MIN);
+
+        for (value, height) in [
+            (u64::MIN, u32::MIN),
+            (u64::MIN, u32::MAX),
+            (u64::MAX, u32::MIN),
+            (u64::MAX, u32::MAX),
+            (utxo().value, utxo().height),
+        ] {
+            let record = with_vout(outpoint.vout, value, height);
+            let utxos = btreeset! {lower.clone(), record.clone(), higher.clone()};
+            assert_eq!(find_by_outpoint(&utxos, &outpoint), Some(&record));
+
+            let utxos = btreeset! {lower.clone(), higher.clone()};
+            assert_eq!(find_by_outpoint(&utxos, &outpoint), None);
+        }
+    }
+}
