@@ -9,7 +9,7 @@ use crate::validation::{
 };
 use candid::{CandidType, Deserialize, Principal};
 use ic_cdk::{
-    api::{canister_self, instruction_counter, msg_caller},
+    api::{call_context_instruction_counter, canister_self, msg_caller},
     call::Call,
     init, post_upgrade, println, query, trap, update,
 };
@@ -155,13 +155,12 @@ fn get_staged_sizes() -> Vec<(Artifact, u64)> {
 /// Holds a `SubmissionLock` until it completes, so that the staged artifacts
 /// do not change during the validation, and no other merge is submitted.
 ///
-/// For large states, the validation takes more instructions than a single
-/// message may. It is therefore split into steps, after each of which the
-/// canister calls itself (`noop`), so that the next step runs in a message of
-/// its own, with an instruction limit of its own. The state of the canister is
-/// persisted at each such call, even if a later step traps, so apart from the
-/// `SubmissionLock`, only the last step changes the state: it records the merge
-/// and discards the staged artifacts.
+/// For large states, validation can exceed the instruction limit of a single
+/// message. The registry checks span several calls. The canister calls itself
+/// (`noop`) before each manifest step to give it a fresh instruction budget.
+/// Each call persists the canister state, even if a later step traps. Apart
+/// from the `SubmissionLock`, only the last step changes the state by recording
+/// the merge and discarding the staged artifacts.
 #[update]
 async fn submit_merge(
     SubmitMergeArgs {
@@ -223,16 +222,18 @@ async fn submit_merge(
     end_step("merging the manifests").await;
 
     let expected_merged_manifest_version = expected_merged_manifest.version;
-    let expected_merged_manifest = encode_manifest(&expected_merged_manifest);
+    let expected_bytes = encode_manifest(&expected_merged_manifest);
     with_staged(Artifact::MergedManifest, |merged_manifest| {
         check_merged(
             merged_manifest,
-            &expected_merged_manifest,
+            &expected_bytes,
             &merged_cup,
             &source_cup,
             &destination_cup,
         )
     });
+    // Include freeing the merged file table in the final instruction count.
+    drop((expected_merged_manifest, expected_bytes));
     // The merged manifest is the expected one, so it has its version.
     let merged_meta_manifest =
         staged_meta_manifest(Artifact::MergedManifest, expected_merged_manifest_version);
@@ -247,10 +248,10 @@ async fn submit_merge(
         source_deletion_registry_version,
     };
     canister_state::record_merge(source_subnet_id, merge, &lock);
-    log_step("checking the merged manifest and recording the merge");
     println!(
         "Recorded the merge of subnet {source_subnet_id} into subnet {destination_subnet_id}."
     );
+    log_step("checking the merged manifest and recording the merge");
 }
 
 /// Traps if a merge of `source_subnet_id` is recorded.
@@ -349,12 +350,12 @@ fn with_staged<T>(artifact: Artifact, check: impl FnOnce(&[u8]) -> Result<T, Str
         .unwrap_or_else(invalid)
 }
 
-/// Logs the number of instructions the current message took, the message of
-/// the step `step` of `submit_merge`.
+/// Logs the cumulative instructions of `submit_merge`, including its registry
+/// and self-call callbacks.
 fn log_step(step: &str) {
     println!(
-        "submit_merge: {step} took {} instructions.",
-        instruction_counter()
+        "submit_merge: {} instructions after {step}",
+        call_context_instruction_counter()
     );
 }
 

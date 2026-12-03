@@ -720,8 +720,7 @@ impl Setup {
         Decode!(&reply, Option<Merge>).unwrap()
     }
 
-    /// The steps of `submit_merge`, each with the number of instructions of the
-    /// message it ran in, as logged by the canister.
+    /// The steps of `submit_merge` and the cumulative instruction count after each.
     fn submit_merge_steps(&self) -> Vec<(String, u64)> {
         let logs = self
             .pic
@@ -730,11 +729,9 @@ impl Setup {
         logs.iter()
             .filter_map(|record| {
                 let message = String::from_utf8_lossy(&record.content);
-                let (step, instructions) = message
-                    .strip_prefix("submit_merge: ")?
-                    .strip_suffix(" instructions.")?
-                    .rsplit_once(" took ")?;
-                Some((step.to_string(), instructions.parse().ok()?))
+                let measurement = message.strip_prefix("submit_merge: ")?;
+                let (instructions, step) = measurement.split_once(" instructions after ").unwrap();
+                Some((step.to_string(), instructions.parse().unwrap()))
             })
             .collect()
     }
@@ -1360,24 +1357,41 @@ fn records_mainnet_sized_merges_within_the_instruction_limit() {
         Some(merge.expected.clone())
     );
 
-    // `submit_merge` takes more instructions than a single message may, but
-    // none of the messages of its steps does.
     let steps = setup.submit_merge_steps();
-    for (step, instructions) in &steps {
+    assert_eq!(
+        steps
+            .iter()
+            .map(|(step, _)| step.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "checking the CUPs against the registry",
+            "validating the manifest of the source subnet",
+            "validating the manifest of the destination subnet",
+            "merging the manifests",
+            "checking the merged manifest and recording the merge",
+        ],
+    );
+    // The registry step includes several callbacks. Its cost bounds the cost
+    // of each of those messages individually.
+    let mut total = 0;
+    for (step, cumulative) in &steps {
+        let instructions = cumulative
+            .checked_sub(total)
+            .expect("instruction count decreased");
+        total = *cumulative;
         println!(
             "{step}: {instructions} instructions, {:.1}% of the limit of an update call on an \
              application subnet",
-            100.0 * *instructions as f64 / MAX_INSTRUCTIONS_PER_UPDATE_CALL as f64
+            100.0 * instructions as f64 / MAX_INSTRUCTIONS_PER_UPDATE_CALL as f64
         );
         assert!(
-            *instructions <= MAX_INSTRUCTIONS_PER_UPDATE_CALL,
+            instructions <= MAX_INSTRUCTIONS_PER_UPDATE_CALL,
             "{step} took {instructions} instructions, more than the limit of \
              {MAX_INSTRUCTIONS_PER_UPDATE_CALL}"
         );
     }
-    let total: u64 = steps.iter().map(|(_, instructions)| instructions).sum();
     println!(
-        "submit_merge took {total} instructions in {} messages",
+        "submit_merge took {total} instructions across {} validation steps",
         steps.len()
     );
 

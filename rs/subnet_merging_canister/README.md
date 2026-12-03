@@ -89,18 +89,19 @@ the manifests of the two subnets are internally consistent, nor does it decode
 the merged manifest: it compares its encoding with the encoding of the result
 of merging the manifests of the two subnets.
 
-For mainnet-sized states, the checks still take more instructions than a single
-message may. `submit_merge` therefore runs them in steps, calling the canister
-itself (the hidden method `noop`) after each, so that each step runs in a
-message of its own. As the state of the canister is persisted at each of these
-calls, only the last step changes it (apart from the lock below), by recording
+For large states, validation can exceed the instruction limit of a single
+message. The registry checks span several calls. Before each manifest step,
+`submit_merge` calls the canister itself (the hidden method `noop`) so that the
+step runs in a fresh message. Each call persists the canister state.
+Only the last step changes it (apart from the lock below), by recording
 the merge and discarding the staged artifacts. Until `submit_merge` completes,
 it holds a lock that rejects `append_chunk`, `clear_staged` and other calls to
 `submit_merge`, so that the staged artifacts do not change during the
 validation. The test `records_mainnet_sized_merges_within_the_instruction_limit`
-checks that each step of a merge of mainnet-sized states stays within the
-instruction limit of a message, and that two such merges are recorded, across an
-upgrade of the canister.
+uses the cumulative instruction count of `submit_merge` to measure all five
+steps, including its registry callbacks. It checks that each step stays within
+the instruction limit of a message and records two mainnet-sized merges across
+an upgrade of the canister.
 
 ## Looking up a merge
 
