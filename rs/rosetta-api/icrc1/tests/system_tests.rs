@@ -9,7 +9,7 @@ use common::local_replica::get_custom_agent;
 use ic_agent::identity::BasicIdentity;
 use ic_agent::{Agent, Identity};
 use ic_base_types::{CanisterId, PrincipalId};
-use ic_icrc_rosetta::common::constants::STATUS_COMPLETED;
+use ic_icrc_rosetta::common::constants::{API_VERSION, NODE_VERSION, STATUS_COMPLETED};
 use ic_icrc_rosetta::common::types::Error;
 use ic_icrc_rosetta::common::types::OperationType;
 use ic_icrc_rosetta::common::utils::utils::icrc1_rosetta_block_to_rosetta_core_transaction;
@@ -478,6 +478,8 @@ fn test_network_options() {
             .await
             .expect("Unable to call network_options");
 
+        assert_eq!(network_options.version.rosetta_version, API_VERSION);
+        assert_eq!(network_options.version.node_version, NODE_VERSION);
         assert_eq!(
             network_options.allow.operation_statuses,
             vec![OperationStatus::new("COMPLETED".to_string(), true)]
