@@ -5038,7 +5038,7 @@ impl ExecutionEnvironment {
                 let args = decode!(HttpStreamReadArgs);
                 let payment = msg.take_cycles();
                 match http_streams::read(&env, state, caller, payment, args) {
-                    Ok((response, refund)) => (Ok(response), refund),
+                    Ok(response) => (Ok(response), Cycles::zero()),
                     Err(err) => (Err(err), payment),
                 }
             }
@@ -5054,7 +5054,7 @@ impl ExecutionEnvironment {
                 let args = decode!(HttpStreamArgs);
                 let payment = msg.take_cycles();
                 match http_streams::close(state, caller, args) {
-                    Ok((response, budget)) => (Ok(response), budget + payment),
+                    Ok(response) => (Ok(response), payment),
                     Err(err) => (Err(err), payment),
                 }
             }

@@ -54,6 +54,7 @@ rust_test(
         "//rs/monitoring/metrics",
         "//rs/test_utilities/metrics",
         "//rs/test_utilities/types",
+        "//rs/types/cycles",
         "//rs/types/management_canister_types",
         "//rs/types/types",
         "//rs/utils",

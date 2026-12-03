@@ -250,34 +250,40 @@ pub(crate) fn open(
     Ok(HttpStreamOpenResult { stream: id.get() }.encode())
 }
 
-/// Executes `http_stream_read`. Returns the response and the cycles to refund:
-/// the budget of a stream that the read removes.
+/// Removes stream `id` and refunds its budget to its owner. A response can
+/// refund no more than its call carried, so the budget goes back separately.
+fn remove(state: &mut ReplicatedState, id: HttpStreamId) {
+    if let Some(stream) = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .remove(&id)
+        && !stream.budget.is_zero()
+    {
+        state.add_refund(stream.owner, stream.budget);
+    }
+}
+
+/// Executes `http_stream_read`. The payment tops up the stream's budget.
 pub(crate) fn read(
     env: &Env,
     state: &mut ReplicatedState,
     caller: CanisterId,
     payment: Cycles,
     args: HttpStreamReadArgs,
-) -> Result<(Vec<u8>, Cycles), UserError> {
+) -> Result<Vec<u8>, UserError> {
     let stream = owned_stream(state, caller, args.stream)?;
     stream.budget += payment;
     let items = stream.read(args.max_bytes.unwrap_or(u64::MAX));
     let mut info = info(stream);
     // Reading the last items of a finished stream removes it.
-    let refund = if !stream.is_running() && stream.inbox_is_empty() && stream.slot.is_none() {
-        let budget = stream.budget;
-        state
-            .metadata
-            .subnet_call_context_manager
-            .http_streams
-            .remove(&HttpStreamId::from(args.stream));
+    if !stream.is_running() && stream.inbox_is_empty() && stream.slot.is_none() {
         info.budget = candid::Nat::from(0_u8);
-        budget
+        remove(state, HttpStreamId::from(args.stream));
     } else {
         open_slot(env, state, HttpStreamId::from(args.stream));
-        Cycles::zero()
-    };
-    Ok((HttpStreamReadResult { items, info }.encode(), refund))
+    }
+    Ok(HttpStreamReadResult { items, info }.encode())
 }
 
 /// Executes `http_stream_write`.
@@ -317,21 +323,17 @@ pub(crate) fn write(
     Ok(response)
 }
 
-/// Executes `http_stream_close`. Returns the response and the cycles to
-/// refund: the stream's budget. An open slot stays until its update or
-/// timeout arrives; its unspent allowance then goes to the owner.
+/// Executes `http_stream_close`, refunding the stream's budget. An open slot
+/// stays until its update or timeout arrives; its unspent allowance then goes
+/// to the owner.
 pub(crate) fn close(
     state: &mut ReplicatedState,
     caller: CanisterId,
     args: HttpStreamArgs,
-) -> Result<(Vec<u8>, Cycles), UserError> {
-    let budget = owned_stream(state, caller, args.stream)?.budget;
-    state
-        .metadata
-        .subnet_call_context_manager
-        .http_streams
-        .remove(&HttpStreamId::from(args.stream));
-    Ok((EmptyBlob.encode(), budget))
+) -> Result<Vec<u8>, UserError> {
+    owned_stream(state, caller, args.stream)?;
+    remove(state, HttpStreamId::from(args.stream));
+    Ok(EmptyBlob.encode())
 }
 
 /// Applies the answer to slot `callback` of stream `id` and opens the
@@ -561,15 +563,7 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
             }
         };
         if owner_gone {
-            let stream = state
-                .metadata
-                .subnet_call_context_manager
-                .http_streams
-                .remove(&id)
-                .expect("the stream exists");
-            if !stream.budget.is_zero() {
-                state.add_refund(owner, stream.budget);
-            }
+            remove(state, id);
             continue;
         }
         open_slot(env, state, id);

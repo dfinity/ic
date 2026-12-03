@@ -543,3 +543,257 @@ fn http_method(method: CanisterHttpMethod) -> HttpMethod {
         CanisterHttpMethod::PATCH => HttpMethod::Patch,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ic_https_outcalls_service::{
+        HttpsOutcallRequest, HttpsOutcallResult, HttpsStreamHead,
+        https_outcalls_service_server::{HttpsOutcallsService, HttpsOutcallsServiceServer},
+    };
+    use ic_logger::replica_logger::no_op_logger;
+    use ic_metrics::MetricsRegistry;
+    use ic_test_utilities_types::ids::{canister_test_id, node_test_id};
+    use ic_test_utilities_types::messages::RequestBuilder;
+    use ic_types::{
+        NumberOfNodes, RegistryVersion, Time,
+        canister_http::{
+            CanisterHttpContextKind, CanisterHttpRequestContext, HttpStreamRequest, PricingVersion,
+            RefundStatus, Replication,
+        },
+        messages::CallbackId,
+    };
+    use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
+    use std::sync::Arc;
+    use tokio::sync::mpsc::{Receiver, channel};
+    use tonic::{
+        Request, Response, Status,
+        transport::{Endpoint, Server, Uri},
+    };
+    use tower::service_fn;
+
+    /// An adapter whose streams send `messages` and then stay open.
+    struct ScriptedAdapter {
+        messages: Vec<HttpsStreamServerMessage>,
+    }
+
+    #[tonic::async_trait]
+    impl HttpsOutcallsService for ScriptedAdapter {
+        async fn https_outcall(
+            &self,
+            _request: Request<HttpsOutcallRequest>,
+        ) -> Result<Response<HttpsOutcallResult>, Status> {
+            Err(Status::unimplemented("only streams are served by this mock"))
+        }
+
+        type HttpsStreamStream = futures::stream::BoxStream<
+            'static,
+            Result<HttpsStreamServerMessage, Status>,
+        >;
+
+        async fn https_stream(
+            &self,
+            _request: Request<tonic::Streaming<HttpsStreamClientMessage>>,
+        ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+            use futures::StreamExt;
+            let messages = futures::stream::iter(self.messages.clone().into_iter().map(Ok));
+            Ok(Response::new(
+                messages.chain(futures::stream::pending()).boxed(),
+            ))
+        }
+    }
+
+    async fn serve(adapter: ScriptedAdapter) -> Channel {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            Server::builder()
+                .add_service(HttpsOutcallsServiceServer::new(adapter))
+                .serve_with_incoming(futures::stream::iter(vec![Ok::<_, std::io::Error>(server)]))
+                .await
+        });
+        let mut client = Some(client);
+        Endpoint::try_from("http://[::]:50051")
+            .unwrap()
+            .connect_with_connector(service_fn(move |_: Uri| {
+                let client = client.take();
+                async move {
+                    client
+                        .map(hyper_util::rt::TokioIo::new)
+                        .ok_or_else(|| std::io::Error::other("Client already taken"))
+                }
+            }))
+            .await
+            .unwrap()
+    }
+
+    fn sessions(
+        channel: Channel,
+    ) -> (
+        StreamSessions,
+        Receiver<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
+    ) {
+        let (responses, receiver) = channel_for_responses();
+        let sessions = StreamSessions::new(
+            Handle::current(),
+            channel,
+            responses,
+            PricingFactory::new(&MetricsRegistry::new(), no_op_logger()),
+            no_op_logger(),
+        );
+        (sessions, receiver)
+    }
+
+    fn channel_for_responses() -> (
+        Sender<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
+        Receiver<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
+    ) {
+        channel(16)
+    }
+
+    const STREAM: u64 = 3;
+
+    fn sync(made_progress: bool) -> HttpStreamSync {
+        HttpStreamSync {
+            id: HttpStreamId::from(STREAM),
+            request: Arc::new(HttpStreamRequest {
+                url: "https://example.com".to_string(),
+                method: CanisterHttpMethod::POST,
+                headers: Arc::new(vec![]),
+            }),
+            made_progress,
+            outbox: b"hello".to_vec(),
+            outbox_offset: 0,
+            body_complete: true,
+            inbox_capacity: 1 << 20,
+            inbox_free: 1 << 20,
+            socks_proxy_addrs: vec![],
+        }
+    }
+
+    fn slot(id: u64) -> CanisterHttpRequest {
+        CanisterHttpRequest {
+            id: CallbackId::from(id),
+            context: CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::StreamSlot {
+                    stream: HttpStreamId::from(STREAM),
+                },
+                request: RequestBuilder::default()
+                    .sender(canister_test_id(1))
+                    .build_arc(),
+                url: "https://example.com".to_string(),
+                max_response_bytes: Some(NumBytes::from(1 << 20)),
+                headers: Arc::new(vec![]),
+                body: None,
+                http_method: CanisterHttpMethod::POST,
+                transform: None,
+                time: Time::from_nanos_since_unix_epoch(0),
+                replication: Replication::NonReplicated(node_test_id(1)),
+                pricing_version: PricingVersion::PayAsYouGo,
+                refund_status: RefundStatus {
+                    refundable_cycles: Cycles::new(1 << 40),
+                    per_replica_allowance: Cycles::new(1 << 40),
+                    refunded_cycles: Cycles::zero(),
+                    refunding_nodes: Default::default(),
+                },
+                registry_version: RegistryVersion::from(1),
+                subnet_size: NumberOfNodes::from(13),
+                cost_schedule: CanisterCyclesCostSchedule::Normal,
+            },
+            socks_proxy_addrs: vec![],
+            dispatch_time: Time::from_nanos_since_unix_epoch(0),
+        }
+    }
+
+    fn message(message: https_stream_server_message::Message) -> HttpsStreamServerMessage {
+        HttpsStreamServerMessage {
+            message: Some(message),
+        }
+    }
+
+    #[tokio::test]
+    async fn slots_report_what_the_adapter_delivers() {
+        use https_stream_server_message::Message;
+        let adapter = ScriptedAdapter {
+            messages: vec![
+                message(Message::Sent(5)),
+                message(Message::Head(HttpsStreamHead {
+                    status: 200,
+                    headers: vec![HttpHeader {
+                        name: "a".to_string(),
+                        value: "b".to_string(),
+                    }],
+                })),
+                message(Message::Data(b"abc".to_vec())),
+                message(Message::Data(b"def".to_vec())),
+                message(Message::End(true)),
+            ],
+        };
+        let (sessions, mut responses) = sessions(serve(adapter).await);
+        sessions.sync(vec![sync(false)]);
+
+        // Answer slots until the end is reported, like execution opening the
+        // next slot after each update.
+        let mut head = None;
+        let mut data = Vec::new();
+        let mut sent = 0;
+        for id in 0.. {
+            sessions.slot(HttpStreamId::from(STREAM), slot(id));
+            let (response, receipt) = responses.recv().await.unwrap();
+            assert_eq!(response.id, CallbackId::from(id));
+            assert!(receipt.spent > Cycles::zero());
+            let CanisterHttpResponseContent::Success(content) = response.content else {
+                panic!("unexpected reject {:?}", response.content);
+            };
+            let update = HttpStreamUpdate::decode(&content).unwrap();
+            head = head.or(update.head);
+            data.extend(update.data);
+            sent = update.sent;
+            if update.end {
+                break;
+            }
+        }
+        assert_eq!(head.unwrap().status, 200);
+        assert_eq!(data, b"abcdef");
+        assert_eq!(sent, 5);
+    }
+
+    #[tokio::test]
+    async fn slots_of_a_lost_session_are_rejected() {
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        sessions.sync(vec![sync(true)]);
+        sessions.slot(HttpStreamId::from(STREAM), slot(1));
+        let (response, receipt) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Reject(reject) = response.content else {
+            panic!("expected a reject");
+        };
+        assert!(reject.message.contains("lost the session"), "{reject:?}");
+        assert_eq!(receipt.spent, Cycles::zero());
+    }
+
+    #[tokio::test]
+    async fn slots_of_unknown_streams_are_rejected() {
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        sessions.slot(HttpStreamId::from(STREAM), slot(1));
+        let (response, _) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Reject(reject) = response.content else {
+            panic!("expected a reject");
+        };
+        assert!(reject.message.contains("not running"), "{reject:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quiet_stream_answers_its_slot_after_the_heartbeat_interval() {
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        let mut quiet = sync(false);
+        quiet.outbox.clear();
+        sessions.sync(vec![quiet]);
+        let start = Instant::now();
+        sessions.slot(HttpStreamId::from(STREAM), slot(1));
+        let (response, _) = responses.recv().await.unwrap();
+        assert!(start.elapsed() >= HEARTBEAT_INTERVAL);
+        let CanisterHttpResponseContent::Success(content) = response.content else {
+            panic!("unexpected reject {:?}", response.content);
+        };
+        assert_eq!(HttpStreamUpdate::decode(&content).unwrap(), HttpStreamUpdate::default());
+    }
+}
