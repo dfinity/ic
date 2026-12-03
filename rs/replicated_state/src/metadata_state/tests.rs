@@ -868,6 +868,7 @@ fn subnet_call_contexts_metric() {
     };
     let call = || CanisterCall::Request(Arc::new(request()));
     let canister_http_request_context = || CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: Arc::new(request()),
         url: "https://".to_string(),
         max_response_bytes: None,
@@ -1128,6 +1129,7 @@ fn subnet_call_contexts_deserialization() {
 
     // Define HTTP request.
     let canister_http_request = CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: RequestBuilder::default()
             .sender(canister_test_id(1))
             .receiver(canister_test_id(2))
@@ -1252,6 +1254,7 @@ fn canister_http_request_context(
     time: Time,
 ) -> CanisterHttpRequestContext {
     CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: RequestBuilder::default()
             .sender(canister_test_id(1))
             .receiver(IC_00)
@@ -1313,6 +1316,7 @@ fn retrieve_canister_http_context_retains_pay_as_you_go_contexts() {
             // Identical to the original context, except for the `time`, which is
             // restamped with the delivery time.
             let expected = CanisterHttpRequestContext {
+                kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                 time: delivery_time,
                 ..context
             };
@@ -1343,6 +1347,7 @@ fn time_out_delivered_canister_http_request_contexts() {
             (
                 callback_id,
                 CanisterHttpRequestContext {
+                    kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                     time: delivery_time,
                     ..context
                 },

@@ -765,6 +765,7 @@ pub mod test {
         max_response_bytes: Option<NumBytes>,
     ) -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: ic_test_utilities_types::messages::RequestBuilder::new()
                 .sender(requester())
                 .build_arc(),
@@ -3694,6 +3695,7 @@ pub mod test {
 
                 // Use a context with a small per-replica allowance.
                 let request = CanisterHttpRequestContext {
+                    kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                     refund_status: RefundStatus {
                         refundable_cycles: Cycles::new(1000),
                         per_replica_allowance: Cycles::new(100),
@@ -3806,6 +3808,7 @@ pub mod test {
                 // schedule is pinned in the request context, raising the spend
                 // limit to `MAX_HTTP_OUTCALL_SPEND_FREE_SUBNET`.
                 let request = CanisterHttpRequestContext {
+                    kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                     refund_status: RefundStatus {
                         refundable_cycles: Cycles::new(0),
                         per_replica_allowance: Cycles::new(0),

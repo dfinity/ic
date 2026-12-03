@@ -108,6 +108,7 @@ mod tests {
 
     fn request_context() -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: RequestBuilder::new().build_arc(),
             url: String::new(),
             max_response_bytes: None,

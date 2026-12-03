@@ -1307,6 +1307,7 @@ fn validate_payload_succeeds_for_valid_non_replicated_response() {
         // 1. Create a context where the request is delegated to `delegated_node_id`.
         // This context will be used during validation.
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::NonReplicated(delegated_node_id))
         };
@@ -1350,6 +1351,7 @@ fn validate_payload_rejects_a_non_canonical_encoding_of_a_valid_payload() {
         let delegated_node_id = node_test_id(1);
         let callback_id = CallbackId::from(77);
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::NonReplicated(delegated_node_id))
         };
@@ -1401,6 +1403,7 @@ fn validate_payload_rejects_a_proof_that_repeats_a_signer() {
         let delegated_node_id = node_test_id(1);
         let callback_id = CallbackId::from(77);
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::NonReplicated(delegated_node_id))
         };
@@ -1468,6 +1471,7 @@ fn validate_payload_fails_for_initial_spent_mismatch() {
         let callback_id = CallbackId::from(77);
 
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::NonReplicated(delegated_node_id))
         };
@@ -1524,6 +1528,7 @@ fn validate_payload_fails_for_initial_spent_mismatch_fully_replicated() {
         let callback_id = CallbackId::from(77);
 
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::FullyReplicated)
         };
@@ -1979,6 +1984,7 @@ fn validate_payload_fails_for_duplicate_non_replicated_response() {
 
         // 1. Define the context for the NonReplicated request.
         let request_context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             subnet_size: NumberOfNodes::from(subnet_size as u32),
             ..request_context(Replication::NonReplicated(delegated_node_id))
         };
@@ -8579,6 +8585,7 @@ fn fully_replicated_contexts(
 
 pub(crate) fn request_context(replication: Replication) -> CanisterHttpRequestContext {
     CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: RequestBuilder::default().build_arc(),
         url: "https://example.com".to_string(),
         max_response_bytes: None,
@@ -8631,6 +8638,7 @@ fn flexible_request_context_with_allowance(
     per_replica_allowance: Cycles,
 ) -> CanisterHttpRequestContext {
     CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: RequestBuilder::default().build_arc(),
         url: "https://example.com".to_string(),
         max_response_bytes: None,

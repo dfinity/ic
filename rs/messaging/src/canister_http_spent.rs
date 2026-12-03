@@ -578,6 +578,7 @@ mod tests {
         cost_schedule: CanisterCyclesCostSchedule,
     ) {
         let context = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: RequestBuilder::default().sender(sender).build_arc(),
             url: "https://example.com".to_string(),
             max_response_bytes: None,

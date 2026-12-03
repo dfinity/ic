@@ -59,6 +59,12 @@ impl From<&SubnetCallContextManager> for pb_metadata::SubnetCallContextManager {
                     },
                 )
                 .collect(),
+            http_streams: item
+                .http_streams
+                .iter()
+                .map(|(id, stream)| stream.to_proto(*id))
+                .collect(),
+            next_http_stream_id: item.next_http_stream_id,
             delivered_canister_http_request_contexts: item
                 .delivered_canister_http_request_contexts
                 .iter()
@@ -209,6 +215,12 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
                 .insert(CallbackId::new(entry.callback_id), context);
         }
 
+        let mut http_streams = BTreeMap::new();
+        for stream in item.http_streams {
+            let (id, stream) = http_stream::HttpStream::from_proto(stream)?;
+            http_streams.insert(id, stream);
+        }
+
         let mut reshare_chain_key_contexts = BTreeMap::<CallbackId, ReshareChainKeyContext>::new();
         for entry in item.reshare_chain_key_contexts {
             let pb_context =
@@ -292,6 +304,8 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
             raw_rand_contexts,
             reshare_chain_key_contexts,
             pre_signature_stashes,
+            http_streams,
+            next_http_stream_id: item.next_http_stream_id,
         })
     }
 }
