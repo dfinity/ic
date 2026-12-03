@@ -1,5 +1,6 @@
 use candid::Principal;
 use clap::{ArgGroup, Args, Parser};
+use humantime_vendored::parse_duration;
 use ic_bn_lib::{
     http::{
         client::cli::HttpClientCli,
@@ -11,7 +12,6 @@ use ic_bn_lib::{
 };
 use ic_config::crypto::CryptoConfig;
 use ic_types::CanisterId;
-use rate_limits_api::humantime::parse_duration;
 use std::time::Duration;
 use std::{net::SocketAddr, path::PathBuf};
 
