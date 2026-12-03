@@ -2916,13 +2916,13 @@ dependencies = [
  "ic_consensus_system_test_utils",
  "ic_consensus_threshold_sig_system_test_utils",
  "itertools 0.15.0",
- "jiff 1.0.3",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "registry-canister",
  "reqwest",
  "serde_json",
  "slog",
+ "time",
  "tokio",
  "url",
 ]
@@ -6482,7 +6482,6 @@ dependencies = [
  "ic-test-utilities-tmpdir",
  "ic-test-utilities-types",
  "ic-types",
- "jiff 1.0.3",
  "rand 0.10.4",
  "reqwest",
  "rstest",
@@ -6491,6 +6490,7 @@ dependencies = [
  "slog",
  "slog-async",
  "slog-term",
+ "time",
  "tokio",
  "tokio-util",
  "url",
@@ -10638,13 +10638,13 @@ dependencies = [
  "ic-types",
  "icp-ledger",
  "indicatif",
- "jiff 1.0.3",
  "on_wire",
  "proptest",
  "reqwest",
  "rosetta-core",
  "rusqlite",
  "serde",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -10883,12 +10883,12 @@ dependencies = [
  "ic-config",
  "ic-protobuf",
  "ic-utils 0.9.0",
- "jiff 1.0.3",
  "slog",
  "slog-async",
  "slog-json",
  "slog-scope",
  "slog-term",
+ "time",
 ]
 
 [[package]]
@@ -12253,7 +12253,6 @@ dependencies = [
  "icp-ledger",
  "icrc-ledger-types",
  "itertools 0.15.0",
- "jiff 1.0.3",
  "lazy_static",
  "lifeline",
  "maplit",
@@ -12272,6 +12271,7 @@ dependencies = [
  "serde_cbor",
  "strum 0.28.0",
  "tempfile",
+ "time",
  "tokio",
  "wat",
  "xrc-mock",
@@ -14740,7 +14740,6 @@ dependencies = [
  "icrc-ledger-types",
  "inotify",
  "itertools 0.15.0",
- "jiff 1.0.3",
  "lazy_static",
  "libc",
  "macaddr",
@@ -15332,7 +15331,6 @@ dependencies = [
  "ic-utils-thousands",
  "ic-validate-eq",
  "ic-validate-eq-derive",
- "jiff 1.0.3",
  "maplit",
  "more-asserts",
  "phantom_newtype",
@@ -15351,6 +15349,7 @@ dependencies = [
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -15914,7 +15913,6 @@ dependencies = [
  "ic-system-test-driver",
  "ic-types",
  "ic_consensus_threshold_sig_system_test_utils",
- "jiff 1.0.3",
  "leb128",
  "prost",
  "rand 0.10.4",
@@ -15925,6 +15923,7 @@ dependencies = [
  "slog",
  "ssh2",
  "tempfile",
+ "time",
  "tokio",
  "url",
 ]
@@ -16535,12 +16534,12 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm",
- "jiff 1.0.3",
  "libsystemd",
  "netdev",
  "nix 0.32.0",
  "rustix 1.1.6",
  "signal-hook 0.4.6",
+ "time",
 ]
 
 [[package]]
@@ -21182,7 +21181,7 @@ dependencies = [
  "clap",
  "colored 3.1.1",
  "itertools 0.15.0",
- "jiff 1.0.3",
+ "time",
  "url",
 ]
 
@@ -21878,10 +21877,10 @@ dependencies = [
  "ic-nns-constants",
  "ic-nns-test-utils",
  "ic-registry-transport",
- "jiff 1.0.3",
  "pocket-ic",
  "salt-sharing-api",
  "serde",
+ "time",
  "tokio",
 ]
 

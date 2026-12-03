@@ -124,4 +124,4 @@ ic-nns-test-utils-golden-nns-state = { path = "../test_utils/golden_nns_state" }
 ic-registry-canister-api = { path = "../../registry/canister/api" }
 pretty_assertions = { workspace = true }
 rewards-calculation = { path = "../../node_rewards/rewards_calculation" }
-jiff = { workspace = true }
+time = { workspace = true }

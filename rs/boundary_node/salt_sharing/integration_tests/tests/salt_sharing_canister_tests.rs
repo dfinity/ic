@@ -7,7 +7,6 @@ use salt_sharing_canister_integration_tests::pocket_ic_helpers::{
 };
 use std::time::SystemTime;
 
-use jiff::{civil::date, tz::TimeZone};
 use std::str::FromStr;
 
 // Make IC progress by this (ad-hoc) number of blocks to observe the effect of the inter-canister calls and timers
@@ -194,12 +193,10 @@ impl MetricsExtractor<'_> {
 }
 
 /// The start of the given day in UTC.
-fn utc_midnight(year: i16, month: i8, day: i8) -> SystemTime {
-    let timestamp = date(year, month, day)
-        .to_zoned_datetime(TimeZone::UTC)
-        .unwrap()
-        .timestamp();
-    SystemTime::try_from(timestamp).unwrap()
+fn utc_midnight(year: i32, month: u8, day: u8) -> SystemTime {
+    let date =
+        time::Date::from_calendar_date(year, time::Month::try_from(month).unwrap(), day).unwrap();
+    SystemTime::from(date.midnight().assume_utc())
 }
 
 async fn tick_n_times(pocket_ic: &PocketIc, n: u32) {

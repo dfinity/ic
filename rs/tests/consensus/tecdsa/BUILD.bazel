@@ -351,10 +351,10 @@ tecdsa_performance_test_template = system_test_nns(
         "//rs/types/types",
         "@crate_index//:anyhow",
         "@crate_index//:futures",
-        "@crate_index//:jiff",
         "@crate_index//:reqwest",
         "@crate_index//:serde_json",
         "@crate_index//:slog",
+        "@crate_index//:time",
         "@crate_index//:tokio",
     ],
 )

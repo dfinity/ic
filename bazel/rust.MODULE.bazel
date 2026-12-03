@@ -888,10 +888,6 @@ crate.spec(
     version = "^0.15.0",
 )
 crate.spec(
-    package = "jiff",
-    version = "^1.0.3",
-)
-crate.spec(
     package = "jsonrpc",
     version = "^0.21.1",
 )
@@ -1661,6 +1657,7 @@ crate.spec(
     features = [
         "formatting",
         "macros",
+        "parsing",
     ],
     package = "time",
     version = "^0.3.47",
