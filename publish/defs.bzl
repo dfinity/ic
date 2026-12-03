@@ -131,8 +131,8 @@ def _artifact_bundle_impl(ctx):
 
     # Compute checksums and print it to stdout & out file.
     # The filenames are stripped from anything but the basename.
-    # NOTE: This might produce confusing output if `input_files` contain
-    # files with identical names in different directories.
+    # NOTE: This fails if `input_files` contain files with identical names
+    # in different directories.
     ctx.actions.run_shell(
         inputs = input_files,
         arguments = [file.path for file in input_files],
@@ -160,10 +160,12 @@ def _artifact_bundle_impl(ctx):
 
         output=$(mktemp) # temporary file bc sha256 doesn't support writing to stdout (or /dev/stdout) directly
         for input in "$@"; do
+            dest="$outdir/$(basename "$input")"
+            if [ -e "$dest" ]; then echo "duplicate file name: $dest" >&2; exit 1; fi
             {sha256} "$input" "$output"
             cat "$output" >> "$out_checksums"
             echo " $(basename $input)" >> "$out_checksums"
-            cp "$input" "$outdir/$(basename "$input")"
+            cp "$input" "$dest"
         done
 
         sort -o "$out_checksums" -k 2 "$out_checksums"
