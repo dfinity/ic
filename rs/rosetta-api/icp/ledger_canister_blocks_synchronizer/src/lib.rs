@@ -1,4 +1,5 @@
 use icp_ledger::TimeStamp;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description};
 
 pub mod balance_book;
 pub mod blocks;
@@ -13,25 +14,25 @@ pub mod rosetta_block;
 /// is the fewest that represent it exactly, e.g. `2021-05-06T19:17:10.123+00:00`.
 pub fn timestamp_to_iso8601(ts: TimeStamp) -> String {
     let nanos = ts.as_nanos_since_unix_epoch();
-    let fraction_digits = match nanos % 1_000_000_000 {
-        0 => 0,
-        nanos if nanos % 1_000_000 == 0 => 3,
-        nanos if nanos % 1_000 == 0 => 6,
-        _ => 9,
+    let seconds = OffsetDateTime::from_unix_timestamp_nanos(nanos.into())
+        .unwrap()
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]"
+        ))
+        .unwrap();
+    let fraction = match nanos % 1_000_000_000 {
+        0 => String::new(),
+        nanos if nanos % 1_000_000 == 0 => format!(".{:03}", nanos / 1_000_000),
+        nanos if nanos % 1_000 == 0 => format!(".{:06}", nanos / 1_000),
+        nanos => format!(".{nanos:09}"),
     };
-    let timestamp = jiff::Timestamp::from_nanosecond(nanos.into()).unwrap();
-    format!(
-        "{:.*}",
-        fraction_digits,
-        timestamp.display_with_offset(jiff::tz::Offset::UTC)
-    )
+    format!("{seconds}{fraction}+00:00")
 }
 
 pub fn iso8601_to_timestamp(s: String) -> TimeStamp {
-    let nanos = s
-        .parse::<jiff::Timestamp>()
+    let nanos = OffsetDateTime::parse(&s, &Rfc3339)
         .unwrap_or_else(|e| panic!("Unable to parse timestamp from rfc3339 {s}: {e}"))
-        .as_nanosecond();
+        .unix_timestamp_nanos();
     TimeStamp::from_nanos_since_unix_epoch(i64::try_from(nanos).unwrap() as u64)
 }
 

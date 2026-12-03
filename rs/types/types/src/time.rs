@@ -266,27 +266,27 @@ impl From<Time> for SystemTime {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl fmt::Display for Time {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use jiff::fmt::{StdFmtWrite, temporal::DateTimePrinter};
-        use jiff::{Timestamp, tz::Offset};
+        use ::time::{OffsetDateTime, macros::format_description};
 
-        let Some(timestamp) = i64::try_from(self.0)
+        let Some(date_time) = i64::try_from(self.0)
             .ok()
-            .and_then(|nanos| Timestamp::from_nanosecond(nanos.into()).ok())
+            .and_then(|nanos| OffsetDateTime::from_unix_timestamp_nanos(nanos.into()).ok())
         else {
             return write!(f, "{}ns", self.0);
         };
-        let fraction_digits = match self.0 % NANOS_PER_SEC {
-            0 => 0,
-            nanos if nanos % NANOS_PER_MILLI == 0 => 3,
-            nanos if nanos % 1_000 == 0 => 6,
-            _ => 9,
-        };
-        DateTimePrinter::new()
-            .separator(b' ')
-            .precision(Some(fraction_digits))
-            .print_datetime(&Offset::UTC.to_datetime(timestamp), StdFmtWrite(&mut *f))
+        let seconds = date_time
+            .format(format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second]"
+            ))
             .map_err(|_| fmt::Error)?;
-        f.write_str(" UTC")
+        match self.0 % NANOS_PER_SEC {
+            0 => write!(f, "{seconds} UTC"),
+            nanos if nanos % NANOS_PER_MILLI == 0 => {
+                write!(f, "{seconds}.{:03} UTC", nanos / NANOS_PER_MILLI)
+            }
+            nanos if nanos % 1_000 == 0 => write!(f, "{seconds}.{:06} UTC", nanos / 1_000),
+            nanos => write!(f, "{seconds}.{nanos:09} UTC"),
+        }
     }
 }
 

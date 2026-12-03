@@ -19,12 +19,12 @@ ic-ledger-core = { path = "../../../ledger_suite/common/ledger_core" }
 ic-ledger-hash-of = { path = "../../../../packages/ic-ledger-hash-of" }
 ic-types = { path = "../../../types/types" }
 icp-ledger = { path = "../../../ledger_suite/icp" }
-jiff = { workspace = true }
 on_wire = { path = "../../../rust_canisters/on_wire" }
 reqwest = { workspace = true }
 rosetta-core = { path = "../../common/rosetta_core" }
 rusqlite = { workspace = true, features = ["bundled", "hooks"] }
 serde = { workspace = true }
+time = { workspace = true, features = ["macros", "parsing"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }

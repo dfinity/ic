@@ -5,9 +5,9 @@ use std::{
     path::Path,
 };
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use slog::{Logger, debug, info, warn};
+use time::{OffsetDateTime, UtcOffset, macros::format_description};
 
 use crate::driver::{
     farm::HostFeature,
@@ -53,7 +53,7 @@ pub struct VectorVm {
     universal_vm: UniversalVm,
     container_running: bool,
     config_hash: u64,
-    start_time: Timestamp,
+    start_time: OffsetDateTime,
 }
 
 impl Default for VectorVm {
@@ -74,7 +74,7 @@ impl VectorVm {
                 }),
             container_running: false,
             config_hash: 0,
-            start_time: Timestamp::now(),
+            start_time: OffsetDateTime::now_utc(),
         }
     }
 
@@ -92,7 +92,7 @@ impl VectorVm {
         self
     }
 
-    pub fn with_start_time(mut self, time: Timestamp) -> Self {
+    pub fn with_start_time(mut self, time: OffsetDateTime) -> Self {
         self.start_time = time;
         self
     }
@@ -330,7 +330,7 @@ docker run -d --name vector \
     }
 }
 
-fn emit_kibana_url_event(log: &slog::Logger, network_name: &str, start_time: &Timestamp) {
+fn emit_kibana_url_event(log: &slog::Logger, network_name: &str, start_time: &OffsetDateTime) {
     #[derive(Serialize, Deserialize)]
     pub struct KibanaUrl {
         message: String,
@@ -349,9 +349,15 @@ fn emit_kibana_url_event(log: &slog::Logger, network_name: &str, start_time: &Ti
 }
 
 /// The Kibana URL showing the logs of `network_name` from `start_time` on.
-fn kibana_url(network_name: &str, start_time: &Timestamp) -> String {
+fn kibana_url(network_name: &str, start_time: &OffsetDateTime) -> String {
+    let start_time = start_time
+        .to_offset(UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .expect("a date-time in the supported range can be formatted");
     format!(
-        "https://kibana.testnet.dfinity.network/app/discover#/?_g=(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:'{start_time:.3}',to:now))&_a=(columns:!(MESSAGE,ic_subnet,ic_node),filters:!(('$state':(store:appState),meta:(alias:!n,disabled:!f,field:ic,index:testnet-vector-push,key:ic,negate:!f,params:(query:{network_name}),type:phrase),query:(match_phrase:(ic:{network_name})))),hideChart:!f,index:testnet-vector-push,interval:auto,query:(language:kuery,query:''),sort:!(!(timestamp,desc)))"
+        "https://kibana.testnet.dfinity.network/app/discover#/?_g=(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:'{start_time}',to:now))&_a=(columns:!(MESSAGE,ic_subnet,ic_node),filters:!(('$state':(store:appState),meta:(alias:!n,disabled:!f,field:ic,index:testnet-vector-push,key:ic,negate:!f,params:(query:{network_name}),type:phrase),query:(match_phrase:(ic:{network_name})))),hideChart:!f,index:testnet-vector-push,interval:auto,query:(language:kuery,query:''),sort:!(!(timestamp,desc)))"
     )
 }
 
@@ -513,12 +519,14 @@ mod tests {
 
     #[test]
     fn kibana_url_is_stable() {
-        let start_time = Timestamp::from_nanosecond(1_709_168_523_123_456_789).unwrap();
+        let start_time =
+            OffsetDateTime::from_unix_timestamp_nanos(1_709_168_523_123_456_789).unwrap();
         assert_eq!(
             kibana_url("my-network", &start_time),
             "https://kibana.testnet.dfinity.network/app/discover#/?_g=(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:'2024-02-29T01:02:03.123Z',to:now))&_a=(columns:!(MESSAGE,ic_subnet,ic_node),filters:!(('$state':(store:appState),meta:(alias:!n,disabled:!f,field:ic,index:testnet-vector-push,key:ic,negate:!f,params:(query:my-network),type:phrase),query:(match_phrase:(ic:my-network)))),hideChart:!f,index:testnet-vector-push,interval:auto,query:(language:kuery,query:''),sort:!(!(timestamp,desc)))"
         );
-        let start_time = Timestamp::from_nanosecond(1_709_164_800_000_000_000).unwrap();
+        let start_time =
+            OffsetDateTime::from_unix_timestamp_nanos(1_709_164_800_000_000_000).unwrap();
         assert!(
             kibana_url("my-network", &start_time)
                 .contains("time:(from:'2024-02-29T00:00:00.000Z',to:now)")

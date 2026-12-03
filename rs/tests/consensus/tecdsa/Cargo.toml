@@ -27,13 +27,13 @@ ic-types = { path = "../../../types/types" }
 ic_consensus_system_test_utils = { path = "../utils" }
 ic_consensus_threshold_sig_system_test_utils = { path = "./utils" }
 itertools = { workspace = true }
-jiff = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 registry-canister = { path = "../../../registry/canister" }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
 

@@ -139,8 +139,11 @@ pub fn get_utc_time() -> String {
 
 /// Formats `time` as RFC 3339 in UTC with millisecond precision, e.g. `2021-05-06T19:17:10.123Z`.
 fn format_utc_time(time: SystemTime) -> String {
-    let timestamp = jiff::Timestamp::try_from(time).expect("time is out of range");
-    format!("{timestamp:.3}")
+    time::OffsetDateTime::from(time)
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .expect("a date-time in the supported range can be formatted")
 }
 
 /// Return the crate that generated the given `Record`

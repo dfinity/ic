@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "162087a5962e9e7875b27cc24ff13ceaeaa1c3f352a0df53ebb77939db3f3c5d",
+  "checksum": "7fe034b2bdd2cfacfc94173f448013f84d39fd5d2a23bd1e019f230deb38dd06",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16710,10 +16710,6 @@
             "target": "itertools"
           },
           {
-            "id": "jiff 1.0.3",
-            "target": "jiff"
-          },
-          {
             "id": "json5 1.3.8",
             "target": "json5"
           },
@@ -29888,14 +29884,7 @@
       "common_attrs": {
         "crate_features": [
           "alloc",
-          "default",
-          "perf-inline",
-          "std",
-          "tz-fat",
-          "tz-system",
-          "tzdb-bundle-platform",
-          "tzdb-concatenated",
-          "tzdb-zoneinfo"
+          "std"
         ],
         "deps": {
           "common": [
@@ -29914,12 +29903,6 @@
               {
                 "id": "portable-atomic-util 0.2.8",
                 "target": "portable_atomic_util"
-              }
-            ],
-            "wasm32-unknown-unknown": [
-              {
-                "id": "jiff-tzdb-platform 1.0.0",
-                "target": "jiff_tzdb_platform"
               }
             ]
           }
@@ -30002,21 +29985,24 @@
         "crate_features": {
           "common": [
             "alloc",
-            "std",
-            "tz-fat"
+            "std"
           ],
           "selects": {
             "aarch64-apple-darwin": [
-              "default"
+              "default",
+              "tz-fat"
             ],
             "aarch64-unknown-linux-gnu": [
-              "default"
+              "default",
+              "tz-fat"
             ],
             "x86_64-apple-darwin": [
-              "default"
+              "default",
+              "tz-fat"
             ],
             "x86_64-unknown-linux-gnu": [
-              "default"
+              "default",
+              "tz-fat"
             ]
           }
         },
@@ -65569,7 +65555,6 @@
     "intmap 3.1.3",
     "ipnet 2.12.3",
     "itertools 0.15.0",
-    "jiff 1.0.3",
     "json5 1.3.8",
     "jsonrpc 0.21.1",
     "k256 0.14.0",
