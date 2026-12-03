@@ -403,6 +403,11 @@ async fn execute_http_request(
         max_response_time,
     } = budget.get_adapter_limits();
     let response_time_limit = time_left.min(max_response_time);
+    // The adapter reads a timeout of 0 ms as none, so a limit below 1 ms ends the request here.
+    let timeout_ms = u64::try_from(response_time_limit.as_millis()).unwrap_or(u64::MAX);
+    if timeout_ms == 0 {
+        return Err(deadline_reject(response_time_limit, max_response_time));
+    }
 
     let proto_req = HttpsOutcallRequest {
         url,
@@ -424,10 +429,7 @@ async fn execute_http_request(
             .collect(),
         body: body.unwrap_or_default().to_vec(),
         socks_proxy_addrs,
-        timeout_ms: response_time_limit
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX),
+        timeout_ms,
     };
 
     // The adapter ends the request at `response_time_limit` and still reports what it
@@ -975,6 +977,35 @@ mod tests {
         let reject = execute_mock_http_request(grpc_channel, &mut budget, Duration::ZERO)
             .await
             .expect_err("the request has timed out");
+        assert_eq!(reject.reject_code, RejectCode::SysTransient);
+        assert_eq!(reject.message, "Deadline Exceeded");
+        assert!(budget.network_usage.is_empty());
+    }
+
+    /// A request whose time limit is below one millisecond is not sent, so nothing is
+    /// charged, and it gets the reject that the source of the limit calls for.
+    #[tokio::test]
+    async fn test_request_with_a_time_limit_below_one_millisecond_is_not_sent() {
+        // The allowance imposed the limit.
+        let grpc_channel = setup_hanging_adapter_mock().await;
+        let mut budget = RecordingTracker::with_deadline(Duration::ZERO);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, CANISTER_HTTP_TIMEOUT_INTERVAL)
+                .await
+                .expect_err("the limit is below one millisecond");
+        assert_eq!(reject.reject_code, RejectCode::CanisterReject);
+        assert_eq!(reject.message, "Insufficient cycles");
+        assert!(budget.network_usage.is_empty());
+
+        // The request's timeout imposed the limit.
+        let grpc_channel = setup_hanging_adapter_mock().await;
+        let mut budget = RecordingTracker::with_deadline(MAX_RESPONSE_TIME);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, Duration::from_micros(500))
+                .await
+                .expect_err("the limit is below one millisecond");
         assert_eq!(reject.reject_code, RejectCode::SysTransient);
         assert_eq!(reject.message, "Deadline Exceeded");
         assert!(budget.network_usage.is_empty());
