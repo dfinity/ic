@@ -1,5 +1,6 @@
 mod client;
 mod metrics;
+mod stream;
 
 pub use crate::client::CanisterHttpAdapterClientImpl;
 
@@ -7,13 +8,11 @@ use crate::client::BrokenCanisterHttpClient;
 use ic_adapter_metrics_client::AdapterMetrics;
 use ic_config::adapters::AdaptersConfig;
 use ic_http_endpoints_async_utils::ExecuteOnTokioRuntime;
-use ic_interfaces::execution_environment::TransformExecutionService;
-use ic_interfaces_adapter_client::NonBlockingChannel;
+use ic_interfaces::{
+    canister_http::CanisterHttpClient, execution_environment::TransformExecutionService,
+};
 use ic_logger::{ReplicaLogger, error, info};
 use ic_metrics::MetricsRegistry;
-use ic_types::canister_http::{
-    CanisterHttpPaymentReceipt, CanisterHttpRequest, CanisterHttpResponse,
-};
 use std::convert::TryFrom;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Uri};
@@ -91,12 +90,7 @@ pub fn setup_canister_http_client(
     max_canister_http_requests_in_flight: usize,
     metrics_registry: &MetricsRegistry,
     log: ReplicaLogger,
-) -> Box<
-    dyn NonBlockingChannel<
-            CanisterHttpRequest,
-            Response = (CanisterHttpResponse, CanisterHttpPaymentReceipt),
-        > + Send,
-> {
+) -> Box<dyn CanisterHttpClient> {
     match channel {
         None => Box::new(BrokenCanisterHttpClient {}),
         Some(channel) => Box::new(CanisterHttpAdapterClientImpl::new(

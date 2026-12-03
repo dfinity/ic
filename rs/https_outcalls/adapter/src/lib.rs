@@ -4,6 +4,9 @@
 /// Main module of HTTP adapter. Receives gRPC calls from replica and makes outgoing requests
 mod rpc_server;
 
+/// Serves requests whose bodies are streamed.
+mod stream;
+
 /// This module contains the basic configuration struct used to start up an adapter instance.
 mod config;
 

@@ -18,6 +18,10 @@ pub(crate) const LABEL_DOWNLOAD: &str = "down";
 pub struct AdapterMetrics {
     /// The number of requests served by adapter.
     pub requests: IntCounter,
+    /// Total number of streams served.
+    pub streams: IntCounter,
+    /// Number of streams being served.
+    pub open_streams: IntGauge,
     /// The number of requests served via a SOCKS proxy.
     pub requests_socks: IntCounter,
     /// The number of socks connection attempts
@@ -39,6 +43,14 @@ impl AdapterMetrics {
             requests: metrics_registry.int_counter(
                 "requests_total",
                 "Total number of requests served by adapter",
+            ),
+            streams: metrics_registry.int_counter(
+                "streams_total",
+                "Total number of streams served by adapter",
+            ),
+            open_streams: metrics_registry.int_gauge(
+                "open_streams",
+                "Number of streams being served by adapter",
             ),
             requests_socks: metrics_registry.int_counter(
                 "requests_socks_total",

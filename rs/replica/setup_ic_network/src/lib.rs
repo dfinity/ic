@@ -37,7 +37,6 @@ use ic_interfaces::{
     self_validating_payload::SelfValidatingPayloadBuilder,
     time_source::{SysTimeSource, TimeSource},
 };
-use ic_interfaces_adapter_client::NonBlockingChannel;
 use ic_interfaces_registry::RegistryClient;
 use ic_interfaces_state_manager::{StateManager, StateReader};
 use ic_logger::{info, replica_logger::ReplicaLogger};
@@ -50,10 +49,7 @@ use ic_state_manager::state_sync::types::StateSyncMessage;
 use ic_types::{
     NodeId, PlatformVersion, SubnetId,
     artifact::UnvalidatedArtifactMutation,
-    canister_http::{
-        CanisterHttpPaymentReceipt, CanisterHttpRequest, CanisterHttpResponse,
-        CanisterHttpResponseArtifact,
-    },
+    canister_http::CanisterHttpResponseArtifact,
     consensus::{
         CatchUpPackage, ConsensusMessage, HasHeight, certification::CertificationMessage, dkg,
         idkg::IDkgMessage,
@@ -310,12 +306,7 @@ impl AbortableBroadcastChannels {
     }
 }
 
-pub type CanisterHttpAdapterClient = Box<
-    dyn NonBlockingChannel<
-            CanisterHttpRequest,
-            Response = (CanisterHttpResponse, CanisterHttpPaymentReceipt),
-        > + Send,
->;
+pub type CanisterHttpAdapterClient = Box<dyn ic_interfaces::canister_http::CanisterHttpClient>;
 
 /// The function constructs a P2P instance. Currently, it constructs all the
 /// artifact pools and the Consensus/P2P time source. Artifact

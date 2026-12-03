@@ -509,6 +509,12 @@ impl Subnet {
             &state_machine.metrics_registry,
             state_machine.replica_logger.clone(),
         );
+        let client: Box<
+            dyn NonBlockingChannel<
+                    AdapterCanisterHttpRequest,
+                    Response = (AdapterCanisterHttpResponse, CanisterHttpPaymentReceipt),
+                > + Send,
+        > = client;
         let canister_http = Arc::new(Mutex::new(CanisterHttp {
             client: Arc::new(Mutex::new(client)),
             pending: BTreeSet::new(),
@@ -3934,6 +3940,17 @@ impl HttpsOutcallsService for SingleResponseAdapter {
             Ok(resp) => Ok(Response::new(resp)),
             Err((code, msg)) => Err(Status::new(code, msg)),
         }
+    }
+
+    type HttpsStreamStream = futures::stream::Empty<
+        Result<ic_https_outcalls_service::HttpsStreamServerMessage, Status>,
+    >;
+
+    async fn https_stream(
+        &self,
+        _request: Request<tonic::Streaming<ic_https_outcalls_service::HttpsStreamClientMessage>>,
+    ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+        Err(Status::unimplemented("PocketIC does not mock HTTP streams"))
     }
 }
 

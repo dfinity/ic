@@ -58,6 +58,44 @@ message HttpsOutcallResult {
   }
 }
 
+// Opens the HTTP session of a stream. The first message of an HttpsStream call.
+message HttpsStreamOpen {
+  string url = 1;
+  repeated HttpHeader headers = 2;
+  HttpMethod method = 3;
+  repeated string socks_proxy_addrs = 4;
+}
+
+message HttpsStreamClientMessage {
+  oneof message {
+    HttpsStreamOpen open = 1;
+    // Request body bytes, in order.
+    bytes body = 2;
+    // The request body is complete.
+    bool body_end = 3;
+  }
+}
+
+message HttpsStreamHead {
+  uint32 status = 1;
+  repeated HttpHeader headers = 2;
+}
+
+message HttpsStreamServerMessage {
+  oneof message {
+    HttpsStreamHead head = 1;
+    // Response body bytes, in order.
+    bytes data = 2;
+    // The number of request body bytes sent so far.
+    uint64 sent = 3;
+    // The server finished the response.
+    bool end = 4;
+    CanisterHttpError error = 5;
+  }
+}
+
 service HttpsOutcallsService {
   rpc HttpsOutcall(HttpsOutcallRequest) returns (HttpsOutcallResult);
+  // Makes an HTTP request whose request and response bodies are streamed.
+  rpc HttpsStream(stream HttpsStreamClientMessage) returns (stream HttpsStreamServerMessage);
 }
