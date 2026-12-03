@@ -70,6 +70,10 @@ pub(super) fn resolve_destination(
         | Ok(Ic00Method::ProvisionalCreateCanisterWithCycles)
         | Ok(Ic00Method::HttpRequest)
         | Ok(Ic00Method::FlexibleHttpRequest)
+        | Ok(Ic00Method::HttpStreamOpen)
+        | Ok(Ic00Method::HttpStreamRead)
+        | Ok(Ic00Method::HttpStreamWrite)
+        | Ok(Ic00Method::HttpStreamClose)
         | Ok(Ic00Method::BitcoinSendTransactionInternal)
         | Ok(Ic00Method::BitcoinGetSuccessors) => Ok(own_subnet.get()),
         Ok(Ic00Method::SetupInitialDKG) => {

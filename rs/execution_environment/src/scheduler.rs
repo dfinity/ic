@@ -1320,6 +1320,11 @@ impl Scheduler for SchedulerImpl {
             }
             scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
 
+            // With this round's stream updates applied, open the slots that
+            // streams are still missing and close or fail streams as needed.
+            self.exec_env
+                .maintain_http_streams(&mut state, registry_settings);
+
             // Throughout a checkpoint interval, the heap delta limit smoothly increases
             // from the initial reserve up to the heap delta capacity.
             // For that behavior to be meaningful, we ensure that the initial reserve
@@ -1942,6 +1947,10 @@ fn get_instruction_limits_for_subnet_message(
             | RawRand
             | HttpRequest
             | FlexibleHttpRequest
+            | HttpStreamOpen
+            | HttpStreamRead
+            | HttpStreamWrite
+            | HttpStreamClose
             | SetupInitialDKG
             | SignWithECDSA
             | ReshareChainKey

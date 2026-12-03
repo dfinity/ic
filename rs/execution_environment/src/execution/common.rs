@@ -571,6 +571,10 @@ fn validate_sender(
             | Ic00Method::CreateCanister
             | Ic00Method::HttpRequest
             | Ic00Method::FlexibleHttpRequest
+            | Ic00Method::HttpStreamOpen
+            | Ic00Method::HttpStreamRead
+            | Ic00Method::HttpStreamWrite
+            | Ic00Method::HttpStreamClose
             | Ic00Method::ECDSAPublicKey
             | Ic00Method::RawRand
             | Ic00Method::SetupInitialDKG

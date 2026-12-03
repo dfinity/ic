@@ -6,6 +6,7 @@ pub mod execution;
 mod execution_environment;
 mod execution_environment_metrics;
 mod history;
+mod http_streams;
 mod hypervisor;
 mod ic00_permissions;
 mod ingress_filter;

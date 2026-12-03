@@ -15,6 +15,8 @@ const REPLICATED_INTER_CANISTER_LOG_FETCH_FEATURE: FlagStatus = FlagStatus::Enab
 
 const FLEXIBLE_HTTP_REQUESTS_FEATURE: FlagStatus = FlagStatus::Enabled;
 
+const HTTP_STREAMS_FEATURE: FlagStatus = FlagStatus::Disabled;
+
 pub const TEST_DEFAULT_LOG_MEMORY_LIMIT: u64 = 4 * KIB;
 pub const TEST_DEFAULT_LOG_MEMORY_USAGE: u64 = 4 * KIB + 4 * KIB + TEST_DEFAULT_LOG_MEMORY_LIMIT; // header, index table, data region
 
@@ -326,6 +328,10 @@ pub struct Config {
 
     /// Enables the flexible HTTP outcalls API (`flexible_http_request`).
     pub flexible_http_requests: FlagStatus,
+
+    /// Enables the HTTP streams API (`http_stream_open`, `http_stream_read`,
+    /// `http_stream_write` and `http_stream_close`).
+    pub http_streams: FlagStatus,
 }
 
 impl Default for Config {
@@ -406,6 +412,7 @@ impl Default for Config {
             max_number_of_snapshots_per_canister: MAX_NUMBER_OF_SNAPSHOTS_PER_CANISTER,
             replicated_inter_canister_log_fetch: REPLICATED_INTER_CANISTER_LOG_FETCH_FEATURE,
             flexible_http_requests: FLEXIBLE_HTTP_REQUESTS_FEATURE,
+            http_streams: HTTP_STREAMS_FEATURE,
         }
     }
 }

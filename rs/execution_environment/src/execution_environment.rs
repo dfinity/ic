@@ -33,12 +33,14 @@ use ic_interfaces::execution_environment::{
     ExecutionMode, IngressHistoryWriter, RegistryExecutionSettings, SubnetAvailableMemory,
 };
 use ic_limits::MAX_PAIRED_PRE_SIGNATURES;
+use crate::http_streams;
 use ic_logger::{ReplicaLogger, error, info, warn};
 use ic_management_canister_types_private::{
     CanisterChangeOrigin, CanisterHttpRequestArgs, CanisterIdRecord, CanisterInfoRequest,
     CanisterMetadataRequest, CanisterMetricsArgs, ClearChunkStoreArgs, CreateCanisterArgs,
     DeleteCanisterSnapshotArgs, ECDSAPublicKeyArgs, ECDSAPublicKeyResponse, EmptyBlob,
-    FetchCanisterLogsRequest, FlexibleCanisterHttpRequestArgs, IC_00, InstallChunkedCodeArgs,
+    FetchCanisterLogsRequest, FlexibleCanisterHttpRequestArgs, HttpStreamArgs, HttpStreamOpenArgs,
+    HttpStreamReadArgs, HttpStreamWriteArgs, IC_00, InstallChunkedCodeArgs,
     InstallCodeArgsV2, ListCanisterSnapshotArgs, LoadCanisterSnapshotArgs, MasterPublicKeyId,
     Method as Ic00Method, NodeMetricsHistoryArgs, Payload as Ic00Payload,
     ProvisionalCreateCanisterWithCyclesArgs, ProvisionalTopUpCanisterArgs,
@@ -68,7 +70,8 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::canister_http::{
-    CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion, RefundStatus,
+    CanisterHttpContextKind, CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+    PricingVersion, RefundStatus,
 };
 use ic_types::consensus::idkg::IDkgMasterPublicKeyId;
 use ic_types::crypto::{
@@ -779,6 +782,23 @@ impl ExecutionEnvironment {
                     time,
                     &self.log,
                 );
+                if let Some(SubnetCallContext::CanisterHttpRequest(context)) = &context
+                    && let CanisterHttpContextKind::StreamSlot { stream } = context.kind
+                {
+                    let env = http_streams::Env {
+                        cycles_account_manager: &self.cycles_account_manager,
+                        own_subnet_type: self.own_subnet_type,
+                        registry_settings,
+                    };
+                    http_streams::apply_update(
+                        &env,
+                        &mut state,
+                        stream,
+                        response.originator_reply_callback,
+                        &response.response_payload,
+                    );
+                    return (state, ExecuteSubnetMessageResultType::Finished);
+                }
                 return match context {
                     None => (state, ExecuteSubnetMessageResultType::Finished),
                     Some(context) => {
@@ -1397,6 +1417,13 @@ impl ExecutionEnvironment {
                     },
                 }
             }
+
+            Ok(
+                method @ (Ic00Method::HttpStreamOpen
+                | Ic00Method::HttpStreamRead
+                | Ic00Method::HttpStreamWrite
+                | Ic00Method::HttpStreamClose),
+            ) => self.execute_http_stream_method(method, &mut msg, &mut state, registry_settings, rng),
 
             Ok(Ic00Method::HttpRequest) => match state.subnet_features().http_requests {
                 true => match &msg {
@@ -2307,7 +2334,9 @@ impl ExecutionEnvironment {
             .metadata
             .subnet_call_context_manager
             .canister_http_request_contexts
-            .len()
+            .values()
+            .filter(|context| context.kind == CanisterHttpContextKind::Outcall)
+            .count()
             >= self.config.max_canister_http_requests_in_flight
         {
             return Err(UserError::new(
@@ -4952,6 +4981,112 @@ impl ExecutionEnvironment {
         }
         state.put_canister_states(canister_states);
         state
+    }
+
+    /// Executes one of the HTTP stream methods.
+    fn execute_http_stream_method(
+        &self,
+        method: Ic00Method,
+        msg: &mut CanisterCall,
+        state: &mut ReplicatedState,
+        registry_settings: &RegistryExecutionSettings,
+        rng: &mut dyn Rng,
+    ) -> ExecuteSubnetMessageResult {
+        if self.config.http_streams != FlagStatus::Enabled || !state.subnet_features().http_requests
+        {
+            return ExecuteSubnetMessageResult::Finished {
+                response: Err(UserError::new(
+                    ErrorCode::CanisterContractViolation,
+                    "This API is not enabled on this subnet".to_string(),
+                )),
+                refund: msg.take_cycles(),
+            };
+        }
+        let caller = match msg {
+            CanisterCall::Request(request) => request.sender,
+            CanisterCall::Ingress(_) => return self.reject_unexpected_ingress(method),
+        };
+        let env = http_streams::Env {
+            cycles_account_manager: &self.cycles_account_manager,
+            own_subnet_type: self.own_subnet_type,
+            registry_settings,
+        };
+        // Decodes the arguments, refunding the payment if they are invalid.
+        macro_rules! decode {
+            ($args:ty) => {
+                match <$args>::decode(msg.method_payload()) {
+                    Ok(args) => args,
+                    Err(err) => {
+                        return ExecuteSubnetMessageResult::Finished {
+                            response: Err(err),
+                            refund: msg.take_cycles(),
+                        };
+                    }
+                }
+            };
+        }
+        let (response, refund) = match method {
+            Ic00Method::HttpStreamOpen => {
+                let args = decode!(HttpStreamOpenArgs);
+                let payment = msg.take_cycles();
+                match http_streams::open(&env, state, caller, payment, args, rng) {
+                    Ok(response) => (Ok(response), Cycles::zero()),
+                    Err(err) => (Err(err), payment),
+                }
+            }
+            Ic00Method::HttpStreamRead => {
+                let args = decode!(HttpStreamReadArgs);
+                let payment = msg.take_cycles();
+                match http_streams::read(&env, state, caller, payment, args) {
+                    Ok((response, refund)) => (Ok(response), refund),
+                    Err(err) => (Err(err), payment),
+                }
+            }
+            Ic00Method::HttpStreamWrite => {
+                let args = decode!(HttpStreamWriteArgs);
+                let payment = msg.take_cycles();
+                match http_streams::write(&env, state, caller, payment, args) {
+                    Ok(response) => (Ok(response), Cycles::zero()),
+                    Err(err) => (Err(err), payment),
+                }
+            }
+            Ic00Method::HttpStreamClose => {
+                let args = decode!(HttpStreamArgs);
+                let payment = msg.take_cycles();
+                match http_streams::close(state, caller, args) {
+                    Ok((response, budget)) => (Ok(response), budget + payment),
+                    Err(err) => (Err(err), payment),
+                }
+            }
+            _ => unreachable!("only called for the HTTP stream methods"),
+        };
+        ExecuteSubnetMessageResult::Finished {
+            response: response.map(|response| (response, None)),
+            refund,
+        }
+    }
+
+    /// Opens slots for streams that can now fund one, and closes and fails
+    /// streams as needed. Called once per round.
+    pub fn maintain_http_streams(
+        &self,
+        state: &mut ReplicatedState,
+        registry_settings: &RegistryExecutionSettings,
+    ) {
+        if state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .is_empty()
+        {
+            return;
+        }
+        let env = http_streams::Env {
+            cycles_account_manager: &self.cycles_account_manager,
+            own_subnet_type: self.own_subnet_type,
+            registry_settings,
+        };
+        http_streams::maintain(&env, state);
     }
 
     fn reject_unexpected_ingress(&self, method: Ic00Method) -> ExecuteSubnetMessageResult {

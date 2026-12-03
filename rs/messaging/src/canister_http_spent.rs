@@ -8,7 +8,7 @@ use ic_types::messages::CallbackId;
 use ic_types::{
     CanisterId, Time,
     batch::CanisterHttpSpent,
-    canister_http::{CanisterHttpRequestContext, RefundStatus},
+    canister_http::{CanisterHttpContextKind, CanisterHttpRequestContext, HttpStreamId, RefundStatus},
 };
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, HTTPOutcalls, NominalCycles,
@@ -139,7 +139,38 @@ impl CanisterHttpSpentMetrics {
     }
 }
 
-/// Per-canister amounts accumulated while delivering HTTP outcall spend reports.
+/// Who paid for an outcall context, and so gets its refunds: the calling
+/// canister, or the budget of the HTTP stream that a slot belongs to.
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug)]
+enum Payer {
+    Canister(CanisterId),
+    /// The stream's owner is refunded instead if the stream was closed.
+    Stream {
+        stream: HttpStreamId,
+        owner: CanisterId,
+    },
+}
+
+impl Payer {
+    fn of(context: &CanisterHttpRequestContext) -> Self {
+        match context.kind {
+            CanisterHttpContextKind::Outcall => Payer::Canister(context.request.sender),
+            CanisterHttpContextKind::StreamSlot { stream } => Payer::Stream {
+                stream,
+                owner: context.request.sender,
+            },
+        }
+    }
+
+    fn canister(&self) -> CanisterId {
+        match self {
+            Payer::Canister(canister) => *canister,
+            Payer::Stream { owner, .. } => *owner,
+        }
+    }
+}
+
+/// Per-payer amounts accumulated while delivering HTTP outcall spend reports.
 #[derive(Default)]
 struct CanisterAccounting {
     /// Real cycles to credit back to the caller (its unused per-replica
@@ -177,7 +208,7 @@ pub(crate) fn deliver_canister_http_spent(
     // report per canister; the pooling happens in a second pass, in
     // `apply_accounting()`. This aggregates all reports of a canister into a single
     // pooled refund and metric update.
-    let mut accounting: BTreeMap<CanisterId, CanisterAccounting> = BTreeMap::new();
+    let mut accounting: BTreeMap<Payer, CanisterAccounting> = BTreeMap::new();
     {
         let contexts = &mut state
             .metadata
@@ -206,7 +237,7 @@ pub(crate) fn deliver_canister_http_spent(
             // The reporting nodes are collectively covered by their per-replica
             // allowances.
             let allowance = context.refund_status.per_replica_allowance * report.nodes.len();
-            let entry = accounting.entry(context.request.sender).or_default();
+            let entry = accounting.entry(Payer::of(context)).or_default();
             apply_spend(
                 report.amount,
                 allowance,
@@ -230,7 +261,7 @@ pub(crate) fn deliver_canister_http_spent(
             let Some(context) = contexts.get_mut(&report.callback) else {
                 continue;
             };
-            let entry = accounting.entry(context.request.sender).or_default();
+            let entry = accounting.entry(Payer::of(context)).or_default();
             for (node_id, node_spent) in &report.shares {
                 if context.refund_status.refunding_nodes.insert(*node_id) {
                     // Each reporting node is covered by its own per-replica allowance.
@@ -307,14 +338,14 @@ pub(crate) fn refund_timed_out_canister_http_contexts(
         .subnet_call_context_manager
         .time_out_delivered_canister_http_request_contexts(current_time);
 
-    let mut accounting: BTreeMap<CanisterId, CanisterAccounting> = BTreeMap::new();
+    let mut accounting: BTreeMap<Payer, CanisterAccounting> = BTreeMap::new();
     for (callback, mut context) in timed_out {
         // Unresponsive nodes (those who haven't already refunded via `deliver_canister_http_spent`)
         // are refunded in full here.
         let unresponsive_replicas = unaccounted_replicas(&context);
         let refund = context.refund_status.per_replica_allowance * unresponsive_replicas;
         let applied = apply_capped(&mut context.refund_status, refund, callback, log, metrics);
-        accounting.entry(context.request.sender).or_default().refund += applied;
+        accounting.entry(Payer::of(&context)).or_default().refund += applied;
 
         // The context is about to be dropped, so its refund is final: observe it
         // here, after the refund above has been applied, and record whether the
@@ -418,14 +449,26 @@ fn apply_capped(
 /// The `consumed` cycles are reported on the caller only if it is still local. The
 /// subnet-wide metrics are updated either way: the spend was consumed by the subnet
 /// whether or not the caller is still around.
-fn apply_accounting(
-    state: &mut ReplicatedState,
-    accounting: BTreeMap<CanisterId, CanisterAccounting>,
-) {
+///
+/// The refund of a slot of an HTTP stream goes back into the stream's budget
+/// instead, unless the stream was closed in the meantime.
+fn apply_accounting(state: &mut ReplicatedState, accounting: BTreeMap<Payer, CanisterAccounting>) {
     let mut subnet_consumed = NominalCycles::zero();
-    for (sender, accounting) in accounting {
+    for (payer, accounting) in accounting {
         subnet_consumed += accounting.consumed;
-        state.add_refund(sender, accounting.refund);
+        let sender = payer.canister();
+        let stream = match payer {
+            Payer::Canister(_) => None,
+            Payer::Stream { stream, .. } => state
+                .metadata
+                .subnet_call_context_manager
+                .http_streams
+                .get_mut(&stream),
+        };
+        match stream {
+            Some(stream) => stream.budget += accounting.refund,
+            None => state.add_refund(sender, accounting.refund),
+        }
         if !accounting.consumed.is_zero()
             && let Some(canister) = state.canister_state_make_mut(&sender)
         {

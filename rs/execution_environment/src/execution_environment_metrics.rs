@@ -491,6 +491,10 @@ impl ExecutionEnvironmentMetrics {
                     | ic00::Method::UploadCanisterSnapshotMetadata
                     | ic00::Method::UploadCanisterSnapshotData
                     | ic00::Method::RenameCanister
+                    | ic00::Method::HttpStreamOpen
+                    | ic00::Method::HttpStreamRead
+                    | ic00::Method::HttpStreamWrite
+                    | ic00::Method::HttpStreamClose
                     | ic00::Method::CanisterMetrics => String::from("fast"),
 
                     // "Slow" management methods that might require several execution
