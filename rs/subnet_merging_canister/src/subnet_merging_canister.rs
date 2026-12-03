@@ -175,7 +175,7 @@ async fn submit_merge(
     let lock = canister_state::SubmissionLock::acquire().unwrap_or_else(|err| trap(err));
     let source = |err: String| format!("source subnet {source_subnet_id}: {err}");
     let destination = |err: String| format!("destination subnet {destination_subnet_id}: {err}");
-    let merged = |err: String| format!("merged subnet {destination_subnet_id}: {err}");
+    let merged = |err: String| format!("merged CUP of subnet {destination_subnet_id}: {err}");
 
     check_distinct_subnets(source_subnet_id, destination_subnet_id).unwrap_or_else(invalid);
     let source_cup = verified_halting_cup(Artifact::SourceCup, source_subnet_id)

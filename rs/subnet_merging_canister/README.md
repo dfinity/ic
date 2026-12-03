@@ -60,19 +60,19 @@ the destination subnet at `merged_registry_version`, and checks:
    halting.* Its `catch_up_package_contents` registry record was changed at
    `merged_registry_version`, above the registry version of `D`, for a recovery
    (which sets the height, time and state hash of `M` to the ones of the NNS
-   proposal that recovered the subnet), and before that, last changed at or
-   before the registry version of `D`.
+   proposal that recovered the subnet), and before that, last changed before
+   the registry version of `D`.
 3. *The source subnet was not recovered after halting.* Its
    `catch_up_package_contents` registry record, which only the deletion of the
    subnet deletes, was deleted at `source_deletion_registry_version`, above the
-   registry version of `S`, and before that, last changed at or before the
-   registry version of `S`. So the source subnet stayed halted until it was
+   registry version of `S`, and before that, last changed before the registry
+   version of `S`. So the source subnet stayed halted until it was
    deleted.
 4. *The merged state is the merge of the states the two subnets halted at.* The
    root hash of the manifest of each subnet is the state hash of its CUP, the
    root hash of the merged manifest is the state hash of `M`, and the merged
    manifest is the result of merging the manifests of the two subnets (see
-   `ic_state_manifest::merge::merge_manifests`). `M` is above `S` and `D`, in
+   `ic_state_manifest::merge::merge_consistent_manifests`). `M` is above `S` and `D`, in
    height and in time.
 
 If any check fails, `submit_merge` traps, recording nothing and keeping the
