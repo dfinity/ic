@@ -803,15 +803,24 @@ mod tests {
         let payload_builder = setup_payload_builder_impl(state, test_stats);
         let validation_context = test_validation_context();
         let proposal_context = test_proposal_context(&validation_context);
+        let unknown = NUM_TEST_CANISTERS;
 
-        for (id, valid) in [(NUM_TEST_CANISTERS - 1, true), (NUM_TEST_CANISTERS, false)] {
+        for (ids, valid) in [
+            (vec![0, 1, NUM_TEST_CANISTERS - 1], true),
+            (vec![unknown, 0, 1], false),
+            (vec![0, unknown, 1], false),
+            (vec![0, 1, unknown], false),
+        ] {
             let payload = QueryStatsPayload {
                 epoch: QueryStatsEpoch::new(0),
                 proposer: node_test_id(1),
-                stats: vec![CanisterQueryStats {
-                    canister_id: canister_test_id(id),
-                    stats: QueryStats::default(),
-                }],
+                stats: ids
+                    .iter()
+                    .map(|id| CanisterQueryStats {
+                        canister_id: canister_test_id(*id),
+                        stats: QueryStats::default(),
+                    })
+                    .collect(),
             }
             .serialize_with_limit(MAX_PAYLOAD_SIZE);
 
@@ -828,8 +837,8 @@ mod tests {
                     InvalidPayloadReason::InvalidQueryStatsPayload(
                         InvalidQueryStatsPayloadReason::CanisterNotFound(canister_id),
                     ),
-                )) if !valid && canister_id == canister_test_id(id) => (),
-                result => panic!("Unexpected validation result for canister {id}: {result:?}"),
+                )) if !valid && canister_id == canister_test_id(unknown) => (),
+                result => panic!("Unexpected validation result for canisters {ids:?}: {result:?}"),
             }
         }
     }
