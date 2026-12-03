@@ -8,6 +8,7 @@ rust_library(
     crate_name = "rate_limits_api",
     deps = [
         # Keep sorted.
+        "//rs/utils/humantime-vendored",
         "@crate_index//:candid",
         "@crate_index//:ipnet",
         "@crate_index//:regex",
@@ -27,6 +28,7 @@ rust_test(
     ],
     deps = [
         # Keep sorted.
+        "//rs/utils/humantime-vendored",
         "@crate_index//:candid",
         "@crate_index//:ipnet",
         "@crate_index//:regex",

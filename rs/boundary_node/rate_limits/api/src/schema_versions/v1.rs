@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
-use crate::humantime::{format_duration, parse_duration};
 use candid::Principal;
+use humantime_vendored::{format_duration, parse_duration};
 use ipnet::IpNet;
 use regex::Regex;
 use serde::{
