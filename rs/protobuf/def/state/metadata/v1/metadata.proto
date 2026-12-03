@@ -206,13 +206,6 @@ message HttpStreamHead {
   repeated HttpHeader headers = 2;
 }
 
-message HttpStreamItem {
-  oneof item {
-    HttpStreamHead head = 1;
-    bytes data = 2;
-  }
-}
-
 message HttpStreamFailure {
   uint32 code = 1;
   string message = 2;
@@ -236,17 +229,24 @@ message HttpStream {
   repeated HttpHeader headers = 6;
   uint64 opened_at_nanos = 7;
   HttpStreamStatus status = 8;
-  repeated HttpStreamItem inbox = 9;
-  uint64 inbox_capacity = 10;
-  uint64 received = 11;
-  bytes outbox = 12;
-  uint64 outbox_capacity = 13;
+  optional HttpStreamHead head = 9;
+  // Response body bytes not yet acknowledged, from offset `acknowledged`.
+  repeated bytes inbox = 10;
+  uint64 acknowledged = 11;
+  uint64 inbox_capacity = 12;
+  // Request body bytes not yet reported as sent, from offset `sent`.
+  repeated bytes outbox = 13;
   uint64 sent = 14;
-  bool body_complete = 15;
-  state.queues.v1.Cycles budget = 16;
-  optional uint64 slot = 17;
-  optional uint64 unfunded_since_nanos = 18;
-  uint64 owner_version = 19;
+  uint64 outbox_capacity = 15;
+  bool body_complete = 16;
+  state.queues.v1.Cycles budget = 17;
+  optional uint64 slot = 18;
+  uint32 slot_timeouts = 19;
+  uint64 last_owner_call_nanos = 20;
+  optional uint64 unfunded_since_nanos = 21;
+  optional uint64 finished_at_nanos = 22;
+  uint64 owner_version = 23;
+  optional bytes tag = 24;
 }
 
 message ReshareChainKeyContext {

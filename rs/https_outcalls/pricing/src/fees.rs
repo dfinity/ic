@@ -24,8 +24,8 @@ use ic_types::{
     NumBytes, NumInstructions, NumberOfNodes,
     canister_http::{
         CanisterHttpResponseMetadata, CanisterHttpResponseProof, CanisterHttpResponseShare,
-        MAX_CANISTER_HTTP_REJECT_BYTES, MAX_CANISTER_HTTP_RESPONSE_BYTES, Replication,
-        ReplicationKind, canister_http_threshold, max_http_outcall_response_size,
+        HTTP_STREAM_SLOT_TIMEOUT, MAX_CANISTER_HTTP_REJECT_BYTES, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+        Replication, ReplicationKind, canister_http_threshold, max_http_outcall_response_size,
     },
 };
 use ic_types_cycles::{CompoundCycles, Cycles, CyclesAccountManagerSubnetConfig, HTTPOutcalls};
@@ -366,15 +366,16 @@ pub fn max_usage_fee(
 }
 
 /// The most a slot of an HTTP stream can cost beyond its base fee, when its
-/// update carries at most `max_response_bytes`: the [`max_usage_fee`] of a
-/// non-replicated outcall without a transform.
+/// update carries at most `max_response_bytes`: the usage fee of a
+/// non-replicated outcall without a transform whose response takes the
+/// slot's whole lifetime, [`HTTP_STREAM_SLOT_TIMEOUT`].
 pub fn max_stream_slot_usage_fee(
     max_response_bytes: NumBytes,
     subnet_size: NumberOfNodes,
 ) -> Cycles {
     usage_fee(
         ReplicationKind::NonReplicated,
-        MAX_RESPONSE_TIME,
+        HTTP_STREAM_SLOT_TIMEOUT,
         max_response_bytes,
         NumInstructions::from(0),
         NumBytes::from(max_http_outcall_response_size(Some(max_response_bytes))),

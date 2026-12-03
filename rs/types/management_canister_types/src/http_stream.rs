@@ -1,6 +1,6 @@
 //! Payloads of the HTTP stream methods of the management canister:
-//! `http_stream_open`, `http_stream_read`, `http_stream_write` and
-//! `http_stream_close`.
+//! `http_stream_open`, `http_stream_read`, `http_stream_write`,
+//! `http_stream_close` and `http_stream_list`.
 use crate::PayloadCandid;
 use crate::bounded_bytes::{
     deserialize_bounded_blob, deserialize_bounded_option_blob, deserialize_bounded_text,
@@ -13,6 +13,9 @@ use serde::Serialize;
 /// `http_stream_write` call can carry.
 pub const HTTP_STREAM_WRITE_MAX_SIZE: usize = 10 * 1024 * 1024;
 
+/// Maximum size of the tag of a stream.
+pub const HTTP_STREAM_TAG_MAX_SIZE: usize = 64;
+
 /// Struct used for encoding/decoding
 /// ```text
 /// record {
@@ -23,6 +26,7 @@ pub const HTTP_STREAM_WRITE_MAX_SIZE: usize = 10 * 1024 * 1024;
 ///   body_complete : bool;
 ///   inbox_capacity : opt nat64;
 ///   outbox_capacity : opt nat64;
+///   tag : opt blob;
 /// }
 /// ```
 #[derive(Clone, PartialEq, Debug, CandidType, Deserialize)]
@@ -38,6 +42,10 @@ pub struct HttpStreamOpenArgs {
     pub body_complete: bool,
     pub inbox_capacity: Option<u64>,
     pub outbox_capacity: Option<u64>,
+    /// Chosen by the caller and returned by `http_stream_list`, to find a
+    /// stream whose open reply was lost.
+    #[serde(deserialize_with = "deserialize_bounded_option_blob::<_, HTTP_STREAM_TAG_MAX_SIZE>")]
+    pub tag: Option<Vec<u8>>,
 }
 
 impl PayloadCandid<'_> for HttpStreamOpenArgs {}
@@ -59,13 +67,16 @@ impl PayloadCandid<'_> for HttpStreamArgs {}
 /// ```text
 /// record {
 ///   stream : nat64;
+///   ack : nat64;
 ///   max_bytes : opt nat64;
 /// }
 /// ```
 #[derive(Clone, Copy, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct HttpStreamReadArgs {
     pub stream: u64,
-    /// The most data bytes to return; all buffered data if absent.
+    /// The response body bytes the caller has consumed so far.
+    pub ack: u64,
+    /// The most data bytes to return.
     pub max_bytes: Option<u64>,
 }
 
@@ -75,6 +86,7 @@ impl PayloadCandid<'_> for HttpStreamReadArgs {}
 /// ```text
 /// record {
 ///   stream : nat64;
+///   offset : nat64;
 ///   data : blob;
 ///   complete : bool;
 /// }
@@ -82,6 +94,8 @@ impl PayloadCandid<'_> for HttpStreamReadArgs {}
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct HttpStreamWriteArgs {
     pub stream: u64,
+    /// The request body bytes the caller had written before this call.
+    pub offset: u64,
     #[serde(deserialize_with = "deserialize_bounded_blob::<_, HTTP_STREAM_WRITE_MAX_SIZE>")]
     pub data: Vec<u8>,
     /// Whether `data` ends the request body.
@@ -101,21 +115,6 @@ impl PayloadCandid<'_> for HttpStreamWriteArgs {}
 pub struct HttpStreamHead {
     pub status: u16,
     pub headers: Vec<HttpHeader>,
-}
-
-/// Struct used for encoding/decoding
-/// ```text
-/// variant {
-///   head : record { status : nat16; headers : vec http_header };
-///   data : blob;
-/// }
-/// ```
-#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
-pub enum HttpStreamItem {
-    #[serde(rename = "head")]
-    Head(HttpStreamHead),
-    #[serde(rename = "data")]
-    Data(#[serde(with = "serde_bytes")] Vec<u8>),
 }
 
 /// Struct used for encoding/decoding
@@ -160,6 +159,8 @@ pub enum HttpStreamStatus {
 /// ```text
 /// record {
 ///   status : http_stream_status;
+///   received : nat64;
+///   written : nat64;
 ///   outbox_free : nat64;
 ///   budget : nat;
 /// }
@@ -167,6 +168,10 @@ pub enum HttpStreamStatus {
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct HttpStreamInfo {
     pub status: HttpStreamStatus,
+    /// The response body bytes delivered so far.
+    pub received: u64,
+    /// The request body bytes accepted so far.
+    pub written: u64,
     /// The bytes a write can take now.
     pub outbox_free: u64,
     /// The cycles left in the stream's budget.
@@ -191,17 +196,46 @@ impl PayloadCandid<'_> for HttpStreamOpenResult {}
 /// Struct used for encoding/decoding
 /// ```text
 /// record {
-///   items : vec http_stream_item;
+///   head : opt http_stream_head;
+///   offset : nat64;
+///   data : blob;
 ///   info : http_stream_info;
 /// }
 /// ```
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct HttpStreamReadResult {
-    pub items: Vec<HttpStreamItem>,
+    /// The response head, once it has arrived.
+    pub head: Option<HttpStreamHead>,
+    /// The offset of `data` in the response body.
+    pub offset: u64,
+    #[serde(with = "serde_bytes")]
+    pub data: Vec<u8>,
     pub info: HttpStreamInfo,
 }
 
 impl PayloadCandid<'_> for HttpStreamReadResult {}
+
+/// Struct used for encoding/decoding
+/// ```text
+/// record {
+///   stream : nat64;
+///   tag : opt blob;
+///   status : http_stream_status;
+/// }
+/// ```
+#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
+pub struct HttpStreamListEntry {
+    pub stream: u64,
+    pub tag: Option<Vec<u8>>,
+    pub status: HttpStreamStatus,
+}
+
+/// The reply of `http_stream_list`: `vec http_stream_list_entry`.
+#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
+#[serde(transparent)]
+pub struct HttpStreamListResult(pub Vec<HttpStreamListEntry>);
+
+impl PayloadCandid<'_> for HttpStreamListResult {}
 
 #[cfg(test)]
 mod tests {
@@ -221,25 +255,42 @@ mod tests {
             body_complete: false,
             inbox_capacity: Some(1 << 20),
             outbox_capacity: None,
+            tag: Some(b"job 7".to_vec()),
         };
         assert_eq!(HttpStreamOpenArgs::decode(&args.encode()).unwrap(), args);
     }
 
     #[test]
+    fn open_args_reject_oversized_tag() {
+        let args = HttpStreamOpenArgs {
+            url: "https://example.com".to_string(),
+            method: HttpMethod::GET,
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: None,
+            body_complete: true,
+            inbox_capacity: None,
+            outbox_capacity: None,
+            tag: Some(vec![0; HTTP_STREAM_TAG_MAX_SIZE + 1]),
+        };
+        assert!(HttpStreamOpenArgs::decode(&args.encode()).is_err());
+    }
+
+    #[test]
     fn read_result_round_trip() {
         let result = HttpStreamReadResult {
-            items: vec![
-                HttpStreamItem::Head(HttpStreamHead {
-                    status: 200,
-                    headers: vec![],
-                }),
-                HttpStreamItem::Data(b"data: hello\n\n".to_vec()),
-            ],
+            head: Some(HttpStreamHead {
+                status: 200,
+                headers: vec![],
+            }),
+            offset: 12,
+            data: b"data: hello\n\n".to_vec(),
             info: HttpStreamInfo {
                 status: HttpStreamStatus::Failed(HttpStreamFailure {
                     code: 2,
                     message: "connection reset".to_string(),
                 }),
+                received: 26,
+                written: 3,
                 outbox_free: 7,
                 budget: candid::Nat::from(1_000_000_u64),
             },
@@ -251,9 +302,21 @@ mod tests {
     }
 
     #[test]
+    fn list_result_is_a_vector() {
+        let result = HttpStreamListResult(vec![HttpStreamListEntry {
+            stream: 1,
+            tag: None,
+            status: HttpStreamStatus::Ended,
+        }]);
+        let decoded: Vec<HttpStreamListEntry> = candid::decode_one(&result.encode()).unwrap();
+        assert_eq!(decoded, result.0);
+    }
+
+    #[test]
     fn write_args_reject_oversized_data() {
         let args = HttpStreamWriteArgs {
             stream: 1,
+            offset: 0,
             data: vec![0; HTTP_STREAM_WRITE_MAX_SIZE + 1],
             complete: true,
         };

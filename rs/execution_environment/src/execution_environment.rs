@@ -794,6 +794,7 @@ impl ExecutionEnvironment {
                         &mut state,
                         stream,
                         response.originator_reply_callback,
+                        context.time,
                         &response.response_payload,
                     );
                     return (state, ExecuteSubnetMessageResultType::Finished);
@@ -1421,7 +1422,8 @@ impl ExecutionEnvironment {
                 method @ (Ic00Method::HttpStreamOpen
                 | Ic00Method::HttpStreamRead
                 | Ic00Method::HttpStreamWrite
-                | Ic00Method::HttpStreamClose),
+                | Ic00Method::HttpStreamClose
+                | Ic00Method::HttpStreamList),
             ) => self.execute_http_stream_method(
                 method,
                 &mut msg,
@@ -5062,6 +5064,10 @@ impl ExecutionEnvironment {
                     Ok(response) => (Ok(response), payment),
                     Err(err) => (Err(err), payment),
                 }
+            }
+            Ic00Method::HttpStreamList => {
+                decode!(EmptyBlob);
+                (Ok(http_streams::list(state, caller)), msg.take_cycles())
             }
             _ => unreachable!("only called for the HTTP stream methods"),
         };

@@ -44,6 +44,7 @@ rust_library(
         "//rs/utils",
         "//rs/utils/validate_eq",
         "@crate_index//:bit-vec",
+        "@crate_index//:bytes",
         "@crate_index//:itertools",
         "@crate_index//:lazy_static",
         "@crate_index//:libc",
