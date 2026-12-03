@@ -27,6 +27,8 @@ use std::{collections::VecDeque, sync::Arc};
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct HttpStream {
     pub owner: CanisterId,
+    /// The owner's canister version when the stream was opened.
+    pub owner_version: u64,
     /// The node that runs the stream's HTTP session.
     pub node: NodeId,
     pub request: Arc<HttpStreamRequest>,
@@ -59,6 +61,7 @@ impl HttpStream {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         owner: CanisterId,
+        owner_version: u64,
         node: NodeId,
         request: Arc<HttpStreamRequest>,
         opened_at: Time,
@@ -70,6 +73,7 @@ impl HttpStream {
     ) -> Self {
         Self {
             owner,
+            owner_version,
             node,
             request,
             opened_at,
@@ -244,6 +248,7 @@ impl HttpStream {
         pb_metadata::HttpStream {
             id: id.get(),
             owner: Some(pb_types::CanisterId::from(stream.owner)),
+            owner_version: stream.owner_version,
             node: Some(node_id_into_protobuf(stream.node)),
             url: stream.request.url.clone(),
             http_method: pb_metadata::HttpMethod::from(&stream.request.method).into(),
@@ -345,6 +350,7 @@ impl HttpStream {
             HttpStreamId::from(stream.id),
             HttpStream {
                 owner,
+                owner_version: stream.owner_version,
                 node,
                 request: Arc::new(HttpStreamRequest {
                     url: stream.url,
@@ -388,6 +394,7 @@ mod tests {
     fn stream() -> HttpStream {
         HttpStream::new(
             canister_test_id(1),
+            5,
             node_test_id(2),
             Arc::new(HttpStreamRequest {
                 url: "https://example.com".to_string(),

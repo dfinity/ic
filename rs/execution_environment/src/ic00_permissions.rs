@@ -111,6 +111,10 @@ impl Ic00MethodPermissions {
             Ic00Method::CreateCanister
             | Ic00Method::HttpRequest
             | Ic00Method::FlexibleHttpRequest
+            | Ic00Method::HttpStreamOpen
+            | Ic00Method::HttpStreamRead
+            | Ic00Method::HttpStreamWrite
+            | Ic00Method::HttpStreamClose
             | Ic00Method::RawRand => Self {
                 method,
                 allow_remote_subnet_sender: false,

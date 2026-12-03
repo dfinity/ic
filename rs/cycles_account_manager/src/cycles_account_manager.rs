@@ -1416,6 +1416,16 @@ impl CyclesAccountManager {
         ic_https_outcalls_pricing::fees::max_usage_fee(replication, max_response_bytes, subnet_size)
     }
 
+    /// Returns the most a slot of an HTTP stream can cost beyond its base fee,
+    /// when its update carries at most `max_response_bytes`.
+    pub fn max_http_stream_slot_usage_fee(
+        &self,
+        max_response_bytes: NumBytes,
+        subnet_size: NumberOfNodes,
+    ) -> Cycles {
+        ic_https_outcalls_pricing::fees::max_stream_slot_usage_fee(max_response_bytes, subnet_size)
+    }
+
     /// Returns the estimated total fee for an HTTP outcall with the given parameters,
     /// including both the base fee and the usage fee.
     pub fn http_request_fee_v2(

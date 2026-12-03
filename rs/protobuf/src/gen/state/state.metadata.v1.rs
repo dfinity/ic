@@ -383,6 +383,8 @@ pub struct HttpStream {
     pub slot: ::core::option::Option<u64>,
     #[prost(uint64, optional, tag = "18")]
     pub unfunded_since_nanos: ::core::option::Option<u64>,
+    #[prost(uint64, tag = "19")]
+    pub owner_version: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReshareChainKeyContext {

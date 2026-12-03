@@ -246,6 +246,7 @@ message HttpStream {
   state.queues.v1.Cycles budget = 16;
   optional uint64 slot = 17;
   optional uint64 unfunded_since_nanos = 18;
+  uint64 owner_version = 19;
 }
 
 message ReshareChainKeyContext {
