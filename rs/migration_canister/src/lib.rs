@@ -272,13 +272,19 @@ impl RecoveryState {
 }
 
 /// The data needed to retry the controller recovery of a canister after it has been aborted
-/// (see `ControllerRecoveryState::Failed`): the original controllers of the canister
-/// and its original memory allocation (if it is managed by the migration canister)
-/// which are restored together.
+/// (see `ControllerRecoveryState::Failed`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbortedControllerRecovery {
+    /// The original controllers of the canister.
     pub original_controllers: Vec<Principal>,
+    /// The original memory allocation of the canister (if it is managed by the migration
+    /// canister) which is restored together with the original controllers.
     pub original_memory_allocation: Option<u64>,
+    /// The total number of changes in the canister history of the canister while the migration
+    /// canister was its exclusive controller and its original controllers were not restored yet.
+    /// A retry resumes controller recovery from this number of changes
+    /// (see `controller_recovery`).
+    pub total_num_changes_before: u64,
 }
 
 /// Represents the state a `Request` is currently in and contains all data necessary

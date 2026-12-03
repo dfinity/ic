@@ -543,6 +543,7 @@ async fn process_failed(request: RequestState) -> RecoveryResult {
             ),
         ] {
             if let ControllerRecoveryState::Failed {
+                total_num_changes_before,
                 reason: recovery_failure,
             } = state
             {
@@ -555,6 +556,7 @@ async fn process_failed(request: RequestState) -> RecoveryResult {
                         original_controllers: original_controllers.clone(),
                         original_memory_allocation: memory_allocation
                             .map(|memory_allocation| memory_allocation.original),
+                        total_num_changes_before: *total_num_changes_before,
                     },
                 ));
             }

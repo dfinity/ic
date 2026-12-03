@@ -176,37 +176,32 @@ async fn retry_controller_recovery(
             Reserved,
         )));
     };
-    // Controller recovery starts over because the canister must be inspected again
-    // (see `controller_recovery`). Every step either makes progress or leaves the state unchanged
-    // and there are only finitely many steps that make progress: hence, this loop terminates.
-    let mut state = ControllerRecoveryState::NoProgress;
-    loop {
-        let next_state = controller_recovery(
-            state.clone(),
-            canister_id,
-            recovery.original_controllers.clone(),
-            recovery.original_memory_allocation,
-        )
-        .await;
-        match next_state {
-            ControllerRecoveryState::Done => {
-                println!("Retried controller recovery of canister {canister_id} successfully.");
-                remove_aborted_controller_recovery(canister_id);
-                return Ok(());
-            }
-            ControllerRecoveryState::Failed { reason } => {
-                println!("Retrying controller recovery of canister {canister_id} failed: {reason}");
-                return Err(Some(RetryControllerRecoveryError::Failed { reason }));
-            }
-            ControllerRecoveryState::NoProgress
-            | ControllerRecoveryState::TotalNumChangesBefore(_) => {
-                if next_state == state {
-                    return Err(Some(RetryControllerRecoveryError::Failed {
-                        reason: "Call to management canister failed. Try again later.".to_string(),
-                    }));
-                }
-                state = next_state;
-            }
+    // Controller recovery resumes from the number of changes in canister history recorded
+    // when it was aborted (see `controller_recovery` for why it must not start over).
+    let state = controller_recovery(
+        ControllerRecoveryState::TotalNumChangesBefore(recovery.total_num_changes_before),
+        canister_id,
+        recovery.original_controllers.clone(),
+        recovery.original_memory_allocation,
+    )
+    .await;
+    match state {
+        ControllerRecoveryState::Done => {
+            println!("Retried controller recovery of canister {canister_id} successfully.");
+            remove_aborted_controller_recovery(canister_id);
+            Ok(())
+        }
+        ControllerRecoveryState::Failed { reason, .. } => {
+            println!("Retrying controller recovery of canister {canister_id} failed: {reason}");
+            Err(Some(RetryControllerRecoveryError::Failed { reason }))
+        }
+        // A call to the management canister failed or its outcome is unknown: the number
+        // of changes in canister history reveals during the next retry
+        // whether the original controllers have been restored.
+        ControllerRecoveryState::NoProgress | ControllerRecoveryState::TotalNumChangesBefore(_) => {
+            Err(Some(RetryControllerRecoveryError::Failed {
+                reason: "Call to management canister failed. Try again later.".to_string(),
+            }))
         }
     }
 }
