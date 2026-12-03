@@ -25,6 +25,7 @@ ethnum = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 http = { workspace = true }
+humantime-vendored = { path = "../../utils/humantime-vendored" }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
 ic-bn-lib = { workspace = true }

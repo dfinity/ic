@@ -8,6 +8,7 @@ documentation.workspace = true
 
 [dependencies]
 candid = { workspace = true }
+humantime-vendored = { path = "../../../utils/humantime-vendored" }
 ipnet = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
