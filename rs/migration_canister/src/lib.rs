@@ -37,11 +37,12 @@ mod validation;
 /// - active (in REQUESTS)
 /// - succeeded (in HISTORY) and not older than 24 hours.
 ///
-/// Note that RATE_LIMIT + MAX_ONGOING_VALIDATIONS < 500, which is the
+/// Note that RATE_LIMIT + MAX_CONCURRENT_API_CALLS < 500, which is the
 /// subnet queue capacity.
 const RATE_LIMIT: u64 = 50;
-/// Validations cause xnet calls, so we limit them.
-const MAX_ONGOING_VALIDATIONS: u64 = 200;
+/// Validations and manual controller recovery retries share this limit on concurrent
+/// calls because both use the management canister's queue.
+const MAX_CONCURRENT_API_CALLS: u64 = 200;
 /// 10 Trillion Cycles
 const CYCLES_COST_PER_MIGRATION: u64 = 10_000_000_000_000;
 /// Both the migrated and replaced canisters must have enough cycles

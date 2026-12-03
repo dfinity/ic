@@ -36,6 +36,7 @@ type RetryControllerRecoveryError = variant {
   NotFound : reserved;
   CallerNotAuthorized : reserved;
   RetryInProgress : reserved;
+  RateLimited : reserved;
   Failed : record { reason : text };
 };
 
