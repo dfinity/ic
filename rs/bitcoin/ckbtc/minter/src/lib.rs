@@ -237,12 +237,17 @@ async fn fetch_main_utxos<R: CanisterRuntime>(
         }
     };
 
-    state::read_state(|s| match s.utxos_state_addresses.get(main_account) {
-        Some(known_utxos) => utxos
+    // After a reorg, a known outpoint can be reported at a different height. Count it like
+    // for deposits, then compare by outpoint so that it is not added a second time.
+    let (utxos, height_changed) =
+        state::read_state(|s| s.replace_with_known_utxos(utxos, main_account));
+    updates::update_balance::record_height_changes(height_changed);
+
+    state::read_state(|s| {
+        utxos
             .into_iter()
-            .filter(|u| !known_utxos.contains(u))
-            .collect(),
-        None => utxos,
+            .filter(|u| !s.minted_outpoints.contains(&u.outpoint))
+            .collect()
     })
 }
 
