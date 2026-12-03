@@ -23,12 +23,7 @@ pub mod server_handshake;
 /// TLS 1.3 AES-GCM cipher suites.
 ///
 /// The hybrid post-quantum key exchange group X25519MLKEM768 is listed first,
-/// so a node acting as a client offers it first. The client also sends an
-/// X25519 key share (the classical component of the hybrid), so a server that
-/// prefers X25519 can complete the handshake without a HelloRetryRequest. A
-/// rustls server picks the first group in the client's order that it
-/// supports, so clients that list X25519 first still negotiate X25519 with a
-/// node acting as server.
+/// so a node acting as a client offers it first.
 fn node_crypto_provider() -> CryptoProvider {
     let mut crypto_provider = rustls::crypto::aws_lc_rs::default_provider();
     crypto_provider.cipher_suites = vec![TLS13_AES_256_GCM_SHA384, TLS13_AES_128_GCM_SHA256];
