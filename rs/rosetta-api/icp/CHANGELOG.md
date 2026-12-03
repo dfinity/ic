@@ -3,7 +3,8 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-## Unreleased
+
+## [2.1.11] - 2026-12-02
 ### Fixed
 - Bound the Candid decoding of canister method arguments in `construction/parse` and `construction/submit` ([#12108](https://github.com/dfinity/ic/pull/12108)).
 - `construction/payloads` now addresses neuron management to the governance canister this instance was configured with (`--governance-canister-id`), as `construction/derive` already did, instead of always to the mainnet one ([#12294](https://github.com/dfinity/ic/pull/12294)).
