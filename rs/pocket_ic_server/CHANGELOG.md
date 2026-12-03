@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or reports a different total length, the response body ends with an error.
 
 ### Fixed
+- Crash of an instance with the `registry` ICP feature once the registry canister holds a value in chunks,
+  i.e., a value of more than about 1.3 MB.
 - Requests to the bitcoin and dogecoin adapters (fetching blocks and sending transactions) time out after 1 s instead of 50 ms,
   so that sending a transaction through the bitcoin or dogecoin canister is much less likely to fail spuriously on a loaded machine.
 - A PocketIC instance no longer becomes permanently busy after the machine running the PocketIC server
