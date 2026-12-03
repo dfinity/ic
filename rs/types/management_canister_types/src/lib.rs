@@ -3,6 +3,7 @@ mod bounded_bytes;
 mod bounded_vec;
 mod data_size;
 mod http;
+mod http_stream;
 mod provisional;
 
 #[cfg(feature = "fuzzing_code")]
@@ -23,6 +24,11 @@ pub use http::{
     HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod, HttpRequestResourceReport, PRICING_VERSION_LEGACY,
     PRICING_VERSION_PAY_AS_YOU_GO, ReplicationCounts, ResourceUsage, TransformArgs,
     TransformContext, TransformFunc,
+};
+pub use http_stream::{
+    HTTP_STREAM_WRITE_MAX_SIZE, HttpStreamArgs, HttpStreamFailure, HttpStreamHead,
+    HttpStreamInfo, HttpStreamItem, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
+    HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs,
 };
 use ic_base_types::{
     CanisterId, EnvironmentVariables, NodeId, NumBytes, PrincipalId, RegistryVersion, SnapshotId,
@@ -96,6 +102,10 @@ pub enum Method {
     DepositCycles,
     HttpRequest,
     FlexibleHttpRequest,
+    HttpStreamOpen,
+    HttpStreamRead,
+    HttpStreamWrite,
+    HttpStreamClose,
     ECDSAPublicKey,
     InstallCode,
     InstallChunkedCode,

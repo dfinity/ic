@@ -234,6 +234,9 @@ pub struct CanisterHttpRequestContext {
         tag = "16"
     )]
     pub cost_schedule: i32,
+    /// Set for a slot of an HTTP stream: the id of the stream.
+    #[prost(uint64, optional, tag = "17")]
+    pub stream_slot: ::core::option::Option<u64>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RefundStatus {
@@ -293,6 +296,93 @@ pub struct CanisterHttpRequestContextTree {
     pub callback_id: u64,
     #[prost(message, optional, tag = "2")]
     pub context: ::core::option::Option<CanisterHttpRequestContext>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct HttpStreamHead {
+    #[prost(uint32, tag = "1")]
+    pub status: u32,
+    #[prost(message, repeated, tag = "2")]
+    pub headers: ::prost::alloc::vec::Vec<HttpHeader>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct HttpStreamItem {
+    #[prost(oneof = "http_stream_item::Item", tags = "1, 2")]
+    pub item: ::core::option::Option<http_stream_item::Item>,
+}
+/// Nested message and enum types in `HttpStreamItem`.
+pub mod http_stream_item {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Item {
+        #[prost(message, tag = "1")]
+        Head(super::HttpStreamHead),
+        #[prost(bytes, tag = "2")]
+        Data(::prost::alloc::vec::Vec<u8>),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HttpStreamFailure {
+    #[prost(uint32, tag = "1")]
+    pub code: u32,
+    #[prost(string, tag = "2")]
+    pub message: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HttpStreamStatus {
+    #[prost(oneof = "http_stream_status::Status", tags = "1, 2, 3, 4")]
+    pub status: ::core::option::Option<http_stream_status::Status>,
+}
+/// Nested message and enum types in `HttpStreamStatus`.
+pub mod http_stream_status {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Status {
+        #[prost(message, tag = "1")]
+        Connecting(()),
+        #[prost(message, tag = "2")]
+        Open(()),
+        #[prost(message, tag = "3")]
+        Ended(()),
+        #[prost(message, tag = "4")]
+        Failed(super::HttpStreamFailure),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct HttpStream {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(message, optional, tag = "2")]
+    pub owner: ::core::option::Option<super::super::super::types::v1::CanisterId>,
+    #[prost(message, optional, tag = "3")]
+    pub node: ::core::option::Option<super::super::super::types::v1::NodeId>,
+    #[prost(string, tag = "4")]
+    pub url: ::prost::alloc::string::String,
+    #[prost(enumeration = "HttpMethod", tag = "5")]
+    pub http_method: i32,
+    #[prost(message, repeated, tag = "6")]
+    pub headers: ::prost::alloc::vec::Vec<HttpHeader>,
+    #[prost(uint64, tag = "7")]
+    pub opened_at_nanos: u64,
+    #[prost(message, optional, tag = "8")]
+    pub status: ::core::option::Option<HttpStreamStatus>,
+    #[prost(message, repeated, tag = "9")]
+    pub inbox: ::prost::alloc::vec::Vec<HttpStreamItem>,
+    #[prost(uint64, tag = "10")]
+    pub inbox_capacity: u64,
+    #[prost(uint64, tag = "11")]
+    pub received: u64,
+    #[prost(bytes = "vec", tag = "12")]
+    pub outbox: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, tag = "13")]
+    pub outbox_capacity: u64,
+    #[prost(uint64, tag = "14")]
+    pub sent: u64,
+    #[prost(bool, tag = "15")]
+    pub body_complete: bool,
+    #[prost(message, optional, tag = "16")]
+    pub budget: ::core::option::Option<super::super::queues::v1::Cycles>,
+    #[prost(uint64, optional, tag = "17")]
+    pub slot: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "18")]
+    pub unfunded_since_nanos: ::core::option::Option<u64>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReshareChainKeyContext {
@@ -463,6 +553,10 @@ pub struct SubnetCallContextManager {
     #[prost(message, repeated, tag = "20")]
     pub delivered_canister_http_request_contexts:
         ::prost::alloc::vec::Vec<CanisterHttpRequestContextTree>,
+    #[prost(message, repeated, tag = "21")]
+    pub http_streams: ::prost::alloc::vec::Vec<HttpStream>,
+    #[prost(uint64, tag = "22")]
+    pub next_http_stream_id: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SubnetMetrics {

@@ -513,6 +513,7 @@ fn request_context(
     subnet_size: NumberOfNodes,
 ) -> CanisterHttpRequestContext {
     CanisterHttpRequestContext {
+        kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
         request: RequestBuilder::default().build_arc(),
         url: "https://example.com".to_string(),
         max_response_bytes: None,

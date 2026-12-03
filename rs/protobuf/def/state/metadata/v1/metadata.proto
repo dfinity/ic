@@ -163,6 +163,8 @@ message CanisterHttpRequestContext {
   uint64 registry_version = 14;
   uint32 subnet_size = 15;
   registry.subnet.v1.CanisterCyclesCostSchedule cost_schedule = 16;
+  // Set for a slot of an HTTP stream: the id of the stream.
+  optional uint64 stream_slot = 17;
   reserved 5;
 }
 
@@ -197,6 +199,53 @@ message FlexibleReplication {
 message CanisterHttpRequestContextTree {
   uint64 callback_id = 1;
   CanisterHttpRequestContext context = 2;
+}
+
+message HttpStreamHead {
+  uint32 status = 1;
+  repeated HttpHeader headers = 2;
+}
+
+message HttpStreamItem {
+  oneof item {
+    HttpStreamHead head = 1;
+    bytes data = 2;
+  }
+}
+
+message HttpStreamFailure {
+  uint32 code = 1;
+  string message = 2;
+}
+
+message HttpStreamStatus {
+  oneof status {
+    google.protobuf.Empty connecting = 1;
+    google.protobuf.Empty open = 2;
+    google.protobuf.Empty ended = 3;
+    HttpStreamFailure failed = 4;
+  }
+}
+
+message HttpStream {
+  uint64 id = 1;
+  types.v1.CanisterId owner = 2;
+  types.v1.NodeId node = 3;
+  string url = 4;
+  HttpMethod http_method = 5;
+  repeated HttpHeader headers = 6;
+  uint64 opened_at_nanos = 7;
+  HttpStreamStatus status = 8;
+  repeated HttpStreamItem inbox = 9;
+  uint64 inbox_capacity = 10;
+  uint64 received = 11;
+  bytes outbox = 12;
+  uint64 outbox_capacity = 13;
+  uint64 sent = 14;
+  bool body_complete = 15;
+  state.queues.v1.Cycles budget = 16;
+  optional uint64 slot = 17;
+  optional uint64 unfunded_since_nanos = 18;
 }
 
 message ReshareChainKeyContext {
@@ -309,6 +358,8 @@ message SubnetCallContextManager {
   repeated SignWithThresholdContextTree sign_with_threshold_contexts = 18;
   repeated PreSignatureStashTree pre_signature_stashes = 19;
   repeated CanisterHttpRequestContextTree delivered_canister_http_request_contexts = 20;
+  repeated HttpStream http_streams = 21;
+  uint64 next_http_stream_id = 22;
 }
 
 message SubnetMetrics {

@@ -78,6 +78,13 @@ use std::{
 use strum::FromRepr;
 use strum_macros::{EnumCount, EnumIter};
 
+mod stream;
+
+pub use stream::{
+    HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync, HttpStreamUpdate,
+    head_bytes,
+};
+
 /// Time after which a response is considered timed out and a timeout error will be returned to execution
 pub const CANISTER_HTTP_TIMEOUT_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -145,8 +152,22 @@ impl From<TransformContext> for Transform {
     }
 }
 
+/// What a [`CanisterHttpRequestContext`] is for.
+#[derive(Clone, Copy, Eq, PartialEq, Hash, Debug, Default)]
+pub enum CanisterHttpContextKind {
+    /// An outcall that a canister made with an `http_request` call. Its
+    /// response is delivered to the canister.
+    #[default]
+    Outcall,
+    /// A slot of an HTTP stream, opened by execution: the stream's node may
+    /// answer it with one [`HttpStreamUpdate`], which execution applies to the
+    /// stream. The context's `request` is a stand-in that nothing replies to.
+    StreamSlot { stream: HttpStreamId },
+}
+
 #[derive(Clone, Eq, PartialEq, Hash, Debug)]
 pub struct CanisterHttpRequestContext {
+    pub kind: CanisterHttpContextKind,
     pub request: Arc<Request>,
     pub url: String,
     pub max_response_bytes: Option<NumBytes>,
@@ -390,7 +411,13 @@ impl From<&CanisterHttpRequestContext> for pb_metadata::CanisterHttpRequestConte
                 .collect(),
         };
 
+        let stream_slot = match context.kind {
+            CanisterHttpContextKind::Outcall => None,
+            CanisterHttpContextKind::StreamSlot { stream } => Some(stream.get()),
+        };
+
         pb_metadata::CanisterHttpRequestContext {
+            stream_slot,
             request: Some(context.request.as_ref().into()),
             url: context.url.clone(),
             max_response_bytes: context
@@ -521,7 +548,15 @@ impl TryFrom<pb_metadata::CanisterHttpRequestContext> for CanisterHttpRequestCon
             (None, None) => None,
         };
 
+        let kind = match context.stream_slot {
+            None => CanisterHttpContextKind::Outcall,
+            Some(stream) => CanisterHttpContextKind::StreamSlot {
+                stream: HttpStreamId::from(stream),
+            },
+        };
+
         Ok(CanisterHttpRequestContext {
+            kind,
             request: Arc::new(request),
             url: context.url,
             max_response_bytes: context.max_response_bytes.map(NumBytes::from),
@@ -747,6 +782,7 @@ impl CanisterHttpRequestContext {
         };
 
         Ok(CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             request: Arc::new(request.clone()),
             url: args.url,
             max_response_bytes,
@@ -867,6 +903,7 @@ impl CanisterHttpRequestContext {
             .collect();
 
         Ok(CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             request: Arc::new(request.clone()),
             url: args.url,
             max_response_bytes,
@@ -1633,6 +1670,7 @@ mod tests {
     #[test]
     fn test_request_arg_variable_size() {
         let context = CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             url: "https://example.com".to_string(),
             headers: Arc::new(vec![CanisterHttpHeader {
                 name: "hi".to_string(),
@@ -1686,6 +1724,7 @@ mod tests {
     fn effective_deadline_is_the_earlier_of_protocol_timeout_and_a_second_past_deadline() {
         let time = UNIX_EPOCH + Duration::from_secs(100);
         let with_deadline = |deadline| CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             url: "https://example.com".to_string(),
             headers: Arc::new(vec![]),
             body: None,
@@ -1729,6 +1768,7 @@ mod tests {
     #[test]
     fn test_request_arg_variable_size_some_empty() {
         let context = CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             url: "https://example.com".to_string(),
             headers: Arc::new(vec![]),
             body: None,
@@ -1805,6 +1845,7 @@ mod tests {
         for replication in replications {
             for pricing_version in [PricingVersion::Legacy, PricingVersion::PayAsYouGo] {
                 let initial = CanisterHttpRequestContext {
+                    kind: CanisterHttpContextKind::Outcall,
                     url: "https://example.com".to_string(),
                     headers: Arc::new(vec![CanisterHttpHeader {
                         name: "Content-Type".to_string(),
@@ -1852,6 +1893,7 @@ mod tests {
     #[test]
     fn canister_http_request_context_cost_schedule_proto_round_trip() {
         let base = CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::Outcall,
             request: Arc::new(Request {
                 receiver: CanisterId::ic_00(),
                 sender: CanisterId::ic_00(),
@@ -1884,6 +1926,7 @@ mod tests {
             CanisterCyclesCostSchedule::Free,
         ] {
             let initial = CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 cost_schedule,
                 ..base.clone()
             };
@@ -2108,6 +2151,7 @@ mod tests {
         assert_matches!(
             result,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 replication: Replication::Flexible {
                     committee,
                     min_responses,
@@ -2148,6 +2192,7 @@ mod tests {
         assert_matches!(
             ctx,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 replication: Replication::Flexible {
                     committee,
                     min_responses,
@@ -2175,6 +2220,7 @@ mod tests {
         assert_matches!(
             ctx,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 max_response_bytes: None,
                 ..
             })
@@ -2196,6 +2242,7 @@ mod tests {
         assert_matches!(
             ctx,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 max_response_bytes: Some(bytes),
                 ..
             }) if bytes == NumBytes::from(MAX_CANISTER_HTTP_RESPONSE_BYTES)
@@ -2234,6 +2281,7 @@ mod tests {
         assert_matches!(
             ctx,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 replication: Replication::Flexible {
                     min_responses,
                     max_responses,
@@ -2261,6 +2309,7 @@ mod tests {
             assert_matches!(
                 ctx,
                 Ok(CanisterHttpRequestContext {
+                    kind: CanisterHttpContextKind::Outcall,
                     replication: Replication::Flexible {
                         min_responses,
                         max_responses,
@@ -2288,6 +2337,7 @@ mod tests {
         assert_matches!(
             ctx,
             Ok(CanisterHttpRequestContext {
+                kind: CanisterHttpContextKind::Outcall,
                 replication: Replication::Flexible {
                     min_responses,
                     max_responses,
@@ -2333,6 +2383,7 @@ mod tests {
             assert_matches!(
                 result,
                 Ok(CanisterHttpRequestContext {
+                    kind: CanisterHttpContextKind::Outcall,
                     http_method,
                     replication: Replication::Flexible {
                         min_responses: actual_min,

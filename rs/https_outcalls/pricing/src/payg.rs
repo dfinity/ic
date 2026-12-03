@@ -186,6 +186,7 @@ mod tests {
         per_replica_allowance: u128,
     ) -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: Arc::new(Request {
                 receiver: CanisterId::from_u64(1),
                 sender: CanisterId::from_u64(1),
@@ -335,6 +336,7 @@ mod tests {
         // fully-replicated requests) is also exercised.
         let subnet_size = 13_u64;
         let ctx = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             cost_schedule: CanisterCyclesCostSchedule::Free,
             ..context(flexible(subnet_size as usize), 0)
         };
@@ -431,6 +433,7 @@ mod tests {
         // a budget of zero: the limits stay at the defaults a request would get if
         // cycles were no object.
         let ctx = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             cost_schedule: CanisterCyclesCostSchedule::Free,
             ..context(flexible(13), 0)
         };
@@ -470,6 +473,7 @@ mod tests {
         // An allowance that could afford the full 2 MB does not entitle the request
         // to more than it asked for.
         let ctx = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             max_response_bytes: Some(NumBytes::from(1_000)),
             ..context(Replication::FullyReplicated, 1_000_000_000)
         };
@@ -587,6 +591,7 @@ mod tests {
         // `MAX_HTTP_OUTCALL_SPEND_FREE_SUBNET`.
         let subnet_size = 13_u64;
         let ctx = CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             cost_schedule: CanisterCyclesCostSchedule::Free,
             ..context(flexible(subnet_size as usize), 0)
         };
@@ -629,6 +634,7 @@ mod tests {
                 let allowance =
                     max_usage_fee(&replication, max_response_bytes, subnet_size) / node_count;
                 let ctx = CanisterHttpRequestContext {
+                    kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                     max_response_bytes,
                     ..context(replication.clone(), allowance.get())
                 };

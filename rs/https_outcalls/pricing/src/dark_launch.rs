@@ -153,6 +153,7 @@ mod tests {
     /// sender (canister id) and replication kind are read by `DarkLaunchTracker`.
     fn context(replication: Replication) -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: Arc::new(Request {
                 receiver: CanisterId::from_u64(7),
                 sender: CanisterId::from_u64(7),

@@ -804,6 +804,7 @@ mod tests {
 
     fn fake_canister_http_context(registry_version: RegistryVersion) -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
+            kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
             request: RequestBuilder::new().build_arc(),
             url: "https://example.com".to_string(),
             max_response_bytes: None,

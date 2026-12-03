@@ -911,6 +911,7 @@ mod tests {
         CanisterHttpRequest {
             id: CallbackId::from(request_id),
             context: CanisterHttpRequestContext {
+                kind: ic_types::canister_http::CanisterHttpContextKind::Outcall,
                 request: RequestBuilder::default()
                     .receiver(CanisterId::from(1))
                     .sender(CanisterId::from(1))

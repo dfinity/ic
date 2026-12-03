@@ -1,3 +1,4 @@
+pub mod http_stream;
 pub mod proto;
 
 use ic_btc_replica_types::{GetSuccessorsRequestInitial, SendTransactionRequest};
@@ -7,7 +8,7 @@ use ic_management_canister_types_private::{
 };
 use ic_types::{
     CanisterId, ExecutionRound, Height, NodeId, RegistryVersion, Time,
-    canister_http::{CanisterHttpRequestContext, PricingVersion},
+    canister_http::{CanisterHttpRequestContext, HttpStreamId, PricingVersion},
     consensus::idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature},
     crypto::{
         canister_threshold_sig::{
@@ -234,9 +235,20 @@ pub struct SubnetCallContextManager {
     canister_management_calls: CanisterManagementCalls,
     pub raw_rand_contexts: VecDeque<RawRandContext>,
     pub pre_signature_stashes: BTreeMap<IDkgMasterPublicKeyId, PreSignatureStash>,
+    /// The open HTTP streams. Their slots are among `canister_http_request_contexts`.
+    pub http_streams: BTreeMap<HttpStreamId, http_stream::HttpStream>,
+    next_http_stream_id: u64,
 }
 
 impl SubnetCallContextManager {
+    /// Adds an HTTP stream and returns its id.
+    pub fn push_http_stream(&mut self, stream: http_stream::HttpStream) -> HttpStreamId {
+        let id = HttpStreamId::new(self.next_http_stream_id);
+        self.next_http_stream_id += 1;
+        self.http_streams.insert(id, stream);
+        id
+    }
+
     pub fn next_callback_id(&self) -> CallbackId {
         CallbackId::from(self.next_callback_id)
     }
@@ -496,6 +508,8 @@ impl SubnetCallContextManager {
             raw_rand_contexts,
             // Not a call context; exported separately, by key ID.
             pre_signature_stashes: _,
+            http_streams,
+            next_http_stream_id: _,
         } = self;
 
         [
@@ -519,6 +533,7 @@ impl SubnetCallContextManager {
                 bitcoin_send_transaction_internal_contexts.len(),
             ),
             ("raw_rand", raw_rand_contexts.len()),
+            ("http_stream", http_streams.len()),
             (
                 "install_code",
                 canister_management_calls.install_code_calls_len(),
@@ -851,6 +866,8 @@ mod testing {
             canister_management_calls,
             raw_rand_contexts: Default::default(),
             pre_signature_stashes: Default::default(),
+            http_streams: Default::default(),
+            next_http_stream_id: 0,
         };
     }
 }
