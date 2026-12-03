@@ -12,13 +12,19 @@ use strum::Display;
 use crate::{
     RequestState, ValidationError,
     canister_state::{
-        ValidationGuard, caller_allowed,
+        CanisterGuard, ValidationGuard,
+        aborted_controller_recoveries::{
+            get_aborted_controller_recovery, num_aborted_controller_recoveries,
+            remove_aborted_controller_recovery,
+        },
+        caller_allowed,
         events::{find_last_event, history_len},
         limiter::num_successes_in_past_24_h,
         migrations_disabled, num_validations,
         requests::{find_request, insert_request, num_requests, oldest_request_age_nanos},
         set_allowlist,
     },
+    controller_recovery::{ControllerRecoveryState, controller_recovery},
     rate_limited, start_timers,
     validation::validate_request,
 };
@@ -126,6 +132,85 @@ fn migration_status(args: MigrateCanisterArgs) -> Option<MigrationStatus> {
     }
 }
 
+#[derive(Clone, CandidType, Deserialize)]
+pub struct RetryControllerRecoveryArgs {
+    /// The canister whose controller recovery has been aborted.
+    pub canister_id: Principal,
+}
+
+#[derive(Clone, Display, Debug, CandidType, Deserialize)]
+pub enum RetryControllerRecoveryError {
+    /// The controller recovery of the given canister has not been aborted
+    /// (or a retry has already succeeded).
+    NotFound(Reserved),
+    /// Only the original controllers of the given canister may retry its controller recovery.
+    CallerNotAuthorized(Reserved),
+    /// Another retry of the controller recovery of the given canister is in progress.
+    RetryInProgress(Reserved),
+    /// Restoring the original controllers did not succeed, e.g., because the subnet
+    /// of the given canister does not have enough memory or a call to the management canister
+    /// failed. The controller recovery can be retried later.
+    #[strum(to_string = "RetryControllerRecoveryError::Failed {{ reason: {reason} }}")]
+    Failed { reason: String },
+}
+
+/// Retries the controller recovery of a canister whose controller recovery has been aborted
+/// after its migration request failed (see `ControllerRecoveryState::Failed`), i.e.,
+/// restores the original controllers (and memory allocation) of the canister.
+#[update]
+async fn retry_controller_recovery(
+    args: RetryControllerRecoveryArgs,
+) -> Result<(), Option<RetryControllerRecoveryError>> {
+    let canister_id = args.canister_id;
+    let Some(recovery) = get_aborted_controller_recovery(canister_id) else {
+        return Err(Some(RetryControllerRecoveryError::NotFound(Reserved)));
+    };
+    if !recovery.original_controllers.contains(&msg_caller()) {
+        return Err(Some(RetryControllerRecoveryError::CallerNotAuthorized(
+            Reserved,
+        )));
+    }
+    // Prevent concurrent retries for the same canister.
+    let Ok(_guard) = CanisterGuard::new(canister_id) else {
+        return Err(Some(RetryControllerRecoveryError::RetryInProgress(
+            Reserved,
+        )));
+    };
+    // Controller recovery starts over because the canister must be inspected again
+    // (see `controller_recovery`). Every step either makes progress or leaves the state unchanged
+    // and there are only finitely many steps that make progress: hence, this loop terminates.
+    let mut state = ControllerRecoveryState::NoProgress;
+    loop {
+        let next_state = controller_recovery(
+            state.clone(),
+            canister_id,
+            recovery.original_controllers.clone(),
+            recovery.original_memory_allocation,
+        )
+        .await;
+        match next_state {
+            ControllerRecoveryState::Done => {
+                println!("Retried controller recovery of canister {canister_id} successfully.");
+                remove_aborted_controller_recovery(canister_id);
+                return Ok(());
+            }
+            ControllerRecoveryState::Failed { reason } => {
+                println!("Retrying controller recovery of canister {canister_id} failed: {reason}");
+                return Err(Some(RetryControllerRecoveryError::Failed { reason }));
+            }
+            ControllerRecoveryState::NoProgress
+            | ControllerRecoveryState::TotalNumChangesBefore(_) => {
+                if next_state == state {
+                    return Err(Some(RetryControllerRecoveryError::Failed {
+                        reason: "Call to management canister failed. Try again later.".to_string(),
+                    }));
+                }
+                state = next_state;
+            }
+        }
+    }
+}
+
 fn encode_metrics(w: &mut ic_metrics_encoder::MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
     w.encode_gauge(
         "migration_canister_requests_in_flight",
@@ -150,6 +235,12 @@ fn encode_metrics(w: &mut ic_metrics_encoder::MetricsEncoder<Vec<u8>>) -> std::i
         "migration_canister_history_len",
         history_len() as f64,
         "Number of entries in the history.",
+    )?;
+
+    w.encode_gauge(
+        "migration_canister_aborted_controller_recoveries",
+        num_aborted_controller_recoveries() as f64,
+        "Number of canisters whose controller recovery has been aborted and not successfully retried yet.",
     )?;
 
     w.encode_gauge(

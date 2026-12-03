@@ -10,7 +10,9 @@ use ic_stable_structures::{
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
 };
 
-use crate::{CanisterMigrationArgs, Event, MAX_ONGOING_VALIDATIONS, RequestState};
+use crate::{
+    AbortedControllerRecovery, CanisterMigrationArgs, Event, MAX_ONGOING_VALIDATIONS, RequestState,
+};
 
 type Memory = VirtualMemory<DefaultMemoryImpl>;
 
@@ -55,6 +57,12 @@ thread_local! {
     /// Caches the index of the last event for a given pair of migrated and replaced canisters.
     static LAST_EVENT: RefCell<BTreeMap<CanisterMigrationArgs, u64, Memory>> =
         RefCell::new(BTreeMap::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(4)))));
+
+    /// Stores, for every canister whose controller recovery has been aborted
+    /// (see `ControllerRecoveryState::Failed`), the data needed to retry it
+    /// via `retry_controller_recovery`. An entry is removed once a retry succeeds.
+    static ABORTED_CONTROLLER_RECOVERIES: RefCell<BTreeMap<Principal, AbortedControllerRecovery, Memory>> =
+        RefCell::new(BTreeMap::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(6)))));
 
     // TODO: consider a fail counter for active requests.
     // This way we see if a request never makes progress which would
@@ -236,6 +244,34 @@ pub mod events {
         } else {
             None
         }
+    }
+}
+
+// ============================== Aborted controller recoveries API ============================== //
+pub mod aborted_controller_recoveries {
+    use candid::Principal;
+
+    use crate::{AbortedControllerRecovery, canister_state::ABORTED_CONTROLLER_RECOVERIES};
+
+    pub fn insert_aborted_controller_recovery(
+        canister_id: Principal,
+        recovery: AbortedControllerRecovery,
+    ) {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow_mut(|r| r.insert(canister_id, recovery));
+    }
+
+    pub fn get_aborted_controller_recovery(
+        canister_id: Principal,
+    ) -> Option<AbortedControllerRecovery> {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow(|r| r.get(&canister_id))
+    }
+
+    pub fn remove_aborted_controller_recovery(canister_id: Principal) {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow_mut(|r| r.remove(&canister_id));
+    }
+
+    pub fn num_aborted_controller_recoveries() -> u64 {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow(|r| r.len())
     }
 }
 

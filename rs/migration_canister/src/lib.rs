@@ -19,7 +19,9 @@ use crate::{
     },
 };
 
-pub use crate::migration_canister::{MigrateCanisterArgs, MigrationStatus};
+pub use crate::migration_canister::{
+    MigrateCanisterArgs, MigrationStatus, RetryControllerRecoveryArgs, RetryControllerRecoveryError,
+};
 
 mod canister_state;
 mod controller_recovery;
@@ -255,15 +257,28 @@ impl RecoveryState {
         }
     }
 
-    pub fn is_done(&self) -> bool {
-        matches!(
-            self.restore_migrated_canister_controllers,
-            ControllerRecoveryState::Done
-        ) && matches!(
-            self.restore_replaced_canister_controllers,
-            ControllerRecoveryState::Done
-        )
+    /// Returns whether controller recovery has completed or been aborted
+    /// for both the migrated and replaced canisters.
+    pub fn is_finished(&self) -> bool {
+        let is_finished = |state: &ControllerRecoveryState| {
+            matches!(
+                state,
+                ControllerRecoveryState::Done | ControllerRecoveryState::Failed { .. }
+            )
+        };
+        is_finished(&self.restore_migrated_canister_controllers)
+            && is_finished(&self.restore_replaced_canister_controllers)
     }
+}
+
+/// The data needed to retry the controller recovery of a canister after it has been aborted
+/// (see `ControllerRecoveryState::Failed`): the original controllers of the canister
+/// and its original memory allocation (if it is managed by the migration canister)
+/// which are restored together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbortedControllerRecovery {
+    pub original_controllers: Vec<Principal>,
+    pub original_memory_allocation: Option<u64>,
 }
 
 /// Represents the state a `Request` is currently in and contains all data necessary
@@ -501,6 +516,22 @@ impl Storable for RequestState {
 
     fn from_bytes(bytes: Cow<[u8]>) -> Self {
         from_slice(&bytes).expect("RequestState deserialization failed")
+    }
+
+    const BOUND: Bound = Bound::Unbounded;
+}
+
+impl Storable for AbortedControllerRecovery {
+    fn to_bytes(&self) -> Cow<'_, [u8]> {
+        Cow::Owned(to_vec(&self).expect("AbortedControllerRecovery serialization failed"))
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().to_vec()
+    }
+
+    fn from_bytes(bytes: Cow<[u8]>) -> Self {
+        from_slice(&bytes).expect("AbortedControllerRecovery deserialization failed")
     }
 
     const BOUND: Bound = Bound::Unbounded;
