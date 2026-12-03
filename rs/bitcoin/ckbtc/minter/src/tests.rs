@@ -1461,10 +1461,12 @@ mod submit_pending_requests {
         });
 
         // After a reorg, the Bitcoin canister reports the same outpoint at a different height.
+        let known_utxo_outpoint = known_utxo.outpoint.clone();
         let reincluded_utxo = ic_btc_interface::Utxo {
             height: known_utxo.height + 1,
             ..known_utxo
         };
+        // The second call below is served from the minter's `get_utxos` cache.
         runtime
             .expect_get_utxos()
             .times(1)
@@ -1475,9 +1477,21 @@ mod submit_pending_requests {
             }));
 
         let main_address = minter_address().display(Network::Mainnet);
-        let new_utxos = crate::fetch_main_utxos(&main_address, &runtime).await;
+        for _ in 0..2 {
+            let new_utxos = crate::fetch_main_utxos(&main_account, &main_address, &runtime).await;
+            assert_eq!(new_utxos, vec![]);
+        }
 
-        assert_eq!(new_utxos, vec![]);
+        read_state(|s| {
+            assert_eq!(
+                s.height_changed_outpoints,
+                maplit::btreeset! {known_utxo_outpoint.clone()}
+            );
+            assert_eq!(
+                s.utxos_state_addresses.get(&main_account).map(|u| u.len()),
+                Some(1)
+            );
+        });
     }
 
     fn init_state_with_ecdsa_public_key() {
