@@ -75,7 +75,11 @@ pub enum ControllerRecoveryState {
     /// accommodate the canister history entry recorded by restoring the controllers.
     /// The migration canister remains the exclusive controller of the canister until
     /// a user retries controller recovery successfully (see `retry_controller_recovery`).
-    Failed { reason: String },
+    /// A retry resumes from `TotalNumChangesBefore(total_num_changes_before)`.
+    Failed {
+        total_num_changes_before: u64,
+        reason: String,
+    },
 }
 
 /// Restores the given controllers of the given canister and, if `memory_allocation`
@@ -94,10 +98,14 @@ pub enum ControllerRecoveryState {
 ///
 /// If restoring the controllers definitely fails (see `SetControllersError::Rejected`),
 /// then controller recovery is aborted, i.e., it transitions to `ControllerRecoveryState::Failed`.
-/// An aborted controller recovery is retried by starting over from
-/// `ControllerRecoveryState::NoProgress`. That step inspects the canister again (whether
-/// the migration canister is still its exclusive controller, and its current number of
-/// history changes), so no progress from the aborted attempt needs to be stored.
+/// An aborted controller recovery must be retried by resuming from
+/// `ControllerRecoveryState::TotalNumChangesBefore` with the number of changes recorded
+/// in `ControllerRecoveryState::Failed`, and never by starting over from
+/// `ControllerRecoveryState::NoProgress`: the outcome of a retry might be unknown, i.e.,
+/// the original controllers might have been restored and might have transferred the canister
+/// to new controllers since then, who might have started a new migration making the migration
+/// canister the exclusive controller of the canister again. Only the number of changes in its
+/// canister history reveals that the original controllers have been restored in this case.
 pub async fn controller_recovery(
     state: ControllerRecoveryState,
     canister_id: Principal,
@@ -158,7 +166,10 @@ async fn controller_recovery_internal<IC: InternetComputer>(
                             ) => ControllerRecoveryState::Done,
                             ProcessingResult::FatalFailure(SetControllersError::Rejected(
                                 reason,
-                            )) => ControllerRecoveryState::Failed { reason },
+                            )) => ControllerRecoveryState::Failed {
+                                total_num_changes_before: total_num_changes,
+                                reason,
+                            },
                         }
                     }
                 }
@@ -412,7 +423,11 @@ mod test {
                 .await;
             }
 
-            if let ControllerRecoveryState::Failed { .. } = state {
+            if let ControllerRecoveryState::Failed {
+                total_num_changes_before,
+                ..
+            } = state
+            {
                 num_failed += 1;
                 // Neither the controllers nor the memory allocation are restored
                 // if controller recovery is aborted.
@@ -425,9 +440,10 @@ mod test {
                     INITIAL_MEMORY_ALLOCATION
                 );
 
-                // Retrying an aborted controller recovery starts over.
+                // Retrying an aborted controller recovery resumes from the recorded number
+                // of changes in canister history.
                 ic00.reject_set_controllers = false;
-                state = ControllerRecoveryState::NoProgress;
+                state = ControllerRecoveryState::TotalNumChangesBefore(total_num_changes_before);
                 while state != ControllerRecoveryState::Done {
                     state = controller_recovery_internal(
                         &mut ic00,
@@ -452,5 +468,52 @@ mod test {
         }
         // Controller recovery is aborted for a fraction of seeds.
         assert!(num_failed > 0);
+    }
+
+    /// The original controllers have been restored by a retry whose outcome was unknown
+    /// (and thus the retry has not been recorded as successful). Since then, the canister
+    /// has been transferred to new controllers who started a new migration making
+    /// the migration canister the exclusive controller of the canister again.
+    /// Another retry must not restore the original controllers.
+    #[tokio::test]
+    async fn controller_recovery_retry_after_canister_transferred() {
+        for seed in 0..1_000_000 {
+            let canister_id = CANISTER_ID;
+            let original_controllers = vec![Principal::anonymous()];
+
+            // The aborted controller recovery recorded zero changes in canister history.
+            let mut ic00 =
+                MockInternetComputer::new(seed, Some(vec![MIGRATION_CANISTER_ID.get().0]));
+            let mut state = ControllerRecoveryState::TotalNumChangesBefore(0);
+
+            // A retry restored the original controllers (one change in canister history),
+            // then the original controllers transferred the canister to new controllers
+            // (another change) and the new controllers started a migration which made
+            // the migration canister the exclusive controller again (another change).
+            *ic00.controllers.get_mut(&canister_id).unwrap() = vec![MIGRATION_CANISTER_ID.get().0];
+            *ic00.total_num_changes.get_mut(&canister_id).unwrap() = 3;
+
+            while state != ControllerRecoveryState::Done {
+                state = controller_recovery_internal(
+                    &mut ic00,
+                    state,
+                    canister_id,
+                    original_controllers.clone(),
+                    Some(RESTORED_MEMORY_ALLOCATION),
+                )
+                .await;
+            }
+
+            // The canister has not been changed.
+            assert_eq!(
+                *ic00.controllers.get(&canister_id).unwrap(),
+                vec![MIGRATION_CANISTER_ID.get().0]
+            );
+            assert_eq!(
+                *ic00.memory_allocation.get(&canister_id).unwrap(),
+                INITIAL_MEMORY_ALLOCATION
+            );
+            assert_eq!(*ic00.total_num_changes.get(&canister_id).unwrap(), 3);
+        }
     }
 }
