@@ -1660,6 +1660,7 @@ crate.spec(
 crate.spec(
     features = [
         "formatting",
+        "macros",
     ],
     package = "time",
     version = "^0.3.47",
