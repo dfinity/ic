@@ -2793,6 +2793,7 @@ dependencies = [
  "regex",
  "reqwest",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "serde_with",
  "sev_guest",
@@ -10128,7 +10129,7 @@ dependencies = [
 
 [[package]]
 name = "ic-icrc-rosetta"
-version = "1.2.10"
+version = "1.2.11"
 dependencies = [
  "anyhow",
  "axum",
@@ -13486,7 +13487,7 @@ dependencies = [
 
 [[package]]
 name = "ic-rosetta-api"
-version = "2.1.10"
+version = "2.1.11"
 dependencies = [
  "actix-rt",
  "actix-web",
