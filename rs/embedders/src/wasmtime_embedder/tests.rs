@@ -299,3 +299,39 @@ fn test_dirty_os_and_wasm_pages() {
     assert_eq!(os_pages, 2);
     assert_eq!(wasm_pages, 2);
 }
+
+#[test]
+fn demangle_leaves_short_names_intact() {
+    use super::demangle;
+
+    assert_eq!(demangle("foo"), "foo");
+    // Legacy and v0 Rust symbols, printed without the trailing hash.
+    assert_eq!(demangle("_ZN3foo3bar17h0123456789abcdefE"), "foo::bar");
+    assert_eq!(demangle("_RNvC6_123foo3bar"), "123foo::bar");
+}
+
+#[test]
+fn demangle_bounds_expanding_symbol() {
+    use super::{MAX_BACKTRACE_FUNCTION_NAME_BYTES, demangle};
+
+    // Each nested tuple refers back to the one below it, so the demangled
+    // form doubles with every level and is about a megabyte long.
+    let symbol = "_RINvC1a1fTTTTTTTTTThB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EE";
+    assert!(format!("{:#}", rustc_demangle::demangle(symbol)).len() > 1_000_000);
+
+    let name = demangle(symbol);
+    assert_eq!(name.len(), MAX_BACKTRACE_FUNCTION_NAME_BYTES);
+    assert!(name.starts_with("a::f::<("), "{name}");
+    assert!(name.ends_with("..."), "{name}");
+}
+
+#[test]
+fn demangle_truncates_on_char_boundary() {
+    use super::{MAX_BACKTRACE_FUNCTION_NAME_BYTES, demangle};
+
+    // Two bytes per character and an odd number of bytes available before the
+    // truncation marker, so that the bound falls in the middle of a character.
+    let name = demangle(&"é".repeat(1_000));
+    assert_eq!(name.len(), MAX_BACKTRACE_FUNCTION_NAME_BYTES - 1);
+    assert_eq!(name, format!("{}...", "é".repeat(254)));
+}

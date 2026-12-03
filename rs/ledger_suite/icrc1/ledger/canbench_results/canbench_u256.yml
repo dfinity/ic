@@ -2,7 +2,7 @@ benches:
   bench_icrc1_transfers:
     total:
       calls: 1
-      instructions: 44045121893
+      instructions: 44912646608
       heap_increase: 262
       stable_memory_increase: 256
     scopes:
@@ -18,17 +18,17 @@ benches:
         stable_memory_increase: 0
       icrc1_transfer:
         calls: 1
-        instructions: 11637977314
+        instructions: 11918713600
         heap_increase: 35
         stable_memory_increase: 0
       icrc2_approve:
         calls: 1
-        instructions: 15013556069
+        instructions: 15277266079
         heap_increase: 24
         stable_memory_increase: 128
       icrc2_transfer_from:
         calls: 1
-        instructions: 16747358872
+        instructions: 17067281927
         heap_increase: 3
         stable_memory_increase: 0
       icrc3_get_blocks:
@@ -43,18 +43,18 @@ benches:
         stable_memory_increase: 0
       pre_upgrade:
         calls: 1
-        instructions: 150808483
+        instructions: 150808487
         heap_increase: 129
         stable_memory_increase: 128
       upgrade:
         calls: 1
-        instructions: 474735749
+        instructions: 474735753
         heap_increase: 200
         stable_memory_increase: 128
   bench_upgrade_baseline:
     total:
       calls: 1
-      instructions: 8674903
+      instructions: 8674907
       heap_increase: 258
       stable_memory_increase: 128
     scopes:
@@ -65,12 +65,12 @@ benches:
         stable_memory_increase: 0
       pre_upgrade:
         calls: 1
-        instructions: 79124
+        instructions: 79128
         heap_increase: 129
         stable_memory_increase: 128
       upgrade:
         calls: 1
-        instructions: 8673999
+        instructions: 8674003
         heap_increase: 258
         stable_memory_increase: 128
 version: 0.6.0
