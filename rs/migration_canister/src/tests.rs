@@ -2,7 +2,8 @@
 use crate::migration_canister::MigrationCanisterInitArgs;
 use crate::privileged::MigrationCanisterError;
 use crate::{
-    MEMORY_RESERVED_FOR_CANISTER_HISTORY, MigrateCanisterArgs, MigrationStatus, ValidationError,
+    MEMORY_RESERVED_FOR_CANISTER_HISTORY, MigrateCanisterArgs, MigrationStatus,
+    RetryControllerRecoveryArgs, RetryControllerRecoveryError, ValidationError,
 };
 use candid::Principal;
 use candid_parser::utils::{CandidSource, service_equal};
