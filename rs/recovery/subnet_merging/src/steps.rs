@@ -1186,7 +1186,8 @@ pub(crate) struct BackupWorkingDirectoryStep {
     /// or a local path.
     pub(crate) destination: String,
     /// The private key for the SSH connection to `destination`, if not one of
-    /// the keys SSH picks by default.
+    /// the keys SSH picks by default. Its path contains no whitespace, quotes or
+    /// backslashes, which `rsync` would interpret in the SSH command.
     pub(crate) key_file: Option<PathBuf>,
     pub(crate) require_confirmation: bool,
     pub(crate) logger: Logger,
@@ -1207,8 +1208,7 @@ impl BackupWorkingDirectoryStep {
                        -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15"
             .to_string();
         if let Some(key_file) = &self.key_file {
-            // Debug formatting quotes the path, in case it contains spaces.
-            ssh.push_str(&format!(" -i {key_file:?}"));
+            ssh.push_str(&format!(" -i {}", key_file.display()));
         }
         let mut rsync = Command::new("rsync");
         rsync
