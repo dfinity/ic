@@ -381,7 +381,7 @@ pub fn connection_endpoint_from_string(endpoint: &str) -> ConnectionEndpoint {
     }
 }
 
-/// Returns the node operator to add the node for. If `payload.node_operator` is
+/// Returns the node operator to add the node for. If `payload.node_operator_id` is
 /// set, checks that the caller is the node and has that node operator's
 /// approval. Full key validation is expensive and comes later.
 fn try_get_node_operator_id_for_add_node(
@@ -389,7 +389,7 @@ fn try_get_node_operator_id_for_add_node(
     caller_id: PrincipalId,
     now: SystemTime,
 ) -> Result<PrincipalId, String> {
-    let Some(node_operator_id) = payload.node_operator else {
+    let Some(node_operator_id) = payload.node_operator_id else {
         return Ok(caller_id);
     };
 
@@ -568,7 +568,7 @@ mod tests {
             p2p_flow_endpoints: Default::default(),
             prometheus_metrics_endpoint: Default::default(),
             node_reward_type: Some(node_reward_type.to_string()),
-            node_operator: None,
+            node_operator_id: None,
         };
 
         (payload, node_public_keys)
@@ -608,7 +608,7 @@ mod tests {
             p2p_flow_endpoints: Default::default(),
             prometheus_metrics_endpoint: Default::default(),
             node_reward_type: None,
-            node_operator: None,
+            node_operator_id: None,
         };
     }
 
@@ -1708,7 +1708,7 @@ mod tests {
         node_operator_id: PrincipalId,
     ) -> (AddNodePayload, NodeId) {
         let (mut payload, _) = prepare_add_node_payload(1, NodeRewardType::Type1);
-        payload.node_operator = Some(node_operator_id);
+        payload.node_operator_id = Some(node_operator_id);
         let node_id = try_derive_node_id_from_payload(&payload).unwrap();
         (payload, node_id)
     }
@@ -1796,7 +1796,7 @@ mod tests {
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
-        payload.node_operator = None;
+        payload.node_operator_id = None;
         let now = now_system_time();
         approve_node_registration(now, node_operator_id, node_id);
 
