@@ -248,3 +248,21 @@ fn only_a_subnet_whose_record_was_deleted_is_deleted() {
         .to_string();
     assert!(err.contains("Failed to check"), "{err}");
 }
+
+#[test]
+fn backup_goes_to_a_subdirectory_named_after_the_merge() {
+    let source_subnet_id = SubnetId::from(PrincipalId::new_subnet_test_id(1));
+    let destination_subnet_id = SubnetId::from(PrincipalId::new_subnet_test_id(2));
+    let expected = format!("merge_{source_subnet_id}_into_{destination_subnet_id}/");
+    for destination in ["backup@[::1]:/backups", "backup@[::1]:/backups/"] {
+        let step = BackupWorkingDirectoryStep {
+            source_subnet_id,
+            destination_subnet_id,
+            recovery_dir: PathBuf::from("/tmp/recovery"),
+            destination: destination.to_string(),
+            require_confirmation: false,
+            logger: slog::Logger::root(slog::Discard, slog::o!()),
+        };
+        assert_eq!(step.target(), format!("backup@[::1]:/backups/{expected}"));
+    }
+}

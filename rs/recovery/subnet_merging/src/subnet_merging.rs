@@ -5,11 +5,12 @@ use crate::{
     },
     layout::Layout,
     steps::{
-        CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
-        CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
-        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        BackupWorkingDirectoryStep, CheckCoolingDownStep, CheckMergeReadinessStep,
+        CheckRegistryVersionOnAllSubnetsStep, CheckRoutingTableStep, CheckSourceSubnetDeletedStep,
+        ComputeExpectedMergedManifestStep, DownloadStateStep, MergeStatesStep,
+        ProposeRecoveryCupStep, RestartDestinationReplicaStep, StartSourceNodeStep,
+        StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep, ValidateCupStep,
+        WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -19,7 +20,7 @@ use ic_base_types::{PrincipalId, SubnetId};
 use ic_protobuf::registry::subnet::v1::SubnetRecord;
 use ic_recovery::{
     NeuronArgs, Recovery, RecoveryArgs,
-    cli::read_data_location,
+    cli::{read, read_data_location},
     error::{RecoveryError, RecoveryResult},
     recovery_iterator::RecoveryIterator,
     recovery_state::{HasRecoveryState, RecoveryState},
@@ -122,6 +123,10 @@ pub enum StepType {
     RestartDestinationReplica,
     /// Wait until that node reports the recovery CUP.
     WaitForCupOnDestinationSubnet,
+    /// Copy the recovery directory of the tool, the downloaded and the merged
+    /// states included, to the backup destination with rsync, while the
+    /// destination subnet is still halted at the merged state.
+    BackupWorkingDirectory,
     /// Submit a proposal to unhalt the destination subnet.
     UnhaltDestinationSubnet,
     /// Wait until every subnet other than the source subnet has reached the
@@ -170,6 +175,14 @@ pub struct SubnetMergingArgs {
     /// prompts are skipped. Remote access uses SSH with the admin key.
     #[clap(long, value_parser=ic_recovery::util::data_location_from_str)]
     pub destination_node: Option<DataLocation>,
+
+    /// The directory the recovery directory of the tool is backed up to before
+    /// the destination subnet is unhalted, in rsync syntax: `[user@]host:path` on a backup pod,
+    /// or a local path. The backup goes to a subdirectory named after the two
+    /// subnets. Remote access uses SSH with the operator's own keys. Asked for
+    /// if missing, unless prompts are skipped.
+    #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub backup_destination: Option<String>,
 
     /// How long to wait for the subnet that is cooling down to become ready to
     /// be merged, in seconds.
@@ -276,8 +289,9 @@ impl SubnetMerging {
             Layout::new(&recovery, &logger).expect("Failed to create the working directories");
 
         if recovery_args.skip_prompts {
-            Self::check_nodes(&subnet_merging_args)
-                .expect("The nodes should be given when prompts are skipped");
+            Self::check_required_args(&subnet_merging_args).expect(
+                "The nodes and the backup destination should be given when prompts are skipped",
+            );
         }
 
         Self {
@@ -291,15 +305,16 @@ impl SubnetMerging {
         }
     }
 
-    /// Checks that the node of each subnet is given, unless none of the steps
-    /// that need it runs, i.e. each is skipped explicitly or comes before the
-    /// step the tool resumes at.
+    /// Checks that the node of each subnet and the backup destination are
+    /// given, unless none of the steps that need it runs, i.e. each is skipped
+    /// explicitly or comes before the step the tool resumes at.
     ///
     /// Only needed when prompts are skipped: otherwise each of these steps asks
-    /// for the node. Without the node the steps cannot be created, and the tool
-    /// would carry on without confirming that the subnet has halted or
-    /// uploading the merged state and waiting for its recovery CUP.
-    fn check_nodes(args: &SubnetMergingArgs) -> RecoveryResult<()> {
+    /// for what it needs. Without it the steps cannot be created, and the tool
+    /// would carry on without confirming that the subnet has halted, uploading
+    /// the merged state and waiting for its recovery CUP, or backing up the
+    /// recovery directory.
+    fn check_required_args(args: &SubnetMergingArgs) -> RecoveryResult<()> {
         let skipped_steps = args.skip.clone().unwrap_or_default();
         let runs = |step_type: &StepType| {
             !skipped_steps.contains(step_type)
@@ -307,7 +322,7 @@ impl SubnetMerging {
                     .next_step
                     .is_none_or(|next_step| *step_type as usize >= next_step as usize)
         };
-        for (step_types, node, option) in [
+        for (step_types, is_given, option) in [
             (
                 &[
                     StepType::WaitForHaltingCupOnSourceSubnet,
@@ -315,7 +330,7 @@ impl SubnetMerging {
                     StepType::DownloadStateFromSourceSubnet,
                     StepType::StartSourceNode,
                 ][..],
-                args.source_node,
+                args.source_node.is_some(),
                 "--source-node",
             ),
             (
@@ -327,11 +342,16 @@ impl SubnetMerging {
                     StepType::RestartDestinationReplica,
                     StepType::WaitForCupOnDestinationSubnet,
                 ][..],
-                args.destination_node,
+                args.destination_node.is_some(),
                 "--destination-node",
             ),
+            (
+                &[StepType::BackupWorkingDirectory][..],
+                args.backup_destination.is_some(),
+                "--backup-destination",
+            ),
         ] {
-            if node.is_some() {
+            if is_given {
                 continue;
             }
             if let Some(step_type) = step_types.iter().find(|step_type| runs(step_type)) {
@@ -633,6 +653,20 @@ impl SubnetMerging {
         })
     }
 
+    fn backup_working_directory_step(&self) -> RecoveryResult<impl Step + use<>> {
+        let destination = self.params.backup_destination.clone().ok_or_else(|| {
+            RecoveryError::UnexpectedError("The backup destination is missing".to_string())
+        })?;
+        Ok(BackupWorkingDirectoryStep {
+            source_subnet_id: self.params.source_subnet_id,
+            destination_subnet_id: self.params.destination_subnet_id,
+            recovery_dir: self.recovery.recovery_dir.clone(),
+            destination,
+            require_confirmation: self.recovery.ssh_confirmation,
+            logger: self.recovery.logger.clone(),
+        })
+    }
+
     fn wait_for_recovery_cup_step(&self) -> RecoveryResult<impl Step + use<>> {
         Ok(WaitForRecoveryCupStep {
             source_subnet_id: self.params.source_subnet_id,
@@ -797,6 +831,20 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             | StepType::DeleteSourceSubnet
             | StepType::CheckRegistryForSourceSubnetDeletion
             | StepType::Cleanup => {}
+            StepType::BackupWorkingDirectory => {
+                while self
+                    .params
+                    .backup_destination
+                    .as_ref()
+                    .is_none_or(|destination| destination.is_empty())
+                {
+                    self.params.backup_destination = Some(read(
+                        &self.logger,
+                        "Enter the directory to back up the recovery directory to, in rsync \
+                         syntax (e.g. \"user@host:/path\" on a backup pod):",
+                    ));
+                }
+            }
         }
     }
 
@@ -951,6 +999,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 logger: self.logger.clone(),
             }
             .into(),
+            StepType::BackupWorkingDirectory => self.backup_working_directory_step()?.into(),
             StepType::Cleanup => self.recovery.get_cleanup_step().into(),
         };
 
@@ -992,6 +1041,7 @@ mod tests {
             destination_subnet_id: SubnetId::from(PrincipalId::new_subnet_test_id(2)),
             source_node: Some(DataLocation::Remote("::1".parse().unwrap())),
             destination_node: Some(DataLocation::Local),
+            backup_destination: Some("backup@[::1]:/backups".to_string()),
             merge_ready_timeout_secs: 2400,
             halt_timeout_secs: 123,
             registry_timeout_secs: 3600,
@@ -1004,7 +1054,7 @@ mod tests {
     #[test]
     fn source_node_is_required_unless_all_its_steps_are_skipped() {
         let mut args = args();
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
         args.source_node = None;
         for step in [
             StepType::WaitForHaltingCupOnSourceSubnet,
@@ -1012,18 +1062,20 @@ mod tests {
             StepType::DownloadStateFromSourceSubnet,
             StepType::StartSourceNode,
         ] {
-            let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+            let err = SubnetMerging::check_required_args(&args)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("--source-node"), "{err}");
             assert!(err.contains(&format!("{step:?}")), "{err}");
             args.skip.get_or_insert_default().push(step);
         }
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
     }
 
     #[test]
     fn destination_node_is_required_unless_all_its_steps_are_skipped() {
         let mut args = args();
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
         args.destination_node = None;
         for step in [
             StepType::WaitForHaltingCupOnDestinationSubnet,
@@ -1033,12 +1085,32 @@ mod tests {
             StepType::RestartDestinationReplica,
             StepType::WaitForCupOnDestinationSubnet,
         ] {
-            let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+            let err = SubnetMerging::check_required_args(&args)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("--destination-node"), "{err}");
             assert!(err.contains(&format!("{step:?}")), "{err}");
             args.skip.get_or_insert_default().push(step);
         }
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
+    }
+
+    #[test]
+    fn backup_destination_is_required_unless_its_step_is_skipped_or_passed() {
+        let mut args = args();
+        args.backup_destination = None;
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--backup-destination"), "{err}");
+        assert!(err.contains("BackupWorkingDirectory"), "{err}");
+
+        args.next_step = Some(StepType::Cleanup);
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
+
+        args.next_step = Some(StepType::CheckMergeReadiness);
+        args.skip = Some(vec![StepType::BackupWorkingDirectory]);
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
     }
 
     #[test]
@@ -1049,70 +1121,88 @@ mod tests {
 
         // Both nodes are needed by the steps from the one resumed at.
         args.next_step = Some(StepType::StopSourceReplica);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("StopSourceReplica"), "{err}");
 
         args.source_node = Some(DataLocation::Local);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("StopDestinationReplica"), "{err}");
         args.source_node = None;
 
         // The download still needs the source node.
         args.next_step = Some(StepType::DownloadStateFromSourceSubnet);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--source-node"), "{err}");
         assert!(err.contains("DownloadStateFromSourceSubnet"), "{err}");
 
         // Supply the source node for its final restart.
         args.source_node = Some(DataLocation::Local);
         args.next_step = Some(StepType::DownloadStateFromDestinationSubnet);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--destination-node"), "{err}");
         assert!(err.contains("DownloadStateFromDestinationSubnet"), "{err}");
 
         args.destination_node = Some(DataLocation::Local);
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
         args.destination_node = None;
 
         // The validation steps need neither node, but the steps recovering the
         // destination subnet after them need its node.
         args.next_step = Some(StepType::ValidateSourceSubnetCup);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--destination-node"), "{err}");
         assert!(err.contains("UploadStateToDestinationSubnet"), "{err}");
 
         args.destination_node = Some(DataLocation::Local);
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
         args.destination_node = None;
 
         // Resuming after upload still needs the destination node for the restart
         // and for waiting for the recovery CUP.
         args.next_step = Some(StepType::RestartDestinationReplica);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--destination-node"), "{err}");
         assert!(err.contains("RestartDestinationReplica"), "{err}");
 
         args.next_step = Some(StepType::WaitForCupOnDestinationSubnet);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--destination-node"), "{err}");
         assert!(err.contains("WaitForCupOnDestinationSubnet"), "{err}");
 
         // After recovery, only the source node is needed until it is started.
         args.next_step = Some(StepType::UnhaltDestinationSubnet);
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
 
         args.source_node = None;
         args.next_step = Some(StepType::CheckRegistryForSourceSubnetDeletion);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("StartSourceNode"), "{err}");
 
         args.next_step = Some(StepType::Cleanup);
-        assert!(SubnetMerging::check_nodes(&args).is_ok());
+        assert!(SubnetMerging::check_required_args(&args).is_ok());
 
         // Without resuming, every step runs.
         args.next_step = None;
         args.source_node = Some(DataLocation::Local);
-        let err = SubnetMerging::check_nodes(&args).unwrap_err().to_string();
+        let err = SubnetMerging::check_required_args(&args)
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("WaitForHaltingCupOnDestinationSubnet"),
             "{err}"

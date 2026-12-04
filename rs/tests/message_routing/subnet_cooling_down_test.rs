@@ -162,8 +162,12 @@ Runbook::
    again at or above the height of the merged checkpoint.
 24. The following steps of the tool are executed:
    `WaitForCupOnDestinationSubnet`, which waits until `D`'s node reports the
-   recovery CUP, i.e. it came up on the merged state, and
-   `UnhaltDestinationSubnet`, which submits a proposal unhalting `D`.
+   recovery CUP, i.e. it came up on the merged state,
+   `BackupWorkingDirectory`, which copies the recovery directory of the tool
+   to a backup directory, and `UnhaltDestinationSubnet`, which submits a
+   proposal unhalting `D`. After `BackupWorkingDirectory`: check that the
+   backup directory holds a copy of every file in the recovery directory of
+   the tool.
 25. After `UnhaltDestinationSubnet`: check that the call loops of `UDS` and
    `UOS` of step 2, stalled since step 11, advance again. Their peers `USD` and
    `USO` were hosted by `S` and are served by `D` now: `UDS`'s loop only
@@ -191,7 +195,8 @@ downloads from them pass validation, the merged state it assembles from them
 holds exactly the canisters of both, and the registry version the tool records
 routes the canister ID ranges of `S` to `D`; and the registry holds the
 recovery CUP contents of `D` at the merged state, with `D` halted; the replica
-on `D`'s node runs on the merged state the tool uploaded to it; and once `D` is
+on `D`'s node runs on the merged state the tool uploaded to it, and the
+recovery directory of the tool is backed up before `D` is unhalted; once `D` is
 unhalted, the call loops of `UDS` and `UOS` advance again; finally, `S` is
 deleted and the recovery directory of the tool is empty.
 
@@ -245,7 +250,7 @@ use slog::{Logger, info};
 use std::{
     collections::BTreeSet,
     net::IpAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use strum::IntoEnumIterator;
@@ -313,6 +318,11 @@ const INDUCTION_BACKOFF: Duration = Duration::from_secs(1);
 /// The directory the merging tool works in, relative to the base directory of
 /// the test environment.
 const MERGING_DIR: &str = "subnet_merging";
+
+/// The directory the merging tool backs up its recovery directory to, relative
+/// to the base directory of the test environment. A local directory stands in
+/// for a backup pod: the tool passes it to `rsync` either way.
+const MERGING_BACKUP_DIR: &str = "subnet_merging_backup";
 
 /// The duration of a round that the timeouts counted in rounds assume. Every
 /// subnet is `Subnet::fast`, i.e. aims at rounds of a fraction of this; the
@@ -735,11 +745,16 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         test_mode: true,
         skip_prompts: true,
     };
+    // `rsync` creates the subdirectory the backup goes to, but not its parent.
+    let backup_dir = env.get_path(MERGING_BACKUP_DIR);
+    std::fs::create_dir_all(&backup_dir)
+        .unwrap_or_else(|e| panic!("failed to create {}: {e}", backup_dir.display()));
     let merging_args = SubnetMergingArgs {
         source_subnet_id: context.s_subnet.subnet_id,
         destination_subnet_id: context.d_subnet.subnet_id,
         source_node: Some(DataLocation::Remote(merge_node(&context.s_subnet))),
         destination_node: Some(DataLocation::Remote(merge_node(&context.d_subnet))),
+        backup_destination: Some(backup_dir.display().to_string()),
         merge_ready_timeout_secs: MERGE_READY_TIMEOUT.as_secs(),
         halt_timeout_secs: HALT_TIMEOUT.as_secs(),
         registry_timeout_secs: REGISTRY_TIMEOUT.as_secs(),
@@ -844,6 +859,13 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
             }
             StepType::WaitForCupOnDestinationSubnet => {}
+            StepType::BackupWorkingDirectory => {
+                check_recovery_dir_backed_up(env, context);
+                info!(
+                    logger,
+                    "Step 24: the recovery directory of the tool is backed up"
+                );
+            }
             StepType::UnhaltDestinationSubnet => {
                 info!(
                     logger,
@@ -894,6 +916,52 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         "Subnet S has been drained and halted, the states of S and D downloaded, validated and \
          merged, the canister ID ranges of S rerouted to D, D recovered at the merged state and \
          unhalted, and S deleted, by the subnet merging tool"
+    );
+}
+
+/// Step 24: check that `BackupWorkingDirectory` copied every file in the
+/// recovery directory of the tool, with the same size, to the subdirectory of
+/// the backup directory named after the merge.
+fn check_recovery_dir_backed_up(env: &TestEnv, context: &Context<'_>) {
+    fn files(root: &Path) -> BTreeSet<(PathBuf, u64)> {
+        let mut files = BTreeSet::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+            {
+                let path = entry.unwrap().path();
+                let metadata = std::fs::symlink_metadata(&path).unwrap();
+                if metadata.is_dir() {
+                    dirs.push(path);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                    files.insert((relative, metadata.len()));
+                }
+            }
+        }
+        files
+    }
+
+    let recovery_dir = env.get_path(MERGING_DIR).join(RECOVERY_DIRECTORY_NAME);
+    let backup_dir = env.get_path(MERGING_BACKUP_DIR).join(format!(
+        "merge_{}_into_{}",
+        context.s_subnet.subnet_id, context.d_subnet.subnet_id
+    ));
+    let recovered = files(&recovery_dir);
+    assert!(
+        recovered
+            .iter()
+            .any(|(path, _)| path == Path::new("merged.manifest")),
+        "{} holds no merged.manifest",
+        recovery_dir.display(),
+    );
+    assert_eq!(
+        files(&backup_dir),
+        recovered,
+        "{} is not a copy of {}",
+        backup_dir.display(),
+        recovery_dir.display(),
     );
 }
 
