@@ -1256,7 +1256,6 @@ fn approve_add_node() {
 /// See `AddNodePayload::node_operator_id`.
 #[candid_method(update, rename = "approve_add_node")]
 fn approve_add_node_(payload: ApproveAddNodePayload) {
-    // Approvals are not in the registry, so there is nothing to recertify.
     registry()
         .do_approve_add_node(payload)
         .unwrap_or_else(|error_message| {
@@ -1264,6 +1263,9 @@ fn approve_add_node_(payload: ApproveAddNodePayload) {
                 "{LOG_PREFIX} Approve add node failed: {error_message}"
             ))
         });
+
+    // We do not recertify here, because approvals are not part of the
+    // certified content.
 }
 
 #[unsafe(export_name = "canister_update update_node_directly")]
