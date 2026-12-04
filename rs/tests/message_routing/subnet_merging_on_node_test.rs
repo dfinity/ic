@@ -148,6 +148,13 @@ fn main() -> Result<()> {
             "panicked",
             "rs/consensus/src/consensus/allowed_panics.rs",
         )
+        // `StartSourceNode` starts the orchestrator of the source download
+        // node, which was stopped before `S` was deleted. Its first check can
+        // still find `S` in its stale copy of the registry and start the
+        // replica, which panics if the registry it reads already holds the
+        // deletion: during its setup, or later in consensus (allowed above).
+        // The orchestrator then unassigns the node on its next check.
+        .add_unallowed_log_pattern_except("panicked", "rs/replica/src/setup.rs")
         .execute_from_args()?;
     Ok(())
 }
