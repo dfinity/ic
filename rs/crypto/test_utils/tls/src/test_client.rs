@@ -6,6 +6,7 @@ use ic_crypto_tls_interfaces::TlsPublicKeyCert;
 use ic_protobuf::registry::crypto::v1::X509PublicKeyCert;
 use ic_registry_client_fake::FakeRegistryClient;
 use ic_types::NodeId;
+use rustls::NamedGroup;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -17,9 +18,15 @@ pub struct ClientBuilder {
     msg_expected_from_server: Option<String>,
     msg_for_server: Option<String>,
     expected_error_substring_when_reading_stream: Option<String>,
+    expected_kx_group: Option<NamedGroup>,
 }
 
 impl ClientBuilder {
+    pub fn expect_kx_group(mut self, group: NamedGroup) -> Self {
+        self.expected_kx_group = Some(group);
+        self
+    }
+
     pub fn expect_msg_from_server(mut self, msg: &str) -> Self {
         self.msg_expected_from_server = Some(msg.to_string());
         self
@@ -44,6 +51,7 @@ impl ClientBuilder {
             msg_for_server: self.msg_for_server,
             expected_error_substring_when_reading_stream: self
                 .expected_error_substring_when_reading_stream,
+            expected_kx_group: self.expected_kx_group,
             cert,
         }
     }
@@ -60,6 +68,7 @@ pub struct Client {
     msg_expected_from_server: Option<String>,
     msg_for_server: Option<String>,
     expected_error_substring_when_reading_stream: Option<String>,
+    expected_kx_group: Option<NamedGroup>,
     cert: TlsPublicKeyCert,
 }
 
@@ -71,6 +80,7 @@ impl Client {
             msg_expected_from_server: None,
             msg_for_server: None,
             expected_error_substring_when_reading_stream: None,
+            expected_kx_group: None,
         }
     }
 
@@ -97,6 +107,15 @@ impl Client {
             )
             .await
             .map_err(|e| TlsTestClientRunError(format!("handshake error when connecting: {e}")))?;
+
+        if let Some(expected_kx_group) = self.expected_kx_group {
+            let negotiated_kx_group = tls_stream
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .map(|group| group.name());
+            assert_eq!(negotiated_kx_group, Some(expected_kx_group));
+        }
 
         let (mut rh, mut wh) = tokio::io::split(tls_stream);
 

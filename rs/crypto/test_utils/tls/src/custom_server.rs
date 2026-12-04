@@ -8,7 +8,8 @@ use ic_protobuf::registry::crypto::v1::X509PublicKeyCert;
 use ic_types::NodeId;
 use rand::{CryptoRng, Rng};
 use rustls::{
-    SupportedCipherSuite, SupportedProtocolVersion,
+    NamedGroup, SupportedCipherSuite, SupportedProtocolVersion,
+    crypto::SupportedKxGroup,
     pki_types::{CertificateDer, PrivateKeyDer},
 };
 use std::sync::Arc;
@@ -25,9 +26,23 @@ pub struct CustomServerBuilder {
     protocol_versions: Option<Vec<TlsVersion>>,
     allowed_cipher_suites: Option<Vec<CipherSuite>>,
     expected_error: Option<String>,
+    kx_groups: Option<Vec<&'static dyn SupportedKxGroup>>,
+    expected_kx_group: Option<NamedGroup>,
 }
 
 impl CustomServerBuilder {
+    /// Sets the supported key exchange groups, in order of preference. If not
+    /// set, rustls' default groups for the aws-lc-rs provider are used.
+    pub fn with_kx_groups(mut self, kx_groups: Vec<&'static dyn SupportedKxGroup>) -> Self {
+        self.kx_groups = Some(kx_groups);
+        self
+    }
+
+    pub fn expect_kx_group(mut self, group: NamedGroup) -> Self {
+        self.expected_kx_group = Some(group);
+        self
+    }
+
     pub fn with_protocol_versions(mut self, protocol_versions: Vec<TlsVersion>) -> Self {
         self.protocol_versions = Some(protocol_versions);
         self
@@ -68,6 +83,8 @@ impl CustomServerBuilder {
             protocol_versions,
             allowed_cipher_suites,
             expected_error: self.expected_error,
+            kx_groups: self.kx_groups,
+            expected_kx_group: self.expected_kx_group,
         }
     }
 }
@@ -80,6 +97,8 @@ pub struct CustomServer {
     protocol_versions: Vec<TlsVersion>,
     allowed_cipher_suites: Vec<CipherSuite>,
     expected_error: Option<String>,
+    kx_groups: Option<Vec<&'static dyn SupportedKxGroup>>,
+    expected_kx_group: Option<NamedGroup>,
 }
 
 impl CustomServer {
@@ -88,6 +107,8 @@ impl CustomServer {
             protocol_versions: None,
             allowed_cipher_suites: None,
             expected_error: None,
+            kx_groups: None,
+            expected_kx_group: None,
         }
     }
 
@@ -119,6 +140,9 @@ impl CustomServer {
 
         let mut crypto_provider = rustls::crypto::aws_lc_rs::default_provider();
         crypto_provider.cipher_suites = cipher_suites;
+        if let Some(kx_groups) = &self.kx_groups {
+            crypto_provider.kx_groups = kx_groups.clone();
+        }
 
         let config = ServerConfig::builder_with_provider(Arc::new(crypto_provider))
             .with_protocol_versions(&protocol_versions)
@@ -139,8 +163,20 @@ impl CustomServer {
                     "expected the server error to contain \"{expected_error}\" but got error: {error:?}"
                 )
             }
-        } else if let Err(error) = &result {
-            panic!("expected the server result to be ok but got error: {error}")
+        } else {
+            match &result {
+                Err(error) => panic!("expected the server result to be ok but got error: {error}"),
+                Ok(tls_stream) => {
+                    if let Some(expected_kx_group) = self.expected_kx_group {
+                        let negotiated_kx_group = tls_stream
+                            .get_ref()
+                            .1
+                            .negotiated_key_exchange_group()
+                            .map(|group| group.name());
+                        assert_eq!(negotiated_kx_group, Some(expected_kx_group));
+                    }
+                }
+            }
         }
         result.map(|_tls_stream| ())
     }

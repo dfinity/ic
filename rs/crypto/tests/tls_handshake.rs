@@ -1219,6 +1219,129 @@ mod client {
     }
 }
 
+mod key_exchange {
+    use super::*;
+    use ic_crypto_test_utils_tls::custom_client::CustomClient;
+    use ic_crypto_test_utils_tls::custom_server::CustomServer;
+    use rustls::NamedGroup;
+    use rustls::crypto::SupportedKxGroup;
+    use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
+
+    /// The default key exchange groups of rustls' aws-lc-rs provider when the
+    /// `prefer-post-quantum` feature is disabled: X25519MLKEM768 is supported
+    /// but least preferred.
+    fn x25519_preferring_kx_groups() -> Vec<&'static dyn SupportedKxGroup> {
+        vec![X25519, SECP256R1, SECP384R1, X25519MLKEM768]
+    }
+
+    #[test]
+    fn should_negotiate_hybrid_post_quantum_key_exchange_between_nodes() {
+        let registry = TlsRegistry::new();
+        let (server_builder, client_builder) =
+            matching_server_and_client_builders(SERVER_ID_1, CLIENT_ID_1);
+        let server = server_builder
+            .expect_kx_group(NamedGroup::X25519MLKEM768)
+            .build(registry.get());
+        let client = client_builder
+            .expect_kx_group(NamedGroup::X25519MLKEM768)
+            .build(registry.get());
+        registry
+            .add_cert(SERVER_ID_1, server.cert())
+            .add_cert(CLIENT_ID_1, client.cert())
+            .update();
+
+        let (client_result, server_result) = new_tokio_runtime()
+            .block_on(async { tokio::join!(client.run(server.port()), server.run()) });
+
+        assert!(client_result.is_ok());
+        assert_peer_node_eq(server_result.unwrap(), CLIENT_ID_1);
+    }
+
+    #[test]
+    fn should_negotiate_x25519_with_client_preferring_x25519() {
+        assert_server_negotiates_with_custom_client(
+            x25519_preferring_kx_groups(),
+            NamedGroup::X25519,
+        );
+    }
+
+    #[test]
+    fn should_negotiate_x25519_with_client_not_supporting_hybrid_key_exchange() {
+        assert_server_negotiates_with_custom_client(vec![X25519], NamedGroup::X25519);
+    }
+
+    #[test]
+    fn should_negotiate_hybrid_key_exchange_with_server_preferring_x25519() {
+        assert_client_negotiates_with_custom_server(
+            x25519_preferring_kx_groups(),
+            NamedGroup::X25519MLKEM768,
+        );
+    }
+
+    #[test]
+    fn should_negotiate_x25519_with_server_not_supporting_hybrid_key_exchange() {
+        assert_client_negotiates_with_custom_server(vec![X25519], NamedGroup::X25519);
+    }
+
+    #[test]
+    fn should_negotiate_secp256r1_with_server_only_supporting_secp256r1() {
+        // The client sends no key share for secp256r1, so this exercises the
+        // HelloRetryRequest path.
+        assert_client_negotiates_with_custom_server(vec![SECP256R1], NamedGroup::secp256r1);
+    }
+
+    fn assert_server_negotiates_with_custom_client(
+        client_kx_groups: Vec<&'static dyn SupportedKxGroup>,
+        expected_kx_group: NamedGroup,
+    ) {
+        let rng = &mut reproducible_rng();
+        let registry = TlsRegistry::new();
+        let server = Server::builder(SERVER_ID_1)
+            .add_allowed_client(CLIENT_ID_1)
+            .expect_kx_group(expected_kx_group)
+            .build(registry.get());
+        let client = CustomClient::builder()
+            .with_default_client_auth(CLIENT_ID_1, rng)
+            .with_kx_groups(client_kx_groups)
+            .expect_kx_group(expected_kx_group)
+            .build(server.cert());
+        registry
+            .add_cert(SERVER_ID_1, server.cert())
+            .add_cert(CLIENT_ID_1, client.client_auth_cert())
+            .update();
+
+        let (_, server_result) = new_tokio_runtime()
+            .block_on(async { tokio::join!(client.run(server.port()), server.run()) });
+
+        assert_peer_node_eq(server_result.unwrap(), CLIENT_ID_1);
+    }
+
+    fn assert_client_negotiates_with_custom_server(
+        server_kx_groups: Vec<&'static dyn SupportedKxGroup>,
+        expected_kx_group: NamedGroup,
+    ) {
+        let rng = &mut reproducible_rng();
+        let registry = TlsRegistry::new();
+        let client = Client::builder(CLIENT_ID_1, SERVER_ID_1)
+            .expect_kx_group(expected_kx_group)
+            .build(registry.get());
+        let server = CustomServer::builder()
+            .with_kx_groups(server_kx_groups)
+            .expect_kx_group(expected_kx_group)
+            .build_with_default_server_cert(SERVER_ID_1, rng);
+        registry
+            .add_cert(SERVER_ID_1, server.cert())
+            .add_cert(CLIENT_ID_1, client.cert())
+            .update();
+
+        let (client_result, server_result) = new_tokio_runtime()
+            .block_on(async { tokio::join!(client.run(server.port()), server.run()) });
+
+        assert!(client_result.is_ok());
+        assert!(server_result.is_ok());
+    }
+}
+
 mod communication {
     use super::*;
 
