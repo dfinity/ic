@@ -71,7 +71,7 @@ use ic_interfaces_state_manager::StateReader;
 use ic_limits::MAX_P2P_IO_CHANNEL_SIZE;
 use ic_logger::{ReplicaLogger, no_op_logger};
 use ic_management_canister_types_private::{
-    BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
+    BoundedGlobals, BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
     CanisterSnapshotDataKind, CanisterSnapshotDataOffset, EcdsaCurve, EcdsaKeyId, LogVisibilityV2,
     MasterPublicKeyId, Method as Ic00Method, ProvisionalCreateCanisterWithCyclesArgs,
     ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotMetadataArgs,
@@ -93,7 +93,7 @@ use ic_nns_delegation_manager::{NNSDelegationBuilder, NNSDelegationReader};
 use ic_nns_governance_api::{NetworkEconomics, Neuron, neuron::DissolveState};
 use ic_nns_governance_init::GovernanceCanisterInitPayloadBuilder;
 use ic_nns_handler_root::init::RootCanisterInitPayloadBuilder;
-use ic_registry_canister_api::GetChunkRequest;
+use ic_registry_canister_api::{Chunk, GetChunkRequest};
 use ic_registry_client::client::RegistryClientImpl;
 use ic_registry_client_helpers::routing_table::RoutingTableRegistry;
 use ic_registry_nns_data_provider::registry::registry_deltas_to_registry_records;
@@ -2114,7 +2114,7 @@ impl PocketIcSubnets {
             //     record {
             //       doh_config = opt opt record {
             //         max_cache_age_secs = opt (3_600 : nat64);
-            //         allowed_domains = vec { "gmail.com"; "googlemail.com"; "outlook.com"; "hotmail.com"; "msn.com"; "live.com"; "icloud.com"; "me.com"; "mac.com"; "yahoo.com"; "ymail.com"; "aol.com"; "zoho.com"; "fastmail.com"; "fastmail.fm"; "hey.com"; "yandex.com"; "yandex.ru"; "mail.ru"; "qq.com"; "163.com"; "126.com"; "naver.com"; "daum.net";};
+            //         reserved_domains = opt vec { "gmail.com"; "outlook.com"; "hotmail.com"; "icloud.com"; "yahoo.com"; "yahoo.co.jp"; "aol.com"; "gmx.de"; "gmx.net"; "gmx.com"; "web.de"; "mail.com"; "proton.me"; "zohomail.com"; "mail.ru"; "yandex.ru"; "yandex.com"; "163.com"; "qq.com"; "naver.com";};
             //       };
             //       is_production = opt true;
             //       backend_canister_id = opt principal "rdmx6-jaaaa-aaaaa-aaadq-cai";
@@ -2761,9 +2761,13 @@ impl PocketIcSubnets {
                     deserialize_get_changes_since_response(res).unwrap();
                 let mut inlined_deltas = vec![];
                 for delta in high_capacity_deltas {
-                    let delta = self
-                        .runtime
-                        .block_on(dechunkify_delta(delta, self))
+                    // Fetching a chunk blocks on a query to the registry
+                    // canister instead of suspending, so the future completes
+                    // when polled once. The runtime does not allow such a
+                    // blocking query within `Runtime::block_on`.
+                    let delta = dechunkify_delta(delta, self)
+                        .now_or_never()
+                        .expect("Fetching chunks from the registry canister does not suspend.")
                         .unwrap();
                     inlined_deltas.push(delta);
                 }
@@ -2950,7 +2954,10 @@ impl GetChunk for PocketIcSubnets {
             )
             .unwrap();
         match wasm_result {
-            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Vec<u8>, String>).unwrap(),
+            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Chunk, String>)
+                .unwrap()?
+                .content
+                .ok_or_else(|| "The registry canister returned no chunk content.".to_string()),
             WasmResult::Reject(err) => {
                 panic!("Unexpected reject from registry canister: {}", err)
             }
@@ -4698,7 +4705,7 @@ impl Operation for CanisterSnapshotUpload {
                     canister_id: self.canister_id.into(),
                     replace_snapshot: self.replace_snapshot,
                     wasm_module_size: metadata.wasm_module_size,
-                    globals: metadata.globals,
+                    globals: BoundedGlobals::new(metadata.globals),
                     wasm_memory_size: metadata.wasm_memory_size,
                     stable_memory_size: metadata.stable_memory_size,
                     certified_data: metadata.certified_data,

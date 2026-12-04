@@ -17,8 +17,11 @@ use hyper::{
 use hyper_rustls::HttpsConnector;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_socks2::SocksConnector;
-use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::{
+    Client,
+    connect::{Connect, HttpConnector},
+};
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use ic_https_outcalls_service::{
     CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod,
     HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult, https_outcall_result,
@@ -27,7 +30,7 @@ use ic_https_outcalls_service::{
 use ic_logger::{ReplicaLogger, debug, info};
 use ic_metrics::MetricsRegistry;
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
-use rand::{seq::SliceRandom, thread_rng};
+use rand::seq::SliceRandom;
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
@@ -52,6 +55,9 @@ const MAX_HEADER_LIST_SIZE: u32 = 52 * 1024;
 /// The maximum number of times we will try to connect to a SOCKS proxy.
 const MAX_SOCKS_PROXY_TRIES: usize = 2;
 
+/// How long a connection may stay idle in a client's pool before it is closed.
+pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
 type OutboundRequestBody = Full<Bytes>;
 
 type Cache =
@@ -65,32 +71,38 @@ pub struct CanisterHttp {
     http_connect_timeout_secs: u64,
 }
 
+/// Returns a TCP connector that gives up connecting after `connect_timeout_secs`.
+fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
+    let mut http_connector = HttpConnector::new();
+    http_connector.enforce_http(false);
+    http_connector.set_connect_timeout(Some(Duration::from_secs(connect_timeout_secs)));
+    http_connector
+}
+
+/// Returns an outcalls client that opens its connections through `connector`.
+fn build_client<C>(connector: C) -> Client<HttpsConnector<C>, OutboundRequestBody>
+where
+    HttpsConnector<C>: Connect + Clone,
+{
+    let builder = HttpsConnectorBuilder::new()
+        .with_native_roots()
+        .expect("Failed to set native roots");
+    #[cfg(not(feature = "http"))]
+    let builder = builder.https_only();
+    #[cfg(feature = "http")]
+    let builder = builder.https_or_http();
+
+    Client::builder(TokioExecutor::new())
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
+        .build(builder.enable_all_versions().wrap_connector(connector))
+}
+
 impl CanisterHttp {
     pub fn new(config: Config, logger: ReplicaLogger, metrics: &MetricsRegistry) -> Self {
-        // Socks client setup
-        let mut http_connector = HttpConnector::new();
-        http_connector.enforce_http(false);
-        http_connector
-            .set_connect_timeout(Some(Duration::from_secs(config.http_connect_timeout_secs)));
-
-        // Https client setup.
-        let builder = HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .expect("Failed to set native roots");
-        #[cfg(not(feature = "http"))]
-        let builder = builder.https_only();
-        #[cfg(feature = "http")]
-        let builder = builder.https_or_http();
-
-        let builder = builder.enable_all_versions();
-        let direct_https_connector = builder.wrap_connector(http_connector);
-
-        let client = Client::builder(TokioExecutor::new())
-            .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
-            .build::<_, Full<Bytes>>(direct_https_connector);
-
         Self {
-            client,
+            client: build_client(http_connector(config.http_connect_timeout_secs)),
             cache: Arc::new(RwLock::new(BTreeMap::new())),
             logger,
             metrics: AdapterMetrics::new(metrics),
@@ -101,30 +113,12 @@ impl CanisterHttp {
     fn create_socks_proxy_client(
         &self,
         proxy_addr: Uri,
-    ) -> Client<HttpsConnector<SocksConnector<HttpConnector>>, Full<Bytes>> {
-        let mut http_connector = HttpConnector::new();
-        http_connector.enforce_http(false);
-        http_connector
-            .set_connect_timeout(Some(Duration::from_secs(self.http_connect_timeout_secs)));
-
-        let builder = HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .expect("Failed to set native roots");
-
-        #[cfg(not(feature = "http"))]
-        let builder = builder.https_only();
-        #[cfg(feature = "http")]
-        let builder = builder.https_or_http();
-
-        Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(
-            builder
-                .enable_all_versions()
-                .wrap_connector(SocksConnector {
-                    proxy_addr,
-                    auth: None,
-                    connector: http_connector,
-                }),
-        )
+    ) -> Client<HttpsConnector<SocksConnector<HttpConnector>>, OutboundRequestBody> {
+        build_client(SocksConnector {
+            proxy_addr,
+            auth: None,
+            connector: http_connector(self.http_connect_timeout_secs),
+        })
     }
 
     // Attempts to load the socks client from the cache. If not present, creates a new socks client and adds it to the cache.
@@ -172,7 +166,7 @@ impl CanisterHttp {
     ) -> Result<http::Response<Incoming>, String> {
         let mut socks_proxy_addrs = socks_proxy_addrs.to_owned();
 
-        socks_proxy_addrs.shuffle(&mut thread_rng());
+        socks_proxy_addrs.shuffle(&mut rand::rng());
 
         let mut last_error = None;
 
@@ -371,10 +365,7 @@ impl HttpsOutcallsService for CanisterHttp {
 
             let status = http_resp.status().as_u16() as u32;
 
-            let mut headers_size_bytes = 0;
-            for (k, v) in http_resp.headers() {
-                headers_size_bytes += k.as_str().len() + v.len();
-            }
+            let headers_size_bytes = header_map_size(http_resp.headers());
 
             total_downloaded_bytes += headers_size_bytes as u64;
 
@@ -417,41 +408,52 @@ impl HttpsOutcallsService for CanisterHttp {
                 })?;
 
             // We don't need a timeout here because there is a global timeout on the entire request.
-            let body_bytes =
-                http_body_util::Limited::new(http_resp.into_body(), remaining_limit as usize)
-                    .collect()
-                    .await
-                    .map(|col| col.to_bytes())
-                    .map_err(|err| {
-                        debug!(self.logger, "Failed to fetch body: {}", err);
-                        self.metrics
-                            .request_errors
-                            .with_label_values(&[LABEL_BODY_RECEIVE_SIZE])
-                            .inc();
+            let mut body =
+                http_body_util::Limited::new(http_resp.into_body(), remaining_limit as usize);
+            let mut body_bytes = Vec::new();
+            while let Some(frame) = body.frame().await {
+                let frame = frame.map_err(|err| {
+                    debug!(self.logger, "Failed to fetch body: {}", err);
+                    self.metrics
+                        .request_errors
+                        .with_label_values(&[LABEL_BODY_RECEIVE_SIZE])
+                        .inc();
 
-                        if err
-                            .downcast_ref::<http_body_util::LengthLimitError>()
-                            .is_some()
-                        {
-                            // If limit exceeded, assume we consumed the full allowance
-                            total_downloaded_bytes += remaining_limit;
-                            CanisterHttpError {
-                                kind: CanisterHttpErrorKind::LimitExceeded as i32,
-                                message: format!(
-                                    "Http body exceeds size limit of {} bytes.",
-                                    req.max_response_size_bytes
-                                ),
-                            }
-                        } else {
-                            // Something else went wrong
-                            CanisterHttpError {
-                                kind: CanisterHttpErrorKind::Connection as i32,
-                                message: format!("Failed to fetch body: {}", err),
-                            }
+                    if err
+                        .downcast_ref::<http_body_util::LengthLimitError>()
+                        .is_some()
+                    {
+                        // If limit exceeded, assume we consumed the full allowance
+                        total_downloaded_bytes = req.max_response_size_bytes;
+                        CanisterHttpError {
+                            kind: CanisterHttpErrorKind::LimitExceeded as i32,
+                            message: format!(
+                                "Http body exceeds size limit of {} bytes.",
+                                req.max_response_size_bytes
+                            ),
                         }
-                    })?;
-
-            total_downloaded_bytes += body_bytes.len() as u64;
+                    } else {
+                        // Something else went wrong
+                        CanisterHttpError {
+                            kind: CanisterHttpErrorKind::Connection as i32,
+                            message: format!("Failed to fetch body: {}", err),
+                        }
+                    }
+                })?;
+                match frame.into_data() {
+                    Ok(data) => {
+                        // Counted as they arrive, so they count even if the body fails later.
+                        total_downloaded_bytes += data.len() as u64;
+                        body_bytes.extend_from_slice(&data);
+                    }
+                    // The only other frame kind is trailers, which always come last.
+                    Err(frame) => {
+                        if let Some(trailers) = frame.trailers_ref() {
+                            total_downloaded_bytes += header_map_size(trailers) as u64;
+                        }
+                    }
+                }
+            }
 
             self.metrics
                 .network_traffic
@@ -461,7 +463,7 @@ impl HttpsOutcallsService for CanisterHttp {
             Ok(HttpsOutcallResponse {
                 status,
                 headers,
-                content: body_bytes.to_vec(),
+                content: body_bytes,
             })
         }
         .await;
@@ -477,6 +479,14 @@ impl HttpsOutcallsService for CanisterHttp {
             result: Some(http_result),
         }))
     }
+}
+
+/// The size of `headers`: the bytes of every name and value.
+fn header_map_size(headers: &HeaderMap) -> usize {
+    headers
+        .iter()
+        .map(|(name, value)| name.as_str().len() + value.len())
+        .sum()
 }
 
 #[allow(clippy::result_large_err)]
@@ -537,20 +547,20 @@ fn add_fallback_user_agent_header(header_map: &mut HeaderMap) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::distributions::Alphanumeric;
-    use rand::{Rng, thread_rng};
+    use rand::RngExt;
+    use rand::distr::Alphanumeric;
 
     #[test]
     // Verify that hyper does not panic within header limits.
     fn test_max_headers() {
         let mut header_vec = Vec::new();
         for _ in 0..HEADERS_LIMIT {
-            let name: String = thread_rng()
+            let name: String = rand::rng()
                 .sample_iter(&Alphanumeric)
                 .take(HEADER_NAME_VALUE_LIMIT)
                 .map(char::from)
                 .collect();
-            let value: String = thread_rng()
+            let value: String = rand::rng()
                 .sample_iter(&Alphanumeric)
                 .take(HEADER_NAME_VALUE_LIMIT)
                 .map(char::from)

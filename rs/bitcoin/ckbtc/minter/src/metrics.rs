@@ -333,6 +333,12 @@ pub fn encode_metrics(
     )?;
 
     metrics.encode_gauge(
+        "ckbtc_minter_height_changed_outpoint_count",
+        state::read_state(|s| s.height_changed_outpoints.len()) as f64,
+        "Number of known outpoints found at a different height during update_balance (e.g. after a Bitcoin reorg) since the last upgrade.",
+    )?;
+
+    metrics.encode_gauge(
         "ckbtc_minter_concurrent_update_balance_count",
         state::read_state(|s| s.update_balance_accounts.len()) as f64,
         "Total number of concurrent update_balance requests.",
@@ -378,6 +384,12 @@ pub fn encode_metrics(
         "ckbtc_minter_quarantined_utxos_count",
         state::read_state(|s| s.quarantined_utxos().count()) as f64,
         "Total number of suspended UTXOs due to being marked as tainted.",
+    )?;
+
+    metrics.encode_gauge(
+        "ckbtc_minter_unchecked_utxos_count",
+        state::read_state(|s| s.unchecked_utxos().count()) as f64,
+        "Total number of suspended UTXOs due to an error of the Bitcoin checker.",
     )?;
 
     metrics.encode_gauge(

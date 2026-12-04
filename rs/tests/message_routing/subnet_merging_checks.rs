@@ -1,9 +1,12 @@
 use anyhow::ensure;
 use ic_recovery::{IC_CHECKPOINTS_PATH, IC_DATA_PATH};
 use ic_subnet_merging::metrics_helper::{fetch_available_metrics, replica_values};
-use ic_system_test_driver::driver::test_env_api::{IcNodeSnapshot, RETRY_BACKOFF, SshSession};
+use ic_system_test_driver::driver::test_env_api::{
+    HasRegistryVersion, IcNodeSnapshot, RETRY_BACKOFF, SshSession, TopologySnapshot,
+};
 use ic_system_test_driver::retry_with_msg_async;
-use slog::Logger;
+use ic_types::SubnetId;
+use slog::{Logger, info};
 use std::time::Duration;
 
 const REPLICA_RESTART_TIMEOUT: Duration = Duration::from_secs(300);
@@ -70,4 +73,37 @@ pub(crate) async fn check_merged_state_running(
     .unwrap_or_else(|e| {
         panic!("the replica on node {node_ip} did not start from the merged state: {e}")
     });
+}
+
+/// Waits for the driver's registry to observe the deletion. Its queries can
+/// reach an NNS replica that still serves a version from before the deletion.
+pub(crate) async fn check_source_subnet_deleted(
+    logger: &Logger,
+    topology: &TopologySnapshot,
+    source_subnet_id: SubnetId,
+    timeout: Duration,
+) {
+    let mut snapshot = topology.clone();
+    tokio::time::timeout(timeout, async {
+        while snapshot.subnets().any(|subnet| subnet.subnet_id == source_subnet_id) {
+            snapshot = snapshot
+                .block_for_min_registry_version_within_duration(
+                    snapshot.get_registry_version().increment(),
+                    timeout,
+                    RETRY_BACKOFF,
+                )
+                .await
+                .expect("failed to sync the registry with the NNS");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!(
+        "subnet {source_subnet_id} is still in the driver's registry at version {} after {timeout:?}",
+        snapshot.get_registry_version()
+    ));
+    info!(
+        logger,
+        "Subnet {source_subnet_id} is gone as of registry version {}",
+        snapshot.get_registry_version()
+    );
 }
