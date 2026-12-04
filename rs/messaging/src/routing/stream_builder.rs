@@ -385,7 +385,7 @@ impl StreamBuilderImpl {
                         state.metadata.network_topology.route(req.sender.get())
                     }
                     StreamMessage::Response(resp) => {
-                        state.metadata.network_topology.route(resp.originator.get())
+                        state.metadata.network_topology.route(resp.respondent.get())
                     }
                     StreamMessage::Refund(_) => {
                         // Refunds don't have explicit senders. Always assume they are local.
