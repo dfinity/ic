@@ -146,6 +146,22 @@ pub enum StepType {
     Cleanup,
 }
 
+/// Parses the path of the key file for the SSH connection to the backup
+/// destination. The path is part of the SSH command that `rsync` splits at
+/// whitespace and unquotes, so paths with whitespace, quotes or backslashes are
+/// rejected rather than quoted.
+fn backup_key_file_from_str(s: &str) -> Result<PathBuf, String> {
+    if s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return Err(format!(
+            "The key file path {s:?} must be non-empty and must not contain whitespace, quotes or backslashes"
+        ));
+    }
+    Ok(PathBuf::from(s))
+}
+
 #[derive(Clone, PartialEq, Debug, Deserialize, Parser, Serialize)]
 #[clap(version = "1.0")]
 pub struct SubnetMergingArgs {
@@ -189,8 +205,8 @@ pub struct SubnetMergingArgs {
 
     /// The private key for the SSH connection to the backup destination. If
     /// missing, SSH picks the operator's keys as usual, e.g. from the SSH
-    /// agent.
-    #[clap(long)]
+    /// agent. Its path must not contain whitespace, quotes or backslashes.
+    #[clap(long, value_parser = backup_key_file_from_str)]
     pub backup_key_file: Option<PathBuf>,
 
     /// How long to wait for the subnet that is cooling down to become ready to
@@ -1250,6 +1266,24 @@ mod tests {
         assert!(err.contains("replica version"), "{err}");
         assert!(err.contains("version_a"), "{err}");
         assert!(err.contains("version_b"), "{err}");
+    }
+
+    #[test]
+    fn backup_key_file_paths_that_rsync_would_split_or_unquote_are_rejected() {
+        assert_eq!(
+            backup_key_file_from_str("/tmp/backup_key-1.pem"),
+            Ok(PathBuf::from("/tmp/backup_key-1.pem"))
+        );
+        for path in [
+            "",
+            "/tmp/backup key",
+            "/tmp/backup\tkey",
+            "/tmp/backup\"key",
+            "/tmp/backup'key",
+            "/tmp/backup\\key",
+        ] {
+            assert!(backup_key_file_from_str(path).is_err(), "{path:?}");
+        }
     }
 
     #[test]
