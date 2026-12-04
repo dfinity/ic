@@ -37,7 +37,7 @@ impl Registry {
             format!("{LOG_PREFIX}do_approve_add_node: Aborting node approval: {err}")
         })?;
 
-        approve_node_registration(now, caller_id, node_id);
+        approve_node_registration(caller_id, node_id, now);
         Ok(())
     }
 }
