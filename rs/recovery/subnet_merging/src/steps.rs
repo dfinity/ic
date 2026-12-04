@@ -17,7 +17,7 @@ use ic_recovery::{
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{create_dir, remove_dir, rsync},
+    file_sync_helper::{create_dir, remove_dir},
     registry_helper::RegistryHelper,
     steps::{
         AdminStep, CMD_RESTART_REPLICA, CMD_STOP_REPLICA, CopyLocalIcStateStep, DownloadIcDataStep,
@@ -1174,6 +1174,10 @@ impl Step for StartSourceNodeStep {
 /// subnets, which `rsync` creates if missing: `rsync --delete` then only
 /// removes files of an earlier backup of the same merge, never anything else
 /// that `destination` holds.
+///
+/// The backup pod is accessed with the operator's own SSH keys, so the
+/// connection verifies the pod's host key and does not forward the operator's
+/// SSH agent, unlike the connections to the nodes.
 pub(crate) struct BackupWorkingDirectoryStep {
     pub(crate) source_subnet_id: SubnetId,
     pub(crate) destination_subnet_id: SubnetId,
@@ -1194,6 +1198,29 @@ impl BackupWorkingDirectoryStep {
             self.destination_subnet_id,
         )
     }
+
+    fn command(&self) -> Command {
+        let mut rsync = Command::new("rsync");
+        rsync
+            .arg("--archive")
+            // The merged checkpoint hard-links the files it shares with the
+            // downloaded checkpoints, which are then copied only once.
+            .arg("--hard-links")
+            .arg("--checksum")
+            .arg("--delete")
+            .arg("--partial")
+            .arg("--no-g")
+            .arg("-e")
+            .arg(
+                "ssh -o ForwardAgent=no -o StrictHostKeyChecking=accept-new \
+                 -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15",
+            )
+            // The trailing slash copies the contents of the recovery directory
+            // rather than the directory itself.
+            .arg(format!("{}/", self.recovery_dir.display()))
+            .arg(self.target());
+        rsync
+    }
 }
 
 impl Step for BackupWorkingDirectoryStep {
@@ -1206,16 +1233,9 @@ impl Step for BackupWorkingDirectoryStep {
     }
 
     fn exec(&self) -> RecoveryResult<()> {
-        // The trailing slash copies the contents of the recovery directory
-        // rather than the directory itself.
-        rsync(
-            &self.logger,
-            format!("{}/", self.recovery_dir.display()),
-            self.target(),
-            self.require_confirmation,
-            // A backup pod is accessed with the operator's own SSH keys, not
-            // with the admin key of the nodes.
-            None,
+        confirm_exec_cmd(
+            &mut self.command(),
+            self.require_confirmation.then_some(&self.logger),
         )?;
         Ok(())
     }
