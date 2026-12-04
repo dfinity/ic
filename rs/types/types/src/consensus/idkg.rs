@@ -251,21 +251,6 @@ impl IDkgPayload {
         self.ongoing_xnet_reshares.values().map(AsRef::as_ref)
     }
 
-    /// Return an iterator of the ongoing xnet reshare transcripts on the target side.
-    pub fn iter_xnet_transcripts_target_subnet(
-        &self,
-    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> {
-        self.key_transcripts.values().filter_map(|key_transcript| {
-            if let KeyTranscriptCreation::XnetReshareOfUnmaskedParams((_, params)) =
-                &key_transcript.next_in_creation
-            {
-                Some(params.as_ref())
-            } else {
-                None
-            }
-        })
-    }
-
     /// Return an iterator of all ids of pre-signatures for the given key in the payload.
     pub fn iter_pre_signature_ids(
         &self,
@@ -1141,7 +1126,7 @@ impl From<IDkgArtifactIdData> for pb::IDkgArtifactIdData {
     fn from(value: IDkgArtifactIdData) -> Self {
         Self {
             height: value.height.get(),
-            hash: value.hash.0,
+            hash: value.hash.into_vec(),
             subnet_id: Some(subnet_id_into_protobuf(value.subnet_id)),
         }
     }
@@ -1153,7 +1138,7 @@ impl TryFrom<pb::IDkgArtifactIdData> for IDkgArtifactIdData {
         Ok(Self {
             height: Height::from(value.height),
             subnet_id: subnet_id_try_from_option(value.subnet_id, "IDkgArtifactIdData::subnet_id")?,
-            hash: CryptoHash(value.hash),
+            hash: CryptoHash::from(value.hash),
         })
     }
 }
@@ -1172,7 +1157,7 @@ impl From<SigShareIdData> for pb::SigShareIdData {
     fn from(value: SigShareIdData) -> Self {
         Self {
             height: value.height.get(),
-            hash: value.hash.0,
+            hash: value.hash.into_vec(),
         }
     }
 }
@@ -1182,7 +1167,7 @@ impl TryFrom<pb::SigShareIdData> for SigShareIdData {
     fn try_from(value: pb::SigShareIdData) -> Result<Self, Self::Error> {
         Ok(Self {
             height: Height::from(value.height),
-            hash: CryptoHash(value.hash),
+            hash: CryptoHash::from(value.hash),
         })
     }
 }
