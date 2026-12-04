@@ -69,7 +69,7 @@ mod tests {
     fn test_node_operator_can_approve_node() {
         // Step 1: Prepare the world.
         let node_operator_id = PrincipalId::new_user_test_id(1);
-        let node_id = NodeId::from(PrincipalId::new_node_test_id(1));
+        let node_id = NodeId::from(PrincipalId::new_node_test_id(42));
         let registry = registry_with_node_operator(node_operator_id);
         let now = now_system_time();
 
@@ -95,7 +95,7 @@ mod tests {
         // Step 1: Prepare the world.
         let node_operator_id = PrincipalId::new_user_test_id(1);
         let stranger_id = PrincipalId::new_user_test_id(2);
-        let node_id = NodeId::from(PrincipalId::new_node_test_id(1));
+        let node_id = NodeId::from(PrincipalId::new_node_test_id(42));
         let registry = registry_with_node_operator(node_operator_id);
 
         // Step 2: Run the code under test.
