@@ -200,11 +200,17 @@ fn signed_ingress() -> SignedIngress {
 }
 
 /// Tests that the network topology and the own subnet info read from the registry
-/// are populated into the state. (`test_fixture()` checks that the registry
-/// execution settings are passed on to the scheduler.)
+/// are populated into the state. (`test_fixture()` checks that the registry is read
+/// once, at the batch's registry version and for the own subnet; and that the
+/// registry execution settings are passed on to the scheduler.)
 #[test]
-fn state_machine_populates_registry_records() {
-    let provided_batch = BatchBuilder::new().batch_number(Height::new(1)).build();
+fn state_machine_populates_registry_records_at_batch_registry_version() {
+    // A registry version other than the `BatchBuilder` default, to test that the state machine
+    // actually reads at the batch's registry version.
+    let provided_batch = BatchBuilder::new()
+        .batch_number(Height::new(1))
+        .registry_version(RegistryVersion::from(17))
+        .build();
     let fixture = test_fixture(&provided_batch);
 
     with_test_replica_logger(|log| {
