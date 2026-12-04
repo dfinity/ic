@@ -925,13 +925,12 @@ fn remove_node_state(
 
     let state_path = config.state_manager.state_root();
     let page_deltas = state_path.join(config.state_manager.page_deltas_dirname());
-    // We have to explicitly delete child sub-directories and files from the state_root,
-    // instead of calling remove_dir_all(state_path) because
-    // deleting the "page_deltas" directory results in a SELinux issue: upon deletion of
-    // a directory/file, its SELinux class is not persisted if it's recreated. Upon
-    // re-creation, the SELinux rights of the creator are applied, not the "old" ones.
-    // Deleting the page_deltas directory would thus remove the sandbox capacity to
-    // do IO in the page delta files.
+    // Do not call `remove_dir_all(state_path)` for the same reason.
+    // Do not call `remove_dir_contents(state_path)` either, because deleting the `page_deltas`
+    // directory results in a SELinux issue: upon deletion of a directory/file, its SELinux class is
+    // not persisted if it's recreated. Upon re-creation, the SELinux rights of the creator are
+    // applied, not the "old" ones. Deleting the page_deltas directory would thus remove the sandbox
+    // capacity to do IO in the page delta files.
     remove_dir_contents_except(&state_path, |path| path == page_deltas)?;
     remove_dir_contents(&page_deltas)?;
 
