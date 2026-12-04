@@ -25,6 +25,10 @@ message HttpsOutcallRequest {
   uint64 max_response_size_bytes = 5;
   reserved 6;
   repeated string socks_proxy_addrs = 7;
+  // Milliseconds after which the adapter ends the request with
+  // `CANISTER_HTTP_ERROR_KIND_DEADLINE_EXCEEDED`, if shorter than its own request
+  // timeout. 0 leaves only the adapter's own request timeout.
+  uint64 timeout_ms = 8;
 }
 
 message HttpsOutcallResponse {
@@ -40,6 +44,7 @@ enum CanisterHttpErrorKind {
   CANISTER_HTTP_ERROR_KIND_LIMIT_EXCEEDED = 3;
   CANISTER_HTTP_ERROR_KIND_INTERNAL = 4;
   CANISTER_HTTP_ERROR_KIND_TIMEOUT = 5;
+  CANISTER_HTTP_ERROR_KIND_DEADLINE_EXCEEDED = 6;
 }
 
 message CanisterHttpError {
