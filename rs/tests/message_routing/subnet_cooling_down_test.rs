@@ -39,8 +39,7 @@ never meant to complete.
 
 Runbook::
 0. Set up an IC with an NNS subnet (with the NNS canisters installed) and three
-   Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each, and a
-   universal VM that stands in for a backup pod.
+   Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each.
 1. Install two universal canisters on `S` and one on each of `D` and `O`:
    `USD` and `USO` on `S`, `UDS` on `D` and `UOS` on `O`.
 2. Make an ingress call to each of them with a payload that calls its peer on
@@ -83,7 +82,8 @@ Runbook::
    contexts (the `install_code` calls that are executing). The remaining three
    terms are expected to hold and are only logged; `VIOLATED_CONDITIONS` says
    why.
-8. Hand over to the subnet merging tool, which runs all of its steps one at a
+8. Hand over to the subnet merging tool, which runs all of its steps but
+   `BackupWorkingDirectory` (covered by `subnet_merging_on_node_test`) one at a
    time, in the order in which `StepType` declares them; the checks below are
    made in between its steps, right after the step each of them names. The
    following steps of the tool are executed:
@@ -163,12 +163,8 @@ Runbook::
    again at or above the height of the merged checkpoint.
 24. The following steps of the tool are executed:
    `WaitForCupOnDestinationSubnet`, which waits until `D`'s node reports the
-   recovery CUP, i.e. it came up on the merged state,
-   `BackupWorkingDirectory`, which copies the recovery directory of the tool
-   over SSH to a directory on the universal VM, and `UnhaltDestinationSubnet`,
-   which submits a proposal unhalting `D`. After `BackupWorkingDirectory`:
-   check that the directory on the universal VM holds a copy of every file in
-   the recovery directory of the tool.
+   recovery CUP, i.e. it came up on the merged state, and
+   `UnhaltDestinationSubnet`, which submits a proposal unhalting `D`.
 25. After `UnhaltDestinationSubnet`: check that the call loops of `UDS` and
    `UOS` of step 2, stalled since step 11, advance again. Their peers `USD` and
    `USO` were hosted by `S` and are served by `D` now: `UDS`'s loop only
@@ -196,9 +192,7 @@ downloads from them pass validation, the merged state it assembles from them
 holds exactly the canisters of both, and the registry version the tool records
 routes the canister ID ranges of `S` to `D`; and the registry holds the
 recovery CUP contents of `D` at the merged state, with `D` halted; the replica
-on `D`'s node runs on the merged state the tool uploaded to it, and the
-recovery directory of the tool is backed up to the universal VM before `D` is
-unhalted; once `D` is
+on `D`'s node runs on the merged state the tool uploaded to it; and once `D` is
 unhalted, the call loops of `UDS` and `UOS` advance again; finally, `S` is
 deleted and the recovery directory of the tool is empty.
 
@@ -235,10 +229,9 @@ use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
 use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasRegistryVersion, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot,
-    NnsInstallationBuilder, READY_WAIT_TIMEOUT, RETRY_BACKOFF, SshSession, SubnetSnapshot,
-    TopologySnapshot, get_guestos_img_version,
+    NnsInstallationBuilder, READY_WAIT_TIMEOUT, RETRY_BACKOFF, SubnetSnapshot, TopologySnapshot,
+    get_guestos_img_version,
 };
-use ic_system_test_driver::driver::universal_vm::{UniversalVm, UniversalVms};
 use ic_system_test_driver::retry_with_msg_async;
 use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
@@ -253,8 +246,7 @@ use slog::{Logger, info};
 use std::{
     collections::BTreeSet,
     net::IpAddr,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use strum::IntoEnumIterator;
@@ -322,13 +314,6 @@ const INDUCTION_BACKOFF: Duration = Duration::from_secs(1);
 /// The directory the merging tool works in, relative to the base directory of
 /// the test environment.
 const MERGING_DIR: &str = "subnet_merging";
-
-/// The universal VM that stands in for a backup pod.
-const BACKUP_UVM_NAME: &str = "backup_pod";
-
-/// The directory on `BACKUP_UVM_NAME` the merging tool backs up its recovery
-/// directory to, relative to the home directory of `SSH_USERNAME`.
-const BACKUP_DIR_ON_UVM: &str = "subnet_merging_backup";
 
 /// The duration of a round that the timeouts counted in rounds assume. Every
 /// subnet is `Subnet::fast`, i.e. aims at rounds of a fraction of this; the
@@ -460,9 +445,6 @@ pub fn setup(env: TestEnv) {
         .add_subnet(subnet(SubnetType::Application))
         .setup_and_start(&env)
         .expect("failed to setup IC under test");
-    UniversalVm::new(BACKUP_UVM_NAME.to_string())
-        .start(&env)
-        .expect("failed to set up the universal VM standing in for a backup pod");
     env.topology_snapshot().subnets().for_each(|subnet| {
         subnet
             .nodes()
@@ -754,35 +736,20 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         test_mode: true,
         skip_prompts: true,
     };
-    // `rsync` creates the subdirectory the backup goes to, but not its parent.
-    let backup_uvm = env
-        .get_deployed_universal_vm(BACKUP_UVM_NAME)
-        .expect("failed to get the backup universal VM");
-    backup_uvm
-        .block_on_bash_script(&format!("mkdir -p {BACKUP_DIR_ON_UVM}"))
-        .expect("failed to create the backup directory on the universal VM");
-    let backup_uvm_ip = backup_uvm
-        .get_vm()
-        .expect("failed to get the backup universal VM")
-        .ipv6;
     let merging_args = SubnetMergingArgs {
         source_subnet_id: context.s_subnet.subnet_id,
         destination_subnet_id: context.d_subnet.subnet_id,
         source_node: Some(DataLocation::Remote(merge_node(&context.s_subnet))),
         destination_node: Some(DataLocation::Remote(merge_node(&context.d_subnet))),
-        backup_destination: Some(format!(
-            "{SSH_USERNAME}@[{backup_uvm_ip}]:{BACKUP_DIR_ON_UVM}"
-        )),
-        backup_key_file: Some(
-            env.get_path(SSH_AUTHORIZED_PRIV_KEYS_DIR)
-                .join(SSH_USERNAME),
-        ),
+        backup_destination: None,
+        backup_key_file: None,
         merge_ready_timeout_secs: MERGE_READY_TIMEOUT.as_secs(),
         halt_timeout_secs: HALT_TIMEOUT.as_secs(),
         registry_timeout_secs: REGISTRY_TIMEOUT.as_secs(),
         poll_interval_secs: POLL_INTERVAL.as_secs(),
         next_step: None,
-        skip: None,
+        // Covered by `subnet_merging_on_node_test`.
+        skip: Some(vec![StepType::BackupWorkingDirectory]),
     };
 
     info!(
@@ -881,13 +848,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
             }
             StepType::WaitForCupOnDestinationSubnet => {}
-            StepType::BackupWorkingDirectory => {
-                check_recovery_dir_backed_up(env, context);
-                info!(
-                    logger,
-                    "Step 24: the recovery directory of the tool is backed up"
-                );
-            }
+            StepType::BackupWorkingDirectory => unreachable!("the step is skipped"),
             StepType::UnhaltDestinationSubnet => {
                 info!(
                     logger,
@@ -929,8 +890,10 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     }
     assert_eq!(
         executed_steps,
-        StepType::iter().collect::<Vec<_>>(),
-        "the subnet merging tool did not execute all of its steps in order"
+        StepType::iter()
+            .filter(|step_type| *step_type != StepType::BackupWorkingDirectory)
+            .collect::<Vec<_>>(),
+        "the subnet merging tool did not execute all of its steps but the skipped one in order"
     );
 
     info!(
@@ -938,79 +901,6 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         "Subnet S has been drained and halted, the states of S and D downloaded, validated and \
          merged, the canister ID ranges of S rerouted to D, D recovered at the merged state and \
          unhalted, and S deleted, by the subnet merging tool"
-    );
-}
-
-/// Step 24: check that `BackupWorkingDirectory` copied every file in the
-/// recovery directory of the tool, with the same size, to the subdirectory of
-/// the backup directory on the universal VM named after the merge, and kept the
-/// hard links between the merged checkpoint and the downloaded ones.
-fn check_recovery_dir_backed_up(env: &TestEnv, context: &Context<'_>) {
-    /// The relative path, size and whether it is hard-linked of every file
-    /// (i.e. everything but directories) under `root`, as listed by
-    /// `stat -c '%h %s %n'` run in `root` on every such file.
-    fn parse_stat_output(output: &str) -> BTreeSet<(PathBuf, u64, bool)> {
-        output
-            .lines()
-            .map(|line| {
-                let mut fields = line.splitn(3, ' ');
-                let mut field = || {
-                    fields
-                        .next()
-                        .unwrap_or_else(|| panic!("unexpected stat output: {line}"))
-                };
-                let links: u64 = field().parse().unwrap();
-                let size: u64 = field().parse().unwrap();
-                let path = field().strip_prefix("./").unwrap_or_else(|| {
-                    panic!("unexpected stat output: {line}");
-                });
-                (PathBuf::from(path), size, links > 1)
-            })
-            .collect()
-    }
-    const LIST_FILES: &str = r"find . ! -type d -exec stat -c '%h %s %n' {} +";
-
-    let recovery_dir = env.get_path(MERGING_DIR).join(RECOVERY_DIRECTORY_NAME);
-    let output = Command::new("bash")
-        .arg("-c")
-        .arg(LIST_FILES)
-        .current_dir(&recovery_dir)
-        .output()
-        .expect("failed to list the files of the recovery directory");
-    assert!(
-        output.status.success(),
-        "failed to list the files of {}: {}",
-        recovery_dir.display(),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let recovered = parse_stat_output(&String::from_utf8(output.stdout).unwrap());
-    assert!(
-        recovered
-            .iter()
-            .any(|(path, _, _)| path == Path::new("merged.manifest")),
-        "{} holds no merged.manifest",
-        recovery_dir.display(),
-    );
-    assert!(
-        recovered.iter().any(|(_, _, hard_linked)| *hard_linked),
-        "{} holds no hard-linked file",
-        recovery_dir.display(),
-    );
-
-    let backup_dir = format!(
-        "{BACKUP_DIR_ON_UVM}/merge_{}_into_{}",
-        context.s_subnet.subnet_id, context.d_subnet.subnet_id
-    );
-    let backed_up = env
-        .get_deployed_universal_vm(BACKUP_UVM_NAME)
-        .expect("failed to get the backup universal VM")
-        .block_on_bash_script(&format!("cd {backup_dir} && {LIST_FILES}"))
-        .unwrap_or_else(|e| panic!("failed to list the files of {backup_dir}: {e}"));
-    assert_eq!(
-        parse_stat_output(&backed_up),
-        recovered,
-        "{backup_dir} on the backup universal VM is not a copy of {}",
-        recovery_dir.display(),
     );
 }
 
