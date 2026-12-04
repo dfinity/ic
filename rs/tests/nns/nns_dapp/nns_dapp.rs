@@ -40,14 +40,8 @@ pub struct Config {
 
 /// Init and post_upgrade arguments for NNS frontend dapp.
 #[derive(Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
-pub enum SchemaLabel {
-    Map,
-    AccountsInStableMemory,
-}
-#[derive(Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
 pub struct CanisterArguments {
     pub args: Vec<(String, String)>,
-    pub schema: Option<SchemaLabel>,
 }
 
 /// Initializes the ICP ledger canister with 1e9 ICP on an account
@@ -302,7 +296,6 @@ fn install_ii_nns_dapp_and_subnet_rental_impl(
             ];
         let nns_dapp_init_args = Some(CanisterArguments {
             args: nns_dapp_metadata,
-            schema: Some(SchemaLabel::AccountsInStableMemory),
         });
         install_canister(
             &nns_agent,
