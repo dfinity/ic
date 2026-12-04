@@ -16,8 +16,18 @@ a recovery CUP. The source subnet is deleted afterwards.
 The init and post-upgrade argument (`InitArgs`) sets `whitelist`, the principals
 allowed to upload and submit artifacts.
 
-The canister looks up the public keys, subnet records and CUP contents of
-subnets in the registry canister (`rwlgt-iiaaa-aaaaa-aaaaa-cai`).
+The canister reads the following records of the source and destination
+subnets from the registry canister (`rwlgt-iiaaa-aaaaa-aaaaa-cai`):
+
+| Registry key | Holds |
+|---|---|
+| `crypto_threshold_signing_public_key_<subnet ID>` | the public key that signs the CUPs of the subnet |
+| `subnet_record_<subnet ID>` | the subnet record, including `halt_at_cup_height` |
+| `catch_up_package_contents_<subnet ID>` | the contents of the CUP the subnet was created or last recovered from |
+
+To recover a subnet, the NNS writes the height, time and state hash of the
+recovery CUP into the `catch_up_package_contents` record of the subnet. Of that
+record, the canister reads only these and that it is for a recovery.
 
 ## Recording a merge
 
