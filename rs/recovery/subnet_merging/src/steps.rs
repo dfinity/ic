@@ -17,7 +17,7 @@ use ic_recovery::{
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{create_dir, remove_dir},
+    file_sync_helper::{create_dir, remove_dir, rsync},
     registry_helper::RegistryHelper,
     steps::{
         AdminStep, CMD_RESTART_REPLICA, CMD_STOP_REPLICA, CopyLocalIcStateStep, DownloadIcDataStep,
@@ -1160,6 +1160,62 @@ impl Step for StartSourceNodeStep {
         self.node.execute(
             "sudo systemctl start ic-crypto-csp.socket ic-crypto-csp.service && sudo systemctl start ic-replica".to_string(),
             self.require_confirmation.then_some(&self.logger),
+        )?;
+        Ok(())
+    }
+}
+
+/// Copies the recovery directory of the tool, the downloaded and the merged
+/// states included, to a backup location with `rsync`, so that it outlives the
+/// `Cleanup` step. Runs while the destination subnet is still halted at the
+/// merged state, so the backup is taken before that subnet makes progress.
+///
+/// The copy goes to a subdirectory of `destination` named after the two
+/// subnets, which `rsync` creates if missing: `rsync --delete` then only
+/// removes files of an earlier backup of the same merge, never anything else
+/// that `destination` holds.
+pub(crate) struct BackupWorkingDirectoryStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) recovery_dir: PathBuf,
+    /// A directory in `rsync` syntax, i.e. `[user@]host:path` on a backup pod,
+    /// or a local path.
+    pub(crate) destination: String,
+    pub(crate) require_confirmation: bool,
+    pub(crate) logger: Logger,
+}
+
+impl BackupWorkingDirectoryStep {
+    fn target(&self) -> String {
+        format!(
+            "{}/merge_{}_into_{}/",
+            self.destination.trim_end_matches('/'),
+            self.source_subnet_id,
+            self.destination_subnet_id,
+        )
+    }
+}
+
+impl Step for BackupWorkingDirectoryStep {
+    fn descr(&self) -> String {
+        format!(
+            "Copy the recovery directory {} to {} with rsync.",
+            self.recovery_dir.display(),
+            self.target(),
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        // The trailing slash copies the contents of the recovery directory
+        // rather than the directory itself.
+        rsync(
+            &self.logger,
+            format!("{}/", self.recovery_dir.display()),
+            self.target(),
+            self.require_confirmation,
+            // A backup pod is accessed with the operator's own SSH keys, not
+            // with the admin key of the nodes.
+            None,
         )?;
         Ok(())
     }
