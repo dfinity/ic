@@ -1253,7 +1253,7 @@ fn approve_add_node() {
     over(candid_one, approve_add_node_);
 }
 
-/// See `AddNodePayload::node_operator`.
+/// See `AddNodePayload::node_operator_id`.
 #[candid_method(update, rename = "approve_add_node")]
 fn approve_add_node_(payload: ApproveAddNodePayload) {
     // Approvals are not in the registry, so there is nothing to recertify.

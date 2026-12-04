@@ -1,5 +1,5 @@
 //! Node operator approvals that let a node send `add_node` itself; see
-//! `AddNodePayload::node_operator`.
+//! `AddNodePayload::node_operator_id`.
 //!
 //! Kept in heap memory, not in the registry, so they are lost on upgrade.
 

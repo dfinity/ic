@@ -221,14 +221,15 @@ pub struct AddNodePayload {
     ///
     /// - `None`: `add_node` is signed with the node operator key, which the node
     ///   therefore needs.
-    /// - `Some(node_operator)`: `node_operator` first calls `approve_add_node`
-    ///   with the node's ID. The node then sends `add_node` itself, signed with
-    ///   `node_signing_pk`, and is added for `node_operator`.
+    /// - `Some(node_operator_id)`: that node operator first calls
+    ///   `approve_add_node` with the node's ID. The node then sends `add_node`
+    ///   itself, signed with `node_signing_pk`, and is added for that node
+    ///   operator.
     #[serde(default)]
-    pub node_operator: Option<PrincipalId>,
+    pub node_operator_id: Option<PrincipalId>,
 }
 
-/// See `AddNodePayload::node_operator`.
+/// See `AddNodePayload::node_operator_id`.
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
 pub struct ApproveAddNodePayload {
     /// Required.
