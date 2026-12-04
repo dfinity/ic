@@ -42,7 +42,9 @@ impl ProvisionalCreateCanisterWithCyclesArgs {
     }
 }
 
-impl PayloadCandid<'_> for ProvisionalCreateCanisterWithCyclesArgs {}
+impl PayloadCandid<'_> for ProvisionalCreateCanisterWithCyclesArgs {
+    const MAX_ENCODED_SIZE: usize = 9958;
+}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -74,4 +76,6 @@ impl ProvisionalTopUpCanisterArgs {
     }
 }
 
-impl PayloadCandid<'_> for ProvisionalTopUpCanisterArgs {}
+impl PayloadCandid<'_> for ProvisionalTopUpCanisterArgs {
+    const MAX_ENCODED_SIZE: usize = 71;
+}
