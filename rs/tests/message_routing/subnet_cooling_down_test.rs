@@ -1895,34 +1895,54 @@ async fn verify_after_merge(context: &Context) {
         logger,
         "Step 27: Breaking the endless loops and waiting for the pending ingress messages"
     );
-    for (agent, canister_id, name) in [
-        (&context.d_agent, context.u3, "U3"),
-        (&context.d_agent, context.u5, "U5"),
-        (&context.d_agent, context.u7, "U7"),
-        (&context.d_agent, context.u9, "U9"),
-        (&context.o_agent, context.u11, "U11"),
-        (&context.d_agent, context.u14, "U14"),
-    ] {
-        let canister = UniversalCanister::from_canister_id(agent, canister_id);
-        retry_with_msg_async!(
-            format!("setting the global data of {name} to {LOOP_BREAK_TRIGGER:?}"),
-            logger,
-            READY_WAIT_TIMEOUT,
-            RETRY_BACKOFF,
-            || async {
-                canister
-                    .update(wasm().set_global_data(LOOP_BREAK_TRIGGER).reply_data(&[]))
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| anyhow!("failed to break {name}'s loop: {e}"))
-            }
-        )
-        .await
-        .unwrap_or_else(|e| panic!("could not break {name}'s endless loop: {e}"));
-        info!(logger, "Step 27: broke {name}'s endless loop");
+    // The status of a message that completes once its loop is broken is only
+    // kept for `MAX_INGRESS_TTL`, which breaking all the loops may take longer
+    // than, as every loop is broken with retries. Hence the messages are polled
+    // while the loops are broken, too.
+    let replied_names = Mutex::new(BTreeSet::<&'static str>::new());
+    let break_loops = async {
+        for (agent, canister_id, name) in [
+            (&context.d_agent, context.u3, "U3"),
+            (&context.d_agent, context.u5, "U5"),
+            (&context.d_agent, context.u7, "U7"),
+            (&context.d_agent, context.u9, "U9"),
+            (&context.o_agent, context.u11, "U11"),
+            (&context.d_agent, context.u14, "U14"),
+        ] {
+            let canister = UniversalCanister::from_canister_id(agent, canister_id);
+            retry_with_msg_async!(
+                format!("setting the global data of {name} to {LOOP_BREAK_TRIGGER:?}"),
+                logger,
+                READY_WAIT_TIMEOUT,
+                RETRY_BACKOFF,
+                || async {
+                    canister
+                        .update(wasm().set_global_data(LOOP_BREAK_TRIGGER).reply_data(&[]))
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| anyhow!("failed to break {name}'s loop: {e}"))
+                }
+            )
+            .await
+            .unwrap_or_else(|e| panic!("could not break {name}'s endless loop: {e}"));
+            info!(logger, "Step 27: broke {name}'s endless loop");
+        }
+    };
+    let poll_while_breaking_loops = async {
+        loop {
+            // Messages are expected to be pending until their loops are broken.
+            let _ =
+                poll_ingress_messages(&context.pending_ingress_messages, &replied_names, logger)
+                    .await;
+            tokio::time::sleep(RETRY_BACKOFF).await;
+        }
+    };
+    tokio::select! {
+        () = break_loops => {}
+        _ = poll_while_breaking_loops => {}
     }
 
-    await_ingress_messages_replied(&context.pending_ingress_messages, logger).await;
+    await_ingress_messages_replied(&context.pending_ingress_messages, &replied_names, logger).await;
     // `U14` now replies to `U13`'s best effort call, whose deadline passed
     // before the merge, closing the call context the merge carried over. A
     // canister only stops once it has no open call context, so `U14` stopping
@@ -1982,7 +2002,8 @@ async fn check_best_effort_call_timed_out(context: &Context) {
 }
 
 /// Step 27: waits until every one of `messages` is replied, i.e. until the
-/// update call each carries completed successfully.
+/// update call each carries completed successfully. `replied_names` holds the
+/// names of the messages already seen replied, which are not polled again.
 ///
 /// The ingress history only keeps the status of a replied message for
 /// `MAX_INGRESS_TTL` after the reply, which is shorter than
@@ -1992,46 +2013,55 @@ async fn check_best_effort_call_timed_out(context: &Context) {
 /// could otherwise be pruned before the test polls it.
 async fn await_ingress_messages_replied(
     messages: &[(&'static str, Agent, Principal, RequestId)],
+    replied_names: &Mutex<BTreeSet<&'static str>>,
     logger: &Logger,
 ) {
-    let replied_names = Mutex::new(BTreeSet::<&'static str>::new());
     retry_with_msg_async!(
         "waiting for the pending ingress messages to complete",
         logger,
         INGRESS_COMPLETION_TIMEOUT,
         RETRY_BACKOFF,
-        || async {
-            let mut pending_names = Vec::<&'static str>::new();
-            for (name, agent, canister_id, request_id) in messages {
-                if replied_names.lock().unwrap().contains(name) {
-                    continue;
-                }
-                let (status, _) = agent
-                    .request_status_raw(request_id, *canister_id)
-                    .await
-                    .map_err(|e| anyhow!("failed to read the status of {name}'s message: {e}"))?;
-                match status {
-                    RequestStatusResponse::Replied(_) => {
-                        replied_names.lock().unwrap().insert(name);
-                        info!(logger, "Step 27: {name}'s ingress message completed");
-                    }
-                    RequestStatusResponse::Rejected(reject) => {
-                        panic!("{name}'s ingress message was rejected: {reject:?}")
-                    }
-                    other => {
-                        info!(logger, "{name}'s ingress message is {other:?}");
-                        pending_names.push(name);
-                    }
-                }
-            }
-            if !pending_names.is_empty() {
-                bail!("the ingress messages of {pending_names:?} have not completed yet");
-            }
-            Ok(())
-        }
+        || poll_ingress_messages(messages, replied_names, logger)
     )
     .await
     .unwrap_or_else(|e| panic!("not every pending ingress message completed: {e}"));
+}
+
+/// Step 27: polls the status of every one of `messages` that is not in
+/// `replied_names` yet, and adds the ones that are replied to it. Fails if any
+/// of them is still pending, and panics if any of them was rejected.
+async fn poll_ingress_messages(
+    messages: &[(&'static str, Agent, Principal, RequestId)],
+    replied_names: &Mutex<BTreeSet<&'static str>>,
+    logger: &Logger,
+) -> Result<()> {
+    let mut pending_names = Vec::<&'static str>::new();
+    for (name, agent, canister_id, request_id) in messages {
+        if replied_names.lock().unwrap().contains(name) {
+            continue;
+        }
+        let (status, _) = agent
+            .request_status_raw(request_id, *canister_id)
+            .await
+            .map_err(|e| anyhow!("failed to read the status of {name}'s message: {e}"))?;
+        match status {
+            RequestStatusResponse::Replied(_) => {
+                replied_names.lock().unwrap().insert(name);
+                info!(logger, "Step 27: {name}'s ingress message completed");
+            }
+            RequestStatusResponse::Rejected(reject) => {
+                panic!("{name}'s ingress message was rejected: {reject:?}")
+            }
+            other => {
+                info!(logger, "{name}'s ingress message is {other:?}");
+                pending_names.push(name);
+            }
+        }
+    }
+    if !pending_names.is_empty() {
+        bail!("the ingress messages of {pending_names:?} have not completed yet");
+    }
+    Ok(())
 }
 
 /// Starts an endless loop of calls from `canister` to `peer` (on another
