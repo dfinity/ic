@@ -14967,6 +14967,7 @@ dependencies = [
  "ic-config",
  "ic-cup-explorer",
  "ic-interfaces-registry",
+ "ic-limits",
  "ic-metrics",
  "ic-protobuf",
  "ic-recovery",
