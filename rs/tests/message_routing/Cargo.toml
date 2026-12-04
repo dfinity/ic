@@ -20,7 +20,10 @@ ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../../recovery" }
 ic-registry-client-helpers = { path = "../../registry/helpers" }
 ic-registry-subnet-type = { path = "../../registry/subnet_type" }
+ic-state-manifest = { path = "../../state_manager/manifest" }
+ic-state-tool = { path = "../../state_tool" }
 ic-subnet-merging = { path = "../../recovery/subnet_merging" }
+ic-subnet-merging-canister = { path = "../../subnet_merging_canister" }
 ic-subnet-tools = { path = "../../recovery/subnet_tools" }
 ic-system-test-driver = { path = "../driver" }
 ic-types = { path = "../../types/types" }

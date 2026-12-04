@@ -11,14 +11,17 @@ node, reroutes the canister ID ranges, proposes the recovery CUP of the
 destination subnet at the merged state, replaces the state of its own node
 with the merged state, from which the replica on the node then starts, waits
 until its own node reports the recovery CUP, unhalts the destination subnet,
-and deletes the subnet that is merged away.
+and deletes the subnet that is merged away. Also verify that the subnet merging
+canister (`rs/subnet_merging_canister`), installed on a System subnet other
+than the NNS subnet, records the merge from the artifacts the tool leaves on
+the node.
 
 The subnet that is merged away is called `S`, and the Application subnet it is
 merged into is called `D`.
 
 Runbook::
-0. Set up an IC with a System subnet and two Application subnets `S` and `D`,
-   and install the NNS canisters.
+0. Set up an IC with two System subnets (the NNS subnet and another one) and
+   two Application subnets `S` and `D`, and install the NNS canisters.
 1. Install a universal canister on each of `S` and `D`.
 2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
    with all its steps but `Cleanup`, which would empty the recovery directory
@@ -37,21 +40,36 @@ Runbook::
    that all files of the state of the node are owned by the replica, and that
    the replica runs at or above the height of the merged checkpoint. `D` is
    unhalted by then, so the replica may have created newer checkpoints.
+5. Install the subnet merging canister on the System subnet other than the NNS
+   subnet, upload the artifacts of the merge to it (the CUPs `S` and `D` halted
+   at and the manifests of their states, as left by the tool on the node of
+   `D`) and submit them, with the
+   registry versions at which `D` was recovered and `S` was deleted. Check that
+   `get_merge` returns parts of the halting CUPs the tool recorded and of a
+   merged CUP at the height of the merged checkpoint.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
 deleting `S`, the recovery CUP of `D` is at the merged state it assembled
-there, and the replica on that node runs on the merged state.
+there, the replica on that node runs on the merged state, and the subnet
+merging canister records the merge.
 
 end::catalog[] */
 
 mod subnet_merging_checks;
 
 use anyhow::Result;
+use candid::{Decode, Encode};
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::registry_helper::{RegistryHelper, RegistryPollingStrategy};
 use ic_registry_client_helpers::subnet::SubnetRegistry;
 use ic_registry_subnet_type::SubnetType;
+use ic_state_manifest::{Manifest, encode_manifest};
+use ic_state_tool::commands::verify_manifest::parse_manifest;
+use ic_subnet_merging_canister::{
+    AppendChunkArgs, Artifact, CupInfo, InitArgs, Merge, SubmitMergeArgs,
+};
+use ic_subnet_tools::utils::get_cup;
 use ic_system_test_driver::driver::constants::SSH_USERNAME;
 use ic_system_test_driver::driver::driver_setup::SSH_AUTHORIZED_PRIV_KEYS_DIR;
 use ic_system_test_driver::driver::group::SystemTestGroup;
@@ -59,15 +77,18 @@ use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
 use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsInstallationBuilder,
-    SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_send_to,
+    SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_recv_from, scp_send_to,
 };
 use ic_system_test_driver::systest;
-use ic_system_test_driver::util::{UniversalCanister, assert_create_agent};
-use ic_types::{Height, SubnetId};
+use ic_system_test_driver::util::{
+    UniversalCanister, assert_create_agent, create_canister, install_canister,
+};
+use ic_types::{Height, RegistryVersion, SubnetId, consensus::HasHeight};
 use slog::info;
 use std::{
     collections::BTreeSet,
-    path::Path,
+    fs::File,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
@@ -85,6 +106,14 @@ const NODE_DATA_DIR: &str = "/var/lib/ic/data";
 
 /// The state directory of the replica on a node.
 const NODE_STATE_DIR: &str = "/var/lib/ic/data/ic_state";
+
+/// The directory of the tool on the node, which holds the artifacts of the
+/// merge.
+const RECOVERY_DIR: &str = "/var/lib/ic/data/recovery";
+
+/// The size of the chunks the artifacts are uploaded to the subnet merging
+/// canister in, below the size limit of ingress messages.
+const CHUNK_SIZE: usize = 1 << 20;
 
 /// The checkpoints directory of the merged state the tool assembles on the node.
 const MERGED_CHECKPOINTS_DIR: &str =
@@ -162,6 +191,9 @@ pub fn setup(env: TestEnv) {
         Subnet::fast(subnet_type, size).with_dkg_interval_length(Height::from(DKG_INTERVAL_LENGTH))
     };
     InternetComputer::new()
+        // The NNS subnet.
+        .add_subnet(subnet(SubnetType::System, 1))
+        // The subnet of the subnet merging canister.
         .add_subnet(subnet(SubnetType::System, 1))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
@@ -262,6 +294,15 @@ pub fn test(env: TestEnv) {
         logger,
         "Step 4 done: the replica on {} owns its state and runs on the merged state of checkpoint {merged_checkpoint}",
         d_node.get_ip_addr()
+    );
+
+    check_subnet_merging_canister(
+        &env,
+        &runtime,
+        &d_node,
+        s_subnet.subnet_id,
+        d_subnet.subnet_id,
+        &merged_checkpoint,
     );
 }
 
@@ -390,18 +431,7 @@ fn check_merged_state_proposed(
 
     // The registry only holds the recovery CUP contents once the DKG for `D`
     // has completed, so they are polled for.
-    let registry_helper = RegistryHelper::new(
-        logger.clone(),
-        env.topology_snapshot()
-            .root_subnet()
-            .nodes()
-            .next()
-            .unwrap()
-            .get_public_url(),
-        env.get_path("test_registry_local_store"),
-        &env.get_path("nns.pem"),
-        RegistryPollingStrategy::WithEveryRead,
-    );
+    let registry_helper = nns_registry_helper(env);
     let registry_client = registry_helper.registry_client();
     let deadline = Instant::now() + REGISTRY_TIMEOUT;
     let recovery_height = loop {
@@ -453,5 +483,211 @@ fn check_state_ownership(d_node: &IcNodeSnapshot) {
     assert!(
         not_owned.trim().is_empty(),
         "files of the state on node {node_ip} are not owned by ic-replica:\n{not_owned}",
+    );
+}
+
+/// A helper reading the registry of the NNS, polling it on every read.
+fn nns_registry_helper(env: &TestEnv) -> RegistryHelper {
+    RegistryHelper::new(
+        env.logger(),
+        env.topology_snapshot()
+            .root_subnet()
+            .nodes()
+            .next()
+            .unwrap()
+            .get_public_url(),
+        env.get_path("test_registry_local_store"),
+        &env.get_path("nns.pem"),
+        RegistryPollingStrategy::WithEveryRead,
+    )
+}
+
+/// Step 5: upload the artifacts of the merge to the subnet merging canister,
+/// installed on the System subnet other than the NNS subnet, and check what
+/// `get_merge` returns against the halting CUPs the tool recorded on `d_node`.
+fn check_subnet_merging_canister(
+    env: &TestEnv,
+    runtime: &Runtime,
+    d_node: &IcNodeSnapshot,
+    s_subnet_id: SubnetId,
+    d_subnet_id: SubnetId,
+    merged_checkpoint: &str,
+) {
+    let logger = env.logger();
+    info!(
+        logger,
+        "Step 5: Uploading the artifacts of the merge to the subnet merging canister"
+    );
+    let registry_helper = nns_registry_helper(env);
+    let registry_client = registry_helper.registry_client();
+    let latest_version = registry_helper
+        .latest_registry_version()
+        .expect("failed to fetch the latest registry version");
+
+    let local_dir = env.get_path("subnet_merging_artifacts");
+    std::fs::create_dir_all(&local_dir)
+        .unwrap_or_else(|e| panic!("failed to create {}: {e}", local_dir.display()));
+    let session = d_node.block_on_ssh_session().unwrap();
+    // Copies the file `name` from the directory of the tool on `d_node`.
+    let fetch = |name: String| -> PathBuf {
+        let local = local_dir.join(&name);
+        scp_recv_from(
+            logger.clone(),
+            &session,
+            &Path::new(RECOVERY_DIR).join(&name),
+            &local,
+        );
+        local
+    };
+    let read = |path: PathBuf| {
+        std::fs::read(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+    };
+    // The tool writes manifests in the text format of `state-tool manifest`,
+    // whereas the canister takes them protobuf encoded.
+    let manifest = |path: PathBuf| {
+        let file =
+            File::open(&path).unwrap_or_else(|e| panic!("failed to open {}: {e}", path.display()));
+        let (version, file_table, chunk_table, _) = parse_manifest(file)
+            .unwrap_or_else(|e| panic!("failed to parse the manifest {}: {e}", path.display()));
+        encode_manifest(&Manifest::new(version, file_table, chunk_table))
+    };
+    let (s, d) = (s_subnet_id, d_subnet_id);
+    let cup_contents = |subnet_id: SubnetId, version: u64| {
+        registry_client
+            .get_cup_contents(subnet_id, RegistryVersion::from(version))
+            .unwrap_or_else(|e| {
+                panic!("failed to read the CUP contents of {subnet_id} at version {version}: {e}")
+            })
+    };
+    // The last changes of the CUP contents of `D` and `S` in the registry are
+    // the recovery of `D` from the merged state and the deletion of `S`, at
+    // the registry versions that the canister takes with the artifacts.
+    let merged_registry_version = cup_contents(d, latest_version.get()).version.get();
+    let source_deletion_registry_version = cup_contents(s, latest_version.get()).version.get();
+    let artifacts = [
+        (
+            Artifact::SourceCup,
+            read(fetch(format!("halting_cup_{s}.pb"))),
+        ),
+        (
+            Artifact::SourceManifest,
+            manifest(fetch(format!("{s}.manifest"))),
+        ),
+        (
+            Artifact::DestinationCup,
+            read(fetch(format!("halting_cup_{d}.pb"))),
+        ),
+        (
+            Artifact::DestinationManifest,
+            manifest(fetch(format!("{d}.manifest"))),
+        ),
+    ];
+
+    let wasm = std::fs::read(get_dependency_path_from_env(
+        "SUBNET_MERGING_CANISTER_WASM_PATH",
+    ))
+    .expect("failed to read the subnet merging canister");
+    let topology = env.topology_snapshot();
+    let root_subnet_id = topology.root_subnet_id();
+    let node = topology
+        .subnets()
+        .find(|subnet| {
+            subnet.subnet_type() == SubnetType::System && subnet.subnet_id != root_subnet_id
+        })
+        .expect("no System subnet other than the NNS subnet")
+        .nodes()
+        .next()
+        .unwrap();
+    let merge = runtime.block_on(async {
+        let agent = assert_create_agent(node.get_public_url().as_str()).await;
+        let canister_id = create_canister(&agent, node.effective_canister_id()).await;
+        let init_args = InitArgs {
+            whitelist: vec![agent.get_principal().unwrap()],
+        };
+        install_canister(&agent, canister_id, &wasm, Encode!(&init_args).unwrap()).await;
+        info!(
+            logger,
+            "Installed the subnet merging canister {canister_id}"
+        );
+
+        for (artifact, bytes) in &artifacts {
+            for (index, chunk) in bytes.chunks(CHUNK_SIZE).enumerate() {
+                let args = AppendChunkArgs {
+                    artifact: *artifact,
+                    offset: (index * CHUNK_SIZE) as u64,
+                    chunk: chunk.to_vec(),
+                };
+                agent
+                    .update(&canister_id, "append_chunk")
+                    .with_arg(Encode!(&args).unwrap())
+                    .call_and_wait()
+                    .await
+                    .unwrap_or_else(|e| panic!("failed to upload a chunk of {artifact:?}: {e}"));
+            }
+            info!(logger, "Uploaded {artifact:?} ({} bytes)", bytes.len());
+        }
+        let args = SubmitMergeArgs {
+            source_subnet_id: s.get().0,
+            destination_subnet_id: d.get().0,
+            merged_registry_version,
+            source_deletion_registry_version,
+        };
+        agent
+            .update(&canister_id, "submit_merge")
+            .with_arg(Encode!(&args).unwrap())
+            .call_and_wait()
+            .await
+            .unwrap_or_else(|e| panic!("the subnet merging canister rejected the merge: {e}"));
+
+        let reply = agent
+            .query(&canister_id, "get_merge")
+            .with_arg(Encode!(&s.get().0).unwrap())
+            .call()
+            .await
+            .expect("failed to call get_merge");
+        Decode!(&reply, Option<Merge>)
+            .unwrap()
+            .expect("the subnet merging canister holds no merge of subnet S")
+    });
+    info!(
+        logger,
+        "The subnet merging canister recorded the merge: {merge:?}"
+    );
+
+    // The parts of the halting CUPs are those of the CUPs the tool recorded.
+    let halting_cup = |subnet_id: SubnetId| {
+        let path = local_dir.join(format!("halting_cup_{subnet_id}.pb"));
+        let cup = get_cup(&path)
+            .unwrap_or_else(|e| panic!("failed to read the CUP {}: {e}", path.display()));
+        CupInfo {
+            subnet_id: subnet_id.get().0,
+            height: cup.height().get(),
+            time_nanos: cup
+                .content
+                .block
+                .as_ref()
+                .context
+                .time
+                .as_nanos_since_unix_epoch(),
+            registry_version: cup.content.registry_version().get(),
+            state_hash: cup.content.state_hash.get_ref().as_ref().to_vec(),
+        }
+    };
+    assert_eq!(merge.source_cup, halting_cup(s));
+    assert_eq!(merge.destination_cup, halting_cup(d));
+    let merged_height = u64::from_str_radix(merged_checkpoint, 16).unwrap();
+    assert_eq!(
+        merge.merged_cup.height, merged_height,
+        "the merged CUP is not at the height of the merged checkpoint"
+    );
+
+    assert_eq!(
+        merge.source_deletion_registry_version,
+        source_deletion_registry_version
+    );
+
+    info!(
+        logger,
+        "Step 5 done: the subnet merging canister recorded the merge"
     );
 }

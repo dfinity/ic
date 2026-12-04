@@ -1,0 +1,90 @@
+type InitArgs = record {
+  // The principals allowed to upload and submit the artifacts of merges.
+  whitelist : vec principal;
+};
+
+// An artifact of a subnet merge.
+type Artifact = variant {
+  // The CUP the source subnet halted at, as a protobuf encoded
+  // `types.v1.CatchUpPackage`.
+  SourceCup;
+  // The manifest of the state the source subnet halted at, as a protobuf
+  // encoded `state.sync.v1.Manifest`.
+  SourceManifest;
+  DestinationCup;
+  DestinationManifest;
+};
+
+type AppendChunkArgs = record {
+  artifact : Artifact;
+  // The number of bytes of `artifact` staged so far.
+  offset : nat64;
+  chunk : blob;
+};
+
+type SubmitMergeArgs = record {
+  source_subnet_id : principal;
+  destination_subnet_id : principal;
+  // The registry version at which the destination subnet was recovered from
+  // the merged state, i.e. at which its CUP contents were changed for the
+  // recovery. The CUP it was recovered from is the merged CUP.
+  merged_registry_version : nat64;
+  // The registry version at which the source subnet was deleted.
+  source_deletion_registry_version : nat64;
+};
+
+// Parts of a CUP of a recorded merge (not the full CUP): for the CUPs the
+// source and destination subnets halted at, as read from their signed
+// contents; for the merged CUP, as read from the CUP contents of the
+// destination subnet in the registry.
+type CupInfo = record {
+  // The subnet of the CUP.
+  subnet_id : principal;
+  height : nat64;
+  // The batch time of the state the CUP refers to, in nanoseconds since the
+  // Unix epoch.
+  time_nanos : nat64;
+  // For a CUP a subnet halted at, the registry version of the DKG summary of
+  // the CUP, i.e. the version whose subnet record decides whether the subnet
+  // halts at the CUP. For the merged CUP, the version at which the registry got
+  // the contents of the CUP.
+  registry_version : nat64;
+  state_hash : blob;
+};
+
+// Parts of the CUPs of a recorded merge.
+type Merge = record {
+  // The CUP the source subnet halted at.
+  source_cup : CupInfo;
+  // The CUP the destination subnet halted at.
+  destination_cup : CupInfo;
+  // The CUP the destination subnet is recovered from, which refers to the
+  // merged state.
+  merged_cup : CupInfo;
+  // The registry version at which the source subnet was deleted.
+  source_deletion_registry_version : nat64;
+};
+
+service : (InitArgs) -> {
+  // Appends `chunk` to the staged bytes of `artifact`. All whitelisted
+  // principals stage into the same artifacts.
+  // Only for whitelisted principals.
+  append_chunk : (AppendChunkArgs) -> ();
+  // Discards all staged artifacts.
+  // Only for whitelisted principals.
+  clear_staged : () -> ();
+  // The number of staged bytes per artifact.
+  // Only for whitelisted principals.
+  get_staged_sizes : () -> (vec record { Artifact; nat64 }) query;
+  // Validates the staged artifacts as those of the merge of the source subnet
+  // into the destination subnet, records the merge (what `get_merge` returns),
+  // keyed by the source subnet, and discards the staged artifacts.
+  // Traps, recording nothing, if they are invalid. Until it completes, which
+  // takes several messages, the staged artifacts cannot be changed and no
+  // other merge can be submitted.
+  // Only for whitelisted principals.
+  submit_merge : (SubmitMergeArgs) -> ();
+  // Parts of the CUPs of the merge of the given source subnet, if that merge
+  // is recorded.
+  get_merge : (principal) -> (opt Merge) query;
+};

@@ -14993,6 +14993,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "ic-subnet-merging-canister"
+version = "0.9.0"
+dependencies = [
+ "async-trait",
+ "candid",
+ "candid_parser",
+ "ic-base-types",
+ "ic-cdk",
+ "ic-dummy-getrandom-for-wasm",
+ "ic-nns-constants",
+ "ic-protobuf",
+ "ic-registry-keys",
+ "ic-registry-transport",
+ "ic-stable-structures 0.7.2",
+ "ic-state-manifest",
+ "ic-test-utilities-consensus",
+ "ic-types",
+ "ic-verify-bls-signature",
+ "pocket-ic",
+ "prost",
+ "serde",
+ "serde_bytes",
+]
+
+[[package]]
 name = "ic-subnet-splitting"
 version = "0.9.0"
 dependencies = [
@@ -18327,7 +18352,10 @@ dependencies = [
  "ic-recovery",
  "ic-registry-client-helpers",
  "ic-registry-subnet-type",
+ "ic-state-manifest",
+ "ic-state-tool",
  "ic-subnet-merging",
+ "ic-subnet-merging-canister",
  "ic-subnet-tools",
  "ic-system-test-driver",
  "ic-types",
