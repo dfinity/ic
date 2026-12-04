@@ -1724,7 +1724,7 @@ mod tests {
         approve_node_registration(now, node_operator_id, node_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
 
         // Assert
         assert_eq!(result, Ok(node_id));
@@ -1744,7 +1744,11 @@ mod tests {
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_id.get(), now_system_time());
+        let result = registry.do_add_node_(
+            payload,
+            /* caller = */ node_id.get(),
+            now_system_time(),
+        );
 
         // Assert
         let error = result.unwrap_err();
@@ -1763,8 +1767,11 @@ mod tests {
         approve_node_registration(approval_time, node_operator_id, node_id);
 
         // Act
-        let result =
-            registry.do_add_node_(payload, node_id.get(), approval_time + APPROVAL_LIFETIME);
+        let result = registry.do_add_node_(
+            payload,
+            /* caller = */ node_id.get(),
+            approval_time + APPROVAL_LIFETIME,
+        );
 
         // Assert
         let error = result.unwrap_err();
@@ -1783,7 +1790,7 @@ mod tests {
         approve_node_registration(now, other_node_operator_id, node_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
 
         // Assert
         let error = result.unwrap_err();
@@ -1802,7 +1809,7 @@ mod tests {
         approve_node_registration(now, node_operator_id, node_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_operator_id, now);
+        let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
 
         // Assert
         assert_eq!(result, Ok(node_id));
@@ -1822,7 +1829,7 @@ mod tests {
         approve_node_registration(now, node_operator_id, node_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_operator_id, now);
+        let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
 
         // Assert
         let error = result.unwrap_err();
@@ -1850,7 +1857,7 @@ mod tests {
         approve_node_registration(now, node_operator_id, node_id);
 
         // Act
-        let result = registry.do_add_node_(payload, node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
 
         // Assert
         assert_eq!(result, Ok(node_id));
