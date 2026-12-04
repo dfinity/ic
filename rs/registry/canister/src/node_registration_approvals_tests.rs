@@ -82,7 +82,8 @@ fn fill_up_approvals_of_node_operator_1(start: SystemTime) -> SystemTime {
 }
 
 #[test]
-fn test_approving_one_too_many_drops_oldest_approval() {
+/// The oldest approval gets dropped when things get full.
+fn test_overflow() {
     // Step 1: Prepare the world.
     let start = some_time();
     let last_approval_time = fill_up_approvals_of_node_operator_1(start);
