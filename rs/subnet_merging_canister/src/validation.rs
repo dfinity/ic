@@ -240,24 +240,13 @@ pub(crate) fn merge(
         .map_err(|err| format!("failed to merge the manifests: {err}"))
 }
 
-/// Checks that `merged_manifest`, the encoding of the merged manifest, is
-/// `expected_merged_manifest`, the encoding of the result of merging the
-/// manifests of the source and destination subnets, and that `merged_cup` is
-/// above the CUPs of the two subnets.
-pub(crate) fn check_merged(
-    merged_manifest: &[u8],
-    expected_merged_manifest: &[u8],
+/// Checks that `merged_cup` is above the CUPs of the source and destination
+/// subnets, in height and in time.
+pub(crate) fn check_merged_cup_above(
     merged_cup: &Cup,
     source_cup: &Cup,
     destination_cup: &Cup,
 ) -> Result<(), String> {
-    if merged_manifest != expected_merged_manifest {
-        return Err(
-            "the merged manifest is not the result of merging the manifests of the destination \
-             and source subnets"
-                .to_string(),
-        );
-    }
     for (label, cup) in [("source", source_cup), ("destination", destination_cup)] {
         if merged_cup.height <= cup.height {
             return Err(format!(

@@ -3,8 +3,9 @@
 use crate::canister_state;
 use crate::registry;
 use crate::validation::{
-    Cup, check_distinct_subnets, check_halts, check_merged, check_root_hash, check_source_deleted,
-    cup_registry_version, decode_manifest_of, merge, merged_cup_from_registry, verify_cup,
+    Cup, check_distinct_subnets, check_halts, check_merged_cup_above, check_root_hash,
+    check_source_deleted, cup_registry_version, decode_manifest_of, merge,
+    merged_cup_from_registry, verify_cup,
 };
 use candid::{CandidType, Deserialize, Principal};
 use ic_cdk::{
@@ -12,7 +13,7 @@ use ic_cdk::{
     call::Call,
     init, post_upgrade, println, query, trap, update,
 };
-use ic_state_manifest::{Manifest, MetaManifest, encode_manifest};
+use ic_state_manifest::{Manifest, MetaManifest, build_meta_manifest};
 use ic_types::state_sync::StateSyncVersion;
 
 #[derive(Clone, CandidType, Deserialize)]
@@ -34,8 +35,6 @@ pub enum Artifact {
     DestinationCup,
     /// Like `SourceManifest`, for the destination subnet.
     DestinationManifest,
-    /// The manifest of the merged state, encoded like `SourceManifest`.
-    MergedManifest,
 }
 
 #[derive(Clone, CandidType, Deserialize)]
@@ -215,27 +214,14 @@ async fn submit_merge(
         .unwrap_or_else(invalid);
     end_step("validating the manifest of the destination subnet").await;
 
-    let expected_merged_manifest =
-        merge(&destination_manifest, &source_manifest).unwrap_or_else(invalid);
+    let merged_manifest = merge(&destination_manifest, &source_manifest).unwrap_or_else(invalid);
     // Frees their memory, which the future of `submit_merge` would otherwise
     // hold until it completes.
     drop((source_manifest, destination_manifest));
     end_step("merging the manifests").await;
 
-    let expected_bytes = encode_manifest(&expected_merged_manifest);
-    with_staged(Artifact::MergedManifest, |merged_manifest| {
-        check_merged(
-            merged_manifest,
-            &expected_bytes,
-            &merged_cup,
-            &source_cup,
-            &destination_cup,
-        )
-    });
-    // The merged manifest is the expected one, so it has its version.
-    let merged_meta_manifest =
-        staged_meta_manifest(Artifact::MergedManifest, expected_merged_manifest.version);
-    check_root_hash(&merged_meta_manifest, &merged_cup)
+    check_merged_cup_above(&merged_cup, &source_cup, &destination_cup).unwrap_or_else(invalid);
+    check_root_hash(&build_meta_manifest(&merged_manifest), &merged_cup)
         .map_err(merged)
         .unwrap_or_else(invalid);
 
@@ -251,7 +237,7 @@ async fn submit_merge(
     );
     // Drop explicitly to include freeing the merged file table in the final
     // instruction count.
-    drop((expected_merged_manifest, expected_bytes));
+    drop(merged_manifest);
     log_step("checking the merged manifest and recording the merge");
 }
 

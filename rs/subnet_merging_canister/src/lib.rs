@@ -1,8 +1,7 @@
 //! The subnet merging canister records subnet merges, after checking their
 //! artifacts against each other and against the registry: for each merge, the
 //! CUPs at which the source and destination subnets halted and the manifests
-//! of the states they halted at, as well as the manifest of the merged state,
-//! which the CUP the destination subnet is recovered from refers to.
+//! of the states they halted at.
 //!
 //! It records a merge only if the two subnets halted at their CUPs, the source
 //! subnet was not recovered until it was deleted, and the destination subnet was

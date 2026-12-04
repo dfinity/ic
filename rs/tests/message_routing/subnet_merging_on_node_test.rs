@@ -43,7 +43,7 @@ Runbook::
 5. Install the subnet merging canister on the System subnet other than the NNS
    subnet, upload the artifacts of the merge to it (the CUPs `S` and `D` halted
    at and the manifests of their states, as left by the tool on the node of
-   `D`, and the manifest of the merged state) and submit them, with the
+   `D`) and submit them, with the
    registry versions at which `D` was recovered and `S` was deleted. Check that
    `get_merge` returns parts of the halting CUPs the tool recorded and of a
    merged CUP at the height of the merged checkpoint.
@@ -580,10 +580,6 @@ fn check_subnet_merging_canister(
         (
             Artifact::DestinationManifest,
             manifest(fetch(format!("{d}.manifest"))),
-        ),
-        (
-            Artifact::MergedManifest,
-            manifest(fetch("merged.manifest".to_string())),
         ),
     ];
 
