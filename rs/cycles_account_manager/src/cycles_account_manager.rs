@@ -1426,6 +1426,21 @@ impl CyclesAccountManager {
         ic_https_outcalls_pricing::fees::max_stream_slot_usage_fee(max_response_bytes, subnet_size)
     }
 
+    /// Returns the fee for reserving `reserved_bytes` of HTTP stream buffers
+    /// for `duration`.
+    pub fn http_stream_buffer_fee(
+        &self,
+        reserved_bytes: NumBytes,
+        duration: Duration,
+        subnet_cycles_config: CyclesAccountManagerSubnetConfig,
+    ) -> CompoundCycles<HTTPOutcalls> {
+        ic_https_outcalls_pricing::fees::stream_buffer_fee(
+            reserved_bytes,
+            duration,
+            subnet_cycles_config,
+        )
+    }
+
     /// Returns the estimated total fee for an HTTP outcall with the given parameters,
     /// including both the base fee and the usage fee.
     pub fn http_request_fee_v2(

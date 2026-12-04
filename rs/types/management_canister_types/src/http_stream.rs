@@ -42,8 +42,9 @@ pub struct HttpStreamOpenArgs {
     pub body_complete: bool,
     pub inbox_capacity: Option<u64>,
     pub outbox_capacity: Option<u64>,
-    /// Chosen by the caller and returned by `http_stream_list`, to find a
-    /// stream whose open reply was lost.
+    /// Names the stream among the caller's streams: an `http_stream_open` with
+    /// a tag that one of them has, e.g. a retry, returns that stream.
+    /// `http_stream_list` returns the tags too.
     #[serde(deserialize_with = "deserialize_bounded_option_blob::<_, HTTP_STREAM_TAG_MAX_SIZE>")]
     pub tag: Option<Vec<u8>>,
 }
@@ -204,7 +205,8 @@ impl PayloadCandid<'_> for HttpStreamOpenResult {}
 /// ```
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct HttpStreamReadResult {
-    /// The response head, once it has arrived.
+    /// The response head, once it has arrived, in the replies to reads with an
+    /// `ack` of 0.
     pub head: Option<HttpStreamHead>,
     /// The offset of `data` in the response body.
     pub offset: u64,

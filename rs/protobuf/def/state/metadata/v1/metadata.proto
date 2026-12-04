@@ -247,6 +247,7 @@ message HttpStream {
   optional uint64 finished_at_nanos = 22;
   uint64 owner_version = 23;
   optional bytes tag = 24;
+  uint64 fees_paid_until_nanos = 25;
 }
 
 message ReshareChainKeyContext {

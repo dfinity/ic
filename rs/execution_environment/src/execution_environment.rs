@@ -5059,11 +5059,10 @@ impl ExecutionEnvironment {
             }
             Ic00Method::HttpStreamClose => {
                 let args = decode!(HttpStreamArgs);
-                let payment = msg.take_cycles();
-                match http_streams::close(state, caller, args) {
-                    Ok(response) => (Ok(response), payment),
-                    Err(err) => (Err(err), payment),
-                }
+                (
+                    Ok(http_streams::close(state, caller, args)),
+                    msg.take_cycles(),
+                )
             }
             Ic00Method::HttpStreamList => {
                 decode!(EmptyBlob);

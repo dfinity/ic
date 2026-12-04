@@ -142,6 +142,21 @@ fn write(
         .map(|reply| HttpStreamInfo::decode(&reply).unwrap())
 }
 
+fn close(env: &StateMachine, canister: CanisterId, stream: u64) {
+    call(
+        env,
+        canister,
+        Method::HttpStreamClose,
+        HttpStreamArgs { stream }.encode(),
+        0,
+    )
+    .unwrap();
+}
+
+fn budget(info: &HttpStreamInfo) -> u128 {
+    u128::try_from(info.budget.0.clone()).unwrap()
+}
+
 fn list(env: &StateMachine, canister: CanisterId) -> Vec<HttpStreamListEntry> {
     let reply = call(env, canister, Method::HttpStreamList, EmptyBlob.encode(), 0).unwrap();
     candid::decode_one(&reply).unwrap()
@@ -301,21 +316,42 @@ fn stream_delivers_response_and_sends_request_body() {
     );
     assert!(env.http_stream_slots().is_empty());
 
-    // The data that was not acknowledged stays readable after the end, with
-    // the head.
+    // The data that was not acknowledged stays readable after the end.
     let result = read(&env, canister, stream, 9);
-    assert_eq!(result.head, Some(head()));
     assert_eq!((result.offset, result.data), (9, b"data: 2\n\n".to_vec()));
     assert_eq!(result.info.status, HttpStreamStatus::Ended);
+    // A repeat of the completing write is still accepted, e.g. as a retry.
+    write(&env, canister, stream, 5, b" world", true).unwrap();
+    let err = write(&env, canister, stream, 11, b"!", false).unwrap_err();
+    assert!(err.contains("no longer running"), "{err}");
 
-    // Acknowledging the last data removes the stream and refunds its budget.
-    let balance = env.cycle_balance(canister);
+    // Acknowledging all data leaves the stream, e.g. for a retry of the read.
     let result = read(&env, canister, stream, 18);
     assert!(result.data.is_empty());
     assert_eq!(result.info.status, HttpStreamStatus::Ended);
+    let result = read(&env, canister, stream, 18);
+    assert_eq!(result.info.status, HttpStreamStatus::Ended);
+
+    // It is removed a while later, and its budget refunded.
+    let balance = env.cycle_balance(canister);
+    env.advance_time(Duration::from_secs(5 * 60));
+    env.tick();
     env.tick();
     assert!(env.cycle_balance(canister) > balance + T);
     assert_no_stream(&env, canister, stream);
+}
+
+#[test]
+fn reads_return_the_head_until_body_bytes_are_acknowledged() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open(&env, canister, open_args(None, true));
+    assert_eq!(read(&env, canister, stream, 0).head, None);
+    answer(&env, stream, data_update(Some(head()), 0, b"abc"));
+    // Also when the read is repeated, e.g. because its reply was lost.
+    assert_eq!(read(&env, canister, stream, 0).head, Some(head()));
+    assert_eq!(read(&env, canister, stream, 0).head, Some(head()));
+    assert_eq!(read(&env, canister, stream, 3).head, None);
 }
 
 #[test]
@@ -485,6 +521,44 @@ fn list_returns_the_callers_streams_with_their_tags() {
 }
 
 #[test]
+fn open_with_a_tag_in_use_returns_that_stream() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let other = universal_canister(&env);
+    let args = HttpStreamOpenArgs {
+        tag: Some(b"job 7".to_vec()),
+        ..open_args(None, true)
+    };
+    let stream = open(&env, canister, args.clone());
+    let before = budget(&read(&env, canister, stream, 0).info);
+
+    // Another open with the tag, e.g. a retry, gets the same stream, whatever
+    // its other arguments, and its cycles top up the budget.
+    let again = open(
+        &env,
+        canister,
+        HttpStreamOpenArgs {
+            url: "https://example.com/other".to_string(),
+            ..args.clone()
+        },
+    );
+    assert_eq!(again, stream);
+    assert_eq!(
+        budget(&read(&env, canister, stream, 0).info),
+        before + 50 * T
+    );
+    assert_eq!(list(&env, canister).len(), 1);
+    assert_eq!(env.http_stream_slots().len(), 1);
+
+    // Tags are per canister.
+    assert_ne!(open(&env, other, args.clone()), stream);
+
+    // Once the stream is gone, the tag opens a new one.
+    close(&env, canister, stream);
+    assert_ne!(open(&env, canister, args), stream);
+}
+
+#[test]
 fn reject_fails_stream() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
@@ -626,16 +700,15 @@ fn only_the_owner_can_use_a_stream() {
     let owner = universal_canister(&env);
     let other = universal_canister(&env);
     let stream = open(&env, owner, open_args(None, true));
-    let err = call(
-        &env,
-        other,
-        Method::HttpStreamClose,
-        HttpStreamArgs { stream }.encode(),
-        0,
-    )
-    .unwrap_err();
-    assert!(err.contains("has no HTTP stream"), "{err}");
     assert_no_stream(&env, other, stream);
+    let err = write(&env, other, stream, 0, b"", true).unwrap_err();
+    assert!(err.contains("has no HTTP stream"), "{err}");
+    // Closing a stream the caller does not have succeeds and changes nothing.
+    close(&env, other, stream);
+    assert_eq!(
+        read(&env, owner, stream, 0).info.status,
+        HttpStreamStatus::Connecting
+    );
 }
 
 #[test]
@@ -667,27 +740,51 @@ fn required_cycles(env: &StateMachine, canister: CanisterId, args: &HttpStreamOp
     required.replace('_', "").parse().unwrap()
 }
 
-#[test]
-fn stream_that_cannot_fund_a_slot_fails() {
-    let env = env(FlagStatus::Enabled);
-    let canister = universal_canister(&env);
-    let args = open_args(None, true);
-    // Just enough for the first slot. Its allowance comes back when it is
-    // settled, which does not cover another slot's base fee.
-    let required = required_cycles(&env, canister, &args);
+/// Opens a stream with `args` and only the cycles `http_stream_open` requires.
+fn open_with_required_cycles(
+    env: &StateMachine,
+    canister: CanisterId,
+    args: HttpStreamOpenArgs,
+) -> u64 {
+    let required = required_cycles(env, canister, &args);
     let reply = call(
-        &env,
+        env,
         canister,
         Method::HttpStreamOpen,
         args.encode(),
         required,
     )
     .unwrap();
-    let stream = HttpStreamOpenResult::decode(&reply).unwrap().stream;
-    answer(&env, stream, data_update(Some(head()), 0, b""));
-    assert!(env.http_stream_slots().is_empty());
+    HttpStreamOpenResult::decode(&reply).unwrap().stream
+}
 
-    env.advance_time(Duration::from_secs(4 * 60));
+/// Opens a stream that can pay for its buffers but cannot fund another slot.
+fn open_unfunded_stream(env: &StateMachine, canister: CanisterId) -> u64 {
+    // The budget left after the first slot pays for 5 minutes of the 64 KiB
+    // inbox, which is about as much as one slot's base fee.
+    let args = HttpStreamOpenArgs {
+        inbox_capacity: Some(64 * 1024),
+        ..open_args(None, true)
+    };
+    let stream = open_with_required_cycles(env, canister, args);
+    answer(env, stream, data_update(Some(head()), 0, b""));
+    // The answered slot is settled a minute later. Its allowance comes back,
+    // but not its base fee, and the inbox has been paid for since.
+    env.advance_time(Duration::from_secs(61));
+    env.tick();
+    env.tick();
+    assert!(env.http_stream_slots().is_empty());
+    stream
+}
+
+#[test]
+fn stream_that_cannot_fund_a_slot_fails() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open_unfunded_stream(&env, canister);
+
+    // The stream has waited a minute for a slot so far.
+    env.advance_time(Duration::from_secs(3 * 60));
     env.tick();
     assert_eq!(
         read(&env, canister, stream, 0).info.status,
@@ -707,19 +804,7 @@ fn stream_that_cannot_fund_a_slot_fails() {
 fn topping_up_the_budget_opens_a_slot() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
-    let args = open_args(None, true);
-    let required = required_cycles(&env, canister, &args);
-    let reply = call(
-        &env,
-        canister,
-        Method::HttpStreamOpen,
-        args.encode(),
-        required,
-    )
-    .unwrap();
-    let stream = HttpStreamOpenResult::decode(&reply).unwrap().stream;
-    answer(&env, stream, data_update(Some(head()), 0, b""));
-    assert!(env.http_stream_slots().is_empty());
+    let stream = open_unfunded_stream(&env, canister);
 
     call(
         &env,
@@ -738,19 +823,78 @@ fn topping_up_the_budget_opens_a_slot() {
 }
 
 #[test]
+fn streams_pay_for_their_buffers() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    // The body is complete, so the stream reserves only its 1 MiB inbox.
+    let stream = open(&env, canister, open_args(None, true));
+    let before = budget(&read(&env, canister, stream, 0).info);
+    env.advance_time(Duration::from_secs(60));
+    env.tick();
+    let after = budget(&read(&env, canister, stream, 0).info);
+    // 1,600 cycles per KiB and second on 13 nodes.
+    assert_eq!(before - after, 1024 * 1_600 * 60);
+}
+
+#[test]
+fn stream_that_cannot_pay_for_its_buffers_fails() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    // The budget pays for the buffers for 5 minutes, beyond the open slot.
+    let stream = open_with_required_cycles(&env, canister, open_args(None, true));
+    env.advance_time(Duration::from_secs(4 * 60));
+    env.tick();
+    assert_eq!(list(&env, canister)[0].status, HttpStreamStatus::Connecting);
+    env.advance_time(Duration::from_secs(2 * 60));
+    env.tick();
+    let result = read(&env, canister, stream, 0);
+    assert_failed(
+        result.info.status,
+        RejectCode::SysTransient,
+        "could not pay for its buffers",
+    );
+}
+
+#[test]
+fn streams_with_a_complete_body_reserve_only_its_bytes() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let args = |body_complete| HttpStreamOpenArgs {
+        inbox_capacity: Some(10 * MIB as u64),
+        outbox_capacity: Some(10 * MIB as u64),
+        ..open_args(None, body_complete)
+    };
+    let try_open = |body_complete| {
+        call(
+            &env,
+            canister,
+            Method::HttpStreamOpen,
+            args(body_complete).encode(),
+            T,
+        )
+    };
+    // Of the 256 MiB a subnet can reserve, 12 streams that reserve a 10 MiB
+    // inbox and a 10 MiB outbox take 240 MiB. Another such stream does not
+    // fit, but one whose body is complete reserves no outbox and does.
+    for _ in 0..12 {
+        try_open(false).unwrap();
+    }
+    let err = try_open(false).unwrap_err();
+    assert!(err.contains("no room for the buffers"), "{err}");
+    try_open(true).unwrap();
+    let err = try_open(true).unwrap_err();
+    assert!(err.contains("no room for the buffers"), "{err}");
+}
+
+#[test]
 fn close_refunds_the_budget() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
     let stream = open(&env, canister, open_args(None, true));
     let balance = env.cycle_balance(canister);
-    call(
-        &env,
-        canister,
-        Method::HttpStreamClose,
-        HttpStreamArgs { stream }.encode(),
-        0,
-    )
-    .unwrap();
+    close(&env, canister, stream);
+    // Closing again, e.g. as a retry, succeeds.
+    close(&env, canister, stream);
     env.tick();
     // The budget minus the open slot's allowance, which is settled later.
     assert!(env.cycle_balance(canister) > balance + 30 * T);
@@ -780,7 +924,37 @@ fn inactive_streams_are_closed() {
 }
 
 #[test]
-fn finished_streams_are_removed_after_a_while() {
+fn finished_streams_are_removed_a_while_after_their_data_is_read() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open(&env, canister, open_args(None, true));
+    answer(
+        &env,
+        stream,
+        HttpStreamUpdate {
+            end: true,
+            ..data_update(Some(head()), 0, b"data")
+        },
+    );
+    // Unread data keeps a finished stream.
+    env.advance_time(Duration::from_secs(6 * 60));
+    env.tick();
+    assert_eq!(read(&env, canister, stream, 0).data, b"data".to_vec());
+
+    // Removal follows 5 minutes after the owner's last call, here the read
+    // that acknowledged the data.
+    env.advance_time(Duration::from_secs(2 * 60));
+    read(&env, canister, stream, 4);
+    env.advance_time(Duration::from_secs(4 * 60));
+    env.tick();
+    assert_eq!(list(&env, canister).len(), 1);
+    env.advance_time(Duration::from_secs(60));
+    env.tick();
+    assert_eq!(list(&env, canister), vec![]);
+}
+
+#[test]
+fn finished_streams_with_unread_data_are_closed_when_inactive() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
     let stream = open(&env, canister, open_args(None, true));
@@ -792,15 +966,12 @@ fn finished_streams_are_removed_after_a_while() {
             ..data_update(Some(head()), 0, b"unread")
         },
     );
-    env.advance_time(Duration::from_secs(4 * 60));
+    env.advance_time(Duration::from_secs(9 * 60));
     env.tick();
-    assert_eq!(
-        read(&env, canister, stream, 0).info.status,
-        HttpStreamStatus::Ended
-    );
+    assert_eq!(list(&env, canister).len(), 1);
     env.advance_time(Duration::from_secs(60));
     env.tick();
-    assert_no_stream(&env, canister, stream);
+    assert_eq!(list(&env, canister), vec![]);
 }
 
 #[test]
