@@ -10480,6 +10480,10 @@ fn update_allocations_of_frozen_canister() {
     .encode();
     test.subnet_message(Method::UpdateSettings, payload)
         .unwrap();
+    assert_lt!(
+        test.canister_state(canister_id).system_state.balance(),
+        test.freezing_threshold(canister_id)
+    );
 
     let memory_usage = test.canister_state(canister_id).memory_usage();
     let balance = test.canister_state(canister_id).system_state.balance();
