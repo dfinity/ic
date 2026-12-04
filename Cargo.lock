@@ -9546,7 +9546,6 @@ dependencies = [
  "ic-types",
  "prost",
  "serde",
- "tempfile",
  "tokio",
  "url",
 ]
