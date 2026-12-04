@@ -363,6 +363,8 @@ impl NodeRegistration {
             } else {
                 self.node_config.registration.node_reward_type.clone()
             },
+            // The node operator sends the request.
+            node_operator_id: None,
 
             // The following fields are unused.
             p2p_flow_endpoints: Default::default(), // unused field
