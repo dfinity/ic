@@ -1185,6 +1185,9 @@ pub(crate) struct BackupWorkingDirectoryStep {
     /// A directory in `rsync` syntax, i.e. `[user@]host:path` on a backup pod,
     /// or a local path.
     pub(crate) destination: String,
+    /// The private key for the SSH connection to `destination`, if not one of
+    /// the keys SSH picks by default.
+    pub(crate) key_file: Option<PathBuf>,
     pub(crate) require_confirmation: bool,
     pub(crate) logger: Logger,
 }
@@ -1200,6 +1203,13 @@ impl BackupWorkingDirectoryStep {
     }
 
     fn command(&self) -> Command {
+        let mut ssh = "ssh -o ForwardAgent=no -o StrictHostKeyChecking=accept-new \
+                       -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15"
+            .to_string();
+        if let Some(key_file) = &self.key_file {
+            // Debug formatting quotes the path, in case it contains spaces.
+            ssh.push_str(&format!(" -i {key_file:?}"));
+        }
         let mut rsync = Command::new("rsync");
         rsync
             .arg("--archive")
@@ -1211,10 +1221,7 @@ impl BackupWorkingDirectoryStep {
             .arg("--partial")
             .arg("--no-g")
             .arg("-e")
-            .arg(
-                "ssh -o ForwardAgent=no -o StrictHostKeyChecking=accept-new \
-                 -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15",
-            )
+            .arg(ssh)
             // The trailing slash copies the contents of the recovery directory
             // rather than the directory itself.
             .arg(format!("{}/", self.recovery_dir.display()))

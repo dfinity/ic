@@ -260,6 +260,7 @@ fn backup_goes_to_a_subdirectory_named_after_the_merge() {
             destination_subnet_id,
             recovery_dir: PathBuf::from("/tmp/recovery"),
             destination: destination.to_string(),
+            key_file: None,
             require_confirmation: false,
             logger: slog::Logger::root(slog::Discard, slog::o!()),
         };
@@ -274,6 +275,7 @@ fn backup_keeps_hard_links_and_neither_forwards_the_agent_nor_skips_host_keys() 
         destination_subnet_id: SubnetId::from(PrincipalId::new_subnet_test_id(2)),
         recovery_dir: PathBuf::from("/tmp/recovery"),
         destination: "backup@[::1]:/backups".to_string(),
+        key_file: Some(PathBuf::from("/tmp/backup key")),
         require_confirmation: false,
         logger: slog::Logger::root(slog::Discard, slog::o!()),
     };
@@ -294,4 +296,5 @@ fn backup_keeps_hard_links_and_neither_forwards_the_agent_nor_skips_host_keys() 
         "{ssh}"
     );
     assert!(!ssh_args.contains(&"-A"), "{ssh}");
+    assert!(ssh.ends_with(r#" -i "/tmp/backup key""#), "{ssh}");
 }
