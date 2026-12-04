@@ -83,7 +83,8 @@ fn remove_oldest_approval(approvals_of_node_operator: &mut BTreeMap<NodeId, Syst
         .map(|(node_id, _expiration)| *node_id);
 
     if let Some(oldest_node_id) = oldest_node_id {
-        let _removed_expiration = approvals_of_node_operator.remove(&oldest_node_id);
+        let removed_expiration = approvals_of_node_operator.remove(&oldest_node_id);
+        debug_assert!(removed_expiration.is_some(), "{oldest_node_id}");
     }
 }
 
