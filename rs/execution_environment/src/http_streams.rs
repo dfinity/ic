@@ -61,8 +61,14 @@ pub(crate) const UNFUNDED_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a stream may go without a read or write by its owner before it is
 /// closed.
 pub(crate) const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// How long an ended or failed stream is kept for its owner to read.
+/// How long an ended or failed stream whose data was acknowledged is kept
+/// after it finished or its owner last read or wrote, whichever is later.
 pub(crate) const FINISHED_RETENTION: Duration = Duration::from_secs(5 * 60);
+/// How often streams pay for the buffer bytes they reserve.
+pub(crate) const BUFFER_FEE_INTERVAL: Duration = Duration::from_secs(10);
+/// How long the budget of a new stream must be able to pay for its buffers,
+/// on top of its first slot.
+pub(crate) const OPEN_BUFFER_FEE_DURATION: Duration = Duration::from_secs(5 * 60);
 /// How many slots in a row may time out before the stream fails.
 pub(crate) const MAX_SLOT_TIMEOUTS: u32 = 3;
 
@@ -106,6 +112,22 @@ impl Env<'_> {
         self.cycles_account_manager.http_request_base_fee(
             NumBytes::from(request_bytes),
             &Replication::NonReplicated(node),
+            cycles_config,
+        )
+    }
+
+    /// The fee for reserving `reserved_bytes` of buffers for `duration`.
+    fn buffer_fee(
+        &self,
+        state: &ReplicatedState,
+        reserved_bytes: u64,
+        duration: Duration,
+    ) -> CompoundCycles<HTTPOutcalls> {
+        let mut cycles_config = state.get_own_subnet_cycles_config();
+        cycles_config.cost_schedule = self.cost_schedule(state);
+        self.cycles_account_manager.http_stream_buffer_fee(
+            NumBytes::from(reserved_bytes),
+            duration,
             cycles_config,
         )
     }
@@ -158,8 +180,21 @@ fn owned_stream(
         .ok_or_else(|| reject(format!("Canister {caller} has no HTTP stream {id}.")))
 }
 
+/// Returns the caller's stream with `tag`, if any.
+fn tagged_stream(state: &ReplicatedState, caller: CanisterId, tag: &[u8]) -> Option<HttpStreamId> {
+    state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .iter()
+        .find(|(_, stream)| stream.owner == caller && stream.tag.as_deref() == Some(tag))
+        .map(|(id, _)| *id)
+}
+
 /// Executes `http_stream_open`, paid with `payment`. On success the payment,
-/// minus the open fee, becomes the stream's budget.
+/// minus the open fee, becomes the stream's budget. If the caller already has
+/// a stream with the given tag, e.g. because the call is a retry, it gets that
+/// stream back, and the payment tops up its budget.
 pub(crate) fn open(
     env: &Env,
     state: &mut ReplicatedState,
@@ -168,6 +203,24 @@ pub(crate) fn open(
     args: HttpStreamOpenArgs,
     rng: &mut dyn Rng,
 ) -> Result<Vec<u8>, UserError> {
+    let time = state.time();
+    if let Some(id) = args
+        .tag
+        .as_deref()
+        .and_then(|tag| tagged_stream(state, caller, tag))
+    {
+        let stream = state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams
+            .get_mut(&id)
+            .expect("the stream exists");
+        stream.budget += payment;
+        stream.last_owner_call = time;
+        open_slot(env, state, id);
+        return Ok(HttpStreamOpenResult { stream: id.get() }.encode());
+    }
+
     let headers = args.headers.get();
     validate_http_headers_and_body(headers, &[]).map_err(UserError::from)?;
     let body = args.body.unwrap_or_default();
@@ -208,11 +261,6 @@ pub(crate) fn open(
         )));
     }
     let reserved: u64 = streams.values().map(HttpStream::reserved_bytes).sum();
-    if reserved + inbox_capacity + outbox_capacity > MAX_RESERVED_BYTES_PER_SUBNET {
-        return Err(reject(
-            "The subnet has no room for the buffers of another HTTP stream.",
-        ));
-    }
     let node = env
         .registry_settings
         .node_ids
@@ -238,16 +286,6 @@ pub(crate) fn open(
             .map(|header| (header.name.len() + header.value.len()) as u64)
             .sum::<u64>()
         + body.len() as u64;
-    let open_fee = env.base_fee(state, request_bytes, node);
-    let (slot_base_fee, slot_allowance) =
-        env.slot_cost(state, node, MAX_SLOT_BYTES.min(inbox_capacity));
-    let required = open_fee.real() + slot_base_fee.real() + slot_allowance;
-    if payment < required {
-        return Err(reject(format!(
-            "http_stream_open was sent with {payment} cycles, but {required} cycles are required."
-        )));
-    }
-
     let request = Arc::new(HttpStreamRequest {
         url: args.url,
         method: args.method.into(),
@@ -259,19 +297,36 @@ pub(crate) fn open(
                 .collect(),
         ),
     });
-    let stream = HttpStream::new(
+    let mut stream = HttpStream::new(
         caller,
         owner_version,
         args.tag,
         node,
         request,
-        state.time(),
+        time,
         inbox_capacity,
         outbox_capacity,
         body,
         args.body_complete,
-        payment - open_fee.real(),
+        Cycles::zero(),
     );
+    if reserved + stream.reserved_bytes() > MAX_RESERVED_BYTES_PER_SUBNET {
+        return Err(reject(
+            "The subnet has no room for the buffers of another HTTP stream.",
+        ));
+    }
+
+    let open_fee = env.base_fee(state, request_bytes, node);
+    let (slot_base_fee, slot_allowance) =
+        env.slot_cost(state, node, MAX_SLOT_BYTES.min(inbox_capacity));
+    let buffer_fee = env.buffer_fee(state, stream.reserved_bytes(), OPEN_BUFFER_FEE_DURATION);
+    let required = open_fee.real() + slot_base_fee.real() + slot_allowance + buffer_fee.real();
+    if payment < required {
+        return Err(reject(format!(
+            "http_stream_open was sent with {payment} cycles, but {required} cycles are required."
+        )));
+    }
+    stream.budget = payment - open_fee.real();
     observe_consumed_cycles(state, caller, open_fee.nominal());
     let id = state
         .metadata
@@ -305,7 +360,12 @@ pub(crate) fn read(
 ) -> Result<Vec<u8>, UserError> {
     let time = state.time();
     let stream = owned_stream(state, caller, args.stream)?;
-    let head = stream.head().cloned();
+    // The owner has the head once it acknowledges body bytes.
+    let head = if args.ack == 0 {
+        stream.head().cloned()
+    } else {
+        None
+    };
     // The data has to fit into the reply next to the head and the rest.
     let empty_reply = HttpStreamReadResult {
         head: head.clone(),
@@ -327,14 +387,8 @@ pub(crate) fn read(
         })?;
     stream.budget += payment;
     stream.last_owner_call = time;
-    let mut info = info(stream);
-    // Acknowledging all data of a finished stream removes it.
-    if !stream.is_running() && stream.all_acknowledged() && stream.slot.is_none() {
-        info.budget = candid::Nat::from(0_u8);
-        remove(state, HttpStreamId::from(args.stream));
-    } else {
-        open_slot(env, state, HttpStreamId::from(args.stream));
-    }
+    let info = info(stream);
+    open_slot(env, state, HttpStreamId::from(args.stream));
     Ok(HttpStreamReadResult {
         head,
         offset,
@@ -354,15 +408,12 @@ pub(crate) fn write(
 ) -> Result<Vec<u8>, UserError> {
     let time = state.time();
     let stream = owned_stream(state, caller, args.stream)?;
-    if !stream.is_running() {
-        return Err(reject(format!(
-            "HTTP stream {} is no longer running.",
-            args.stream
-        )));
-    }
     stream
         .write(args.offset, &args.data, args.complete)
         .map_err(|err| match err {
+            WriteError::Finished => {
+                reject(format!("HTTP stream {} is no longer running.", args.stream))
+            }
             WriteError::Gap { written } => reject(format!(
                 "The write is at offset {}, but only {written} request body bytes were written.",
                 args.offset
@@ -383,17 +434,26 @@ pub(crate) fn write(
     Ok(response)
 }
 
-/// Executes `http_stream_close`, refunding the stream's budget. An open slot
-/// stays until its update or timeout arrives, which is then discarded; its
-/// unspent allowance goes to the owner.
+/// Executes `http_stream_close`, refunding the stream's budget. Closing a
+/// stream the caller does not have, e.g. one it closed before, succeeds. An
+/// open slot stays until its update or timeout arrives, which is then
+/// discarded; its unspent allowance goes to the owner.
 pub(crate) fn close(
     state: &mut ReplicatedState,
     caller: CanisterId,
     args: HttpStreamArgs,
-) -> Result<Vec<u8>, UserError> {
-    owned_stream(state, caller, args.stream)?;
-    remove(state, HttpStreamId::from(args.stream));
-    Ok(EmptyBlob.encode())
+) -> Vec<u8> {
+    let id = HttpStreamId::from(args.stream);
+    let owned = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .get(&id)
+        .is_some_and(|stream| stream.owner == caller);
+    if owned {
+        remove(state, id);
+    }
+    EmptyBlob.encode()
 }
 
 /// Executes `http_stream_list`: the caller's streams.
@@ -606,12 +666,50 @@ fn code_replaced_since(state: &ReplicatedState, canister: CanisterId, version: u
         })
 }
 
+/// Charges stream `id` for the buffer bytes it reserved since it last paid. A
+/// stream whose budget cannot pay drops its buffers, so that it reserves
+/// nothing more, and fails if it has not failed yet.
+fn charge_buffer_fee(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: Time) {
+    let stream = &state.metadata.subnet_call_context_manager.http_streams[&id];
+    let owner = stream.owner;
+    let fee = env.buffer_fee(
+        state,
+        stream.reserved_bytes(),
+        time.saturating_duration_since(stream.fees_paid_until),
+    );
+    let stream = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams
+        .get_mut(&id)
+        .expect("the stream exists");
+    stream.fees_paid_until = time;
+    if fee.real() > stream.budget {
+        stream.drop_buffers();
+        if !matches!(stream.status, HttpStreamStatus::Failed(_)) {
+            stream.finish(
+                HttpStreamStatus::Failed(HttpStreamFailure {
+                    code: RejectCode::SysTransient as u32,
+                    message: "The stream's budget could not pay for its buffers.".to_string(),
+                }),
+                time,
+            );
+        }
+        return;
+    }
+    stream.budget -= fee.real();
+    observe_consumed_cycles(state, owner, fee.nominal());
+}
+
 /// Upkeep of all streams, once per round:
 ///  - closes the streams of owners that were deleted or stopped, or whose
 ///    code was removed or replaced other than by an upgrade, of owners that
 ///    did not read or write for [`INACTIVITY_TIMEOUT`], and of nodes that left
 ///    the subnet;
-///  - removes streams [`FINISHED_RETENTION`] after they ended or failed;
+///  - removes ended and failed streams whose data the owner acknowledged,
+///    [`FINISHED_RETENTION`] after they finished or the owner last read or
+///    wrote, whichever is later;
+///  - every [`BUFFER_FEE_INTERVAL`], charges streams for their buffers;
 ///  - opens slots for running streams that have none, e.g. after a refund
 ///    topped up their budget;
 ///  - fails streams that waited too long for their budget to fund a slot.
@@ -638,12 +736,18 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
         };
         let inactive = time.saturating_duration_since(stream.last_owner_call) >= INACTIVITY_TIMEOUT;
         let node_left = !env.registry_settings.node_ids.contains(&stream.node);
-        let expired = stream
-            .finished_at
-            .is_some_and(|finished| time.saturating_duration_since(finished) >= FINISHED_RETENTION);
+        let expired = stream.finished_at.is_some_and(|finished| {
+            stream.all_acknowledged()
+                && time.saturating_duration_since(finished.max(stream.last_owner_call))
+                    >= FINISHED_RETENTION
+        });
+        let fee_due = time.saturating_duration_since(stream.fees_paid_until) >= BUFFER_FEE_INTERVAL;
         if owner_gone || inactive || node_left || expired {
             remove(state, id);
             continue;
+        }
+        if fee_due {
+            charge_buffer_fee(env, state, id, time);
         }
         open_slot(env, state, id);
         let stream = state

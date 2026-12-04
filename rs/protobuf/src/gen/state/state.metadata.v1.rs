@@ -382,6 +382,8 @@ pub struct HttpStream {
     pub owner_version: u64,
     #[prost(bytes = "vec", optional, tag = "24")]
     pub tag: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(uint64, tag = "25")]
+    pub fees_paid_until_nanos: u64,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReshareChainKeyContext {

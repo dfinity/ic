@@ -383,6 +383,29 @@ pub fn max_stream_slot_usage_fee(
     )
 }
 
+// ============================ Stream buffer fee ============================
+
+/// What an HTTP stream pays per KiB of buffer it reserves and per second, on a
+/// subnet of the reference size; the fee scales with the subnet size. On 13
+/// nodes, reserving the 256 MiB that all streams of a subnet can reserve costs
+/// about 1.5T cycles an hour.
+const STREAM_BUFFER_FEE_PER_KIB_SECOND: u128 = 1_600;
+
+/// The fee for reserving `reserved_bytes` of HTTP stream buffers for
+/// `duration`, on the subnet described by `subnet_cycles_config`.
+pub fn stream_buffer_fee(
+    reserved_bytes: NumBytes,
+    duration: Duration,
+    subnet_cycles_config: CyclesAccountManagerSubnetConfig,
+) -> CompoundCycles<HTTPOutcalls> {
+    let amount = reserved_bytes.get() as u128
+        * STREAM_BUFFER_FEE_PER_KIB_SECOND
+        * duration.as_nanos()
+        * subnet_cycles_config.subnet_size as u128
+        / (1024 * 1_000_000_000 * subnet_cycles_config.reference_subnet_size.max(1) as u128);
+    CompoundCycles::new(Cycles::new(amount), subnet_cycles_config.cost_schedule)
+}
+
 // =============================== Initial spent ===============================
 
 /// Computes the collective initial spent cycles for a fully-replicated (or
@@ -1686,5 +1709,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stream_buffer_fee_scales_with_bytes_time_and_subnet_size() {
+        let config = |subnet_size, cost_schedule| {
+            CyclesAccountManagerSubnetConfig::new(subnet_size, cost_schedule, 13)
+        };
+        let normal = CanisterCyclesCostSchedule::Normal;
+        let fee = |bytes: u64, secs: u64, subnet_size| {
+            stream_buffer_fee(
+                NumBytes::from(bytes),
+                Duration::from_secs(secs),
+                config(subnet_size, normal),
+            )
+            .real()
+        };
+        let mib = 1024 * 1024;
+        // 1 MiB for an hour, and the whole 256 MiB a subnet can reserve.
+        assert_eq!(fee(mib, 3600, 13), Cycles::new(5_898_240_000));
+        assert_eq!(fee(256 * mib, 3600, 13), Cycles::new(1_509_949_440_000));
+        assert_eq!(fee(mib, 3600, 26), Cycles::new(2 * 5_898_240_000));
+        assert_eq!(fee(mib, 0, 13), Cycles::zero());
+
+        let free = stream_buffer_fee(
+            NumBytes::from(mib),
+            Duration::from_secs(3600),
+            config(13, CanisterCyclesCostSchedule::Free),
+        );
+        assert_eq!(free.real(), Cycles::zero());
+        assert_eq!(free.nominal().get(), 5_898_240_000);
     }
 }

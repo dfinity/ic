@@ -68,6 +68,8 @@ pub struct HttpStream {
     pub last_owner_call: Time,
     /// Since when the stream has been waiting for its budget to fund a slot.
     pub unfunded_since: Option<Time>,
+    /// Until when the stream paid for the buffer bytes it reserves.
+    pub fees_paid_until: Time,
     /// When the stream ended or failed.
     pub finished_at: Option<Time>,
 }
@@ -79,8 +81,28 @@ pub enum WriteError {
     Gap { written: u64 },
     /// The body was completed before.
     Complete,
+    /// The stream ended or failed.
+    Finished,
     /// The new bytes do not fit into the outbox.
     Full { free: u64 },
+}
+
+/// Bytes appended to a buffer are merged into its last chunk while the merged
+/// chunk stays within this size, so that any two neighboring chunks hold more
+/// than this together. That bounds the number of chunks a buffer has.
+const MERGED_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Appends `data` to `buffer`, merging small chunks.
+fn append(buffer: &mut VecDeque<Bytes>, data: &[u8]) {
+    match buffer.back_mut() {
+        Some(last) if last.len() + data.len() <= MERGED_CHUNK_BYTES => {
+            let mut merged = Vec::with_capacity(last.len() + data.len());
+            merged.extend_from_slice(last);
+            merged.extend_from_slice(data);
+            *last = Bytes::from(merged);
+        }
+        _ => buffer.push_back(Bytes::copy_from_slice(data)),
+    }
 }
 
 impl HttpStream {
@@ -126,6 +148,7 @@ impl HttpStream {
             slot_timeouts: 0,
             last_owner_call: opened_at,
             unfunded_since: None,
+            fees_paid_until: opened_at,
             finished_at: None,
         }
     }
@@ -195,9 +218,28 @@ impl HttpStream {
         self.outbox.iter()
     }
 
-    /// The buffer bytes the stream reserves.
+    /// The buffer bytes the stream reserves. A running stream reserves its
+    /// inbox capacity and its outbox capacity, or only the request bytes it
+    /// holds once the request body is complete. A finished stream reserves
+    /// only the bytes it holds.
     pub fn reserved_bytes(&self) -> u64 {
-        self.inbox_capacity + self.outbox_capacity
+        let outbox_bytes = self.written - self.sent;
+        if !self.is_running() {
+            self.inbox_bytes() + outbox_bytes
+        } else if self.body_complete {
+            self.inbox_capacity + outbox_bytes
+        } else {
+            self.inbox_capacity + self.outbox_capacity
+        }
+    }
+
+    /// Drops the response head and all buffered bytes.
+    pub fn drop_buffers(&mut self) {
+        self.head = None;
+        self.inbox.clear();
+        self.acknowledged = self.received;
+        self.outbox.clear();
+        self.sent = self.written;
     }
 
     /// Whether the owner acknowledged everything that was received.
@@ -237,8 +279,17 @@ impl HttpStream {
 
     /// Accepts `data` written at body offset `offset`: bytes past the end of
     /// the body written so far are appended if they fit, and bytes already
-    /// written are taken as a repeat. `complete` ends the body.
+    /// written are taken as a repeat. `complete` ends the body. A repeat is
+    /// accepted even after the body was completed or the stream finished.
     pub fn write(&mut self, offset: u64, data: &[u8], complete: bool) -> Result<(), WriteError> {
+        if !self.is_running() {
+            let repeat = offset.saturating_add(data.len() as u64) <= self.written;
+            return if repeat {
+                Ok(())
+            } else {
+                Err(WriteError::Finished)
+            };
+        }
         if offset > self.written {
             return Err(WriteError::Gap {
                 written: self.written,
@@ -258,7 +309,7 @@ impl HttpStream {
             });
         }
         if !new.is_empty() {
-            self.outbox.push_back(Bytes::copy_from_slice(new));
+            append(&mut self.outbox, new);
             self.written += new.len() as u64;
         }
         self.body_complete = complete;
@@ -303,7 +354,7 @@ impl HttpStream {
             self.status = HttpStreamStatus::Open;
         }
         if !data.is_empty() {
-            self.inbox.push_back(Bytes::copy_from_slice(data));
+            append(&mut self.inbox, data);
             self.received += data.len() as u64;
         }
         self.acknowledge_sent(update.sent);
@@ -402,6 +453,7 @@ impl HttpStream {
             unfunded_since_nanos: self
                 .unfunded_since
                 .map(|time| time.as_nanos_since_unix_epoch()),
+            fees_paid_until_nanos: self.fees_paid_until.as_nanos_since_unix_epoch(),
             finished_at_nanos: self
                 .finished_at
                 .map(|time| time.as_nanos_since_unix_epoch()),
@@ -498,6 +550,7 @@ impl HttpStream {
                 unfunded_since: stream
                     .unfunded_since_nanos
                     .map(Time::from_nanos_since_unix_epoch),
+                fees_paid_until: Time::from_nanos_since_unix_epoch(stream.fees_paid_until_nanos),
                 finished_at: stream
                     .finished_at_nanos
                     .map(Time::from_nanos_since_unix_epoch),
@@ -619,6 +672,7 @@ mod tests {
         stream.write(8, b"rld!", true).unwrap();
         assert_eq!(stream.write(12, b"?", false), Err(WriteError::Complete));
         assert_eq!(outbox(&stream), b"hello world!");
+        assert_eq!(stream.outbox().count(), 1);
         let sent = HttpStreamUpdate {
             sent: 7,
             ..Default::default()
@@ -631,6 +685,94 @@ mod tests {
             ..Default::default()
         };
         assert!(stream.apply(too_much, time(8)).is_err());
+    }
+
+    #[test]
+    fn finished_streams_accept_only_repeated_writes() {
+        let mut stream = stream();
+        stream.finish(HttpStreamStatus::Ended, time(8));
+        stream.write(0, b"hello", false).unwrap();
+        stream.write(3, b"lo", true).unwrap();
+        assert_eq!(stream.write(3, b"lo!", false), Err(WriteError::Finished));
+        assert_eq!(stream.write(9, b"x", false), Err(WriteError::Finished));
+        assert_eq!(stream.written(), 5);
+        assert!(!stream.body_complete);
+    }
+
+    #[test]
+    fn small_chunks_are_merged() {
+        let mut stream = HttpStream::new(
+            canister_test_id(1),
+            0,
+            None,
+            node_test_id(2),
+            stream().request,
+            time(7),
+            1 << 20,
+            1 << 20,
+            vec![],
+            false,
+            Cycles::new(0),
+        );
+        stream.apply(update(Some(head()), 0, b""), time(8)).unwrap();
+        // 1,000 updates of 100 bytes take two chunks: 655 of them fill the
+        // first one up to 64 KiB.
+        for i in 0..1_000 {
+            stream
+                .apply(update(None, i * 100, &[1; 100]), time(8))
+                .unwrap();
+        }
+        // A large update is not merged into the last chunk.
+        stream
+            .apply(update(None, 100_000, &[2; 70_000]), time(8))
+            .unwrap();
+        assert_eq!(stream.to_proto(HttpStreamId::from(1)).inbox.len(), 3);
+        let (offset, data) = stream.read(0, u64::MAX).unwrap();
+        assert_eq!(offset, 0);
+        assert_eq!(data, [vec![1; 100_000], vec![2; 70_000]].concat());
+
+        for i in 0..1_000 {
+            stream.write(i * 10, &[3; 10], false).unwrap();
+        }
+        assert_eq!(stream.outbox().count(), 1);
+        assert_eq!(outbox(&stream), vec![3; 10_000]);
+    }
+
+    #[test]
+    fn streams_reserve_their_capacity_while_they_run() {
+        let mut stream = stream();
+        // Inbox and outbox capacity, while the request body can grow.
+        assert_eq!(stream.reserved_bytes(), 100 + 50);
+        stream
+            .apply(update(Some(head()), 0, b"abc"), time(8))
+            .unwrap();
+        assert_eq!(stream.reserved_bytes(), 100 + 50);
+
+        // Once the body is complete, only the request bytes it still holds.
+        stream.write(5, b"!", true).unwrap();
+        assert_eq!(stream.reserved_bytes(), 100 + 6);
+        let sent = HttpStreamUpdate {
+            offset: 3,
+            sent: 4,
+            ..Default::default()
+        };
+        stream.apply(sent, time(8)).unwrap();
+        assert_eq!(stream.reserved_bytes(), 100 + 2);
+
+        // Once finished, only the bytes it holds: the head, the unacknowledged
+        // data and the unsent request bytes.
+        stream.finish(HttpStreamStatus::Ended, time(9));
+        assert_eq!(stream.reserved_bytes(), 22 + 3 + 2);
+        stream.read(3, 0).unwrap();
+        assert_eq!(stream.reserved_bytes(), 22 + 2);
+
+        stream.drop_buffers();
+        assert_eq!(stream.reserved_bytes(), 0);
+        assert_eq!(stream.head(), None);
+        assert!(stream.all_acknowledged());
+        assert_eq!(stream.outbox().count(), 0);
+        // Repeats of written bytes are still recognized.
+        stream.write(0, b"hello!", true).unwrap();
     }
 
     #[test]
@@ -660,6 +802,7 @@ mod tests {
         stream.slot = Some(CallbackId::from(9));
         stream.slot_timeouts = 2;
         stream.unfunded_since = Some(time(11));
+        stream.fees_paid_until = time(12);
         let id = HttpStreamId::from(3);
 
         let (decoded_id, decoded) = HttpStream::from_proto(stream.to_proto(id)).unwrap();
