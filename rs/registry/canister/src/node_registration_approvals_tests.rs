@@ -92,15 +92,18 @@ fn test_approving_one_too_many_drops_oldest_approval() {
     // Step 2: Run the code under test.
     approve_node_registration(node_operator(1), new_node, now);
 
-    // Step 3: Verify results. Only node 0, the oldest, is dropped.
+    // Step 3: Verify results. Node 0, the oldest, is dropped.
     assert_eq!(
         get_node_registration_approval_expiration_time(node_operator(1), node(0)),
         None,
     );
+
+    // Other approvals are intact.
     assert_eq!(
         get_node_registration_approval_expiration_time(node_operator(1), node(1)),
         Some(start + Duration::from_secs(1) + APPROVAL_LIFETIME),
     );
+    // Especially the newest one.
     assert_eq!(
         get_node_registration_approval_expiration_time(node_operator(1), new_node),
         Some(now + APPROVAL_LIFETIME),
