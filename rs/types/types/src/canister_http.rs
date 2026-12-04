@@ -81,9 +81,9 @@ use strum_macros::{EnumCount, EnumIter};
 mod stream;
 
 pub use stream::{
-    HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamIdTag, HttpStreamRequest, HttpStreamSync,
-    HttpStreamUpdate, MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES, MAX_HTTP_STREAMS_PER_SUBNET,
-    head_bytes,
+    HTTP_STREAM_HEADER_OVERHEAD_BYTES, HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamIdTag,
+    HttpStreamRequest, HttpStreamSync, HttpStreamUpdate, MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES,
+    MAX_HTTP_STREAMS_PER_SUBNET, head_bytes,
 };
 
 /// Time after which a response is considered timed out and a timeout error will be returned to execution
@@ -1769,6 +1769,18 @@ mod tests {
         );
         let late = CoarseTime::from_secs_since_unix_epoch(1_000);
         assert_eq!(with_deadline(late).effective_deadline(), protocol_timeout);
+
+        // A slot of an HTTP stream times out 5 minutes after it was opened.
+        let slot = CanisterHttpRequestContext {
+            kind: CanisterHttpContextKind::StreamSlot {
+                stream: HttpStreamId::from(1),
+            },
+            ..with_deadline(NO_DEADLINE)
+        };
+        assert_eq!(
+            slot.effective_deadline(),
+            time + Duration::from_secs(5 * 60)
+        );
     }
 
     #[test]

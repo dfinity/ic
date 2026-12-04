@@ -2,6 +2,7 @@ use crate::metrics::Metrics;
 use crate::stream::StreamSessions;
 use candid::{Decode, Encode};
 use ic_error_types::{RejectCode, UserError};
+use ic_http_endpoints_async_utils::TaskGroup;
 use ic_https_outcalls_pricing::{
     AdapterLimits, BudgetTracker, MAX_RESPONSE_TIME, NetworkUsage, PricingError, PricingFactory,
 };
@@ -69,6 +70,11 @@ impl NonBlockingChannel<CanisterHttpRequest> for BrokenCanisterHttpClient {
 
 impl CanisterHttpClient for BrokenCanisterHttpClient {}
 
+/// Opens a channel to the HTTPS outcalls adapter with a connection of its own,
+/// made on first use, whose tasks run in the given group: aborting the group
+/// closes the connection.
+pub type ConnectToAdapter = Arc<dyn Fn(TaskGroup) -> Channel + Send + Sync>;
+
 /// The interface provides two non-blocking function - "send" and "try_receive".
 /// Slots of HTTP streams are handed to the sessions of their streams.
 pub struct CanisterHttpAdapterClientImpl {
@@ -98,9 +104,10 @@ impl CanisterHttpAdapterClientImpl {
         let (tx, rx) = channel(inflight_requests);
         let metrics = Metrics::new(&metrics_registry);
         let pricing_factory = PricingFactory::new(&metrics_registry, log.clone());
+        let shared = grpc_channel.clone();
         let streams = StreamSessions::new(
             rt_handle.clone(),
-            grpc_channel.clone(),
+            Arc::new(move |_| shared.clone()),
             tx.clone(),
             pricing_factory.clone(),
             log.clone(),
@@ -130,6 +137,17 @@ impl CanisterHttpAdapterClientImpl {
     pub fn without_response_time_charge(mut self) -> Self {
         self.charged_response_time = Some(Duration::ZERO);
         self.streams.charge_response_time(Duration::ZERO);
+        self
+    }
+
+    /// Gives the session of each HTTP stream a channel from `connect`, with a
+    /// connection of its own, instead of the channel that outcalls share.
+    ///
+    /// HTTP/2 limits the bytes in flight per connection as well as per call,
+    /// and a session slows its stream down by not reading. On a shared
+    /// connection, a few slow streams would hold up every outcall and stream.
+    pub fn with_session_channels(mut self, connect: ConnectToAdapter) -> Self {
+        self.streams.connect_with(connect);
         self
     }
 }

@@ -245,7 +245,8 @@ message HttpStream {
   uint64 last_owner_call_nanos = 20;
   optional uint64 unfunded_since_nanos = 21;
   optional uint64 finished_at_nanos = 22;
-  uint64 owner_version = 23;
+  // How many changes the owner's canister history had recorded at open.
+  uint64 owner_changes = 23;
   optional bytes tag = 24;
   uint64 fees_paid_until_nanos = 25;
 }

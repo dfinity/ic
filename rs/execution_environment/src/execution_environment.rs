@@ -788,6 +788,7 @@ impl ExecutionEnvironment {
                         cycles_account_manager: &self.cycles_account_manager,
                         own_subnet_type: self.own_subnet_type,
                         registry_settings,
+                        enabled: self.http_streams_enabled(&state),
                     };
                     http_streams::apply_update(
                         &env,
@@ -4990,7 +4991,14 @@ impl ExecutionEnvironment {
         state
     }
 
-    /// Executes one of the HTTP stream methods.
+    /// Whether HTTP streams are turned on: the feature flag is enabled, and so
+    /// are HTTP outcalls on this subnet.
+    fn http_streams_enabled(&self, state: &ReplicatedState) -> bool {
+        self.config.http_streams == FlagStatus::Enabled && state.subnet_features().http_requests
+    }
+
+    /// Executes one of the HTTP stream methods. While streams are turned off,
+    /// none can be opened, but the methods work on the streams that exist.
     fn execute_http_stream_method(
         &self,
         method: Ic00Method,
@@ -4999,8 +5007,8 @@ impl ExecutionEnvironment {
         registry_settings: &RegistryExecutionSettings,
         rng: &mut dyn Rng,
     ) -> ExecuteSubnetMessageResult {
-        if self.config.http_streams != FlagStatus::Enabled || !state.subnet_features().http_requests
-        {
+        let enabled = self.http_streams_enabled(state);
+        if !enabled && method == Ic00Method::HttpStreamOpen {
             return ExecuteSubnetMessageResult::Finished {
                 response: Err(UserError::new(
                     ErrorCode::CanisterContractViolation,
@@ -5017,6 +5025,7 @@ impl ExecutionEnvironment {
             cycles_account_manager: &self.cycles_account_manager,
             own_subnet_type: self.own_subnet_type,
             registry_settings,
+            enabled,
         };
         // Decodes the arguments, refunding the payment if they are invalid.
         macro_rules! decode {
@@ -5095,6 +5104,7 @@ impl ExecutionEnvironment {
             cycles_account_manager: &self.cycles_account_manager,
             own_subnet_type: self.own_subnet_type,
             registry_settings,
+            enabled: self.http_streams_enabled(state),
         };
         http_streams::maintain(&env, state);
     }

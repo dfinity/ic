@@ -1,16 +1,24 @@
 //! The HTTP sessions of the streams this node runs.
 //!
 //! Each stream has a session task that holds an `HttpsStream` call to the
-//! adapter. The task passes request body bytes from the outbox to the adapter
-//! and buffers what the adapter reports back: the response head, response body
-//! bytes, how much of the request body was sent, and the end or an error. When
-//! the stream's slot arrives, the task answers it with an [`HttpStreamUpdate`]
-//! as soon as it has anything to report that the state does not show yet, or
-//! with an empty one after [`HEARTBEAT_INTERVAL`] so that the slot does not
+//! adapter, on a connection of its own. The task passes request body bytes
+//! from the outbox to the adapter and buffers what the adapter reports back:
+//! the response head, response body bytes, how much of the request body was
+//! sent, and the end or an error. When the stream's slot arrives, the task
+//! answers it with an [`HttpStreamUpdate`] as soon as it has anything to
+//! report that the state does not show yet, or with an empty one
+//! [`HEARTBEAT_INTERVAL`] after the slot was opened, so that the slot does not
 //! time out. It keeps response bytes and the head until the state shows them
 //! received, so an update whose slot timed out is sent again.
+//!
+//! A node runs sessions only for streams opened after it started. It may have
+//! sent the request of an older stream before it restarted, and the response
+//! of that session is lost, so the stream fails. A session also fails its
+//! stream if the state shows progress the session did not report.
+use crate::client::ConnectToAdapter;
 use futures::stream::unfold;
 use ic_error_types::RejectCode;
+use ic_http_endpoints_async_utils::{AbortTasksOnDrop, TaskGroup};
 use ic_https_outcalls_pricing::{NetworkUsage, PricingFactory};
 use ic_https_outcalls_service::{
     CanisterHttpErrorKind, HttpHeader, HttpMethod, HttpsStreamClientMessage, HttpsStreamOpen,
@@ -20,7 +28,7 @@ use ic_https_outcalls_service::{
 use ic_logger::{ReplicaLogger, info};
 use ic_management_canister_types_private::{HttpHeader as StreamHeader, HttpStreamHead};
 use ic_types::{
-    NumBytes,
+    NumBytes, Time,
     canister_http::{
         CanisterHttpMethod, CanisterHttpPaymentReceipt, CanisterHttpReject, CanisterHttpRequest,
         CanisterHttpResponse, CanisterHttpResponseContent, HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId,
@@ -39,7 +47,7 @@ use tokio::{
     sync::{Notify, mpsc},
     time::{Instant, sleep_until},
 };
-use tonic::{Streaming, transport::Channel};
+use tonic::Streaming;
 
 /// How long a slot waits when there is nothing to report before it is
 /// answered with an empty update, well within the 5 minutes after which an
@@ -54,37 +62,45 @@ type Answer = (CanisterHttpResponse, CanisterHttpPaymentReceipt);
 /// The sessions of the streams this node runs.
 pub(crate) struct StreamSessions {
     rt_handle: Handle,
-    grpc_channel: Channel,
+    /// Opens the channel of a new session.
+    connect: ConnectToAdapter,
     responses: mpsc::Sender<Answer>,
     pricing_factory: PricingFactory,
     log: ReplicaLogger,
     /// The response time to charge instead of the time a slot actually
     /// waited, if any.
     charged_response_time: Option<Duration>,
+    /// When this node started running sessions.
+    started_at: Time,
     sessions: Mutex<BTreeMap<HttpStreamId, Arc<SessionHandle>>>,
 }
 
 impl StreamSessions {
     pub(crate) fn new(
         rt_handle: Handle,
-        grpc_channel: Channel,
+        connect: ConnectToAdapter,
         responses: mpsc::Sender<Answer>,
         pricing_factory: PricingFactory,
         log: ReplicaLogger,
     ) -> Self {
         Self {
             rt_handle,
-            grpc_channel,
+            connect,
             responses,
             pricing_factory,
             log,
             charged_response_time: None,
+            started_at: ic_types::time::current_time(),
             sessions: Mutex::new(BTreeMap::new()),
         }
     }
 
     pub(crate) fn charge_response_time(&mut self, response_time: Duration) {
         self.charged_response_time = Some(response_time);
+    }
+
+    pub(crate) fn connect_with(&mut self, connect: ConnectToAdapter) {
+        self.connect = connect;
     }
 
     /// Opens sessions for new streams, passes the rest on to their sessions
@@ -107,13 +123,10 @@ impl StreamSessions {
             let handle = Arc::new(SessionHandle::default());
             sessions.insert(stream.id, Arc::clone(&handle));
             let session = Session::new(self, &stream, handle);
-            if stream.made_progress {
-                // The stream got past opening, but this node has no session for
-                // it, e.g. because it restarted. It cannot be resumed.
+            if stream.opened_at < self.started_at {
                 info!(
                     self.log,
-                    "No session for HTTP stream {}, which already made progress; failing it.",
-                    stream.id
+                    "HTTP stream {} was opened before this node started; failing it.", stream.id
                 );
                 self.rt_handle.spawn(session.run_lost());
             } else {
@@ -187,7 +200,25 @@ impl SessionHandle {
 /// A slot waiting to be answered.
 struct OpenSlot {
     request: CanisterHttpRequest,
+    /// When this node got the slot, from when the slot's time is charged.
     since: Instant,
+    /// When the slot is answered at the latest: [`HEARTBEAT_INTERVAL`] after
+    /// it was opened, as far as the state the slot came with shows.
+    heartbeat_at: Instant,
+}
+
+impl OpenSlot {
+    fn new(request: CanisterHttpRequest) -> Self {
+        let since = Instant::now();
+        let age = request
+            .dispatch_time
+            .saturating_duration_since(request.context.time);
+        Self {
+            request,
+            since,
+            heartbeat_at: since + HEARTBEAT_INTERVAL.saturating_sub(age),
+        }
+    }
 }
 
 impl OpenSlot {
@@ -204,7 +235,7 @@ impl OpenSlot {
 struct Session {
     id: HttpStreamId,
     handle: Arc<SessionHandle>,
-    grpc_channel: Channel,
+    connect: ConnectToAdapter,
     responses: mpsc::Sender<Answer>,
     pricing_factory: PricingFactory,
     log: ReplicaLogger,
@@ -228,6 +259,15 @@ struct Session {
     inbox_capacity: u64,
     inbox_free: u64,
     slot: Option<OpenSlot>,
+    /// The most this session reported: whether it reported the head, the
+    /// response body bytes up to the end of the data it reported, and the
+    /// request body bytes sent. The state cannot show more, unless another
+    /// session reported on the stream.
+    reported_head: bool,
+    reported_received: u64,
+    reported_sent: u64,
+    /// Whether the state showed progress this session did not report.
+    lost: bool,
 }
 
 impl Session {
@@ -235,7 +275,7 @@ impl Session {
         Self {
             id: stream.id,
             handle,
-            grpc_channel: sessions.grpc_channel.clone(),
+            connect: Arc::clone(&sessions.connect),
             responses: sessions.responses.clone(),
             pricing_factory: sessions.pricing_factory.clone(),
             log: sessions.log.clone(),
@@ -252,7 +292,19 @@ impl Session {
             inbox_capacity: stream.inbox_capacity,
             inbox_free: stream.inbox_free,
             slot: None,
+            reported_head: false,
+            reported_received: 0,
+            reported_sent: 0,
+            lost: false,
         }
+    }
+
+    /// Whether the state, as `sync` shows it, has progress this session did
+    /// not report.
+    fn shows_unreported_progress(&self, sync: &HttpStreamSync) -> bool {
+        (sync.head_received && !self.reported_head)
+            || sync.received > self.reported_received
+            || sync.sent > self.reported_sent
     }
 
     /// Takes over what was handed over since the last time. Returns false
@@ -260,16 +312,14 @@ impl Session {
     fn take_handover(&mut self, body: &mut VecDeque<Vec<u8>>) -> bool {
         let mut handover = self.handle.handover.lock().unwrap();
         if let Some(slot) = handover.slot.take() {
-            self.slot = Some(OpenSlot {
-                request: slot,
-                since: Instant::now(),
-            });
+            self.slot = Some(OpenSlot::new(slot));
         }
         if handover.closed {
             return false;
         }
         body.extend(handover.body.drain(..));
         if let Some(sync) = handover.sync.take() {
+            self.lost |= self.shows_unreported_progress(&sync);
             self.inbox_capacity = sync.inbox_capacity;
             self.inbox_free = sync.inbox_free;
             self.body_complete = sync.body_complete;
@@ -321,6 +371,9 @@ impl Session {
 
     /// Runs the stream's HTTP session until the stream is gone from the state.
     async fn run(mut self, stream: HttpStreamSync) {
+        if self.shows_unreported_progress(&stream) {
+            return self.run_lost().await;
+        }
         let (to_adapter, outbound) = mpsc::channel(ADAPTER_MESSAGES);
         // The body so far goes with the request head, so that a complete body
         // is sent with its length.
@@ -350,7 +403,11 @@ impl Session {
         let outbound = unfold(outbound, |mut outbound| async move {
             outbound.recv().await.map(|message| (message, outbound))
         });
-        let mut client = HttpsOutcallsServiceClient::new(self.grpc_channel.clone());
+        // The session's connection is closed when it ends, even if the adapter
+        // does not read the request body bytes still on their way.
+        let tasks = TaskGroup::new(Handle::current());
+        let close_connection = AbortTasksOnDrop(tasks.clone());
+        let mut client = HttpsOutcallsServiceClient::new((self.connect)(tasks));
         let mut inbound: Option<Streaming<HttpsStreamServerMessage>> =
             match client.https_stream(outbound).await {
                 Ok(response) => Some(response.into_inner()),
@@ -367,14 +424,21 @@ impl Session {
             };
 
         while self.take_handover(&mut body) {
+            if self.lost {
+                info!(
+                    self.log,
+                    "The state shows progress of HTTP stream {} that this node did not report; \
+                     failing it.",
+                    self.id
+                );
+                drop((client, to_adapter, inbound, close_connection));
+                return self.run_lost().await;
+            }
             self.answer_if_due().await;
             let receiving = inbound.is_some() && self.can_buffer();
             let forwarding =
                 adapter_takes_body && (!body.is_empty() || (self.body_complete && !body_end_sent));
-            let heartbeat = self
-                .slot
-                .as_ref()
-                .map(|slot| slot.since + HEARTBEAT_INTERVAL);
+            let heartbeat = self.slot.as_ref().map(|slot| slot.heartbeat_at);
             tokio::select! {
                 _ = self.handle.notify.notified() => {}
                 permit = to_adapter.reserve(), if forwarding => {
@@ -417,8 +481,8 @@ impl Session {
             }
         }
         self.answer_closed().await;
-        // Dropping `to_adapter` and `inbound` ends the call to the adapter,
-        // which closes the connection to the server.
+        // Dropping `close_connection` closes the connection to the adapter,
+        // which ends the call and the adapter's connection to the server.
     }
 
     /// Whether to read more from the adapter: at most an inbox worth of the
@@ -491,7 +555,9 @@ impl Session {
     }
 
     /// Answers the open slot if there is anything to report that the state
-    /// does not show yet, or if the slot waited for [`HEARTBEAT_INTERVAL`].
+    /// does not show yet, or once the slot is [`HEARTBEAT_INTERVAL`] old. An
+    /// error is reported after the data and the head before it, so that a
+    /// full inbox does not turn every slot into an empty update.
     async fn answer_if_due(&mut self) {
         let Some(slot) = &self.slot else {
             return;
@@ -511,13 +577,15 @@ impl Session {
         // bigger.
         let too_small = (encoded_size(&with_head) + self.data.len() as u64) > max_bytes
             && self.inbox_free > max_bytes;
-        let due = self.error.is_some()
+        let reportable_error =
+            self.error.is_some() && self.data.is_empty() && self.unreported_head().is_none();
+        let due = reportable_error
             || (self.unreported_head().is_some() && head_fits)
             || reportable_data
             || self.sent > self.sent_in_state
             || (self.end && self.data.is_empty())
             || too_small
-            || slot.since.elapsed() >= HEARTBEAT_INTERVAL;
+            || Instant::now() >= slot.heartbeat_at;
         if !due {
             return;
         }
@@ -535,7 +603,7 @@ impl Session {
 
     /// Answers `slot` with an update that reports as much as fits. The data
     /// stays buffered until the state shows it received.
-    fn update(&self, slot: OpenSlot) -> Answer {
+    fn update(&mut self, slot: OpenSlot) -> Answer {
         let max_bytes = slot.max_bytes();
         let mut update = HttpStreamUpdate {
             head: self.unreported_head().cloned(),
@@ -555,6 +623,11 @@ impl Session {
             update.data = self.data[..take].to_vec();
             update.end = self.end && take == self.data.len();
         }
+        self.reported_head |= update.head.is_some();
+        self.reported_received = self
+            .reported_received
+            .max(update.offset + update.data.len() as u64);
+        self.reported_sent = self.reported_sent.max(update.sent);
         let content = update.encode();
         // The allowance covers a slot's whole lifetime. An answer given later
         // arrives after the slot timed out and is dropped.
@@ -648,7 +721,7 @@ mod tests {
     use super::*;
     use ic_https_outcalls_pricing::fees::max_stream_slot_usage_fee;
     use ic_https_outcalls_service::{
-        HttpsOutcallRequest, HttpsOutcallResult, HttpsStreamHead,
+        CanisterHttpError, HttpsOutcallRequest, HttpsOutcallResult, HttpsStreamHead,
         https_outcalls_service_server::{HttpsOutcallsService, HttpsOutcallsServiceServer},
     };
     use ic_logger::replica_logger::no_op_logger;
@@ -664,7 +737,10 @@ mod tests {
         messages::CallbackId,
     };
     use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
-    use std::sync::Arc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::sync::mpsc::{Receiver, Sender, channel};
     use tonic::{
         Request, Response, Status,
@@ -673,6 +749,7 @@ mod tests {
     use tower::service_fn;
 
     /// An adapter whose streams send `messages` and then stay open.
+    #[derive(Clone)]
     struct ScriptedAdapter {
         messages: Vec<HttpsStreamServerMessage>,
     }
@@ -703,34 +780,103 @@ mod tests {
         }
     }
 
-    async fn serve(adapter: ScriptedAdapter) -> Channel {
-        let (client, server) = tokio::io::duplex(1 << 16);
-        tokio::spawn(async move {
-            Server::builder()
-                .add_service(HttpsOutcallsServiceServer::new(adapter))
-                .serve_with_incoming(futures::stream::iter(vec![Ok::<_, std::io::Error>(server)]))
-                .await
-        });
-        let mut client = Some(client);
-        Endpoint::try_from("http://[::]:50051")
-            .unwrap()
-            .connect_with_connector(service_fn(move |_: Uri| {
-                let client = client.take();
-                async move {
-                    client
-                        .map(hyper_util::rt::TokioIo::new)
-                        .ok_or_else(|| std::io::Error::other("Client already taken"))
-                }
-            }))
-            .await
-            .unwrap()
+    /// The server end of an in-memory connection, which counts the connections
+    /// that are open.
+    struct CountedConnection {
+        io: tokio::io::DuplexStream,
+        open: Arc<AtomicUsize>,
     }
 
-    fn sessions(channel: Channel) -> (StreamSessions, Receiver<Answer>) {
+    impl Drop for CountedConnection {
+        fn drop(&mut self) {
+            self.open.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl tonic::transport::server::Connected for CountedConnection {
+        type ConnectInfo = ();
+
+        fn connect_info(&self) -> Self::ConnectInfo {}
+    }
+
+    impl tokio::io::AsyncRead for CountedConnection {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+        }
+    }
+
+    impl tokio::io::AsyncWrite for CountedConnection {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+        }
+
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+        }
+    }
+
+    /// Serves `adapter` on a new in-memory connection for every channel that
+    /// the returned function opens, and counts the connections that are open
+    /// in `connections`.
+    fn serve_counting(adapter: ScriptedAdapter, connections: Arc<AtomicUsize>) -> ConnectToAdapter {
+        Arc::new(move |tasks: TaskGroup| {
+            connections.fetch_add(1, Ordering::SeqCst);
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let server = CountedConnection {
+                io: server,
+                open: Arc::clone(&connections),
+            };
+            let adapter = adapter.clone();
+            tokio::spawn(async move {
+                Server::builder()
+                    .add_service(HttpsOutcallsServiceServer::new(adapter))
+                    .serve_with_incoming(futures::stream::iter(vec![Ok::<_, std::io::Error>(
+                        server,
+                    )]))
+                    .await
+            });
+            let mut client = Some(client);
+            Endpoint::try_from("http://[::]:50051")
+                .unwrap()
+                .executor(tasks)
+                .connect_with_connector_lazy(service_fn(move |_: Uri| {
+                    let client = client.take();
+                    async move {
+                        client
+                            .map(hyper_util::rt::TokioIo::new)
+                            .ok_or_else(|| std::io::Error::other("Client already taken"))
+                    }
+                }))
+        })
+    }
+
+    fn serve(adapter: ScriptedAdapter) -> ConnectToAdapter {
+        serve_counting(adapter, Arc::new(AtomicUsize::new(0)))
+    }
+
+    fn sessions(connect: ConnectToAdapter) -> (StreamSessions, Receiver<Answer>) {
         let (responses, receiver) = channel_for_responses();
         let sessions = StreamSessions::new(
             Handle::current(),
-            channel,
+            connect,
             responses,
             PricingFactory::new(&MetricsRegistry::new(), no_op_logger()),
             no_op_logger(),
@@ -744,7 +890,8 @@ mod tests {
 
     const STREAM: u64 = 3;
 
-    fn sync(made_progress: bool) -> HttpStreamSync {
+    /// A sync of the stream, opened before the node started or after.
+    fn sync(opened_before_start: bool) -> HttpStreamSync {
         HttpStreamSync {
             id: HttpStreamId::from(STREAM),
             request: Arc::new(HttpStreamRequest {
@@ -752,7 +899,11 @@ mod tests {
                 method: CanisterHttpMethod::POST,
                 headers: Arc::new(vec![]),
             }),
-            made_progress,
+            opened_at: if opened_before_start {
+                Time::from_nanos_since_unix_epoch(0)
+            } else {
+                ic_types::time::current_time()
+            },
             head_received: false,
             received: 0,
             sent: 0,
@@ -862,7 +1013,7 @@ mod tests {
 
     #[tokio::test]
     async fn slots_report_what_the_adapter_delivers() {
-        let (sessions, mut responses) = sessions(serve(delivering_adapter()).await);
+        let (sessions, mut responses) = sessions(serve(delivering_adapter()));
         sessions.sync(vec![sync(false)]);
         let (head, data, sent) = run_to_end(&sessions, &mut responses).await;
         assert_eq!(head.unwrap().status, 200);
@@ -872,7 +1023,7 @@ mod tests {
 
     #[tokio::test]
     async fn data_is_reported_again_until_the_state_has_it() {
-        let (sessions, mut responses) = sessions(serve(delivering_adapter()).await);
+        let (sessions, mut responses) = sessions(serve(delivering_adapter()));
         sessions.sync(vec![sync(false)]);
         // Wait until the end has arrived and is reported.
         let first = loop {
@@ -900,7 +1051,7 @@ mod tests {
 
     #[tokio::test]
     async fn slots_of_a_lost_session_are_rejected() {
-        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
         sessions.sync(vec![sync(true)]);
         sessions.slot(HttpStreamId::from(STREAM), slot(1));
         let (response, receipt) = responses.recv().await.unwrap();
@@ -913,7 +1064,7 @@ mod tests {
 
     #[tokio::test]
     async fn slots_of_unknown_streams_are_rejected() {
-        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
         sessions.slot(HttpStreamId::from(STREAM), slot(1));
         let (response, _) = responses.recv().await.unwrap();
         let CanisterHttpResponseContent::Reject(reject) = response.content else {
@@ -924,7 +1075,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn slot_held_when_the_stream_is_closed_is_answered_at_once() {
-        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
         let mut quiet = sync(false);
         quiet.outbox.clear();
         sessions.sync(vec![quiet]);
@@ -943,7 +1094,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn quiet_stream_answers_its_slot_after_the_heartbeat_interval() {
-        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }).await);
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
         let mut quiet = sync(false);
         quiet.outbox.clear();
         // The inbox is full, so the slot takes no data and the allowance
@@ -967,5 +1118,171 @@ mod tests {
             HttpStreamUpdate::decode(&content).unwrap(),
             HttpStreamUpdate::default()
         );
+    }
+
+    #[tokio::test]
+    async fn each_session_has_a_connection_of_its_own() {
+        let connections = Arc::new(AtomicUsize::new(0));
+        let (sessions, mut responses) = sessions(serve_counting(
+            delivering_adapter(),
+            Arc::clone(&connections),
+        ));
+        let other = HttpStreamId::from(STREAM + 1);
+        sessions.sync(vec![
+            sync(false),
+            HttpStreamSync {
+                id: other,
+                ..sync(false)
+            },
+        ]);
+        for (stream, id) in [(HttpStreamId::from(STREAM), 1), (other, 2)] {
+            sessions.slot(stream, slot(id));
+            let (response, _) = responses.recv().await.unwrap();
+            assert!(
+                matches!(response.content, CanisterHttpResponseContent::Success(_)),
+                "{response:?}"
+            );
+        }
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+    }
+
+    /// A session that ends closes its connection, also when the adapter does
+    /// not read the request body bytes still on their way, which would keep
+    /// the call, and so the connection, open.
+    #[tokio::test]
+    async fn a_session_that_ends_closes_its_connection() {
+        let connections = Arc::new(AtomicUsize::new(0));
+        let (sessions, _responses) = sessions(serve_counting(
+            ScriptedAdapter { messages: vec![] },
+            Arc::clone(&connections),
+        ));
+        // More body bytes than the adapter takes without reading them.
+        let mut upload = sync(false);
+        upload.outbox = vec![1; 4 << 20];
+        upload.body_complete = false;
+        sessions.sync(vec![upload]);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while connections.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        sessions.sync(vec![]);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while connections.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the connection of the session stayed open");
+    }
+
+    #[tokio::test]
+    async fn progress_the_session_did_not_report_fails_the_stream() {
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
+        let mut quiet = sync(false);
+        quiet.outbox.clear();
+        sessions.sync(vec![quiet.clone()]);
+        // The state shows a head that this session never reported, e.g. one
+        // that the node reported before it restarted.
+        sessions.sync(vec![HttpStreamSync {
+            head_received: true,
+            ..quiet
+        }]);
+        sessions.slot(HttpStreamId::from(STREAM), slot(1));
+        let (response, receipt) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Reject(reject) = response.content else {
+            panic!("expected a reject");
+        };
+        assert!(reject.message.contains("lost the session"), "{reject:?}");
+        assert_eq!(receipt.spent, Cycles::zero());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_waits_for_the_data_before_it() {
+        use https_stream_server_message::Message;
+        let adapter = ScriptedAdapter {
+            messages: vec![
+                message(Message::Head(HttpsStreamHead {
+                    status: 200,
+                    headers: vec![],
+                })),
+                message(Message::Data(b"0123456789".to_vec())),
+                message(Message::Error(CanisterHttpError {
+                    kind: CanisterHttpErrorKind::Connection as i32,
+                    message: "reset".to_string(),
+                })),
+            ],
+        };
+        let (sessions, mut responses) = sessions(serve(adapter));
+        let full = HttpStreamSync {
+            outbox: vec![],
+            inbox_capacity: 1_000,
+            inbox_free: 0,
+            ..sync(false)
+        };
+        sessions.sync(vec![full.clone()]);
+        // The inbox is full, so the slot takes nothing, and it waits instead of
+        // being answered with an empty update right away.
+        let mut empty = slot(1);
+        empty.context.max_response_bytes = Some(NumBytes::from(0));
+        sessions.slot(HttpStreamId::from(STREAM), empty);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(60), responses.recv())
+                .await
+                .is_err()
+        );
+
+        // Once the owner read, the head and the data go first, then the error.
+        let read = HttpStreamSync {
+            inbox_free: 1_000,
+            ..full.clone()
+        };
+        sessions.sync(vec![read.clone()]);
+        sessions.slot(HttpStreamId::from(STREAM), slot(2));
+        let (response, _) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Success(content) = response.content else {
+            panic!("unexpected reject {:?}", response.content);
+        };
+        let update = HttpStreamUpdate::decode(&content).unwrap();
+        assert_eq!(update.head.unwrap().status, 200);
+        assert_eq!(update.data, b"0123456789");
+        sessions.sync(vec![HttpStreamSync {
+            head_received: true,
+            received: 10,
+            ..read
+        }]);
+        sessions.slot(HttpStreamId::from(STREAM), slot(3));
+        let (response, _) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Reject(reject) = response.content else {
+            panic!("expected a reject");
+        };
+        assert_eq!(reject.message, "reset");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn heartbeat_counts_from_when_the_slot_was_opened() {
+        let (sessions, mut responses) = sessions(serve(ScriptedAdapter { messages: vec![] }));
+        let mut quiet = sync(false);
+        quiet.outbox.clear();
+        sessions.sync(vec![quiet]);
+        // The slot was opened 3 minutes before the state this node got it from.
+        let mut old = slot(1);
+        old.dispatch_time = old.context.time + Duration::from_secs(3 * 60);
+        let start = Instant::now();
+        sessions.slot(HttpStreamId::from(STREAM), old);
+        let (response, _) = responses.recv().await.unwrap();
+        let waited = start.elapsed();
+        assert!(
+            waited >= Duration::from_secs(60) && waited < Duration::from_secs(61),
+            "{waited:?}"
+        );
+        assert!(matches!(
+            response.content,
+            CanisterHttpResponseContent::Success(_)
+        ));
     }
 }

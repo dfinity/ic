@@ -2,33 +2,38 @@ mod client;
 mod metrics;
 mod stream;
 
-pub use crate::client::CanisterHttpAdapterClientImpl;
+pub use crate::client::{CanisterHttpAdapterClientImpl, ConnectToAdapter};
 
 use crate::client::BrokenCanisterHttpClient;
 use ic_adapter_metrics_client::AdapterMetrics;
 use ic_config::adapters::AdaptersConfig;
-use ic_http_endpoints_async_utils::ExecuteOnTokioRuntime;
+use ic_http_endpoints_async_utils::{ExecuteOnTokioRuntime, TaskGroup};
 use ic_interfaces::{
     canister_http::CanisterHttpClient, execution_environment::TransformExecutionService,
 };
 use ic_logger::{ReplicaLogger, error, info};
 use ic_metrics::MetricsRegistry;
-use std::convert::TryFrom;
+use std::{convert::TryFrom, sync::Arc};
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Uri};
 use tower::service_fn;
 
-/// Channel to connect to the HTTPS outcalls adapter, or `None` if none is
-/// configured.
-///
-/// Lazy and independent of the client, so that other components that need the
-/// adapter can share one connection wherever they are constructed.
+/// How to reach the HTTPS outcalls adapter: a channel that outcalls share, and
+/// a way to open channels of their own for the sessions of HTTP streams.
+#[derive(Clone)]
+pub struct AdapterChannels {
+    pub shared: Channel,
+    pub connect: ConnectToAdapter,
+}
+
+/// Channels to the HTTPS outcalls adapter, or `None` if none is configured.
+/// They connect lazily, on first use.
 pub fn setup_canister_http_channel(
     rt_handle: tokio::runtime::Handle,
     metrics_registry: &MetricsRegistry,
     adapter_config: &AdaptersConfig,
     log: &ReplicaLogger,
-) -> Option<Channel> {
+) -> Option<AdapterChannels> {
     let uds_path = match &adapter_config.https_outcalls_uds_path {
         None => {
             error!(
@@ -57,16 +62,25 @@ pub fn setup_canister_http_channel(
         }
     };
 
-    let endpoint = endpoint.executor(ExecuteOnTokioRuntime(rt_handle.clone()));
-    let channel = endpoint.connect_with_connector_lazy(service_fn(move |_: Uri| {
+    let channel = move |endpoint: Endpoint| {
         let uds_path = uds_path.clone();
-        async move {
-            // Connect to a Uds socket
-            Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
-                UnixStream::connect(uds_path).await?,
-            ))
-        }
-    }));
+        endpoint.connect_with_connector_lazy(service_fn(move |_: Uri| {
+            let uds_path = uds_path.clone();
+            async move {
+                // Connect to a Uds socket
+                Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
+                    UnixStream::connect(uds_path).await?,
+                ))
+            }
+        }))
+    };
+    let shared = channel(
+        endpoint
+            .clone()
+            .executor(ExecuteOnTokioRuntime(rt_handle.clone())),
+    );
+    let connect: ConnectToAdapter =
+        Arc::new(move |tasks: TaskGroup| channel(endpoint.clone().executor(tasks)));
 
     // Register canister http adapter metrics with replica metrics. The adapter exposes a
     // UDS metrics endpoint that can be scraped by the replica process.
@@ -78,28 +92,31 @@ pub fn setup_canister_http_channel(
         ));
     }
 
-    Some(channel)
+    Some(AdapterChannels { shared, connect })
 }
 
-/// The client that consensus uses to make HTTP outcalls. A `channel` of `None`
-/// yields one that reports a broken connection for every request.
+/// The client that consensus uses to make HTTP outcalls. `channels` of `None`
+/// yield one that reports a broken connection for every request.
 pub fn setup_canister_http_client(
     rt_handle: tokio::runtime::Handle,
-    channel: Option<Channel>,
+    channels: Option<AdapterChannels>,
     transform_handler: TransformExecutionService,
     max_canister_http_requests_in_flight: usize,
     metrics_registry: &MetricsRegistry,
     log: ReplicaLogger,
 ) -> Box<dyn CanisterHttpClient> {
-    match channel {
+    match channels {
         None => Box::new(BrokenCanisterHttpClient {}),
-        Some(channel) => Box::new(CanisterHttpAdapterClientImpl::new(
-            rt_handle,
-            channel,
-            transform_handler,
-            max_canister_http_requests_in_flight,
-            metrics_registry.clone(),
-            log,
-        )),
+        Some(channels) => Box::new(
+            CanisterHttpAdapterClientImpl::new(
+                rt_handle,
+                channels.shared,
+                transform_handler,
+                max_canister_http_requests_in_flight,
+                metrics_registry.clone(),
+                log,
+            )
+            .with_session_channels(channels.connect),
+        ),
     }
 }

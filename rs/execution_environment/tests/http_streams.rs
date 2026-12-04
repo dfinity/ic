@@ -6,17 +6,17 @@ use ic_config::{
 };
 use ic_error_types::{ErrorCode, RejectCode};
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, EmptyBlob, HTTP_STREAM_TAG_MAX_SIZE, HttpHeader, HttpMethod,
-    HttpStreamArgs, HttpStreamHead, HttpStreamInfo, HttpStreamListEntry, HttpStreamOpenArgs,
-    HttpStreamOpenResult, HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus,
-    HttpStreamWriteArgs, IC_00, Method, Payload,
+    BoundedHttpHeaders, CanisterHttpRequestArgs, EmptyBlob, HTTP_STREAM_TAG_MAX_SIZE, HttpHeader,
+    HttpMethod, HttpStreamArgs, HttpStreamHead, HttpStreamInfo, HttpStreamListEntry,
+    HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs, HttpStreamReadResult,
+    HttpStreamStatus, HttpStreamWriteArgs, IC_00, Method, Payload,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_state_machine_tests::{
     PayloadBuilder, StateMachine, StateMachineBuilder, StateMachineConfig,
 };
 use ic_types::{
-    CanisterId,
+    CanisterId, PrincipalId,
     canister_http::{
         CanisterHttpContextKind, CanisterHttpRequestContext, HTTP_STREAM_SLOT_TIMEOUT,
         HttpStreamId, HttpStreamUpdate, Replication,
@@ -31,19 +31,22 @@ use std::time::Duration;
 const T: u128 = 1_000_000_000_000;
 const MIB: usize = 1024 * 1024;
 
+fn config(execution_config: ExecutionConfig) -> StateMachineConfig {
+    StateMachineConfig::new(SubnetConfig::new(SubnetType::Application), execution_config)
+}
+
+fn env_with(execution_config: ExecutionConfig) -> StateMachine {
+    StateMachineBuilder::new()
+        .with_config(Some(config(execution_config)))
+        .with_subnet_type(SubnetType::Application)
+        .build()
+}
+
 fn env(http_streams: FlagStatus) -> StateMachine {
-    let subnet_type = SubnetType::Application;
-    let execution_config = ExecutionConfig {
+    env_with(ExecutionConfig {
         http_streams,
         ..Default::default()
-    };
-    StateMachineBuilder::new()
-        .with_config(Some(StateMachineConfig::new(
-            SubnetConfig::new(subnet_type),
-            execution_config,
-        )))
-        .with_subnet_type(subnet_type)
-        .build()
+    })
 }
 
 fn universal_canister(env: &StateMachine) -> CanisterId {
@@ -212,8 +215,8 @@ fn head() -> HttpStreamHead {
     }
 }
 
-/// The inbox bytes `head()` takes.
-const HEAD_BYTES: u64 = 12 + 17;
+/// The inbox bytes `head()` takes: its name and value, and 32 bytes.
+const HEAD_BYTES: u64 = 12 + 17 + 32;
 
 fn data_update(head: Option<HttpStreamHead>, offset: u64, data: &[u8]) -> HttpStreamUpdate {
     HttpStreamUpdate {
@@ -269,7 +272,9 @@ fn stream_delivers_response_and_sends_request_body() {
     let (_, context) = slot(&env, stream);
     assert_eq!(context.max_response_bytes.unwrap().get(), MIB as u64);
     assert!(matches!(context.replication, Replication::NonReplicated(_)));
-    assert_eq!(context.url, "https://example.com/events");
+    // The node takes the request from the stream, not from the slot.
+    assert!(context.url.is_empty());
+    assert!(context.headers.is_empty());
 
     // Nothing arrived yet.
     let result = read(&env, canister, stream, 0);
@@ -851,7 +856,7 @@ fn stream_that_cannot_pay_for_its_buffers_fails() {
     assert_failed(
         result.info.status,
         RejectCode::SysTransient,
-        "could not pay for its buffers",
+        "could not pay its fees",
     );
 }
 
@@ -1016,4 +1021,132 @@ fn ingress_cannot_open_streams() {
         )
         .unwrap_err();
     assert_eq!(err.code(), ErrorCode::CanisterRejectedMessage);
+}
+
+#[test]
+fn body_bytes_cost_nothing_at_open() {
+    // Request body bytes are paid for by the call that carries them, at open
+    // as in a write.
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    assert_eq!(
+        required_cycles(&env, canister, &open_args(Some(vec![1; 100]), false)),
+        required_cycles(&env, canister, &open_args(None, false))
+    );
+}
+
+#[test]
+fn a_node_reject_before_the_slot_timeout_fails_the_stream() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open(&env, canister, open_args(None, true));
+    let (slot, _) = slot(&env, stream);
+    // Well within the slot's 5 minutes, so not a timeout.
+    env.advance_time(Duration::from_secs(2 * 60));
+    env.execute_payload(PayloadBuilder::new().http_response_failure(
+        slot,
+        RejectCode::SysTransient,
+        "Connection reset",
+    ));
+    assert_failed(
+        read(&env, canister, stream, 0).info.status,
+        RejectCode::SysTransient,
+        "Connection reset",
+    );
+    assert!(env.http_stream_slots().is_empty());
+}
+
+#[test]
+fn slots_do_not_count_against_the_outcall_limit() {
+    let env = env_with(ExecutionConfig {
+        http_streams: FlagStatus::Enabled,
+        max_canister_http_requests_in_flight: 1,
+        ..Default::default()
+    });
+    let canister = universal_canister(&env);
+    open(&env, canister, open_args(None, true));
+    assert_eq!(env.http_stream_slots().len(), 1);
+
+    let args = CanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: None,
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        is_replicated: None,
+        pricing_version: None,
+    };
+    let payload = wasm()
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            call_args().other_side(args.encode()),
+            Cycles::new(T),
+        )
+        .build();
+    env.send_ingress(PrincipalId::new_anonymous(), canister, "update", payload);
+    env.tick();
+    env.tick();
+    assert_eq!(env.canister_http_request_contexts().len(), 1);
+}
+
+#[test]
+fn finished_streams_pay_for_their_place() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open(&env, canister, open_args(None, true));
+    answer(
+        &env,
+        stream,
+        HttpStreamUpdate {
+            end: true,
+            ..data_update(Some(head()), 0, b"")
+        },
+    );
+    // The answered slot's allowance comes back a minute later.
+    env.advance_time(Duration::from_secs(61));
+    env.tick();
+    env.tick();
+    let before = budget(&read(&env, canister, stream, 0).info);
+    env.advance_time(Duration::from_secs(60));
+    env.tick();
+    let after = budget(&read(&env, canister, stream, 0).info);
+    // 425,000 cycles per second for the place, and 1,600 per KiB and second
+    // for the head the stream holds, on 13 nodes.
+    let place = 425_000 * 60;
+    let buffers = HEAD_BYTES as u128 * 1_600 * 60 / 1024;
+    assert_eq!(before - after, place + buffers);
+}
+
+#[test]
+fn turning_streams_off_fails_running_ones_and_keeps_the_methods() {
+    let env = env(FlagStatus::Enabled);
+    let canister = universal_canister(&env);
+    let stream = open(&env, canister, open_args(None, true));
+    env.checkpointed_tick();
+    let env = env.restart_node_with_config(config(ExecutionConfig {
+        http_streams: FlagStatus::Disabled,
+        ..Default::default()
+    }));
+    env.tick();
+
+    // No stream can be opened, but the ones there can be read and closed.
+    let err = call(
+        &env,
+        canister,
+        Method::HttpStreamOpen,
+        open_args(None, true).encode(),
+        50 * T,
+    )
+    .unwrap_err();
+    assert!(err.contains("not enabled"), "{err}");
+    assert_failed(
+        read(&env, canister, stream, 0).info.status,
+        RejectCode::SysTransient,
+        "turned off",
+    );
+    assert_eq!(list(&env, canister).len(), 1);
+    close(&env, canister, stream);
+    assert_eq!(list(&env, canister), vec![]);
 }

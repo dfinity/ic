@@ -303,7 +303,9 @@ pub(crate) fn deliver_canister_http_spent(
             {
                 let context = entry.remove();
                 // The refund is final, and every replica's own report covered it.
-                metrics.observe_refunds(STATUS_COMPLETE, &context.refund_status);
+                if context.kind == CanisterHttpContextKind::Outcall {
+                    metrics.observe_refunds(STATUS_COMPLETE, &context.refund_status);
+                }
             }
         }
     }
@@ -357,7 +359,9 @@ pub(crate) fn refund_timed_out_canister_http_contexts(
         } else {
             STATUS_COMPLETE
         };
-        metrics.observe_refunds(status, &context.refund_status);
+        if context.kind == CanisterHttpContextKind::Outcall {
+            metrics.observe_refunds(status, &context.refund_status);
+        }
     }
 
     apply_accounting(state, accounting);

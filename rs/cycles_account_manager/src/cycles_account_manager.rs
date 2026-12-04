@@ -1441,6 +1441,16 @@ impl CyclesAccountManager {
         )
     }
 
+    /// Returns the fee for keeping an HTTP stream that ended or failed for
+    /// `duration`.
+    pub fn http_stream_place_fee(
+        &self,
+        duration: Duration,
+        subnet_cycles_config: CyclesAccountManagerSubnetConfig,
+    ) -> CompoundCycles<HTTPOutcalls> {
+        ic_https_outcalls_pricing::fees::stream_place_fee(duration, subnet_cycles_config)
+    }
+
     /// Returns the estimated total fee for an HTTP outcall with the given parameters,
     /// including both the base fee and the usage fee.
     pub fn http_request_fee_v2(
