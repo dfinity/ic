@@ -41,7 +41,7 @@ pub(crate) fn approve_node_registration(
         let is_renewal = approvals_of_node_operator.contains_key(&node_id);
         let is_full = approvals_of_node_operator.len() >= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR;
         if !is_renewal && is_full {
-            remove_oldest_approval(approvals_of_node_operator);
+            remove_earliest_expiring_approval(approvals_of_node_operator);
         }
 
         let _previous_expiration =
@@ -73,8 +73,10 @@ pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, n
     });
 }
 
-/// All approvals last equally long, so the oldest one expires first.
-fn remove_oldest_approval(approvals_of_node_operator: &mut BTreeMap<NodeId, SystemTime>) {
+/// All approvals last equally long, so this removes the oldest one.
+fn remove_earliest_expiring_approval(
+    approvals_of_node_operator: &mut BTreeMap<NodeId, SystemTime>,
+) {
     let oldest_node_id = approvals_of_node_operator
         // A linear scan is fine: there are at most
         // MAX_OPEN_APPROVALS_PER_NODE_OPERATOR entries.
