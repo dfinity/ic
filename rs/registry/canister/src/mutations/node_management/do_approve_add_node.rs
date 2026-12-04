@@ -32,6 +32,7 @@ impl Registry {
         };
         let node_id = NodeId::from(node_id);
 
+        // Authorize caller.
         get_node_operator_record(self, caller_id).map_err(|err| {
             format!("{LOG_PREFIX}do_approve_add_node: Aborting node approval: {err}")
         })?;
