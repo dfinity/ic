@@ -44,6 +44,7 @@ use std::{
     fmt::Debug,
     iter::Peekable,
     net::{IpAddr, Ipv6Addr},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -185,6 +186,12 @@ pub struct SubnetMergingArgs {
     /// skipped.
     #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub backup_destination: Option<String>,
+
+    /// The private key for the SSH connection to the backup destination. If
+    /// missing, SSH picks the operator's keys as usual, e.g. from the SSH
+    /// agent.
+    #[clap(long)]
+    pub backup_key_file: Option<PathBuf>,
 
     /// How long to wait for the subnet that is cooling down to become ready to
     /// be merged, in seconds.
@@ -664,6 +671,7 @@ impl SubnetMerging {
             destination_subnet_id: self.params.destination_subnet_id,
             recovery_dir: self.recovery.recovery_dir.clone(),
             destination,
+            key_file: self.params.backup_key_file.clone(),
             require_confirmation: self.recovery.ssh_confirmation,
             logger: self.recovery.logger.clone(),
         })
@@ -1044,6 +1052,7 @@ mod tests {
             source_node: Some(DataLocation::Remote("::1".parse().unwrap())),
             destination_node: Some(DataLocation::Local),
             backup_destination: Some("backup@[::1]:/backups".to_string()),
+            backup_key_file: Some(PathBuf::from("/tmp/backup_key")),
             merge_ready_timeout_secs: 2400,
             halt_timeout_secs: 123,
             registry_timeout_secs: 3600,
