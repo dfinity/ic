@@ -250,6 +250,7 @@ use slog::{Logger, info};
 use std::{
     collections::BTreeSet,
     net::IpAddr,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -921,9 +922,12 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
 
 /// Step 24: check that `BackupWorkingDirectory` copied every file in the
 /// recovery directory of the tool, with the same size, to the subdirectory of
-/// the backup directory named after the merge.
+/// the backup directory named after the merge, and kept the hard links between
+/// the merged checkpoint and the downloaded ones.
 fn check_recovery_dir_backed_up(env: &TestEnv, context: &Context<'_>) {
-    fn files(root: &Path) -> BTreeSet<(PathBuf, u64)> {
+    /// The relative path, size and whether it is hard-linked of every file
+    /// under `root`.
+    fn files(root: &Path) -> BTreeSet<(PathBuf, u64, bool)> {
         let mut files = BTreeSet::new();
         let mut dirs = vec![root.to_path_buf()];
         while let Some(dir) = dirs.pop() {
@@ -936,7 +940,7 @@ fn check_recovery_dir_backed_up(env: &TestEnv, context: &Context<'_>) {
                     dirs.push(path);
                 } else {
                     let relative = path.strip_prefix(root).unwrap().to_path_buf();
-                    files.insert((relative, metadata.len()));
+                    files.insert((relative, metadata.len(), metadata.nlink() > 1));
                 }
             }
         }
@@ -952,8 +956,13 @@ fn check_recovery_dir_backed_up(env: &TestEnv, context: &Context<'_>) {
     assert!(
         recovered
             .iter()
-            .any(|(path, _)| path == Path::new("merged.manifest")),
+            .any(|(path, _, _)| path == Path::new("merged.manifest")),
         "{} holds no merged.manifest",
+        recovery_dir.display(),
+    );
+    assert!(
+        recovered.iter().any(|(_, _, hard_linked)| *hard_linked),
+        "{} holds no hard-linked file",
         recovery_dir.display(),
     );
     assert_eq!(

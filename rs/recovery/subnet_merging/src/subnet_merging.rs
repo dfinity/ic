@@ -177,10 +177,12 @@ pub struct SubnetMergingArgs {
     pub destination_node: Option<DataLocation>,
 
     /// The directory the recovery directory of the tool is backed up to before
-    /// the destination subnet is unhalted, in rsync syntax: `[user@]host:path` on a backup pod,
-    /// or a local path. The backup goes to a subdirectory named after the two
-    /// subnets. Remote access uses SSH with the operator's own keys. Asked for
-    /// if missing, unless prompts are skipped.
+    /// the destination subnet is unhalted, in rsync syntax: `[user@]host:path`
+    /// on a backup pod, or a local path. The backup goes to a subdirectory
+    /// named after the two subnets. Remote access uses SSH with the operator's
+    /// own keys, without forwarding the SSH agent, and checks the host key
+    /// (accepting it on first use). Asked for if missing, unless prompts are
+    /// skipped.
     #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub backup_destination: Option<String>,
 

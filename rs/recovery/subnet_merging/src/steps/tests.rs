@@ -266,3 +266,32 @@ fn backup_goes_to_a_subdirectory_named_after_the_merge() {
         assert_eq!(step.target(), format!("backup@[::1]:/backups/{expected}"));
     }
 }
+
+#[test]
+fn backup_keeps_hard_links_and_neither_forwards_the_agent_nor_skips_host_keys() {
+    let step = BackupWorkingDirectoryStep {
+        source_subnet_id: SubnetId::from(PrincipalId::new_subnet_test_id(1)),
+        destination_subnet_id: SubnetId::from(PrincipalId::new_subnet_test_id(2)),
+        recovery_dir: PathBuf::from("/tmp/recovery"),
+        destination: "backup@[::1]:/backups".to_string(),
+        require_confirmation: false,
+        logger: slog::Logger::root(slog::Discard, slog::o!()),
+    };
+    let command = step.command();
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_str().unwrap())
+        .collect();
+    assert!(args.contains(&"--hard-links"), "{args:?}");
+    assert_eq!(args[args.len() - 2], "/tmp/recovery/", "{args:?}");
+    assert_eq!(args[args.len() - 1], step.target(), "{args:?}");
+
+    let ssh = args[args.iter().position(|arg| *arg == "-e").unwrap() + 1];
+    let ssh_args: Vec<_> = ssh.split_whitespace().collect();
+    assert!(ssh_args.contains(&"ForwardAgent=no"), "{ssh}");
+    assert!(
+        ssh_args.contains(&"StrictHostKeyChecking=accept-new"),
+        "{ssh}"
+    );
+    assert!(!ssh_args.contains(&"-A"), "{ssh}");
+}
