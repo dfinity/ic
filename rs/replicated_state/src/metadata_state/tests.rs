@@ -570,7 +570,7 @@ fn system_metadata_split() {
     let mut system_metadata = SystemMetadata::new(SUBNET_A, SubnetType::VerifiedApplication);
     system_metadata.ingress_history = ingress_history;
     system_metadata.streams = streams.into();
-    system_metadata.prev_state_hash = Some(CryptoHash(vec![1, 2, 3]).into());
+    system_metadata.prev_state_hash = Some(CryptoHash::for_test().into());
     system_metadata.batch_time = current_time();
     system_metadata.subnet_metrics = SubnetMetrics {
         consumed_cycles_by_deleted_canisters: NominalCycles::new(2197),
@@ -628,7 +628,7 @@ fn system_metadata_split_with_batch_time() {
     const SUBNET_B: SubnetId = SUBNET_1;
 
     let mut system_metadata = SystemMetadata::new(SUBNET_A, SubnetType::Application);
-    system_metadata.prev_state_hash = Some(CryptoHash(vec![1, 2, 3]).into());
+    system_metadata.prev_state_hash = Some(CryptoHash::for_test().into());
     system_metadata.batch_time = current_time();
     system_metadata.subnet_metrics = SubnetMetrics {
         consumed_cycles_by_deleted_canisters: NominalCycles::new(2197),
@@ -742,7 +742,7 @@ fn system_metadata_online_split() {
         }])
         .unwrap();
     system_metadata.last_generated_canister_id = Some(CANISTER_2);
-    system_metadata.prev_state_hash = Some(CryptoHash(vec![1, 2, 3]).into());
+    system_metadata.prev_state_hash = Some(CryptoHash::for_test().into());
     system_metadata.batch_time = current_time();
     system_metadata.modify_network_topology(|network_topology| {
         network_topology.routing_table = Arc::new(routing_table);
@@ -2835,18 +2835,6 @@ fn consumed_cycles_total_calculates_the_right_amount() {
         subnet_metrics.consumed_cycles_total(),
         NominalCycles::new(30726)
     );
-
-    // The legacy computation additionally sums the per-use-case entries that a
-    // deleted canister contributes to the map (already covered by the deleted
-    // canisters scalar), hence the double counting. On top of the 30726 from
-    // the fixed `consumed_cycles_total` above:
-    // 30726 + 8 (memory) + 16 (compute allocation) + 32 (ingress induction)
-    // + 64 (instructions) + 128 (request and response transmission)
-    // + 256 (uninstall) + 512 (canister creation) + 1024 (burned cycles).
-    assert_eq!(
-        subnet_metrics.consumed_cycles_total_v28(),
-        NominalCycles::new(32766)
-    );
 }
 
 /// The `replicated_state_consumed_cycles_since_replica_started` gauge is set in
@@ -2899,9 +2887,7 @@ fn consumed_cycles_gauge_accounts_for_all_subnet_level_use_cases() {
         consumed_cycles_by_use_case,
         ..Default::default()
     };
-    // The canisters' non-monotonic part only feeds the non-monotonic total, never
-    // the gauge.
-    subnet_metrics.refresh_consumed_cycles(NominalCycles::new(128), NominalCycles::new(256));
+    subnet_metrics.refresh_consumed_cycles(NominalCycles::new(256));
 
     let mut state = ReplicatedState::new(subnet_test_id(1), SubnetType::Application);
     state.metadata.subnet_metrics = subnet_metrics;
@@ -2925,16 +2911,6 @@ fn consumed_cycles_gauge_accounts_for_all_subnet_level_use_cases() {
     )
     .unwrap();
     assert_eq!(gauge, 382.0);
-
-    // The non-monotonic total shares the subnet-level part (126) but adds the
-    // canisters' non-monotonic part (128) instead.
-    assert_eq!(
-        state
-            .metadata
-            .subnet_metrics
-            .consumed_cycles_total_including_canisters(),
-        NominalCycles::new(254)
-    );
 }
 
 #[test]

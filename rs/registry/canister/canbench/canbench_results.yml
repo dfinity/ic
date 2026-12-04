@@ -2,129 +2,180 @@ benches:
   get_subnet_for_canister_100_times_100:
     total:
       calls: 1
-      instructions: 27174322
+      instructions: 27077523
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   get_subnet_for_canister_100_times_10k:
     total:
       calls: 1
-      instructions: 677526106
+      instructions: 678955803
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   get_subnet_for_canister_100_times_1k:
     total:
       calls: 1
-      instructions: 86521767
+      instructions: 84946035
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   measure_routing_table_invariant_checks_shards_and_unsharded:
     total:
       calls: 1
-      instructions: 211571990
+      instructions: 209871042
       heap_increase: 138
       stable_memory_increase: 0
     scopes: {}
   measure_snapshot_creation_with_1000_individual_entries:
     total:
       calls: 1
-      instructions: 20645760
+      instructions: 20643760
       heap_increase: 2
       stable_memory_increase: 0
     scopes: {}
   measure_snapshot_creation_with_100_000_individual_entries:
     total:
       calls: 1
-      instructions: 3577256090
+      instructions: 3577056090
       heap_increase: 177
       stable_memory_increase: 0
     scopes: {}
   measure_snapshot_creation_with_100_segments_of_1000_entries:
     total:
       calls: 1
-      instructions: 6404193
+      instructions: 6403993
       heap_increase: 30
       stable_memory_increase: 0
     scopes: {}
   measure_snapshot_creation_with_1_segment_of_1000_entries:
     total:
       calls: 1
-      instructions: 53492
+      instructions: 53490
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   migrate_canisters_10_times_100:
     total:
       calls: 1
-      instructions: 129313518
-      heap_increase: 0
+      instructions: 128044120
+      heap_increase: 1
       stable_memory_increase: 0
     scopes: {}
   migrate_canisters_10_times_10k:
     total:
       calls: 1
-      instructions: 8396669839
+      instructions: 8343766792
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   migrate_canisters_10_times_1k:
     total:
       calls: 1
-      instructions: 843991666
+      instructions: 834425508
       heap_increase: 0
       stable_memory_increase: 0
     scopes: {}
   upgrade_with_routing_table_100:
     total:
       calls: 1
-      instructions: 185607818
-      heap_increase: 7
+      instructions: 187505091
+      heap_increase: 8
       stable_memory_increase: 0
     scopes:
       post_upgrade:
         calls: 1
-        instructions: 184722155
+        instructions: 186581706
         heap_increase: 4
         stable_memory_increase: 0
       pre_upgrade:
         calls: 1
-        instructions: 673286
-        heap_increase: 3
+        instructions: 689460
+        heap_increase: 4
         stable_memory_increase: 0
   upgrade_with_routing_table_10k:
     total:
       calls: 1
-      instructions: 5467667104
-      heap_increase: 352
+      instructions: 5435402860
+      heap_increase: 335
       stable_memory_increase: 0
     scopes:
       post_upgrade:
         calls: 1
-        instructions: 5445436220
-        heap_increase: 227
+        instructions: 5413178365
+        heap_increase: 202
         stable_memory_increase: 0
       pre_upgrade:
         calls: 1
-        instructions: 16603537
-        heap_increase: 125
+        instructions: 16619418
+        heap_increase: 133
         stable_memory_increase: 0
   upgrade_with_routing_table_1k:
     total:
       calls: 1
-      instructions: 671629693
-      heap_increase: 37
+      instructions: 666663788
+      heap_increase: 41
       stable_memory_increase: 0
     scopes:
       post_upgrade:
         calls: 1
-        instructions: 668733579
-        heap_increase: 22
+        instructions: 663752269
+        heap_increase: 26
         stable_memory_increase: 0
       pre_upgrade:
         calls: 1
-        instructions: 2210195
+        instructions: 2219780
+        heap_increase: 15
+        stable_memory_increase: 0
+  upgrade_with_routing_table_and_canister_id_allocation_backfill_100:
+    total:
+      calls: 1
+      instructions: 203650396
+      heap_increase: 8
+      stable_memory_increase: 0
+    scopes:
+      post_upgrade:
+        calls: 1
+        instructions: 202721100
+        heap_increase: 4
+        stable_memory_increase: 0
+      pre_upgrade:
+        calls: 1
+        instructions: 690800
+        heap_increase: 4
+        stable_memory_increase: 0
+  upgrade_with_routing_table_and_canister_id_allocation_backfill_10k:
+    total:
+      calls: 1
+      instructions: 6275589324
+      heap_increase: 335
+      stable_memory_increase: 0
+    scopes:
+      post_upgrade:
+        calls: 1
+        instructions: 6253398042
+        heap_increase: 202
+        stable_memory_increase: 0
+      pre_upgrade:
+        calls: 1
+        instructions: 16620709
+        heap_increase: 133
+        stable_memory_increase: 0
+  upgrade_with_routing_table_and_canister_id_allocation_backfill_1k:
+    total:
+      calls: 1
+      instructions: 758504301
+      heap_increase: 41
+      stable_memory_increase: 0
+    scopes:
+      post_upgrade:
+        calls: 1
+        instructions: 755595161
+        heap_increase: 26
+        stable_memory_increase: 0
+      pre_upgrade:
+        calls: 1
+        instructions: 2221296
         heap_increase: 15
         stable_memory_increase: 0
 version: 0.6.0

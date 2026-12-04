@@ -1,4 +1,5 @@
 //! Data types used for encoding/decoding the Candid payloads of ic:00.
+mod bounded_bytes;
 mod bounded_vec;
 mod data_size;
 mod http;
@@ -6,6 +7,10 @@ mod provisional;
 
 #[cfg(feature = "fuzzing_code")]
 use arbitrary::{Arbitrary, Result as ArbitraryResult, Unstructured};
+use bounded_bytes::{
+    check_exact_len, deserialize_bounded_blob, deserialize_empty_or_exact_len_byte_buf,
+    deserialize_exact_len_blob,
+};
 pub use bounded_vec::*;
 use candid::{CandidType, Decode, DecoderConfig, Deserialize, Encode, Reserved};
 pub use data_size::*;
@@ -14,9 +19,10 @@ pub use http::{
     ALLOWED_HTTP_OUTCALLS_PRICING_VERSIONS_WITH_PAY_AS_YOU_GO, BoundedHttpHeaders,
     CanisterHttpRequestArgs, CanisterHttpResponsePayload, DEFAULT_HTTP_OUTCALLS_PRICING_VERSION,
     FlexibleCanisterHttpRequestArgs, FlexibleHttpGlobalError, FlexibleHttpNodeDetail,
-    FlexibleHttpNodeError, FlexibleHttpRequestErr, FlexibleHttpRequestResult, HttpHeader,
-    HttpMethod, HttpRequestResourceReport, PRICING_VERSION_LEGACY, PRICING_VERSION_PAY_AS_YOU_GO,
-    ReplicationCounts, ResourceUsage, TransformArgs, TransformContext, TransformFunc,
+    FlexibleHttpNodeError, FlexibleHttpRequestErr, FlexibleHttpRequestResult, HTTP_BODY_MAX_SIZE,
+    HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod, HttpRequestResourceReport, PRICING_VERSION_LEGACY,
+    PRICING_VERSION_PAY_AS_YOU_GO, ReplicationCounts, ResourceUsage, TransformArgs,
+    TransformContext, TransformFunc,
 };
 use ic_base_types::{
     CanisterId, EnvironmentVariables, NodeId, NumBytes, PrincipalId, RegistryVersion, SnapshotId,
@@ -158,6 +164,37 @@ pub enum Method {
     CanisterMetrics,
 }
 
+/// Every error raised for a value exceeding a bound contains this text, be it
+/// from `BoundedVec` or from the deserializers in `bounded_bytes`.
+const BOUND_EXCEEDED_MARKER: &str = "exceeds maximum allowed";
+
+/// Every error raised for a blob not having the length it must have contains
+/// this text.
+const LENGTH_MISMATCH_MARKER: &str = "does not match expected";
+
+/// Returns true if decoding failed because a value exceeded its bound or did
+/// not have the length it must have, as opposed to the payload not having the
+/// expected Candid type.
+fn is_bound_violation_error(err: &candid::Error) -> bool {
+    let err = format!("{err:?}");
+    err.contains(BOUND_EXCEEDED_MARKER) || err.contains(LENGTH_MISMATCH_MARKER)
+}
+
+/// Rejects a payload whose Candid encoding is longer than `max_encoded_size`
+/// bytes, before any of it is decoded.
+fn check_encoded_size(blob: &[u8], max_encoded_size: usize) -> Result<(), UserError> {
+    if blob.len() > max_encoded_size {
+        return Err(UserError::new(
+            ErrorCode::InvalidManagementPayload,
+            format!(
+                "The payload size {} {BOUND_EXCEEDED_MARKER} {max_encoded_size}",
+                blob.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn candid_error_to_user_error(err: candid::Error) -> UserError {
     UserError::new(
         ErrorCode::InvalidManagementPayload,
@@ -166,15 +203,47 @@ fn candid_error_to_user_error(err: candid::Error) -> UserError {
 }
 
 /// A trait to be implemented by all structs that are used as payloads
-/// by IC00. This trait encapsulates Candid serialization so that
-/// consumers of IC00 don't need to explicitly depend on Candid.
-pub trait Payload<'a>: Sized + CandidType + Deserialize<'a> {
-    fn encode(&self) -> Vec<u8> {
+/// by IC00. Consumers encode and decode payloads through [`Payload`].
+pub(crate) trait PayloadCandid<'a>: Sized + CandidType + Deserialize<'a> {
+    /// Maximum size in bytes of the Candid encoding accepted by
+    /// [`Payload::decode`].
+    const MAX_ENCODED_SIZE: usize = usize::MAX;
+
+    /// Encodes the payload. Called only by [`Payload::encode`].
+    fn encode_candid(&self) -> Vec<u8> {
         Encode!(&self).unwrap()
     }
 
-    fn decode(blob: &'a [u8]) -> Result<Self, UserError> {
+    /// Decodes a payload whose size has already been checked against
+    /// `MAX_ENCODED_SIZE`. Called only by [`Payload::decode`].
+    fn decode_candid(blob: &'a [u8]) -> Result<Self, UserError> {
         Decode!([decoder_config()]; blob, Self).map_err(candid_error_to_user_error)
+    }
+}
+
+/// Encapsulates Candid serialization of IC00 payloads so that consumers of
+/// IC00 don't need to explicitly depend on Candid.
+///
+/// Implemented for every `PayloadCandid` by the blanket impl below, which
+/// conflicts with any other impl, so `decode` always enforces
+/// `MAX_ENCODED_SIZE` before running `decode_candid`. `PayloadCandid` is
+/// private to this crate, so only payload types defined here implement
+/// `Payload`.
+#[allow(private_bounds)]
+pub trait Payload<'a>: PayloadCandid<'a> {
+    fn encode(&self) -> Vec<u8>;
+
+    fn decode(blob: &'a [u8]) -> Result<Self, UserError>;
+}
+
+impl<'a, T: PayloadCandid<'a>> Payload<'a> for T {
+    fn encode(&self) -> Vec<u8> {
+        self.encode_candid()
+    }
+
+    fn decode(blob: &'a [u8]) -> Result<Self, UserError> {
+        check_encoded_size(blob, T::MAX_ENCODED_SIZE)?;
+        T::decode_candid(blob)
     }
 }
 
@@ -195,7 +264,7 @@ impl CanisterIdRecord {
     }
 }
 
-impl Payload<'_> for CanisterIdRecord {}
+impl PayloadCandid<'_> for CanisterIdRecord {}
 
 impl From<CanisterId> for CanisterIdRecord {
     fn from(canister_id: CanisterId) -> Self {
@@ -746,7 +815,7 @@ impl CanisterInfoRequest {
     }
 }
 
-impl Payload<'_> for CanisterInfoRequest {}
+impl PayloadCandid<'_> for CanisterInfoRequest {}
 
 /// `CandidType` for `CanisterInfoRequest`
 /// ```text
@@ -797,7 +866,7 @@ impl CanisterInfoResponse {
     }
 }
 
-impl Payload<'_> for CanisterInfoResponse {}
+impl PayloadCandid<'_> for CanisterInfoResponse {}
 
 /// `CandidType` for `CanisterMetadataRequest`
 /// ```text
@@ -829,7 +898,7 @@ impl CanisterMetadataRequest {
     }
 }
 
-impl Payload<'_> for CanisterMetadataRequest {}
+impl PayloadCandid<'_> for CanisterMetadataRequest {}
 
 /// `CandidType` for `CanisterMetadataResponse`
 /// ```text
@@ -853,7 +922,7 @@ impl CanisterMetadataResponse {
     }
 }
 
-impl Payload<'_> for CanisterMetadataResponse {}
+impl PayloadCandid<'_> for CanisterMetadataResponse {}
 
 impl From<&CanisterChangeOrigin> for pb_canister_state_bits::canister_change::ChangeOrigin {
     fn from(item: &CanisterChangeOrigin) -> Self {
@@ -1215,7 +1284,7 @@ impl UninstallCodeArgs {
     }
 }
 
-impl Payload<'_> for UninstallCodeArgs {}
+impl PayloadCandid<'_> for UninstallCodeArgs {}
 
 /// Maximum number of allowed log viewers (specified in the interface spec).
 const MAX_ALLOWED_LOG_VIEWERS_COUNT: usize = 10;
@@ -1242,7 +1311,7 @@ pub enum LogVisibilityV2 {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl Payload<'_> for LogVisibilityV2 {}
+impl PayloadCandid<'_> for LogVisibilityV2 {}
 
 impl From<&LogVisibilityV2> for pb_canister_state_bits::LogVisibilityV2 {
     fn from(item: &LogVisibilityV2) -> Self {
@@ -1330,7 +1399,7 @@ pub enum SnapshotVisibility {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl Payload<'_> for SnapshotVisibility {}
+impl PayloadCandid<'_> for SnapshotVisibility {}
 
 impl From<&SnapshotVisibility> for pb_canister_state_bits::SnapshotVisibility {
     fn from(item: &SnapshotVisibility) -> Self {
@@ -1420,7 +1489,7 @@ pub enum StatusVisibility {
     AllowedViewers(BoundedAllowedViewers),
 }
 
-impl Payload<'_> for StatusVisibility {}
+impl PayloadCandid<'_> for StatusVisibility {}
 
 impl From<&StatusVisibility> for pb_canister_state_bits::StatusVisibility {
     fn from(item: &StatusVisibility) -> Self {
@@ -1627,7 +1696,7 @@ impl DefiniteCanisterSettingsArgs {
     }
 }
 
-impl Payload<'_> for DefiniteCanisterSettingsArgs {}
+impl PayloadCandid<'_> for DefiniteCanisterSettingsArgs {}
 
 #[derive(Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct QueryStats {
@@ -2275,7 +2344,7 @@ impl TryFrom<WasmMemoryPersistenceProto> for WasmMemoryPersistence {
     }
 }
 
-impl Payload<'_> for CanisterStatusResultV2 {}
+impl PayloadCandid<'_> for CanisterStatusResultV2 {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -2309,7 +2378,7 @@ impl std::fmt::Display for InstallCodeArgs {
     }
 }
 
-impl Payload<'_> for InstallCodeArgs {}
+impl PayloadCandid<'_> for InstallCodeArgs {}
 
 impl InstallCodeArgs {
     pub fn new(
@@ -2378,7 +2447,7 @@ impl std::fmt::Display for InstallCodeArgsV2 {
     }
 }
 
-impl Payload<'_> for InstallCodeArgsV2 {}
+impl PayloadCandid<'_> for InstallCodeArgsV2 {}
 
 impl InstallCodeArgsV2 {
     pub fn new(
@@ -2409,12 +2478,12 @@ impl InstallCodeArgsV2 {
 #[derive(CandidType, Deserialize)]
 pub struct EmptyBlob;
 
-impl<'a> Payload<'a> for EmptyBlob {
-    fn encode(&self) -> Vec<u8> {
+impl<'a> PayloadCandid<'a> for EmptyBlob {
+    fn encode_candid(&self) -> Vec<u8> {
         Encode!().unwrap()
     }
 
-    fn decode(blob: &'a [u8]) -> Result<EmptyBlob, UserError> {
+    fn decode_candid(blob: &'a [u8]) -> Result<EmptyBlob, UserError> {
         Decode!([decoder_config()]; blob)
             .map(|_| EmptyBlob)
             .map_err(candid_error_to_user_error)
@@ -2469,7 +2538,7 @@ impl<'a> Arbitrary<'a> for UpdateSettingsArgs {
     }
 }
 
-impl Payload<'_> for UpdateSettingsArgs {}
+impl PayloadCandid<'_> for UpdateSettingsArgs {}
 
 /// Maximum number of controllers allowed in a request (specified in the interface spec).
 const MAX_ALLOWED_CONTROLLERS_COUNT: usize = 10;
@@ -2477,7 +2546,7 @@ const MAX_ALLOWED_CONTROLLERS_COUNT: usize = 10;
 pub type BoundedControllers =
     BoundedVec<MAX_ALLOWED_CONTROLLERS_COUNT, UNBOUNDED, UNBOUNDED, PrincipalId>;
 
-impl Payload<'_> for BoundedControllers {}
+impl PayloadCandid<'_> for BoundedControllers {}
 
 impl DataSize for PrincipalId {
     fn data_size(&self) -> usize {
@@ -2497,6 +2566,35 @@ pub struct EnvironmentVariable {
     pub name: String,
     pub value: String,
 }
+
+impl DataSize for EnvironmentVariable {
+    fn data_size(&self) -> usize {
+        self.name.data_size() + self.value.data_size()
+    }
+}
+
+/// Maximum number of environment variables of a canister.
+pub const MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT: usize = 32;
+
+/// Maximum length of the name of an environment variable of a canister.
+pub const MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH: usize = 128;
+
+/// Maximum length of the value of an environment variable of a canister.
+/// Environment variables are sized to comfortably accommodate the root key.
+pub const MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH: usize = 128;
+
+/// Environment variables bounded in number and in the size of a single
+/// variable, i.e. of its name and value together. An individual name or value
+/// can thus still exceed its own maximum length, which must be checked
+/// separately after decoding.
+pub type BoundedEnvironmentVariables = BoundedVec<
+    MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT,
+    UNBOUNDED,
+    {
+        MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH + MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH
+    },
+    EnvironmentVariable,
+>;
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -2530,10 +2628,10 @@ pub struct CanisterSettingsArgs {
     pub log_memory_limit: Option<candid::Nat>,
     pub wasm_memory_limit: Option<candid::Nat>,
     pub wasm_memory_threshold: Option<candid::Nat>,
-    pub environment_variables: Option<Vec<EnvironmentVariable>>,
+    pub environment_variables: Option<BoundedEnvironmentVariables>,
 }
 
-impl Payload<'_> for CanisterSettingsArgs {}
+impl PayloadCandid<'_> for CanisterSettingsArgs {}
 
 impl CanisterSettingsArgs {
     /// Note: do not use `new(...)` with passing all the arguments, use corresponding builder instead.
@@ -2594,7 +2692,9 @@ impl CanisterSettingsArgsBuilder {
             log_memory_limit: self.log_memory_limit,
             wasm_memory_limit: self.wasm_memory_limit,
             wasm_memory_threshold: self.wasm_memory_threshold,
-            environment_variables: self.environment_variables,
+            environment_variables: self
+                .environment_variables
+                .map(BoundedEnvironmentVariables::new),
         }
     }
 
@@ -2759,12 +2859,12 @@ impl CreateCanisterArgs {
     }
 }
 
-impl<'a> Payload<'a> for CreateCanisterArgs {
-    fn decode(blob: &'a [u8]) -> Result<Self, UserError> {
+impl<'a> PayloadCandid<'a> for CreateCanisterArgs {
+    fn decode_candid(blob: &'a [u8]) -> Result<Self, UserError> {
         match Decode!([decoder_config()]; blob, Self) {
             Err(err) => {
                 // First check if deserialization failed due to exceeding the maximum allowed limit.
-                if format!("{err:?}").contains("The number of elements exceeds maximum allowed") {
+                if is_bound_violation_error(&err) {
                     Err(UserError::new(
                         ErrorCode::InvalidManagementPayload,
                         format!("Payload deserialization error: {err:?}"),
@@ -2795,12 +2895,12 @@ impl<'a> Payload<'a> for CreateCanisterArgs {
 /// ```
 #[derive(Debug, CandidType, Deserialize)]
 pub struct SetupInitialDKGArgs {
-    node_ids: Vec<PrincipalId>,
+    node_ids: BoundedNodes,
     registry_version: u64,
     subnet_id: Option<SubnetId>,
 }
 
-impl Payload<'_> for SetupInitialDKGArgs {}
+impl PayloadCandid<'_> for SetupInitialDKGArgs {}
 
 impl SetupInitialDKGArgs {
     pub fn new(
@@ -2809,7 +2909,7 @@ impl SetupInitialDKGArgs {
         subnet_id: Option<SubnetId>,
     ) -> Self {
         Self {
-            node_ids: node_ids.iter().map(|node_id| node_id.get()).collect(),
+            node_ids: BoundedNodes::new(node_ids.iter().map(|node_id| node_id.get()).collect()),
             registry_version: registry_version.get(),
             subnet_id,
         }
@@ -2817,7 +2917,7 @@ impl SetupInitialDKGArgs {
 
     pub fn get_set_of_node_ids(&self) -> Result<BTreeSet<NodeId>, UserError> {
         let mut set = BTreeSet::<NodeId>::new();
-        for node_id in self.node_ids.iter() {
+        for node_id in self.node_ids.get().iter() {
             if !set.insert(NodeId::new(*node_id)) {
                 return Err(UserError::new(
                     ErrorCode::InvalidManagementPayload,
@@ -3436,7 +3536,7 @@ impl DerivationPath {
     }
 }
 
-impl Payload<'_> for DerivationPath {}
+impl PayloadCandid<'_> for DerivationPath {}
 
 impl DataSize for ByteBuf {
     fn data_size(&self) -> usize {
@@ -3459,7 +3559,7 @@ pub struct SignWithECDSAArgs {
     pub key_id: EcdsaKeyId,
 }
 
-impl Payload<'_> for SignWithECDSAArgs {}
+impl PayloadCandid<'_> for SignWithECDSAArgs {}
 
 /// Struct used to return an ECDSA signature.
 #[derive(Debug, CandidType, Deserialize)]
@@ -3468,7 +3568,7 @@ pub struct SignWithECDSAReply {
     pub signature: Vec<u8>,
 }
 
-impl Payload<'_> for SignWithECDSAReply {}
+impl PayloadCandid<'_> for SignWithECDSAReply {}
 
 /// Represents the argument of the ecdsa_public_key API.
 /// ```text
@@ -3485,7 +3585,7 @@ pub struct ECDSAPublicKeyArgs {
     pub key_id: EcdsaKeyId,
 }
 
-impl Payload<'_> for ECDSAPublicKeyArgs {}
+impl PayloadCandid<'_> for ECDSAPublicKeyArgs {}
 
 /// Represents the response of the ecdsa_public_key API.
 /// ```text
@@ -3502,9 +3602,10 @@ pub struct ECDSAPublicKeyResponse {
     pub chain_code: Vec<u8>,
 }
 
-impl Payload<'_> for ECDSAPublicKeyResponse {}
+impl PayloadCandid<'_> for ECDSAPublicKeyResponse {}
 
-/// Maximum number of nodes allowed in a ComputeInitialDealings request.
+/// Maximum number of nodes allowed in a request naming the nodes of a subnet,
+/// i.e. `setup_initial_dkg` and `reshare_chain_key`.
 const MAX_ALLOWED_NODES_COUNT: usize = 100;
 
 pub type BoundedNodes = BoundedVec<MAX_ALLOWED_NODES_COUNT, UNBOUNDED, UNBOUNDED, PrincipalId>;
@@ -3526,7 +3627,7 @@ pub struct ReshareChainKeyArgs {
     registry_version: u64,
 }
 
-impl Payload<'_> for ReshareChainKeyArgs {}
+impl PayloadCandid<'_> for ReshareChainKeyArgs {}
 
 impl ReshareChainKeyArgs {
     pub fn new(
@@ -3598,6 +3699,8 @@ impl ReshareChainKeyResponse {
 /// ```
 #[derive(Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct SignWithBip341Aux {
+    /// Either empty or a hash of `HASH_LENGTH` bytes.
+    #[serde(deserialize_with = "deserialize_empty_or_exact_len_byte_buf::<_, HASH_LENGTH>")]
     pub merkle_root_hash: ByteBuf,
 }
 
@@ -3633,7 +3736,7 @@ pub struct SignWithSchnorrArgs {
     pub aux: Option<SignWithSchnorrAux>,
 }
 
-impl Payload<'_> for SignWithSchnorrArgs {}
+impl PayloadCandid<'_> for SignWithSchnorrArgs {}
 
 /// Struct used to return an Schnorr signature.
 #[derive(Debug, CandidType, Deserialize)]
@@ -3642,7 +3745,7 @@ pub struct SignWithSchnorrReply {
     pub signature: Vec<u8>,
 }
 
-impl Payload<'_> for SignWithSchnorrReply {}
+impl PayloadCandid<'_> for SignWithSchnorrReply {}
 
 /// Represents the argument of the schnorr_public_key API.
 /// ```text
@@ -3659,7 +3762,7 @@ pub struct SchnorrPublicKeyArgs {
     pub key_id: SchnorrKeyId,
 }
 
-impl Payload<'_> for SchnorrPublicKeyArgs {}
+impl PayloadCandid<'_> for SchnorrPublicKeyArgs {}
 
 /// Represents the response of the schnorr_public_key API.
 /// ```text
@@ -3676,7 +3779,7 @@ pub struct SchnorrPublicKeyResponse {
     pub chain_code: Vec<u8>,
 }
 
-impl Payload<'_> for SchnorrPublicKeyResponse {}
+impl PayloadCandid<'_> for SchnorrPublicKeyResponse {}
 
 /// Represents the argument of the vetkd_derive_key API.
 /// ```text
@@ -3698,7 +3801,7 @@ pub struct VetKdDeriveKeyArgs {
     pub transport_public_key: [u8; 48],
 }
 
-impl Payload<'_> for VetKdDeriveKeyArgs {}
+impl PayloadCandid<'_> for VetKdDeriveKeyArgs {}
 
 /// Struct used to return vet KD result.
 /// ```text
@@ -3712,7 +3815,7 @@ pub struct VetKdDeriveKeyResult {
     pub encrypted_key: Vec<u8>,
 }
 
-impl Payload<'_> for VetKdDeriveKeyResult {}
+impl PayloadCandid<'_> for VetKdDeriveKeyResult {}
 
 /// Represents the argument of the vetkd_public_key API.
 /// ```text
@@ -3730,7 +3833,7 @@ pub struct VetKdPublicKeyArgs {
     pub key_id: VetKdKeyId,
 }
 
-impl Payload<'_> for VetKdPublicKeyArgs {}
+impl PayloadCandid<'_> for VetKdPublicKeyArgs {}
 
 /// Represents the response of the vetkd_public_key API.
 /// ```text
@@ -3744,7 +3847,7 @@ pub struct VetKdPublicKeyResult {
     pub public_key: Vec<u8>,
 }
 
-impl Payload<'_> for VetKdPublicKeyResult {}
+impl PayloadCandid<'_> for VetKdPublicKeyResult {}
 
 // Export the bitcoin types.
 pub use ic_btc_interface::{
@@ -3762,14 +3865,14 @@ pub use ic_btc_replica_types::{
     SendTransactionRequest as BitcoinSendTransactionInternalArgs,
 };
 
-impl Payload<'_> for BitcoinGetBalanceArgs {}
-impl Payload<'_> for BitcoinGetUtxosArgs {}
-impl Payload<'_> for BitcoinGetBlockHeadersArgs {}
-impl Payload<'_> for BitcoinSendTransactionArgs {}
-impl Payload<'_> for BitcoinGetCurrentFeePercentilesArgs {}
-impl Payload<'_> for BitcoinGetSuccessorsArgs {}
-impl Payload<'_> for BitcoinGetSuccessorsResponse {}
-impl Payload<'_> for BitcoinSendTransactionInternalArgs {}
+impl PayloadCandid<'_> for BitcoinGetBalanceArgs {}
+impl PayloadCandid<'_> for BitcoinGetUtxosArgs {}
+impl PayloadCandid<'_> for BitcoinGetBlockHeadersArgs {}
+impl PayloadCandid<'_> for BitcoinSendTransactionArgs {}
+impl PayloadCandid<'_> for BitcoinGetCurrentFeePercentilesArgs {}
+impl PayloadCandid<'_> for BitcoinGetSuccessorsArgs {}
+impl PayloadCandid<'_> for BitcoinGetSuccessorsResponse {}
+impl PayloadCandid<'_> for BitcoinSendTransactionInternalArgs {}
 
 /// A closed range of canister IDs, both endpoints inclusive.
 /// ```text
@@ -3795,7 +3898,7 @@ pub struct ListCanistersResponse {
     pub canisters: Vec<CanisterIdRange>,
 }
 
-impl Payload<'_> for ListCanistersResponse {}
+impl PayloadCandid<'_> for ListCanistersResponse {}
 /// Query methods exported by the management canister.
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Display, EnumIter, EnumString)]
 #[strum(serialize_all = "snake_case")]
@@ -3818,7 +3921,7 @@ pub struct SubnetInfoArgs {
     pub subnet_id: PrincipalId,
 }
 
-impl Payload<'_> for SubnetInfoArgs {}
+impl PayloadCandid<'_> for SubnetInfoArgs {}
 
 /// `CandidType` for `SubnetInfoResponse`
 /// ```text
@@ -3833,7 +3936,7 @@ pub struct SubnetInfoResponse {
     pub registry_version: u64,
 }
 
-impl Payload<'_> for SubnetInfoResponse {}
+impl PayloadCandid<'_> for SubnetInfoResponse {}
 
 /// `CandidType` for `SubnetMetricsArgs`
 /// ```text
@@ -3846,7 +3949,7 @@ pub struct SubnetMetricsArgs {
     pub subnet_id: PrincipalId,
 }
 
-impl Payload<'_> for SubnetMetricsArgs {}
+impl PayloadCandid<'_> for SubnetMetricsArgs {}
 
 /// `CandidType` for `SubnetMetricsResponse`
 /// ```text
@@ -3879,7 +3982,7 @@ pub struct SubnetMetricsResponse {
     pub million_round_instructions_total: candid::Nat,
 }
 
-impl Payload<'_> for SubnetMetricsResponse {}
+impl PayloadCandid<'_> for SubnetMetricsResponse {}
 
 /// `CandidType` for `NodeMetricsHistoryArgs`
 /// ```text
@@ -3894,7 +3997,7 @@ pub struct NodeMetricsHistoryArgs {
     pub start_at_timestamp_nanos: u64,
 }
 
-impl Payload<'_> for NodeMetricsHistoryArgs {}
+impl PayloadCandid<'_> for NodeMetricsHistoryArgs {}
 
 /// `CandidType` for `NodeMetrics`
 /// ```text
@@ -3911,7 +4014,7 @@ pub struct NodeMetrics {
     pub num_block_failures_total: u64,
 }
 
-impl Payload<'_> for NodeMetrics {}
+impl PayloadCandid<'_> for NodeMetrics {}
 
 /// `CandidType` for `NodeMetricsHistoryResponse`
 /// ```text
@@ -3926,7 +4029,7 @@ pub struct NodeMetricsHistoryResponse {
     pub node_metrics: Vec<NodeMetrics>,
 }
 
-impl Payload<'_> for NodeMetricsHistoryResponse {}
+impl PayloadCandid<'_> for NodeMetricsHistoryResponse {}
 
 /// Exclusive range for fetching canister logs `[start, end)`.
 /// It's used both for `idx` and `timestamp_nanos` based filtering.
@@ -3937,7 +4040,7 @@ pub struct FetchCanisterLogsRange {
     pub end: u64,   // Exclusive, values below `start` are ignored.
 }
 
-impl Payload<'_> for FetchCanisterLogsRange {}
+impl PayloadCandid<'_> for FetchCanisterLogsRange {}
 
 impl FetchCanisterLogsRange {
     /// Creates a new range from `start` (inclusive) to `end` (exclusive).
@@ -3981,7 +4084,7 @@ pub enum FetchCanisterLogsFilter {
     ByTimestampNanos(FetchCanisterLogsRange),
 }
 
-impl Payload<'_> for FetchCanisterLogsFilter {}
+impl PayloadCandid<'_> for FetchCanisterLogsFilter {}
 
 impl FetchCanisterLogsFilter {
     pub fn is_valid(&self) -> bool {
@@ -4008,7 +4111,7 @@ pub struct FetchCanisterLogsRequest {
     pub filter: Option<FetchCanisterLogsFilter>,
 }
 
-impl Payload<'_> for FetchCanisterLogsRequest {}
+impl PayloadCandid<'_> for FetchCanisterLogsRequest {}
 
 impl FetchCanisterLogsRequest {
     pub fn new(canister_id: CanisterId) -> Self {
@@ -4046,7 +4149,7 @@ pub struct CanisterLogRecord {
     pub content: Vec<u8>,
 }
 
-impl Payload<'_> for CanisterLogRecord {}
+impl PayloadCandid<'_> for CanisterLogRecord {}
 
 impl DataSize for CanisterLogRecord {
     fn data_size(&self) -> usize {
@@ -4095,7 +4198,11 @@ pub struct FetchCanisterLogsResponse {
     pub canister_log_records: Vec<CanisterLogRecord>,
 }
 
-impl Payload<'_> for FetchCanisterLogsResponse {}
+impl PayloadCandid<'_> for FetchCanisterLogsResponse {}
+
+/// Maximum length of a chunk allowed in a request to upload it to the Wasm
+/// chunk store.
+pub const MAX_ALLOWED_WASM_CHUNK_LENGTH: usize = 1024 * 1024;
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4107,11 +4214,11 @@ impl Payload<'_> for FetchCanisterLogsResponse {}
 #[derive(Clone, Debug, Default, CandidType, Deserialize)]
 pub struct UploadChunkArgs {
     pub canister_id: PrincipalId,
-    #[serde(with = "serde_bytes")]
+    #[serde(deserialize_with = "deserialize_bounded_blob::<_, MAX_ALLOWED_WASM_CHUNK_LENGTH>")]
     pub chunk: Vec<u8>,
 }
 
-impl Payload<'_> for UploadChunkArgs {}
+impl PayloadCandid<'_> for UploadChunkArgs {}
 
 impl UploadChunkArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4131,7 +4238,35 @@ pub struct ChunkHash {
     pub hash: Vec<u8>,
 }
 
-impl Payload<'_> for ChunkHash {}
+impl PayloadCandid<'_> for ChunkHash {}
+
+impl DataSize for ChunkHash {
+    fn data_size(&self) -> usize {
+        self.hash.as_slice().data_size()
+    }
+}
+
+/// Maximum number of chunk hashes allowed in a request to install a Wasm
+/// module assembled from the chunks.
+pub const MAX_ALLOWED_CHUNK_HASHES_COUNT: usize = 100;
+
+/// Chunk hashes bounded in number. The length of a single hash is checked by
+/// `deserialize_chunk_hashes`.
+pub type BoundedChunkHashes =
+    BoundedVec<MAX_ALLOWED_CHUNK_HASHES_COUNT, UNBOUNDED, UNBOUNDED, ChunkHash>;
+
+/// Deserializes chunk hashes bounded in number, each of exactly `HASH_LENGTH`
+/// bytes.
+fn deserialize_chunk_hashes<'de, D>(deserializer: D) -> Result<BoundedChunkHashes, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let chunk_hashes = BoundedChunkHashes::deserialize(deserializer)?;
+    for chunk_hash in chunk_hashes.get() {
+        check_exact_len(chunk_hash.hash.len(), HASH_LENGTH)?;
+    }
+    Ok(chunk_hashes)
+}
 
 /// Struct to be returned when uploading a Wasm chunk.
 /// ```text
@@ -4164,8 +4299,9 @@ pub struct InstallChunkedCodeArgs {
     pub mode: CanisterInstallModeV2,
     pub target_canister: PrincipalId,
     pub store_canister: Option<PrincipalId>,
-    pub chunk_hashes_list: Vec<ChunkHash>,
-    #[serde(with = "serde_bytes")]
+    #[serde(deserialize_with = "deserialize_chunk_hashes")]
+    pub chunk_hashes_list: BoundedChunkHashes,
+    #[serde(deserialize_with = "deserialize_exact_len_blob::<_, HASH_LENGTH>")]
     pub wasm_module_hash: Vec<u8>,
     #[serde(with = "serde_bytes")]
     pub arg: Vec<u8>,
@@ -4183,14 +4319,15 @@ impl std::fmt::Display for InstallChunkedCodeArgs {
     }
 }
 
-impl Payload<'_> for InstallChunkedCodeArgs {
-    fn decode(blob: &'_ [u8]) -> Result<Self, UserError> {
-        let args = match Decode!([decoder_config()]; blob, Self).map_err(candid_error_to_user_error)
-        {
-            Ok(record) => record,
-            Err(_) => InstallChunkedCodeArgsLegacy::decode(blob)?.into(),
-        };
-        Ok(args)
+impl PayloadCandid<'_> for InstallChunkedCodeArgs {
+    fn decode_candid(blob: &'_ [u8]) -> Result<Self, UserError> {
+        match Decode!([decoder_config()]; blob, Self) {
+            Ok(record) => Ok(record),
+            // The payload has the expected type, so do not report that it is
+            // not of the legacy type.
+            Err(err) if is_bound_violation_error(&err) => Err(candid_error_to_user_error(err)),
+            Err(_) => Ok(InstallChunkedCodeArgsLegacy::decode(blob)?.into()),
+        }
     }
 }
 
@@ -4207,10 +4344,12 @@ impl InstallChunkedCodeArgs {
             mode,
             target_canister: target_canister.into(),
             store_canister: store_canister.map(|p| p.into()),
-            chunk_hashes_list: chunk_hashes_list
-                .into_iter()
-                .map(|hash| ChunkHash { hash })
-                .collect(),
+            chunk_hashes_list: BoundedChunkHashes::new(
+                chunk_hashes_list
+                    .into_iter()
+                    .map(|hash| ChunkHash { hash })
+                    .collect(),
+            ),
             wasm_module_hash,
             arg,
             sender_canister_version: None,
@@ -4229,6 +4368,27 @@ impl InstallChunkedCodeArgs {
         self.store_canister
             .map(CanisterId::unchecked_from_principal)
     }
+}
+
+/// Chunk hashes of the legacy version of `InstallChunkedCodeArgs`, bounded in
+/// number. The length of a single hash is checked by
+/// `deserialize_chunk_hashes_legacy`.
+pub type BoundedChunkHashesLegacy =
+    BoundedVec<MAX_ALLOWED_CHUNK_HASHES_COUNT, UNBOUNDED, UNBOUNDED, ByteBuf>;
+
+/// Deserializes chunk hashes of the legacy version of `InstallChunkedCodeArgs`
+/// bounded in number, each of exactly `HASH_LENGTH` bytes.
+fn deserialize_chunk_hashes_legacy<'de, D>(
+    deserializer: D,
+) -> Result<BoundedChunkHashesLegacy, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let chunk_hashes = BoundedChunkHashesLegacy::deserialize(deserializer)?;
+    for chunk_hash in chunk_hashes.get() {
+        check_exact_len(chunk_hash.len(), HASH_LENGTH)?;
+    }
+    Ok(chunk_hashes)
 }
 
 /// Struct used for encoding/decoding of legacy version of `InstallChunkedCodeArgs`,
@@ -4255,8 +4415,9 @@ pub struct InstallChunkedCodeArgsLegacy {
     pub mode: CanisterInstallModeV2,
     pub target_canister: PrincipalId,
     pub store_canister: Option<PrincipalId>,
-    pub chunk_hashes_list: Vec<Vec<u8>>,
-    #[serde(with = "serde_bytes")]
+    #[serde(deserialize_with = "deserialize_chunk_hashes_legacy")]
+    pub chunk_hashes_list: BoundedChunkHashesLegacy,
+    #[serde(deserialize_with = "deserialize_exact_len_blob::<_, HASH_LENGTH>")]
     pub wasm_module_hash: Vec<u8>,
     #[serde(with = "serde_bytes")]
     pub arg: Vec<u8>,
@@ -4269,11 +4430,16 @@ impl From<InstallChunkedCodeArgsLegacy> for InstallChunkedCodeArgs {
             mode: value.mode,
             target_canister: value.target_canister,
             store_canister: value.store_canister,
-            chunk_hashes_list: value
-                .chunk_hashes_list
-                .into_iter()
-                .map(|hash| ChunkHash { hash })
-                .collect(),
+            chunk_hashes_list: BoundedChunkHashes::new(
+                value
+                    .chunk_hashes_list
+                    .into_vec()
+                    .into_iter()
+                    .map(|hash| ChunkHash {
+                        hash: hash.into_vec(),
+                    })
+                    .collect(),
+            ),
             wasm_module_hash: value.wasm_module_hash,
             arg: value.arg,
             sender_canister_version: value.sender_canister_version,
@@ -4281,7 +4447,7 @@ impl From<InstallChunkedCodeArgsLegacy> for InstallChunkedCodeArgs {
     }
 }
 
-impl Payload<'_> for InstallChunkedCodeArgsLegacy {}
+impl PayloadCandid<'_> for InstallChunkedCodeArgsLegacy {}
 
 impl InstallChunkedCodeArgsLegacy {
     pub fn new(
@@ -4296,7 +4462,9 @@ impl InstallChunkedCodeArgsLegacy {
             mode,
             target_canister: target_canister.into(),
             store_canister: store_canister.map(|p| p.into()),
-            chunk_hashes_list,
+            chunk_hashes_list: BoundedChunkHashesLegacy::new(
+                chunk_hashes_list.into_iter().map(ByteBuf::from).collect(),
+            ),
             wasm_module_hash,
             arg,
             sender_canister_version: None,
@@ -4315,7 +4483,7 @@ pub struct ClearChunkStoreArgs {
     pub canister_id: PrincipalId,
 }
 
-impl Payload<'_> for ClearChunkStoreArgs {}
+impl PayloadCandid<'_> for ClearChunkStoreArgs {}
 
 impl ClearChunkStoreArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4334,7 +4502,7 @@ pub struct StoredChunksArgs {
     pub canister_id: PrincipalId,
 }
 
-impl Payload<'_> for StoredChunksArgs {}
+impl PayloadCandid<'_> for StoredChunksArgs {}
 
 impl StoredChunksArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -4349,7 +4517,7 @@ impl StoredChunksArgs {
 #[derive(PartialEq, Debug, CandidType, Deserialize)]
 pub struct StoredChunksReply(pub Vec<ChunkHash>);
 
-impl Payload<'_> for StoredChunksReply {}
+impl PayloadCandid<'_> for StoredChunksReply {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4399,7 +4567,7 @@ impl TakeCanisterSnapshotArgs {
         self.sender_canister_version
     }
 }
-impl Payload<'_> for TakeCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for TakeCanisterSnapshotArgs {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4442,7 +4610,7 @@ impl LoadCanisterSnapshotArgs {
     }
 }
 
-impl Payload<'_> for LoadCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for LoadCanisterSnapshotArgs {}
 
 /// Struct to be returned when taking a canister snapshot.
 /// ```text
@@ -4459,7 +4627,7 @@ pub struct CanisterSnapshotResponse {
     pub total_size: u64,
 }
 
-impl Payload<'_> for CanisterSnapshotResponse {}
+impl PayloadCandid<'_> for CanisterSnapshotResponse {}
 
 impl CanisterSnapshotResponse {
     pub fn new(snapshot_id: &SnapshotId, taken_at_timestamp: u64, total_size: NumBytes) -> Self {
@@ -4513,7 +4681,7 @@ impl DeleteCanisterSnapshotArgs {
     }
 }
 
-impl Payload<'_> for DeleteCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for DeleteCanisterSnapshotArgs {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -4538,11 +4706,11 @@ impl ListCanisterSnapshotArgs {
     }
 }
 
-impl Payload<'_> for ListCanisterSnapshotArgs {}
+impl PayloadCandid<'_> for ListCanisterSnapshotArgs {}
 
 pub type ListCanisterSnapshotResponse = Vec<CanisterSnapshotResponse>;
 
-impl Payload<'_> for ListCanisterSnapshotResponse {}
+impl PayloadCandid<'_> for ListCanisterSnapshotResponse {}
 
 /// An enum representing the possible values of a global variable.
 #[derive(Copy, Clone, Debug, CandidType, Deserialize, EnumIter, Serialize)]
@@ -4668,7 +4836,7 @@ impl ReadCanisterSnapshotMetadataArgs {
     }
 }
 
-impl Payload<'_> for ReadCanisterSnapshotMetadataArgs {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotMetadataArgs {}
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, CandidType, Deserialize, EnumIter, Serialize)]
 pub enum SnapshotSource {
@@ -4783,7 +4951,7 @@ pub struct ReadCanisterSnapshotMetadataResponse {
     pub on_low_wasm_memory_hook_status: Option<OnLowWasmMemoryHookStatus>,
 }
 
-impl Payload<'_> for ReadCanisterSnapshotMetadataResponse {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotMetadataResponse {}
 
 /// An inner type of [`ReadCanisterSnapshotMetadataResponse`].
 ///
@@ -4911,7 +5079,7 @@ pub struct ReadCanisterSnapshotDataArgs {
     pub kind: CanisterSnapshotDataKind,
 }
 
-impl Payload<'_> for ReadCanisterSnapshotDataArgs {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotDataArgs {}
 
 impl ReadCanisterSnapshotDataArgs {
     pub fn new(
@@ -4945,7 +5113,10 @@ pub enum CanisterSnapshotDataKind {
     StableMemory { offset: u64, size: u64 },
     #[serde(rename = "wasm_chunk")]
     WasmChunk {
-        #[serde(with = "serde_bytes")]
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "deserialize_exact_len_blob::<_, HASH_LENGTH>"
+        )]
         hash: Vec<u8>,
     },
 }
@@ -4961,11 +5132,37 @@ pub struct ReadCanisterSnapshotDataResponse {
     pub chunk: Vec<u8>,
 }
 
-impl Payload<'_> for ReadCanisterSnapshotDataResponse {}
+impl PayloadCandid<'_> for ReadCanisterSnapshotDataResponse {}
 
 impl ReadCanisterSnapshotDataResponse {
     pub fn new(chunk: Vec<u8>) -> Self {
         Self { chunk }
+    }
+}
+
+/// Maximum number of globals of a Wasm module, and thus also the maximum
+/// number of globals allowed in a request to upload the metadata of a canister
+/// snapshot.
+///
+/// Defining 100000 globals in a module can result in significant overhead in
+/// each message's execution time (about 40x), so set a limit 3 orders of
+/// magnitude lower which should still allow for reasonable canisters to be
+/// written (current max number of globals on the Alpha network is 7).
+///
+/// NOTE. This constant is contained in the public Interface Specification.
+/// Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
+/// if you change its value.
+pub const MAX_ALLOWED_GLOBALS_COUNT: usize = 1000;
+
+/// Maximum length of the certified data allowed in a request to upload the
+/// metadata of a canister snapshot.
+pub const MAX_ALLOWED_CERTIFIED_DATA_LENGTH: usize = 32;
+
+pub type BoundedGlobals = BoundedVec<MAX_ALLOWED_GLOBALS_COUNT, UNBOUNDED, UNBOUNDED, Global>;
+
+impl DataSize for Global {
+    fn data_size(&self) -> usize {
+        size_of::<Self>()
     }
 }
 
@@ -4997,21 +5194,21 @@ impl ReadCanisterSnapshotDataResponse {
 /// }
 /// ```
 
-#[derive(Clone, Debug, CandidType, Deserialize, Serialize)]
+#[derive(Clone, Debug, CandidType, Deserialize)]
 pub struct UploadCanisterSnapshotMetadataArgs {
     pub canister_id: PrincipalId,
     pub replace_snapshot: Option<SnapshotId>,
     pub wasm_module_size: u64,
-    pub globals: Vec<Global>,
+    pub globals: BoundedGlobals,
     pub wasm_memory_size: u64,
     pub stable_memory_size: u64,
-    #[serde(with = "serde_bytes")]
+    #[serde(deserialize_with = "deserialize_bounded_blob::<_, MAX_ALLOWED_CERTIFIED_DATA_LENGTH>")]
     pub certified_data: Vec<u8>,
     pub global_timer: Option<GlobalTimer>,
     pub on_low_wasm_memory_hook_status: Option<OnLowWasmMemoryHookStatus>,
 }
 
-impl Payload<'_> for UploadCanisterSnapshotMetadataArgs {}
+impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataArgs {}
 
 impl UploadCanisterSnapshotMetadataArgs {
     pub fn new(
@@ -5029,7 +5226,7 @@ impl UploadCanisterSnapshotMetadataArgs {
             canister_id: canister_id.get(),
             replace_snapshot,
             wasm_module_size,
-            globals,
+            globals: BoundedGlobals::new(globals),
             wasm_memory_size,
             stable_memory_size,
             certified_data,
@@ -5052,7 +5249,7 @@ impl UploadCanisterSnapshotMetadataArgs {
             + self.wasm_memory_size
             + self.stable_memory_size
             + self.certified_data.len() as u64
-            + self.globals.len() as u64 * size_of::<Global>() as u64;
+            + self.globals.get().len() as u64 * size_of::<Global>() as u64;
 
         NumBytes::new(num_bytes)
     }
@@ -5069,7 +5266,7 @@ pub struct UploadCanisterSnapshotMetadataResponse {
     pub snapshot_id: SnapshotId,
 }
 
-impl Payload<'_> for UploadCanisterSnapshotMetadataResponse {}
+impl PayloadCandid<'_> for UploadCanisterSnapshotMetadataResponse {}
 
 impl UploadCanisterSnapshotMetadataResponse {
     pub fn get_snapshot_id(&self) -> SnapshotId {
@@ -5107,7 +5304,7 @@ pub struct UploadCanisterSnapshotDataArgs {
     pub chunk: Vec<u8>,
 }
 
-impl Payload<'_> for UploadCanisterSnapshotDataArgs {}
+impl PayloadCandid<'_> for UploadCanisterSnapshotDataArgs {}
 
 impl UploadCanisterSnapshotDataArgs {
     pub fn new(
@@ -5167,7 +5364,7 @@ pub struct RenameCanisterArgs {
     pub sender_canister_version: u64,
 }
 
-impl Payload<'_> for RenameCanisterArgs {}
+impl PayloadCandid<'_> for RenameCanisterArgs {}
 
 impl RenameCanisterArgs {
     pub fn get_canister_id(&self) -> CanisterId {
@@ -5251,7 +5448,7 @@ impl CyclesConsumed {
     }
 }
 
-impl Payload<'_> for CyclesConsumed {}
+impl PayloadCandid<'_> for CyclesConsumed {}
 
 #[derive(Clone, Debug, Deserialize, CandidType, Serialize, PartialEq)]
 pub struct CanisterMetricsArgs {
@@ -5270,7 +5467,7 @@ impl CanisterMetricsArgs {
     }
 }
 
-impl Payload<'_> for CanisterMetricsArgs {}
+impl PayloadCandid<'_> for CanisterMetricsArgs {}
 
 #[derive(Clone, Debug, Deserialize, CandidType, Serialize, PartialEq)]
 pub struct CanisterMetricsResult {
@@ -5283,7 +5480,7 @@ impl CanisterMetricsResult {
     }
 }
 
-impl Payload<'_> for CanisterMetricsResult {}
+impl PayloadCandid<'_> for CanisterMetricsResult {}
 
 #[cfg(test)]
 mod tests {
@@ -5717,6 +5914,500 @@ mod tests {
                 result.description()
             );
         }
+    }
+
+    /// Asserts that decoding failed because a value exceeds its bound.
+    fn assert_bound_violated<T: fmt::Debug>(result: Result<T, UserError>, expected: &str) {
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidManagementPayload);
+        assert!(
+            error.description().contains(expected),
+            "Expected: {expected}\nActual: {}",
+            error.description()
+        );
+    }
+
+    fn environment_variables(count: usize) -> Vec<EnvironmentVariable> {
+        (0..count)
+            .map(|i| EnvironmentVariable {
+                name: format!("name_{i}"),
+                value: format!("value_{i}"),
+            })
+            .collect()
+    }
+
+    fn settings_with(environment_variables: Vec<EnvironmentVariable>) -> CanisterSettingsArgs {
+        CanisterSettingsArgsBuilder::new()
+            .with_environment_variables(environment_variables)
+            .build()
+    }
+
+    type DecodeSettings = fn(&[u8]) -> Result<Option<CanisterSettingsArgs>, UserError>;
+
+    /// The payloads of all methods taking canister settings.
+    fn payloads_with(settings: &CanisterSettingsArgs) -> [(Vec<u8>, DecodeSettings); 3] {
+        [
+            (
+                CreateCanisterArgs {
+                    settings: Some(settings.clone()),
+                    sender_canister_version: None,
+                }
+                .encode(),
+                |blob| CreateCanisterArgs::decode(blob).map(|args| args.settings),
+            ),
+            (
+                UpdateSettingsArgs::new(CanisterId::from(1), settings.clone()).encode(),
+                |blob| UpdateSettingsArgs::decode(blob).map(|args| Some(args.settings)),
+            ),
+            (
+                ProvisionalCreateCanisterWithCyclesArgs {
+                    amount: None,
+                    settings: Some(settings.clone()),
+                    specified_id: None,
+                    sender_canister_version: None,
+                }
+                .encode(),
+                |blob| {
+                    ProvisionalCreateCanisterWithCyclesArgs::decode(blob).map(|args| args.settings)
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn verify_max_environment_variables_count() {
+        for count in [0, 1, MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT] {
+            let settings = settings_with(environment_variables(count));
+            for (payload, decode) in payloads_with(&settings) {
+                assert_eq!(decode(&payload).unwrap(), Some(settings.clone()));
+            }
+        }
+
+        for count in MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT + 1
+            ..=MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT + 3
+        {
+            let settings = settings_with(environment_variables(count));
+            for (payload, decode) in payloads_with(&settings) {
+                assert_bound_violated(
+                    decode(&payload),
+                    &format!(
+                        "The number of elements exceeds maximum allowed {MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT}"
+                    ),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_max_environment_variable_size() {
+        const MAX_NAME: usize = MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH;
+        const MAX_VALUE: usize = MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH;
+        let settings = |name_length, value_length| {
+            settings_with(vec![EnvironmentVariable {
+                name: "n".repeat(name_length),
+                value: "v".repeat(value_length),
+            }])
+        };
+
+        for (name_length, value_length) in [
+            (0, 0),
+            (MAX_NAME, MAX_VALUE),
+            // The size of the variable is bounded, not that of its name and value.
+            (MAX_NAME + MAX_VALUE, 0),
+            (0, MAX_NAME + MAX_VALUE),
+        ] {
+            let settings = settings(name_length, value_length);
+            for (payload, decode) in payloads_with(&settings) {
+                assert_eq!(decode(&payload).unwrap(), Some(settings.clone()));
+            }
+        }
+
+        for (name_length, value_length) in [
+            (MAX_NAME + 1, MAX_VALUE),
+            (MAX_NAME, MAX_VALUE + 1),
+            (MAX_NAME + MAX_VALUE + 1, 0),
+            (0, MAX_NAME + MAX_VALUE + 1),
+        ] {
+            let settings = settings(name_length, value_length);
+            for (payload, decode) in payloads_with(&settings) {
+                assert_bound_violated(
+                    decode(&payload),
+                    &format!(
+                        "The single element data size exceeds maximum allowed {}",
+                        MAX_NAME + MAX_VALUE
+                    ),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_max_setup_initial_dkg_nodes_count() {
+        let args = |count: usize| {
+            SetupInitialDKGArgs::new(
+                (0..count as u64)
+                    .map(|i| NodeId::from(PrincipalId::new_node_test_id(i)))
+                    .collect(),
+                RegistryVersion::new(1),
+                None,
+            )
+        };
+
+        for count in [0, 1, MAX_ALLOWED_NODES_COUNT] {
+            let args = args(count);
+            let decoded = SetupInitialDKGArgs::decode(&args.encode()).unwrap();
+            assert_eq!(decoded.node_ids, args.node_ids);
+            assert_eq!(decoded.get_set_of_node_ids().unwrap().len(), count);
+        }
+
+        for count in MAX_ALLOWED_NODES_COUNT + 1..=MAX_ALLOWED_NODES_COUNT + 3 {
+            assert_bound_violated(
+                SetupInitialDKGArgs::decode(&args(count).encode()),
+                &format!(
+                    "The number of elements exceeds maximum allowed {MAX_ALLOWED_NODES_COUNT}"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn verify_schnorr_merkle_root_hash_length() {
+        let args = |merkle_root_hash_length| SignWithSchnorrArgs {
+            message: vec![1; 64],
+            derivation_path: DerivationPath::new(vec![]),
+            key_id: SchnorrKeyId {
+                algorithm: SchnorrAlgorithm::Bip340Secp256k1,
+                name: "test".to_string(),
+            },
+            aux: Some(SignWithSchnorrAux::Bip341(SignWithBip341Aux {
+                merkle_root_hash: ByteBuf::from(vec![2; merkle_root_hash_length]),
+            })),
+        };
+
+        for length in [0, HASH_LENGTH] {
+            let args = args(length);
+            assert_eq!(SignWithSchnorrArgs::decode(&args.encode()).unwrap(), args);
+        }
+
+        // In particular, the optional `aux` must not be decoded as `None`.
+        for length in [1, HASH_LENGTH - 1, HASH_LENGTH + 1, HASH_LENGTH + 2] {
+            assert_bound_violated(
+                SignWithSchnorrArgs::decode(&args(length).encode()),
+                &format!("The blob length {length} does not match expected 0 or {HASH_LENGTH}"),
+            );
+        }
+    }
+
+    #[test]
+    fn verify_max_upload_chunk_length() {
+        let args = |chunk_length| UploadChunkArgs {
+            canister_id: PrincipalId::new_user_test_id(1),
+            chunk: vec![1; chunk_length],
+        };
+
+        for length in [0, 1, MAX_ALLOWED_WASM_CHUNK_LENGTH] {
+            let args = args(length);
+            let decoded = UploadChunkArgs::decode(&args.encode()).unwrap();
+            assert_eq!(decoded.canister_id, args.canister_id);
+            assert_eq!(decoded.chunk, args.chunk);
+        }
+
+        let length = MAX_ALLOWED_WASM_CHUNK_LENGTH + 1;
+        assert_bound_violated(
+            UploadChunkArgs::decode(&args(length).encode()),
+            &format!(
+                "The blob length {length} exceeds maximum allowed {MAX_ALLOWED_WASM_CHUNK_LENGTH}"
+            ),
+        );
+    }
+
+    /// Encodes both versions of the arguments of `install_chunked_code`.
+    fn install_chunked_code_payloads(
+        chunk_hashes_list: Vec<Vec<u8>>,
+        wasm_module_hash: Vec<u8>,
+    ) -> [Vec<u8>; 2] {
+        let mode = CanisterInstallModeV2::Install;
+        let target_canister = CanisterId::from(1);
+        let store_canister = Some(CanisterId::from(2));
+        let arg = vec![3; 10];
+        [
+            InstallChunkedCodeArgs::new(
+                mode,
+                target_canister,
+                store_canister,
+                chunk_hashes_list.clone(),
+                wasm_module_hash.clone(),
+                arg.clone(),
+            )
+            .encode(),
+            InstallChunkedCodeArgsLegacy::new(
+                mode,
+                target_canister,
+                store_canister,
+                chunk_hashes_list,
+                wasm_module_hash,
+                arg,
+            )
+            .encode(),
+        ]
+    }
+
+    #[test]
+    fn verify_install_chunked_code_args_within_bounds() {
+        for (chunk_hashes_list, wasm_module_hash) in [
+            (vec![], vec![2; HASH_LENGTH]),
+            (
+                vec![vec![1; HASH_LENGTH]; MAX_ALLOWED_CHUNK_HASHES_COUNT],
+                vec![2; HASH_LENGTH],
+            ),
+        ] {
+            for payload in
+                install_chunked_code_payloads(chunk_hashes_list.clone(), wasm_module_hash.clone())
+            {
+                let decoded = InstallChunkedCodeArgs::decode(&payload).unwrap();
+                assert_eq!(decoded.target_canister_id(), CanisterId::from(1));
+                assert_eq!(decoded.store_canister_id(), Some(CanisterId::from(2)));
+                assert_eq!(decoded.wasm_module_hash, wasm_module_hash);
+                assert_eq!(decoded.arg, vec![3; 10]);
+                assert_eq!(
+                    decoded
+                        .chunk_hashes_list
+                        .into_vec()
+                        .into_iter()
+                        .map(|chunk_hash| chunk_hash.hash)
+                        .collect::<Vec<_>>(),
+                    chunk_hashes_list
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verify_install_chunked_code_args_violating_bounds() {
+        let hash = vec![1; HASH_LENGTH];
+        let mut test_cases = vec![(
+            vec![hash.clone(); MAX_ALLOWED_CHUNK_HASHES_COUNT + 1],
+            hash.clone(),
+            format!(
+                "The number of elements exceeds maximum allowed {MAX_ALLOWED_CHUNK_HASHES_COUNT}"
+            ),
+        )];
+        for length in [0, 1, HASH_LENGTH - 1, HASH_LENGTH + 1] {
+            let expected =
+                format!("The blob length {length} does not match expected {HASH_LENGTH}");
+            test_cases.push((
+                vec![hash.clone(), vec![1; length]],
+                hash.clone(),
+                expected.clone(),
+            ));
+            test_cases.push((vec![hash.clone()], vec![1; length], expected));
+        }
+        for (chunk_hashes_list, wasm_module_hash, expected) in test_cases {
+            for payload in install_chunked_code_payloads(chunk_hashes_list, wasm_module_hash) {
+                assert_bound_violated(InstallChunkedCodeArgs::decode(&payload), &expected);
+            }
+        }
+    }
+
+    #[test]
+    fn verify_max_encoded_size() {
+        #[derive(Debug, CandidType, Deserialize)]
+        struct Limited(Vec<u8>);
+        impl PayloadCandid<'_> for Limited {
+            const MAX_ENCODED_SIZE: usize = 20;
+        }
+
+        // The encoding of a 10-byte blob is exactly `MAX_ENCODED_SIZE` long.
+        let payload = Limited(vec![0; 10]).encode();
+        assert_eq!(payload.len(), Limited::MAX_ENCODED_SIZE);
+        Limited::decode(&payload).unwrap();
+
+        let payload = Limited(vec![0; 11]).encode();
+        assert_bound_violated(
+            Limited::decode(&payload),
+            &format!(
+                "The payload size {} exceeds maximum allowed {}",
+                payload.len(),
+                Limited::MAX_ENCODED_SIZE
+            ),
+        );
+
+        // The bound also holds for a type that overrides `decode_candid`.
+        #[derive(Debug, CandidType, Deserialize)]
+        struct Custom;
+        impl PayloadCandid<'_> for Custom {
+            const MAX_ENCODED_SIZE: usize = 1;
+
+            fn decode_candid(_blob: &[u8]) -> Result<Self, UserError> {
+                Ok(Custom)
+            }
+        }
+        Custom::decode(&[0]).unwrap();
+        assert_bound_violated(
+            Custom::decode(&[0, 0]),
+            "The payload size 2 exceeds maximum allowed 1",
+        );
+    }
+
+    /// `is_bound_violation_error` must recognize the error of every bound, be
+    /// it from the deserializers of `bounded_bytes` or from `BoundedVec`, and
+    /// only those errors: the decoders of `CreateCanisterArgs` and
+    /// `InstallChunkedCodeArgs` rely on it to report a value violating its
+    /// bound instead of falling back, and to still fall back for a payload of
+    /// an unexpected type.
+    #[test]
+    fn bound_violation_errors_are_recognized() {
+        use bounded_bytes::deserialize_bounded_byte_buf;
+        use bounded_bytes::deserialize_bounded_option_blob;
+        use bounded_bytes::deserialize_bounded_text;
+
+        const MAX_LEN: usize = 8;
+
+        #[derive(Debug, CandidType, Deserialize)]
+        struct Bounded {
+            #[serde(deserialize_with = "deserialize_bounded_blob::<_, MAX_LEN>")]
+            blob: Vec<u8>,
+            #[serde(deserialize_with = "deserialize_bounded_byte_buf::<_, MAX_LEN>")]
+            byte_buf: ByteBuf,
+            #[serde(deserialize_with = "deserialize_bounded_option_blob::<_, MAX_LEN>")]
+            option_blob: Option<Vec<u8>>,
+            #[serde(deserialize_with = "deserialize_bounded_text::<_, MAX_LEN>")]
+            text: String,
+        }
+
+        fn decode_error<'a, T: CandidType + Deserialize<'a>>(blob: &'a [u8]) -> candid::Error {
+            Decode!([decoder_config()]; blob, T)
+                .err()
+                .expect("decoding should fail")
+        }
+
+        // Each of the deserializers of `bounded_bytes`.
+        let value = |blob, byte_buf, option_blob: Option<usize>, text| Bounded {
+            blob: vec![1; blob],
+            byte_buf: ByteBuf::from(vec![2; byte_buf]),
+            option_blob: option_blob.map(|len| vec![3; len]),
+            text: "x".repeat(text),
+        };
+        for value in [
+            value(MAX_LEN + 1, 0, None, 0),
+            value(0, MAX_LEN + 1, None, 0),
+            value(0, 0, Some(MAX_LEN + 1), 0),
+            value(0, 0, None, MAX_LEN + 1),
+        ] {
+            assert!(is_bound_violation_error(&decode_error::<Bounded>(
+                &Encode!(&value).unwrap()
+            )));
+        }
+
+        // Each of the fixed-length deserializers of `bounded_bytes`.
+        #[derive(Debug, CandidType, Deserialize)]
+        struct FixedLen {
+            #[serde(deserialize_with = "deserialize_exact_len_blob::<_, MAX_LEN>")]
+            blob: Vec<u8>,
+            #[serde(deserialize_with = "deserialize_empty_or_exact_len_byte_buf::<_, MAX_LEN>")]
+            byte_buf: ByteBuf,
+        }
+        let value = |blob, byte_buf| FixedLen {
+            blob: vec![1; blob],
+            byte_buf: ByteBuf::from(vec![2; byte_buf]),
+        };
+        for value in [value(MAX_LEN - 1, 0), value(MAX_LEN, MAX_LEN - 1)] {
+            assert!(is_bound_violation_error(&decode_error::<FixedLen>(
+                &Encode!(&value).unwrap()
+            )));
+        }
+
+        // Each of the bounds of `BoundedVec`.
+        let elements = Encode!(&vec![vec![0_u8; 4]; 4]).unwrap();
+        type BoundedLen = BoundedVec<3, UNBOUNDED, UNBOUNDED, Vec<u8>>;
+        assert!(is_bound_violation_error(&decode_error::<BoundedLen>(
+            &elements
+        )));
+        type BoundedTotalSize = BoundedVec<UNBOUNDED, 100, UNBOUNDED, Vec<u8>>;
+        assert!(is_bound_violation_error(&decode_error::<BoundedTotalSize>(
+            &elements
+        )));
+        type BoundedElementSize = BoundedVec<UNBOUNDED, UNBOUNDED, 27, Vec<u8>>;
+        assert!(is_bound_violation_error(
+            &decode_error::<BoundedElementSize>(&elements)
+        ));
+
+        // A payload of an unexpected type.
+        let text = Encode!(&"text").unwrap();
+        assert!(!is_bound_violation_error(&decode_error::<Bounded>(&text)));
+        assert!(!is_bound_violation_error(&decode_error::<BoundedLen>(
+            &text
+        )));
+    }
+
+    #[test]
+    fn verify_read_canister_snapshot_chunk_hash_length() {
+        let args = |hash_length| {
+            ReadCanisterSnapshotDataArgs::new(
+                CanisterId::from(1),
+                SnapshotId::from((CanisterId::from(1), 2)),
+                CanisterSnapshotDataKind::WasmChunk {
+                    hash: vec![1; hash_length],
+                },
+            )
+        };
+
+        let decoded = ReadCanisterSnapshotDataArgs::decode(&args(HASH_LENGTH).encode()).unwrap();
+        match decoded.kind {
+            CanisterSnapshotDataKind::WasmChunk { hash } => {
+                assert_eq!(hash, vec![1; HASH_LENGTH])
+            }
+            kind => panic!("Unexpected kind: {kind:?}"),
+        }
+
+        for length in [0, 1, HASH_LENGTH - 1, HASH_LENGTH + 1, HASH_LENGTH + 2] {
+            assert_bound_violated(
+                ReadCanisterSnapshotDataArgs::decode(&args(length).encode()),
+                &format!("The blob length {length} does not match expected {HASH_LENGTH}"),
+            );
+        }
+    }
+
+    #[test]
+    fn verify_upload_canister_snapshot_metadata_args_bounds() {
+        let args = |globals_count, certified_data_length| {
+            UploadCanisterSnapshotMetadataArgs::new(
+                CanisterId::from(1),
+                None,
+                1,
+                vec![Global::I64(1); globals_count],
+                0,
+                0,
+                vec![1; certified_data_length],
+                None,
+                None,
+            )
+        };
+
+        for (globals_count, certified_data_length) in [
+            (0, 0),
+            (1, 1),
+            (MAX_ALLOWED_GLOBALS_COUNT, MAX_ALLOWED_CERTIFIED_DATA_LENGTH),
+        ] {
+            let args = args(globals_count, certified_data_length);
+            let decoded = UploadCanisterSnapshotMetadataArgs::decode(&args.encode()).unwrap();
+            assert_eq!(decoded.globals, args.globals);
+            assert_eq!(decoded.certified_data, args.certified_data);
+        }
+
+        assert_bound_violated(
+            UploadCanisterSnapshotMetadataArgs::decode(
+                &args(MAX_ALLOWED_GLOBALS_COUNT + 1, 0).encode(),
+            ),
+            &format!("The number of elements exceeds maximum allowed {MAX_ALLOWED_GLOBALS_COUNT}"),
+        );
+        let length = MAX_ALLOWED_CERTIFIED_DATA_LENGTH + 1;
+        assert_bound_violated(
+            UploadCanisterSnapshotMetadataArgs::decode(&args(0, length).encode()),
+            &format!(
+                "The blob length {length} exceeds maximum allowed {MAX_ALLOWED_CERTIFIED_DATA_LENGTH}"
+            ),
+        );
     }
 
     #[test]

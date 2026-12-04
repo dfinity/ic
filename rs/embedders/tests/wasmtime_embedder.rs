@@ -2602,6 +2602,85 @@ fn wasm_heap_oob_access() {
     );
 }
 
+/// A Rust v0 symbol of 62 bytes whose demangled form is about a megabyte long:
+/// each nested tuple refers back to the one below it, doubling the output.
+const EXPANDING_SYMBOL: &str = "_RINvC1a1fTTTTTTTTTThB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EE";
+
+/// Runs a canister whose function named `func_name` calls itself 25 times and
+/// then executes `trap`, and returns the resulting error.
+fn run_recursive_trap(func_name: &str, trap: &str) -> HypervisorError {
+    let wat = format!(
+        r#"
+            (module
+                (import "ic0" "trap" (func $ic_trap (param i32 i32)))
+                (func ${func_name} (param i32)
+                    (if (i32.eqz (local.get 0)) (then {trap}))
+                    (call ${func_name} (i32.sub (local.get 0) (i32.const 1)))
+                )
+                (func (export "canister_update test")
+                    (call ${func_name} (i32.const 25))
+                )
+                (memory 1)
+            )"#
+    );
+    let mut instance = WasmtimeInstanceBuilder::new().with_wat(&wat).build();
+    instance
+        .run(FuncRef::Method(WasmMethod::Update("test".to_string())))
+        .unwrap_err()
+}
+
+/// Asserts that every frame of `backtrace` is the truncated demangled form of
+/// `EXPANDING_SYMBOL`.
+fn assert_backtrace_names_are_bounded(backtrace: Option<CanisterBacktrace>) {
+    let frames = backtrace.unwrap().0;
+    assert_eq!(frames.len(), 20);
+    for (_index, name) in frames {
+        let name = name.unwrap();
+        assert_eq!(name.len(), 512, "{name}");
+        assert!(name.starts_with("a::f::<("), "{name}");
+        assert!(name.ends_with("..."), "{name}");
+    }
+}
+
+#[test]
+fn backtrace_function_names_are_bounded_on_wasm_trap() {
+    let err = run_recursive_trap(EXPANDING_SYMBOL, "(unreachable)");
+    let HypervisorError::Trapped {
+        trap_code,
+        backtrace,
+    } = err
+    else {
+        panic!("Unexpected error {err:?}");
+    };
+    assert_eq!(trap_code, TrapCode::Unreachable);
+    assert_backtrace_names_are_bounded(backtrace);
+}
+
+#[test]
+fn backtrace_function_names_are_bounded_on_called_trap() {
+    let err = run_recursive_trap(
+        EXPANDING_SYMBOL,
+        "(call $ic_trap (i32.const 0) (i32.const 0))",
+    );
+    let HypervisorError::CalledTrap { message, backtrace } = err else {
+        panic!("Unexpected error {err:?}");
+    };
+    assert_eq!(message, "");
+    assert_backtrace_names_are_bounded(backtrace);
+}
+
+#[test]
+fn backtrace_function_name_longer_than_bound_is_truncated() {
+    let func_name = "f".repeat(100_000);
+    let err = run_recursive_trap(&func_name, "(unreachable)");
+    let HypervisorError::Trapped { backtrace, .. } = err else {
+        panic!("Unexpected error {err:?}");
+    };
+    for (_index, name) in backtrace.unwrap().0 {
+        assert_eq!(name.unwrap(), format!("{}...", "f".repeat(509)));
+    }
+}
+
 #[test]
 fn passive_data_segment() {
     let wat = r#"
@@ -2997,23 +3076,27 @@ fn wasm64_memory_init_test() {
 #[test]
 // Verify behavior of failed memory grow in wasm64 mode
 fn wasm64_handles_memory_grow_failure_test() {
-    let wat = r#"
+    // Growing by more than the maximal heap size fails.
+    let config = ic_config::embedders::Config::default();
+    let too_many_pages = config.max_wasm64_memory_size.get() / WASM_PAGE_SIZE as u64 + 1;
+    let wat = format!(
+        r#"
     (module
         (global $g1 (export "g1") (mut i64) (i64.const 0))
         (global $g2 (export "g2") (mut i64) (i64.const 0))
         (func $test (export "canister_update test")
-            (memory.grow (i64.const 165536))
+            (memory.grow (i64.const {too_many_pages}))
             global.set $g1
             (i64.const 137)
             global.set $g2
         )
         (memory (export "memory") i64 10)
-    )"#;
+    )"#
+    );
 
-    let config = ic_config::embedders::Config::default();
     let mut instance = WasmtimeInstanceBuilder::new()
         .with_config(config)
-        .with_wat(wat)
+        .with_wat(&wat)
         .build();
     let res = instance
         .run(FuncRef::Method(WasmMethod::Update("test".to_string())))
