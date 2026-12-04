@@ -893,6 +893,13 @@ fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> Repl
             "critical_errors"
         ))
     );
+    // The split state holds the registry records of `new_subnet_id`, rather than
+    // those of the subnet being split.
+    assert_eq!(new_subnet_id, state_after_split.metadata.own_subnet_id);
+    assert_eq!(
+        own_subnet_info(new_subnet_id),
+        state_after_split.metadata.own_subnet_info
+    );
 
     state_after_split
 }

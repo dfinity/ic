@@ -14,7 +14,7 @@ use ic_logger::{ReplicaLogger, error, fatal};
 use ic_query_stats::deliver_query_stats;
 use ic_replicated_state::ReplicatedState;
 use ic_types::batch::{Batch, BatchContent};
-use ic_types::{ExecutionRound, SubnetId};
+use ic_types::{ExecutionRound, RegistryVersion, SubnetId};
 
 #[cfg(test)]
 mod tests;
@@ -68,12 +68,27 @@ impl StateMachineImpl {
     /// Shapshots and ingress messages are split accordingly. Streams, refunds and
     /// subnet queues are preserved on *subnet A* only (i.e., the one retaining the
     /// original `own_subnet_id`).
+    ///
+    /// The network topology and own subnet info are those read from the registry at
+    /// `registry_version` for `new_subnet_id`.
     fn online_split(
         &self,
-        state: ReplicatedState,
+        mut state: ReplicatedState,
         new_subnet_id: SubnetId,
         other_subnet_id: SubnetId,
+        registry_version: RegistryVersion,
     ) -> ReplicatedState {
+        // The split state belongs to `new_subnet_id`, so it must hold the registry
+        // records of that subnet, not those of the subnet being split. E.g. the
+        // certified state tree lists the public keys of the subnet's own nodes, which
+        // clients use to verify the signatures on query responses. (The split itself
+        // only relies on the routing table, which is the same for all subnets.)
+        let (network_topology, own_subnet_info, _) = self
+            .registry_reader
+            .read_registry(registry_version, new_subnet_id);
+        state.metadata.network_topology = network_topology;
+        state.metadata.own_subnet_info = own_subnet_info;
+
         let old_subnet_id = state.metadata.own_subnet_id;
         state
             .online_split(new_subnet_id, other_subnet_id)
@@ -145,7 +160,12 @@ impl StateMachine for StateMachineImpl {
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(state, new_subnet_id, other_subnet_id);
+                return self.online_split(
+                    state,
+                    new_subnet_id,
+                    other_subnet_id,
+                    batch.registry_version,
+                );
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
