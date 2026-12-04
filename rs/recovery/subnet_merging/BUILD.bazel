@@ -4,6 +4,7 @@ DEPENDENCIES = [
     # Keep sorted.
     "//rs/cup_explorer",
     "//rs/interfaces/registry",
+    "//rs/limits",
     "//rs/protobuf",
     "//rs/recovery",
     "//rs/recovery/subnet_tools",
