@@ -33,6 +33,9 @@ pub(crate) fn approve_node_registration(
 ) {
     APPROVALS.with_borrow_mut(|approvals| {
         let approvals_of_node_operator = approvals.entry(node_operator_id).or_default();
+
+        // Delete expired approvals, so that the limit below counts only
+        // unexpired ones.
         approvals_of_node_operator.retain(|_node_id, expiration| *expiration > now);
 
         let is_renewal = approvals_of_node_operator.contains_key(&node_id);
