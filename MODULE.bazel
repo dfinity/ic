@@ -717,24 +717,6 @@ http_file(
     url = "https://download.dfinity.systems/testdata/doge/doge_headers_testnet_293100_308099_auxpow_parsed.csv",
 )
 
-# NNS frontend dapp canister
-
-http_file(
-    name = "nns_dapp_canister",
-    downloaded_file_path = "nns_dapp_canister.wasm.gz",
-    sha256 = "b38923227735fa01e72f9f2aa31787742d82432048f241bd23973ff09d412288",
-    url = "https://github.com/dfinity/nns-dapp/releases/download/nightly-2026-12-04/nns-dapp_test.wasm.gz",
-)
-
-# SNS aggregator canister
-
-http_file(
-    name = "sns_aggregator",
-    downloaded_file_path = "sns_aggregator_dev.wasm.gz",
-    sha256 = "f4aa5c1724507713a2d3517977d1534fb546ffe5f6c0acfd396a6818ca928acf",
-    url = "https://github.com/dfinity/nns-dapp/releases/download/nightly-2026-12-04/sns_aggregator_dev.wasm.gz",
-)
-
 # KongSwap backend canister
 
 http_file(
