@@ -69,7 +69,8 @@ Runbook::
       `U14` (on `S`) that carries cycles and makes `U14` loop, so that `U14`
       holds the call context of a best effort call whose deadline passes
       before the merge.
-   Wait until all of these loops are running.
+   Wait until all of these loops are running, and then until `U13`'s best
+   effort call timed out, i.e. its deadline has passed before the merge.
 6. Execute an update call on `U1` that makes two calls to the management
    canister's `install_code` method, one per `U2x`, in mode `install`, with the
    universal canister module and an `arg` that makes `canister_init` burn
@@ -95,9 +96,7 @@ Runbook::
    `CheckRegistryForCoolingDownFlag`, which records the registry version `V`
    at which it reads the label back.
 9. After `CheckRegistryForCoolingDownFlag`: wait until `S` rejects ingress
-   messages, and then until it rejects query calls too. Then wait until `U13`'s
-   best effort call of step 5f timed out, i.e. its deadline has passed before
-   the merge.
+   messages, and then until it rejects query calls too.
 10. The following step of the tool is executed: `CheckMergeReadiness`, which
    waits until `S` is "merge ready" for `V`, i.e. until every term of the
    condition of step 7 holds.
@@ -181,10 +180,14 @@ Runbook::
 26. Check that `U2a` and `U2b`, also served by `D` now, have been installed,
    i.e. that the `install_code` calls of step 6 ran to completion while `S` was
    cooling down rather than being lost or rejected.
-27. Set the global data of `U3`, `U5`, `U7`, `U9`, `U11` and `U14` to
-   `LOOP_BREAK_TRIGGER`, ending the endless loops, and check that every ingress
-   message that was in progress across the merge completed. The canisters of
-   `S` are reached through `D`, which serves them after the merge. Then stop
+27. Check that every ingress message that was in progress across the merge is
+   still in progress, i.e. that the merge carried over its entry in the
+   ingress history: a message whose status is unknown can still complete, so
+   its completion alone would not show that. Then set the global data of `U3`,
+   `U5`, `U7`, `U9`, `U11` and `U14` to `LOOP_BREAK_TRIGGER`, ending the
+   endless loops, and check that every one of these messages completed. The
+   canisters of `S` are reached through `D`, which serves them after the
+   merge. Then stop
    `U14`, which only succeeds once the call context of `U13`'s best effort call,
    which the merge carried over, is closed.
 28. The following steps of the tool are executed:
@@ -212,10 +215,10 @@ CUP contents of `D` at the merged state, with `D` halted; the replica on `D`'s
 node runs on the merged state the tool uploaded to it; and once `D` is
 recovered at the merged state and unhalted, the call loops of `UDS` and `UOS`
 advance again, the canisters of `S` kept their state and `U2a` and `U2b` are
-installed, every ingress message that was in progress across the
-merge completes, and the call context of the best effort call whose deadline
-passed before the merge is closed; finally, `S` is deleted and the recovery
-directory of the tool is empty.
+installed, every ingress message that was in progress across the merge is
+still in progress after it and completes, and the call context of the best
+effort call whose deadline passed before the merge is closed; finally, `S` is
+deleted and the recovery directory of the tool is empty.
 
 end::catalog[] */
 
@@ -330,8 +333,8 @@ const BEST_EFFORT_CALL_TIMEOUT_SECONDS: u32 = 30;
 const REJECT_CODE_SYS_UNKNOWN: u32 = 6;
 
 /// How long the test waits for the best effort call of step 5f to time out,
-/// from the moment `S` is cooling down, which is about as long after the call
-/// was made as its timeout.
+/// from the moment its callee is seen looping, i.e. about as long as the
+/// call's timeout after the call was made.
 const BEST_EFFORT_CALL_EXPIRY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What the canister of the destination subnet gets back from the canister that
@@ -430,6 +433,12 @@ const HALT_TIMEOUT: Duration = Duration::from_millis(TWO_DKG_INTERVALS * ROUND_M
 /// recomputing its manifest and draining the message loops of step 2 at the same
 /// time: this has been observed to take up to four minutes.
 const INGRESS_COMPLETION_TIMEOUT: Duration = Duration::from_secs(480);
+
+/// Timeout for reading the status of the ingress messages that are in progress
+/// across the merge before their loops are broken (step 27). `D` has served
+/// calls for a while by then, so this only covers transient failures to read
+/// the status.
+const INGRESS_STATUS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Timeout for the call loops of `UDS` and `UOS` to advance again once `D` is
 /// unhalted (step 25): the nodes of `D` have to pick up the registry version
@@ -594,10 +603,6 @@ struct Context {
     u12: Principal,
     u12_snapshot: SnapshotId,
     u12_cycles_before: u128,
-    /// The caller of the best effort call of step 5f, on `O`, and the ingress
-    /// message that made it call.
-    u13: Principal,
-    u13_request_id: RequestId,
     /// The canisters `U1` installs code on while `S` is cooling down.
     targets: Vec<Principal>,
     /// The ingress messages that are in progress when the merge happens, with
@@ -826,10 +831,11 @@ async fn prepare(env: &TestEnv) -> Context {
     ] {
         await_loop_started(canister, name, &logger).await;
     }
+    check_best_effort_call_timed_out(&o_agent, u13.canister_id(), &u13_request_id, &logger).await;
     info!(
         logger,
         "Step 5 done: U3 is looping, U5, U7, U9 and U11 are looping in calls from U4, U6, U8 and \
-         U10, respectively, and U14 is looping in a best effort call from U13"
+         U10, respectively, and U14 is looping in a best effort call from U13 that timed out"
     );
 
     // Step 6: Have `U1` install code on the canisters it controls. Step 7 has
@@ -868,8 +874,6 @@ async fn prepare(env: &TestEnv) -> Context {
         u12: u12.canister_id(),
         u12_snapshot,
         u12_cycles_before,
-        u13: u13.canister_id(),
-        u13_request_id,
         targets,
         pending_ingress_messages,
         s_agent,
@@ -944,7 +948,6 @@ fn merge(env: &TestEnv, context: &Context, runtime: &Runtime) {
             StepType::CheckRegistryForCoolingDownFlag => {
                 info!(logger, "Step 8 done: subnet S is labeled \"cooling down\"");
                 runtime.block_on(check_ingress_and_queries_rejected(context));
-                runtime.block_on(check_best_effort_call_timed_out(context));
             }
             StepType::CheckMergeReadiness => {
                 info!(logger, "Step 10 done: subnet S is \"merge ready\"");
@@ -1885,12 +1888,14 @@ async fn verify_after_merge(context: &Context) {
         INSTALL_CODE_TARGETS.join(", "),
     );
 
-    // Step 27: Let the endless loops finish and check that every ingress message
-    // that was still in progress when the merge happened completed.
+    // Step 27: Check that every ingress message that was still in progress when
+    // the merge happened is still in progress, then let the endless loops
+    // finish and check that every one of these messages completed.
     //
     // The canisters of `S` now live on `D`, which serves them under the same
     // canister IDs, so the agent for `D` is what reaches them. `U11` did not
     // move: it is on `O`.
+    check_ingress_messages_processing(&context.pending_ingress_messages, logger).await;
     info!(
         logger,
         "Step 27: Breaking the endless loops and waiting for the pending ingress messages"
@@ -1955,18 +1960,23 @@ async fn verify_after_merge(context: &Context) {
     );
 }
 
-/// Step 9, continued: wait until `U13`'s best effort call to `U14` timed out,
-/// i.e. until the ingress message that made `U13` call is replied to with the
-/// reject code of a timeout. From here on, `U14` holds the call context of a
-/// best effort call whose deadline has passed.
+/// Step 5, continued: wait until `U13`'s best effort call to `U14` timed out,
+/// i.e. until the ingress message `u13_request_id` that made `U13` call is
+/// replied to with the reject code of a timeout. From here on, `U14` holds the
+/// call context of a best effort call whose deadline has passed.
 ///
-/// This is checked now rather than after the merge because the status of the
-/// ingress message is only kept for `MAX_INGRESS_TTL`.
-async fn check_best_effort_call_timed_out(context: &Context) {
-    let logger = &context.logger;
+/// This is checked right away because the status of the ingress message is
+/// only kept for `MAX_INGRESS_TTL` after its reply, which arrives about
+/// `BEST_EFFORT_CALL_TIMEOUT_SECONDS` after the call was made.
+async fn check_best_effort_call_timed_out(
+    o_agent: &Agent,
+    u13: Principal,
+    u13_request_id: &RequestId,
+    logger: &Logger,
+) {
     info!(
         logger,
-        "Step 9: Waiting until U13's best effort call to U14 timed out"
+        "Step 5: Waiting until U13's best effort call to U14 timed out"
     );
     let reply = retry_with_msg_async!(
         "waiting for U13's best effort call to time out",
@@ -1974,9 +1984,8 @@ async fn check_best_effort_call_timed_out(context: &Context) {
         BEST_EFFORT_CALL_EXPIRY_TIMEOUT,
         RETRY_BACKOFF,
         || async {
-            let (status, _) = context
-                .o_agent
-                .request_status_raw(&context.u13_request_id, context.u13)
+            let (status, _) = o_agent
+                .request_status_raw(u13_request_id, u13)
                 .await
                 .map_err(|e| anyhow!("failed to read the status of U13's message: {e}"))?;
             match status {
@@ -1995,9 +2004,55 @@ async fn check_best_effort_call_timed_out(context: &Context) {
         REJECT_CODE_SYS_UNKNOWN.to_le_bytes(),
         "U13's best effort call was not rejected with SYS_UNKNOWN, i.e. it did not time out",
     );
+    info!(logger, "Step 5: U13's best effort call to U14 timed out");
+}
+
+/// Step 27: checks that every one of `messages` is `Processing`, i.e. that
+/// the merge carried over its entry in the ingress history. Its eventual reply
+/// does not show that on its own: the ingress history accepts a message going
+/// from `Unknown` straight to `Completed`.
+async fn check_ingress_messages_processing(
+    messages: &[(&'static str, Agent, Principal, RequestId)],
+    logger: &Logger,
+) {
     info!(
         logger,
-        "Step 9 done: U13's best effort call to U14 timed out"
+        "Step 27: Checking that the ingress messages that were pending across the merge are \
+         still in progress"
+    );
+    for (name, agent, canister_id, request_id) in messages {
+        retry_with_msg_async!(
+            format!("reading the status of {name}'s ingress message"),
+            logger,
+            INGRESS_STATUS_TIMEOUT,
+            RETRY_BACKOFF,
+            || async {
+                let (status, _) = agent
+                    .request_status_raw(request_id, *canister_id)
+                    .await
+                    .map_err(|e| anyhow!("failed to read the status of {name}'s message: {e}"))?;
+                match status {
+                    RequestStatusResponse::Processing => Ok(()),
+                    RequestStatusResponse::Unknown => {
+                        bail!("{name}'s ingress message is unknown")
+                    }
+                    other => {
+                        panic!("{name}'s ingress message is {other:?} before its loop was broken")
+                    }
+                }
+            }
+        )
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "{name}'s ingress message is not in progress after the merge, i.e. its entry in \
+                 the ingress history was lost: {e}"
+            )
+        });
+    }
+    info!(
+        logger,
+        "Step 27: the ingress messages that were pending across the merge are still in progress"
     );
 }
 
