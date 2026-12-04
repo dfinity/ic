@@ -203,9 +203,10 @@ pub struct SubnetMergingArgs {
     #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub backup_destination: Option<String>,
 
-    /// The private key for the SSH connection to the backup destination. If
-    /// missing, SSH picks the operator's keys as usual, e.g. from the SSH
-    /// agent. Its path must not contain whitespace, quotes or backslashes.
+    /// The private key for the SSH connection to the backup destination, only
+    /// allowed in test mode. If missing, SSH picks the operator's keys as
+    /// usual, e.g. from the SSH agent. Its path must not contain whitespace,
+    /// quotes or backslashes.
     #[clap(long, value_parser = backup_key_file_from_str)]
     pub backup_key_file: Option<PathBuf>,
 
@@ -286,6 +287,9 @@ impl SubnetMerging {
         neuron_args: Option<NeuronArgs>,
         subnet_merging_args: SubnetMergingArgs,
     ) -> Self {
+        Self::check_backup_key_file(&subnet_merging_args, recovery_args.test_mode)
+            .expect("The backup key file should only be given in test mode");
+
         let recovery = Recovery::new(
             logger.clone(),
             recovery_args.clone(),
@@ -328,6 +332,17 @@ impl SubnetMerging {
             recovery,
             logger,
         }
+    }
+
+    /// Checks that a key file for the backup destination is only given in test
+    /// mode: otherwise the operator's own SSH keys are used.
+    fn check_backup_key_file(args: &SubnetMergingArgs, test_mode: bool) -> RecoveryResult<()> {
+        if args.backup_key_file.is_some() && !test_mode {
+            return Err(RecoveryError::UnexpectedError(
+                "--backup-key-file is only allowed in test mode".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// Checks that the node of each subnet and the backup destination are
@@ -1266,6 +1281,19 @@ mod tests {
         assert!(err.contains("replica version"), "{err}");
         assert!(err.contains("version_a"), "{err}");
         assert!(err.contains("version_b"), "{err}");
+    }
+
+    #[test]
+    fn backup_key_file_is_only_allowed_in_test_mode() {
+        let mut args = args();
+        assert!(SubnetMerging::check_backup_key_file(&args, true).is_ok());
+        let err = SubnetMerging::check_backup_key_file(&args, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--backup-key-file"), "{err}");
+        assert!(err.contains("test mode"), "{err}");
+        args.backup_key_file = None;
+        assert!(SubnetMerging::check_backup_key_file(&args, false).is_ok());
     }
 
     #[test]
