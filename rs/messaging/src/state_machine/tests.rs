@@ -32,7 +32,7 @@ use ic_types::messages::{
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::{
-    CanisterId, Height, PrincipalId, Randomness, RegistryVersion, ReplicaVersion, Time,
+    CanisterId, Height, NodeId, PrincipalId, Randomness, RegistryVersion, ReplicaVersion, Time,
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles, CyclesUseCase};
 use maplit::btreemap;
@@ -68,13 +68,13 @@ struct StateMachineTestFixture {
     demux: Box<dyn Demux>,
     stream_builder: Box<dyn StreamBuilder>,
     initial_state: ReplicatedState,
-    network_topology: Arc<NetworkTopology>,
+    registry_reader: Box<dyn RegistryReader>,
     metrics: MessageRoutingMetrics,
     metrics_registry: MetricsRegistry,
 }
 
-/// Returns a test fixture for state machine tests with Mocks for Demux,
-/// Scheduler, and StreamBuilder. The Mocks will ensure that a panic
+/// Returns a test fixture for state machine tests with Mocks for RegistryReader,
+/// Demux, Scheduler, and StreamBuilder. The Mocks will ensure that a panic
 /// occurs if they are called in the wrong order.
 fn test_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
     // Initial state provided by the state manager.
@@ -101,6 +101,20 @@ fn test_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
             unimplemented!()
         }
     };
+
+    let mut registry_reader = Box::new(MockRegistryReader::new());
+    registry_reader
+        .expect_read_registry()
+        .times(1)
+        .in_sequence(&mut seq)
+        .with(eq(provided_batch.registry_version), eq(SUBNET_1))
+        .returning(|_, subnet_id| {
+            (
+                test_network_topology(),
+                own_subnet_info(subnet_id),
+                Arc::new(test_registry_settings()),
+            )
+        });
 
     let mut demux = Box::new(MockDemux::new());
     demux
@@ -135,6 +149,19 @@ fn test_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
         .with(always())
         .returning(|state| state);
 
+    StateMachineTestFixture {
+        scheduler,
+        demux,
+        stream_builder,
+        initial_state,
+        registry_reader,
+        metrics,
+        metrics_registry,
+    }
+}
+
+/// The network topology read by the registry reader of `test_fixture()`.
+fn test_network_topology() -> Arc<NetworkTopology> {
     let mut subnets = BTreeMap::new();
     subnets.insert(
         SUBNET_0,
@@ -153,41 +180,16 @@ fn test_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
     let mut network_topology = NetworkTopology::default();
     network_topology.nns_subnet_id = SUBNET_0;
     network_topology.set_subnets(subnets);
-
-    StateMachineTestFixture {
-        scheduler,
-        demux,
-        stream_builder,
-        initial_state,
-        network_topology: Arc::new(network_topology),
-        metrics,
-        metrics_registry,
-    }
+    Arc::new(network_topology)
 }
 
-/// Returns the `OwnSubnetInfo` read by `fake_registry_reader()` for `subnet_id`;
-/// it is different for every subnet.
+/// Returns the `OwnSubnetInfo` that the mock registry readers read for `subnet_id`:
+/// a single node and its public key, both different for every subnet.
 fn own_subnet_info(subnet_id: SubnetId) -> Arc<OwnSubnetInfo> {
     Arc::new(OwnSubnetInfo {
-        node_public_keys: btreemap! { node_test_id(1) => subnet_id.get().to_vec() },
+        node_public_keys: btreemap! { NodeId::from(subnet_id.get()) => subnet_id.get().to_vec() },
         ..Default::default()
     })
-}
-
-/// Returns a registry reader that reads `network_topology`, `own_subnet_info()` of
-/// the requested subnet and `test_registry_settings()`, at any registry version.
-fn fake_registry_reader(network_topology: Arc<NetworkTopology>) -> Box<MockRegistryReader> {
-    let mut registry_reader = Box::new(MockRegistryReader::new());
-    registry_reader
-        .expect_read_registry()
-        .returning(move |_, subnet_id| {
-            (
-                Arc::clone(&network_topology),
-                own_subnet_info(subnet_id),
-                Arc::new(test_registry_settings()),
-            )
-        });
-    registry_reader
 }
 
 // Utility to build an Ingress message.
@@ -211,14 +213,14 @@ fn state_machine_populates_registry_records() {
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
-            fake_registry_reader(fixture.network_topology.clone()),
+            fixture.registry_reader,
             log,
             fixture.metrics,
         ));
 
         assert_ne!(
             fixture.initial_state.metadata.network_topology,
-            fixture.network_topology
+            test_network_topology()
         );
         assert_ne!(
             fixture.initial_state.metadata.own_subnet_info,
@@ -227,7 +229,7 @@ fn state_machine_populates_registry_records() {
 
         let state = state_machine.execute_round(fixture.initial_state, provided_batch);
 
-        assert_eq!(state.metadata.network_topology, fixture.network_topology);
+        assert_eq!(state.metadata.network_topology, test_network_topology());
         assert_eq!(state.metadata.own_subnet_info, own_subnet_info(SUBNET_1));
     });
 }
@@ -243,7 +245,7 @@ fn test_delivered_batch(provided_batch: Batch) -> ReplicatedState {
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
-            fake_registry_reader(fixture.network_topology.clone()),
+            fixture.registry_reader,
             log,
             fixture.metrics,
         ));
@@ -671,6 +673,18 @@ fn state_machine_handles_messages_to_deleted_subnet() {
         .unwrap(),
     );
 
+    let mut registry_reader = Box::new(MockRegistryReader::new());
+    registry_reader
+        .expect_read_registry()
+        .times(1)
+        .return_once(|_, subnet_id| {
+            (
+                Arc::new(network_topology),
+                own_subnet_info(subnet_id),
+                Arc::new(test_registry_settings()),
+            )
+        });
+
     with_test_replica_logger(|log| {
         let metrics_registry = MetricsRegistry::new();
         let message_routing_metrics = MessageRoutingMetrics::new(&metrics_registry);
@@ -691,7 +705,7 @@ fn state_machine_handles_messages_to_deleted_subnet() {
             scheduler,
             demux,
             stream_builder,
-            fake_registry_reader(Arc::new(network_topology)),
+            registry_reader,
             log,
             message_routing_metrics,
         ));
@@ -791,11 +805,11 @@ const CANISTER_RANGE_B: CanisterIdRange = CanisterIdRange {
 };
 
 /// Returns a test fixture for batches whose round creates a checkpoint without
-/// executing anything, with mocks for Demux, Scheduler, and StreamBuilder. The
-/// mocks ensure that only expected calls are made, and they are made in the
-/// expected order; in particular they panic if any message is inducted, executed
-/// or routed.
-fn checkpoint_round_fixture() -> StateMachineTestFixture {
+/// executing anything, with Mocks for RegistryReader, Demux, Scheduler, and
+/// StreamBuilder. The Mocks ensure that only expected calls are made, and they
+/// are made in the expected order; in particular they panic if any message is
+/// inducted, executed or routed.
+fn checkpoint_round_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
     // Initial state, with 2 canisters.
     let mut initial_state = ReplicatedState::new(SUBNET_A, SubnetType::Application);
     initial_state.put_canister_state(new_canister_state(
@@ -811,10 +825,25 @@ fn checkpoint_round_fixture() -> StateMachineTestFixture {
         3600.into(),
     ));
 
+    let mut seq = Sequence::new();
+
+    let mut registry_reader = Box::new(MockRegistryReader::new());
+    registry_reader
+        .expect_read_registry()
+        .times(1)
+        .in_sequence(&mut seq)
+        .with(eq(provided_batch.registry_version), eq(SUBNET_A))
+        .returning(|_, subnet_id| {
+            (
+                checkpoint_round_network_topology(),
+                own_subnet_info(subnet_id),
+                Arc::new(test_registry_settings()),
+            )
+        });
+
     let mut scheduler = Box::new(MockScheduler::new());
     let demux = Box::new(MockDemux::new());
     let stream_builder = Box::new(MockStreamBuilder::new());
-    let mut seq = Sequence::new();
     scheduler
         .expect_checkpoint_round_with_no_execution()
         .times(1)
@@ -822,6 +851,23 @@ fn checkpoint_round_fixture() -> StateMachineTestFixture {
         .with(always())
         .return_const(());
 
+    let metrics_registry = MetricsRegistry::new();
+    let metrics = MessageRoutingMetrics::new(&metrics_registry);
+
+    StateMachineTestFixture {
+        scheduler,
+        demux,
+        stream_builder,
+        initial_state,
+        registry_reader,
+        metrics,
+        metrics_registry,
+    }
+}
+
+/// The network topology read by the registry reader of `checkpoint_round_fixture()`:
+/// `CANISTER_RANGE_A` is hosted by `SUBNET_A` and `CANISTER_RANGE_B` by `SUBNET_B`.
+fn checkpoint_round_network_topology() -> Arc<NetworkTopology> {
     let subnets = btreemap! {
         SUBNET_A => SubnetTopology::default(),
         SUBNET_B => SubnetTopology::default(),
@@ -837,23 +883,10 @@ fn checkpoint_round_fixture() -> StateMachineTestFixture {
         })
         .unwrap(),
     );
-
-    let metrics_registry = MetricsRegistry::new();
-    let metrics = MessageRoutingMetrics::new(&metrics_registry);
-
-    StateMachineTestFixture {
-        scheduler,
-        demux,
-        stream_builder,
-        initial_state,
-        network_topology: Arc::new(network_topology),
-        metrics,
-        metrics_registry,
-    }
+    Arc::new(network_topology)
 }
 
 fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> ReplicatedState {
-    let fixture = checkpoint_round_fixture();
     let split_batch = Batch {
         batch_number: Height::from(0),
         batch_summary: None,
@@ -863,22 +896,19 @@ fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> Repl
         },
         randomness: Randomness::from([0; 32]),
         registry_version: RegistryVersion::from(1),
-        time: fixture
-            .initial_state
-            .metadata
-            .batch_time
-            .checked_add(Duration::from_secs(1))
-            .unwrap(),
+        // After the batch time of the fixture's initial state.
+        time: UNIX_EPOCH + Duration::from_secs(1),
         blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
         replica_version: ReplicaVersion::from_str("foo").unwrap(),
     };
+    let fixture = checkpoint_round_fixture(&split_batch);
 
     let state_after_split = with_test_replica_logger(|log| {
         let state_machine = Box::new(StateMachineImpl::new(
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
-            fake_registry_reader(fixture.network_topology.clone()),
+            fixture.registry_reader,
             log,
             fixture.metrics,
         ));
@@ -933,14 +963,8 @@ fn test_online_split_subnet_b() {
 /// is left untouched apart from the batch time.
 #[test]
 fn test_checkpointing_without_execution() {
-    let fixture = checkpoint_round_fixture();
-    let batch_time = fixture
-        .initial_state
-        .metadata
-        .batch_time
-        .checked_add(Duration::from_secs(1))
-        .unwrap();
-    let canisters_before = fixture.initial_state.canister_states().clone();
+    // After the batch time of the fixture's initial state.
+    let batch_time = UNIX_EPOCH + Duration::from_secs(1);
     let checkpointing_batch = Batch {
         batch_number: Height::from(0),
         batch_summary: None,
@@ -952,13 +976,15 @@ fn test_checkpointing_without_execution() {
         replica_version: ReplicaVersion::from_str("foo").unwrap(),
     };
     assert!(checkpointing_batch.requires_full_state_hash());
+    let fixture = checkpoint_round_fixture(&checkpointing_batch);
+    let canisters_before = fixture.initial_state.canister_states().clone();
 
     let state_after_checkpointing = with_test_replica_logger(|log| {
         let state_machine = Box::new(StateMachineImpl::new(
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
-            fake_registry_reader(fixture.network_topology.clone()),
+            fixture.registry_reader,
             log,
             fixture.metrics,
         ));
@@ -1036,7 +1062,7 @@ fn test_batch_time_impl(
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
-            fake_registry_reader(fixture.network_topology.clone()),
+            fixture.registry_reader,
             log,
             fixture.metrics,
         );
