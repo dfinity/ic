@@ -1518,7 +1518,6 @@ impl BatchProcessor for BatchProcessorImpl {
             CertificationScope::Metadata
         };
 
-        let registry_version = batch.registry_version;
         if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
             self.metrics.blocks_proposed_total.inc();
             self.metrics
@@ -1536,6 +1535,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 .observe(batch.time, blockmaker_metrics);
         }
 
+        let registry_version = batch.registry_version;
         let batch_summary = batch.batch_summary.clone();
         let batch_number = batch.batch_number;
         let mut state_after_round = self.state_machine.execute_round(state, batch);
