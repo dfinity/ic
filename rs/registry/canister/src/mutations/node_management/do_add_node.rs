@@ -1864,5 +1864,9 @@ mod tests {
         let node_record = registry.get_node_or_panic(node_id);
         assert_eq!(node_record.chip_id, Some(SEV_TEST_CHIP_ID.to_vec()));
         assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
+        assert_eq!(
+            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            None
+        );
     }
 }
