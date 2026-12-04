@@ -47,7 +47,7 @@ mod tests {
     use super::*;
     use crate::common::test_helpers::invariant_compliant_registry;
     use crate::node_registration_approvals::{
-        APPROVAL_LIFETIME, get_node_registration_approval_expiration,
+        APPROVAL_LIFETIME, get_node_registration_approval_expiration_time,
     };
     use ic_protobuf::registry::node_operator::v1::NodeOperatorRecord;
     use ic_registry_keys::make_node_operator_record_key;
@@ -83,7 +83,7 @@ mod tests {
         // Step 3: Verify results.
         assert_eq!(result, Ok(()));
         assert_eq!(
-            get_node_registration_approval_expiration(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(node_operator_id, node_id),
             Some(now + APPROVAL_LIFETIME),
         );
     }
@@ -110,7 +110,7 @@ mod tests {
         assert!(error.contains("not found"), "{error}");
         assert!(error.contains(&stranger_id.to_string()), "{error}");
         assert_eq!(
-            get_node_registration_approval_expiration(stranger_id, node_id),
+            get_node_registration_approval_expiration_time(stranger_id, node_id),
             None,
         );
     }

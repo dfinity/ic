@@ -50,7 +50,7 @@ pub(crate) fn approve_node_registration(
 }
 
 /// The result may lie in the past.
-pub(crate) fn get_node_registration_approval_expiration(
+pub(crate) fn get_node_registration_approval_expiration_time(
     node_operator_id: PrincipalId,
     node_id: NodeId,
 ) -> Option<SystemTime> {
