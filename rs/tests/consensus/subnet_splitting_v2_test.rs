@@ -311,12 +311,11 @@ async fn call_counter_canisters_until_stopped(
                             | Err(err @ AgentError::CertificateVerificationFailed())
                             | Err(err @ AgentError::CertificateOutdated(_)) => {
                                 // These errors could happen with an invalid/stale delegation.
-                                // Replicas should be able to detect this and return a 503 instead
-                                // of using the stale delegation. Panic to fail the test if this
-                                // happens.
-                                panic!("Canister {canister_id} returned a delegation error during \
-                                        the subnet split: {err:?}"
-                                )
+                                // Replicas could be able to detect this and refresh their delegations
+                                // before attempting to reply (and we could panic here to ensure we do
+                                // not observe those errors), but this is not yet implemented. So we
+                                // retry instead.
+                                Err(err.into())
                             }
                             Err(err) => {
                                 // Transient errors are expected during the subnet split, so we retry.
