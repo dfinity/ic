@@ -378,8 +378,9 @@ pub struct HttpStream {
     pub unfunded_since_nanos: ::core::option::Option<u64>,
     #[prost(uint64, optional, tag = "22")]
     pub finished_at_nanos: ::core::option::Option<u64>,
+    /// How many changes the owner's canister history had recorded at open.
     #[prost(uint64, tag = "23")]
-    pub owner_version: u64,
+    pub owner_changes: u64,
     #[prost(bytes = "vec", optional, tag = "24")]
     pub tag: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(uint64, tag = "25")]

@@ -15,6 +15,7 @@ mod test {
     use http_body_util::Full;
     use hyper::Request;
     use hyper_util::rt::{TokioExecutor, TokioIo};
+    use ic_http_endpoints_async_utils::TaskGroup;
     use ic_https_outcalls_adapter::{Config, IncomingSource, POOL_IDLE_TIMEOUT};
     use ic_https_outcalls_service::{
         CanisterHttpAdapterMetrics, CanisterHttpError, CanisterHttpErrorKind, HttpMethod,
@@ -228,6 +229,35 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         Body::from_stream(body.into_data_stream())
     }
 
+    static ZEROS: [u8; 16 * 1024] = [0; 16 * 1024];
+
+    /// A 20 MB response, made in chunks of 16 KiB as it is read.
+    async fn handle_big() -> Body {
+        Body::from_stream(
+            futures::stream::repeat(Bytes::from_static(&ZEROS))
+                .take(1280)
+                .map(Ok::<_, std::convert::Infallible>),
+        )
+    }
+
+    /// How the request bodies of `/upload/{id}` ended: with their length, or
+    /// cut off.
+    fn uploads() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, Option<usize>>> {
+        static UPLOADS: OnceLock<
+            std::sync::Mutex<std::collections::BTreeMap<String, Option<usize>>>,
+        > = OnceLock::new();
+        UPLOADS.get_or_init(Default::default)
+    }
+
+    /// Reads the request body and records how it ended under `id`.
+    async fn handle_upload(axum::extract::Path(id): axum::extract::Path<String>, body: Body) {
+        let len = http_body_util::BodyExt::collect(body)
+            .await
+            .ok()
+            .map(|collected| collected.to_bytes().len());
+        uploads().lock().unwrap().insert(id, len);
+    }
+
     /// Returns the length the request announced, if any.
     async fn handle_content_length(headers: axum::http::HeaderMap) -> String {
         headers
@@ -239,6 +269,8 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         Router::new()
             .route("/events", post(handle_events))
             .route("/echo", post(handle_echo))
+            .route("/big", post(handle_big))
+            .route("/upload/{id}", post(handle_upload))
             .route("/content_length", post(handle_content_length))
             .route("/post", post(handle_post))
             .route("/get", get(handle_get))
@@ -1426,30 +1458,227 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         );
     }
 
+    /// Accepts TCP connections and never answers the TLS handshake. Returns its
+    /// port.
+    fn stalling_tls_server() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for connection in listener.incoming() {
+                held.push(connection);
+            }
+        });
+        port
+    }
+
+    fn body_message(bytes: Vec<u8>) -> HttpsStreamClientMessage {
+        HttpsStreamClientMessage {
+            message: Some(https_stream_client_message::Message::Body(bytes)),
+        }
+    }
+
+    /// The number of streams the adapter serves.
+    fn open_streams(metrics: &MetricsRegistry) -> f64 {
+        metrics
+            .prometheus_registry()
+            .gather()
+            .into_iter()
+            .find(|family| family.name() == "open_streams")
+            .map_or(0.0, |family| family.get_metric()[0].get_gauge().value())
+    }
+
+    #[tokio::test]
+    async fn test_stream_closed_mid_upload_does_not_complete_the_body() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let id = Uuid::new_v4().to_string();
+        let (mut sender, mut messages) = open_stream(
+            &mut client,
+            format!("https://{url}/upload/{id}"),
+            b"part",
+            false,
+        )
+        .await;
+        // Wait until the server got the first part of the body.
+        loop {
+            use https_stream_server_message::Message;
+            match messages.message().await.unwrap().unwrap().message.unwrap() {
+                Message::Sent(sent) if sent >= 4 => break,
+                Message::Sent(_) => {}
+                message => panic!("unexpected message {message:?}"),
+            }
+        }
+        sender.try_send(body_message(b" more".to_vec())).unwrap();
+        // The replica closes the stream before the body is complete.
+        drop((sender, messages, client));
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Some(outcome) = uploads().lock().unwrap().get(&id) {
+                    return *outcome;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the server did not see the request end");
+        assert_eq!(outcome, None, "the server took a cut-off body as complete");
+    }
+
+    /// A stream ends once the replica closes its connection, also while the
+    /// adapter is connecting and holds request body bytes it cannot pass on.
+    #[tokio::test]
+    async fn test_stream_dropped_while_connecting_ends() {
+        let stall_port = stalling_tls_server();
+        let metrics = MetricsRegistry::default();
+        let config = stream_config();
+        let _ = spawn_grpc_server_with_metrics(config.clone(), &metrics);
+        // A connection of its own, as the replica gives each stream.
+        let connection = TaskGroup::new(tokio::runtime::Handle::current());
+        let mut client = connect_in(&config, connection.clone());
+        let (mut sender, messages) = open_stream(
+            &mut client,
+            format!("https://127.0.0.1:{stall_port}/upload"),
+            b"",
+            false,
+        )
+        .await;
+        // Fill up what the adapter buffers for a connection that is not made.
+        let filling = tokio::spawn(async move {
+            use futures::SinkExt;
+            for _ in 0..64 {
+                if sender.send(body_message(vec![0; 64 * 1024])).await.is_err() {
+                    break;
+                }
+            }
+            sender
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert_eq!(open_streams(&metrics), 1.0);
+        // The replica's session ends, which closes its connection.
+        connection.abort();
+        filling.abort();
+        drop((messages, client));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while open_streams(&metrics) > 0.0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the adapter kept serving a stream the replica dropped");
+    }
+
+    #[tokio::test]
+    async fn test_stream_gives_up_connecting_after_the_deadline() {
+        let stall_port = stalling_tls_server();
+        let mut client = spawn_grpc_server(Config {
+            http_request_timeout_secs: 1,
+            ..stream_config()
+        });
+        let (_sender, messages) = open_stream(
+            &mut client,
+            format!("https://127.0.0.1:{stall_port}/events"),
+            b"",
+            true,
+        )
+        .await;
+        let reported = tokio::time::timeout(std::time::Duration::from_secs(10), collect(messages))
+            .await
+            .expect("connecting did not give up");
+        let error = reported.error.unwrap();
+        assert_eq!(error.kind, CanisterHttpErrorKind::Connection as i32);
+        assert!(error.message.contains("took longer"), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn test_stream_takes_an_open_body_over_4_mib() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let body = vec![1; 5 * 1024 * 1024];
+        let (_sender, messages) = open_stream(
+            &mut client,
+            format!("https://{url}/content_length"),
+            &body,
+            true,
+        )
+        .await;
+        assert_eq!(collect(messages).await.data, b"5242880");
+    }
+
+    /// Streams whose owners do not read do not hold up other streams to the
+    /// same server: each stream has a connection to the server of its own.
+    #[tokio::test]
+    async fn test_streams_to_one_server_do_not_hold_each_other_up() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let config = stream_config();
+        let _ = spawn_grpc_server(config.clone());
+        let mut unread = Vec::new();
+        for _ in 0..3 {
+            // Each on a connection to the adapter of its own, as the replica
+            // does it.
+            let mut client = connect(&config);
+            let opened = open_stream(&mut client, format!("https://{url}/big"), b"", true).await;
+            unread.push((client, opened));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let mut client = connect(&config);
+        let (_sender, messages) =
+            open_stream(&mut client, format!("https://{url}/post"), b"hello", true).await;
+        let reported = tokio::time::timeout(std::time::Duration::from_secs(10), collect(messages))
+            .await
+            .expect("the stream was held up");
+        assert_eq!(reported.data, b"hello");
+        assert!(reported.end);
+    }
+
+    /// A client on a new connection to the adapter that `config` sets up.
+    fn connect(config: &Config) -> HttpsOutcallsServiceClient<Channel> {
+        connect_with(config, Endpoint::try_from("http://[::]:50151").unwrap())
+    }
+
+    /// A client on a new connection whose tasks run in `connection`, so that
+    /// aborting it closes the connection.
+    fn connect_in(config: &Config, connection: TaskGroup) -> HttpsOutcallsServiceClient<Channel> {
+        connect_with(
+            config,
+            Endpoint::try_from("http://[::]:50151")
+                .unwrap()
+                .executor(connection),
+        )
+    }
+
+    fn connect_with(config: &Config, endpoint: Endpoint) -> HttpsOutcallsServiceClient<Channel> {
+        let IncomingSource::Path(path) = config.incoming_source.clone() else {
+            panic!("Bad incoming path.");
+        };
+        // port can be ignored
+        let channel = endpoint.connect_with_connector_lazy(service_fn(move |_: Uri| {
+            let path = path.clone();
+            async move {
+                // Connect to a Uds socket
+                Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
+                    UnixStream::connect(path).await?,
+                ))
+            }
+        }));
+        HttpsOutcallsServiceClient::new(channel)
+    }
+
     // Spawn grpc server and return canister http client
     fn spawn_grpc_server(config: Config) -> HttpsOutcallsServiceClient<Channel> {
+        spawn_grpc_server_with_metrics(config, &MetricsRegistry::default())
+    }
+
+    fn spawn_grpc_server_with_metrics(
+        config: Config,
+        metrics: &MetricsRegistry,
+    ) -> HttpsOutcallsServiceClient<Channel> {
         ic_https_outcalls_adapter::start_server(
             &no_op_logger(),
-            &MetricsRegistry::default(),
+            metrics,
             &tokio::runtime::Handle::current(),
             config.clone(),
         );
-        if let IncomingSource::Path(path) = config.incoming_source {
-            // port can be ignored
-            let channel = Endpoint::try_from("http://[::]:50151")
-                .unwrap()
-                .connect_with_connector_lazy(service_fn(move |_: Uri| {
-                    let path = path.clone();
-                    async move {
-                        // Connect to a Uds socket
-                        Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(
-                            UnixStream::connect(path).await?,
-                        ))
-                    }
-                }));
-
-            return HttpsOutcallsServiceClient::new(channel);
-        }
-        panic!("Bad incoming path.");
+        connect(&config)
     }
 }

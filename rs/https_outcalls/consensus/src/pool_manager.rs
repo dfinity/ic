@@ -367,6 +367,17 @@ impl CanisterHttpPoolManagerImpl {
                             }
                         },
                     };
+                    // A slot of an HTTP stream that was answered without this
+                    // node timed out, and the stream got a new slot, which
+                    // reports what this answer would have again. Dropping
+                    // the answer refunds the slot's allowance in full, so
+                    // that the stream does not pay twice.
+                    if is_delivered && context.kind != CanisterHttpContextKind::Outcall {
+                        self.metrics
+                            .observe_pool_manager_event("late_stream_slot_answer_dropped");
+                        self.requested_id_cache.borrow_mut().remove(&response.id);
+                        continue;
+                    }
 
                     let receipt_share = CanisterHttpResponseReceipt {
                         metadata: CanisterHttpResponseMetadata {
@@ -662,7 +673,7 @@ fn streams_to_sync(
             HttpStreamSync {
                 id: *id,
                 request: Arc::clone(&stream.request),
-                made_progress: stream.made_progress(),
+                opened_at: stream.opened_at,
                 head_received: stream.head().is_some(),
                 received: stream.received(),
                 sent: stream.sent(),
@@ -4638,6 +4649,92 @@ pub mod test {
                 });
             });
         }
+    }
+
+    /// The answer to a slot of an HTTP stream that timed out is dropped without a
+    /// share: the stream's next slot reports the same again, and without a receipt
+    /// the slot's allowance is refunded in full.
+    #[test]
+    fn test_late_answer_to_a_timed_out_stream_slot_is_dropped() {
+        ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
+            with_test_replica_logger(|log| {
+                let Dependencies {
+                    pool,
+                    replica_config,
+                    crypto,
+                    state_manager,
+                    registry,
+                    ..
+                } = DependenciesBuilder::new(pool_config.clone(), 4).build();
+
+                let callback_id = CallbackId::from(0);
+                let slot = CanisterHttpRequestContext {
+                    kind: ic_types::canister_http::CanisterHttpContextKind::StreamSlot {
+                        stream: HttpStreamId::from(0),
+                    },
+                    ..test_request_context(
+                        Replication::NonReplicated(node_test_id(0)),
+                        PricingVersion::PayAsYouGo,
+                        None,
+                    )
+                };
+                state_manager
+                    .get_mut()
+                    .expect_get_latest_state()
+                    .return_const(Labeled::new(
+                        Height::from(1),
+                        Arc::new(state_with_delivered_http_calls(BTreeMap::from([(
+                            callback_id,
+                            slot,
+                        )]))),
+                    ));
+
+                let mut shim_mock = MockNonBlockingChannel::<CanisterHttpRequest>::new();
+                let mut sequence = Sequence::new();
+                shim_mock
+                    .expect_try_receive()
+                    .times(1)
+                    .returning(move || {
+                        Ok((
+                            empty_canister_http_response(callback_id.get()),
+                            CanisterHttpPaymentReceipt::default(),
+                        ))
+                    })
+                    .in_sequence(&mut sequence);
+                shim_mock
+                    .expect_try_receive()
+                    .times(1)
+                    .returning(|| Err(TryReceiveError::Empty))
+                    .in_sequence(&mut sequence);
+
+                let pool_manager = CanisterHttpPoolManagerImpl::new(
+                    state_manager,
+                    Arc::new(Mutex::new(Box::new(shim_mock))),
+                    crypto,
+                    pool.get_cache(),
+                    replica_config,
+                    SubnetType::Application,
+                    Arc::clone(&registry) as Arc<_>,
+                    MetricsRegistry::new(),
+                    log,
+                );
+                pool_manager
+                    .requested_id_cache
+                    .borrow_mut()
+                    .insert(callback_id);
+
+                let change_set =
+                    pool_manager.create_shares_from_responses(&pool_manager.latest_state());
+
+                assert!(change_set.is_empty());
+                assert!(
+                    !pool_manager
+                        .requested_id_cache
+                        .borrow()
+                        .contains(&callback_id)
+                );
+            });
+        });
     }
 
     /// No *new* request is made to the HTTP adapter for an outcall that has already

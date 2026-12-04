@@ -1197,7 +1197,7 @@ impl SystemMetadata {
             last_generated_canister_id = None;
 
             // No in-progress subnet calls on subnet B.
-            subnet_call_context_manager = Default::default();
+            subnet_call_context_manager = subnet_call_context_manager.for_split_off_subnet();
 
             // The canister count and state size will both be updated just before
             // `commit_and_certify()` is called. All counters (cycles burned, update

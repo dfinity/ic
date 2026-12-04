@@ -15,7 +15,7 @@ use ic_types::{
     CanisterId, NodeId, Time,
     canister_http::{
         CanisterHttpHeader, CanisterHttpMethod, HttpStreamId, HttpStreamRequest, HttpStreamUpdate,
-        head_bytes,
+        MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES, head_bytes,
     },
     messages::CallbackId,
     node_id_into_protobuf, node_id_try_from_protobuf,
@@ -27,13 +27,14 @@ use std::{collections::VecDeque, sync::Arc};
 /// the request body written into the outbox by the owner and the response read
 /// from the inbox by the owner.
 ///
-/// The buffers are kept as reference-counted chunks, so that copies of the
-/// state share them.
+/// The head and the buffers are reference-counted, so that copies of the state
+/// share them.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct HttpStream {
     pub owner: CanisterId,
-    /// The owner's canister version when the stream was opened.
-    pub owner_version: u64,
+    /// How many changes the owner's canister history had recorded when the
+    /// stream was opened.
+    pub owner_changes: u64,
     /// Chosen by the owner at open.
     pub tag: Option<Vec<u8>>,
     /// The node that runs the stream's HTTP session.
@@ -43,7 +44,7 @@ pub struct HttpStream {
     pub status: HttpStreamStatus,
     /// The response head, once received. It takes inbox space for the
     /// lifetime of the stream.
-    head: Option<HttpStreamHead>,
+    head: Option<Arc<HttpStreamHead>>,
     /// Response body bytes received but not yet acknowledged, starting at
     /// body offset `acknowledged`.
     inbox: VecDeque<Bytes>,
@@ -87,21 +88,29 @@ pub enum WriteError {
     Full { free: u64 },
 }
 
-/// Bytes appended to a buffer are merged into its last chunk while the merged
-/// chunk stays within this size, so that any two neighboring chunks hold more
-/// than this together. That bounds the number of chunks a buffer has.
-const MERGED_CHUNK_BYTES: usize = 64 * 1024;
+/// The most bytes a chunk of a buffer holds. Each chunk has an allocation of
+/// its own, so a partly consumed chunk keeps at most this many bytes alive.
+/// Bytes appended to a buffer are merged into its last chunk while that chunk
+/// stays within this size, so any two neighboring chunks hold more than this
+/// together, which bounds the number of chunks a buffer has.
+const CHUNK_BYTES: usize = 64 * 1024;
 
-/// Appends `data` to `buffer`, merging small chunks.
-fn append(buffer: &mut VecDeque<Bytes>, data: &[u8]) {
-    match buffer.back_mut() {
-        Some(last) if last.len() + data.len() <= MERGED_CHUNK_BYTES => {
-            let mut merged = Vec::with_capacity(last.len() + data.len());
-            merged.extend_from_slice(last);
-            merged.extend_from_slice(data);
-            *last = Bytes::from(merged);
-        }
-        _ => buffer.push_back(Bytes::copy_from_slice(data)),
+/// Appends `data` to `buffer` in chunks of at most [`CHUNK_BYTES`], filling up
+/// the last chunk first.
+fn append(buffer: &mut VecDeque<Bytes>, mut data: &[u8]) {
+    if let Some(last) = buffer.back_mut()
+        && last.len() < CHUNK_BYTES
+        && !data.is_empty()
+    {
+        let take = (CHUNK_BYTES - last.len()).min(data.len());
+        let mut merged = Vec::with_capacity(last.len() + take);
+        merged.extend_from_slice(last);
+        merged.extend_from_slice(&data[..take]);
+        *last = Bytes::from(merged);
+        data = &data[take..];
+    }
+    for piece in data.chunks(CHUNK_BYTES) {
+        buffer.push_back(Bytes::copy_from_slice(piece));
     }
 }
 
@@ -109,7 +118,7 @@ impl HttpStream {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         owner: CanisterId,
-        owner_version: u64,
+        owner_changes: u64,
         tag: Option<Vec<u8>>,
         node: NodeId,
         request: Arc<HttpStreamRequest>,
@@ -121,9 +130,11 @@ impl HttpStream {
         budget: Cycles,
     ) -> Self {
         let written = body.len() as u64;
+        let mut outbox = VecDeque::new();
+        append(&mut outbox, &body);
         Self {
             owner,
-            owner_version,
+            owner_changes,
             tag,
             node,
             request,
@@ -134,11 +145,7 @@ impl HttpStream {
             acknowledged: 0,
             received: 0,
             inbox_capacity,
-            outbox: if body.is_empty() {
-                VecDeque::new()
-            } else {
-                VecDeque::from([Bytes::from(body)])
-            },
+            outbox,
             sent: 0,
             written,
             outbox_capacity,
@@ -168,14 +175,8 @@ impl HttpStream {
         self.unfunded_since = None;
     }
 
-    /// Whether the stream got past opening: a response head arrived or request
-    /// body bytes were reported as sent.
-    pub fn made_progress(&self) -> bool {
-        self.head.is_some() || self.sent > 0
-    }
-
     pub fn head(&self) -> Option<&HttpStreamHead> {
-        self.head.as_ref()
+        self.head.as_deref()
     }
 
     /// The response body bytes delivered so far.
@@ -200,7 +201,7 @@ impl HttpStream {
 
     /// The inbox bytes in use: the head and the unacknowledged data.
     pub fn inbox_bytes(&self) -> u64 {
-        self.head.as_ref().map_or(0, head_bytes) + (self.received - self.acknowledged)
+        self.head().map_or(0, head_bytes) + (self.received - self.acknowledged)
     }
 
     pub fn inbox_free(&self) -> u64 {
@@ -316,7 +317,8 @@ impl HttpStream {
         Ok(())
     }
 
-    /// Applies `update`, or explains why it is invalid: data must not start
+    /// Applies `update`, or explains why it is invalid: the head must not
+    /// exceed [`MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES`], data must not start
     /// past what was received, must fit into the inbox and must follow the
     /// head, and the request body cannot have been sent beyond what was
     /// written.
@@ -337,6 +339,14 @@ impl HttpStream {
             (None, Some(head)) => Some(head),
             (_, _) => None,
         };
+        if let Some(head) = &head
+            && head_bytes(head) > MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES
+        {
+            return Err(format!(
+                "the response head takes {} bytes, more than {MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES}",
+                head_bytes(head)
+            ));
+        }
         let skip = (self.received - update.offset).min(update.data.len() as u64) as usize;
         let data = &update.data[skip..];
         let new_bytes = head.as_ref().map_or(0, head_bytes) + data.len() as u64;
@@ -350,7 +360,7 @@ impl HttpStream {
             return Err("data before the response head".to_string());
         }
         if let Some(head) = head {
-            self.head = Some(head);
+            self.head = Some(Arc::new(head));
             self.status = HttpStreamStatus::Open;
         }
         if !data.is_empty() {
@@ -417,7 +427,7 @@ impl HttpStream {
         pb_metadata::HttpStream {
             id: id.get(),
             owner: Some(pb_types::CanisterId::from(self.owner)),
-            owner_version: self.owner_version,
+            owner_changes: self.owner_changes,
             tag: self.tag.clone(),
             node: Some(node_id_into_protobuf(self.node)),
             url: self.request.url.clone(),
@@ -493,7 +503,7 @@ impl HttpStream {
         let head = stream
             .head
             .map(|head| {
-                Ok::<_, ProxyDecodeError>(HttpStreamHead {
+                Ok::<_, ProxyDecodeError>(Arc::new(HttpStreamHead {
                     status: u16::try_from(head.status).map_err(|err| {
                         ProxyDecodeError::ValueOutOfRange {
                             typ: "HttpStreamHead::status",
@@ -501,7 +511,7 @@ impl HttpStream {
                         }
                     })?,
                     headers: headers_from_proto(head.headers),
-                })
+                }))
             })
             .transpose()?;
         let inbox: VecDeque<Bytes> = stream.inbox.into_iter().map(Bytes::from).collect();
@@ -514,7 +524,7 @@ impl HttpStream {
             HttpStreamId::from(stream.id),
             HttpStream {
                 owner,
-                owner_version: stream.owner_version,
+                owner_changes: stream.owner_changes,
                 tag: stream.tag,
                 node,
                 request: Arc::new(HttpStreamRequest {
@@ -601,6 +611,9 @@ mod tests {
         }
     }
 
+    /// The inbox bytes `head()` takes: its name and value, and 32 bytes.
+    const HEAD_BYTES: u64 = 12 + 10 + 32;
+
     fn update(head: Option<HttpStreamHead>, offset: u64, data: &[u8]) -> HttpStreamUpdate {
         HttpStreamUpdate {
             head,
@@ -631,7 +644,7 @@ mod tests {
             .apply(update(Some(head()), 0, b"abcdefg"), time(9))
             .unwrap();
         assert_eq!(stream.received(), 7);
-        assert_eq!(stream.inbox_bytes(), 22 + 7);
+        assert_eq!(stream.inbox_bytes(), HEAD_BYTES + 7);
         assert!(stream.apply(update(None, 8, b"x"), time(9)).is_err());
     }
 
@@ -646,10 +659,10 @@ mod tests {
         // A repeated read returns the same data.
         assert_eq!(stream.read(0, 2), Ok((0, b"ab".to_vec())));
         assert_eq!(stream.read(2, 100), Ok((2, b"cdefg".to_vec())));
-        assert_eq!(stream.inbox_bytes(), 22 + 5);
+        assert_eq!(stream.inbox_bytes(), HEAD_BYTES + 5);
         assert_eq!(stream.read(7, 100), Ok((7, vec![])));
         assert!(stream.all_acknowledged());
-        assert_eq!(stream.inbox_free(), 100 - 22);
+        assert_eq!(stream.inbox_free(), 100 - HEAD_BYTES);
         assert_eq!(stream.read(8, 100), Err(7));
     }
 
@@ -700,6 +713,76 @@ mod tests {
     }
 
     #[test]
+    fn heads_over_the_limit_are_rejected() {
+        let mut stream = HttpStream::new(
+            canister_test_id(1),
+            0,
+            None,
+            node_test_id(2),
+            stream().request,
+            time(7),
+            1 << 20,
+            0,
+            vec![],
+            true,
+            Cycles::new(0),
+        );
+        // 1,537 empty headers take 32 bytes each, more than 48 KiB together.
+        let head = |headers| HttpStreamHead {
+            status: 200,
+            headers: vec![
+                HttpHeader {
+                    name: String::new(),
+                    value: String::new(),
+                };
+                headers
+            ],
+        };
+        let err = stream
+            .apply(update(Some(head(1_537)), 0, b""), time(8))
+            .unwrap_err();
+        assert!(err.contains("response head"), "{err}");
+        assert_eq!(stream.head(), None);
+        stream
+            .apply(update(Some(head(1_536)), 0, b""), time(8))
+            .unwrap();
+        assert_eq!(stream.inbox_bytes(), 48 * 1024);
+    }
+
+    #[test]
+    fn chunks_hold_at_most_64_kib() {
+        let mut stream = HttpStream::new(
+            canister_test_id(1),
+            0,
+            None,
+            node_test_id(2),
+            stream().request,
+            time(7),
+            1 << 20,
+            1 << 20,
+            vec![4; 200_000],
+            false,
+            Cycles::new(0),
+        );
+        let chunk_sizes = |chunks: &mut dyn Iterator<Item = &Bytes>| {
+            chunks.map(|chunk| chunk.len()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            chunk_sizes(&mut stream.outbox()),
+            vec![65_536, 65_536, 65_536, 3_392]
+        );
+        stream.apply(update(Some(head()), 0, b""), time(8)).unwrap();
+        stream
+            .apply(update(None, 0, &[1; 100_000]), time(8))
+            .unwrap();
+        assert_eq!(chunk_sizes(&mut stream.inbox.iter()), vec![65_536, 34_464]);
+        // A partly acknowledged chunk keeps at most its own 64 KiB alive.
+        stream.read(99_999, 0).unwrap();
+        assert_eq!(chunk_sizes(&mut stream.inbox.iter()), vec![1]);
+        assert_eq!(stream.inbox_bytes(), HEAD_BYTES + 1);
+    }
+
+    #[test]
     fn small_chunks_are_merged() {
         let mut stream = HttpStream::new(
             canister_test_id(1),
@@ -715,14 +798,13 @@ mod tests {
             Cycles::new(0),
         );
         stream.apply(update(Some(head()), 0, b""), time(8)).unwrap();
-        // 1,000 updates of 100 bytes take two chunks: 655 of them fill the
-        // first one up to 64 KiB.
+        // 1,000 updates of 100 bytes take two chunks, the first one full.
         for i in 0..1_000 {
             stream
                 .apply(update(None, i * 100, &[1; 100]), time(8))
                 .unwrap();
         }
-        // A large update is not merged into the last chunk.
+        // A large update fills up the last chunk first.
         stream
             .apply(update(None, 100_000, &[2; 70_000]), time(8))
             .unwrap();
@@ -762,9 +844,9 @@ mod tests {
         // Once finished, only the bytes it holds: the head, the unacknowledged
         // data and the unsent request bytes.
         stream.finish(HttpStreamStatus::Ended, time(9));
-        assert_eq!(stream.reserved_bytes(), 22 + 3 + 2);
+        assert_eq!(stream.reserved_bytes(), HEAD_BYTES + 3 + 2);
         stream.read(3, 0).unwrap();
-        assert_eq!(stream.reserved_bytes(), 22 + 2);
+        assert_eq!(stream.reserved_bytes(), HEAD_BYTES + 2);
 
         stream.drop_buffers();
         assert_eq!(stream.reserved_bytes(), 0);

@@ -5,7 +5,7 @@ mod unix;
 use ic_logger::{ReplicaLogger, info};
 
 pub use self::{
-    hyper::ExecuteOnTokioRuntime,
+    hyper::{AbortTasksOnDrop, ExecuteOnTokioRuntime, TaskGroup},
     join_map::JoinMap,
     unix::{incoming_from_nth_systemd_socket, incoming_from_path},
 };

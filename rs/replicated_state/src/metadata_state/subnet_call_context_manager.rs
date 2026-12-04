@@ -8,7 +8,9 @@ use ic_management_canister_types_private::{
 };
 use ic_types::{
     CanisterId, ExecutionRound, Height, NodeId, RegistryVersion, Time,
-    canister_http::{CanisterHttpRequestContext, HttpStreamId, PricingVersion},
+    canister_http::{
+        CanisterHttpContextKind, CanisterHttpRequestContext, HttpStreamId, PricingVersion,
+    },
     consensus::idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature},
     crypto::{
         canister_threshold_sig::{
@@ -241,6 +243,17 @@ pub struct SubnetCallContextManager {
 }
 
 impl SubnetCallContextManager {
+    /// An empty manager for *subnet B* of a split, which starts without subnet
+    /// calls. It goes on issuing stream ids where this one left off, so that
+    /// the ids that canisters moved to *subnet B* had for their streams on
+    /// the original subnet do not name their new streams.
+    pub(crate) fn for_split_off_subnet(&self) -> Self {
+        Self {
+            next_http_stream_id: self.next_http_stream_id,
+            ..Default::default()
+        }
+    }
+
     /// Adds an HTTP stream and returns its id.
     pub fn push_http_stream(&mut self, stream: http_stream::HttpStream) -> HttpStreamId {
         let id = HttpStreamId::new(self.next_http_stream_id);
@@ -512,17 +525,28 @@ impl SubnetCallContextManager {
             next_http_stream_id: _,
         } = self;
 
+        // Slots of HTTP streams are counted apart from outcalls.
+        let slots = |contexts: &BTreeMap<CallbackId, CanisterHttpRequestContext>| {
+            contexts
+                .values()
+                .filter(|context| context.kind != CanisterHttpContextKind::Outcall)
+                .count()
+        };
+        let http_stream_slots = slots(canister_http_request_contexts);
+        let delivered_http_stream_slots = slots(delivered_canister_http_request_contexts);
         [
             ("setup_initial_dkg", setup_initial_dkg_contexts.len()),
             ("sign_with_threshold", sign_with_threshold_contexts.len()),
             (
                 "canister_http_request",
-                canister_http_request_contexts.len(),
+                canister_http_request_contexts.len() - http_stream_slots,
             ),
+            ("http_stream_slot", http_stream_slots),
             (
                 "delivered_canister_http_request",
-                delivered_canister_http_request_contexts.len(),
+                delivered_canister_http_request_contexts.len() - delivered_http_stream_slots,
             ),
+            ("delivered_http_stream_slot", delivered_http_stream_slots),
             ("reshare_chain_key", reshare_chain_key_contexts.len()),
             (
                 "bitcoin_get_successors",

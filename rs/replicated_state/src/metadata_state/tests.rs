@@ -840,6 +840,50 @@ fn system_metadata_online_split() {
     assert_eq!(expected, metadata_b);
 }
 
+/// Subnet B goes on issuing HTTP stream ids where the original subnet left off,
+/// so that the ids that canisters moved to it had for their streams on the
+/// original subnet do not name their new streams.
+#[test]
+fn split_off_subnet_continues_http_stream_ids() {
+    let stream = || {
+        HttpStream::new(
+            canister_test_id(1),
+            0,
+            None,
+            node_test_id(1),
+            Arc::new(HttpStreamRequest {
+                url: "https://".to_string(),
+                method: CanisterHttpMethod::GET,
+                headers: Arc::new(Vec::new()),
+            }),
+            UNIX_EPOCH,
+            1024,
+            1024,
+            Vec::new(),
+            true,
+            Cycles::zero(),
+        )
+    };
+    let mut system_metadata = SystemMetadata::new(SUBNET_0, SubnetType::Application);
+    let on_a = system_metadata
+        .subnet_call_context_manager
+        .push_http_stream(stream());
+
+    let mut metadata_b = system_metadata
+        .online_split(SUBNET_1, &mut CanisterQueues::default())
+        .unwrap();
+    assert!(
+        metadata_b
+            .subnet_call_context_manager
+            .http_streams
+            .is_empty()
+    );
+    let on_b = metadata_b
+        .subnet_call_context_manager
+        .push_http_stream(stream());
+    assert!(on_b > on_a);
+}
+
 const SUBNET_CALL_CONTEXTS: &str = "replicated_state_subnet_call_contexts";
 
 /// Observes the replicated state metrics of `state` into a fresh registry.
@@ -891,7 +935,9 @@ fn subnet_call_contexts_metric() {
             (&[("type", "setup_initial_dkg")], 0),
             (&[("type", "sign_with_threshold")], 0),
             (&[("type", "canister_http_request")], 0),
+            (&[("type", "http_stream_slot")], 0),
             (&[("type", "delivered_canister_http_request")], 0),
+            (&[("type", "delivered_http_stream_slot")], 0),
             (&[("type", "reshare_chain_key")], 0),
             (&[("type", "bitcoin_get_successors")], 0),
             (&[("type", "bitcoin_send_transaction_internal")], 0),
@@ -932,6 +978,15 @@ fn subnet_call_contexts_metric() {
         (
             "canister_http_request",
             SubnetCallContext::CanisterHttpRequest(canister_http_request_context()),
+        ),
+        (
+            "http_stream_slot",
+            SubnetCallContext::CanisterHttpRequest(CanisterHttpRequestContext {
+                kind: ic_types::canister_http::CanisterHttpContextKind::StreamSlot {
+                    stream: ic_types::canister_http::HttpStreamId::from(1),
+                },
+                ..canister_http_request_context()
+            }),
         ),
         (
             "reshare_chain_key",

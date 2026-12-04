@@ -33,7 +33,9 @@ use ic_metrics::MetricsRegistry;
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use rand::seq::SliceRandom;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,6 +83,37 @@ pub(crate) fn http_connector(connect_timeout_secs: u64) -> HttpConnector {
     http_connector
 }
 
+/// Returns a connector that opens outcall connections through `connector`
+/// and secures them with TLS.
+pub(crate) fn https_connector<C>(connector: C) -> HttpsConnector<C> {
+    let builder = HttpsConnectorBuilder::new()
+        .with_native_roots()
+        .expect("Failed to set native roots");
+    #[cfg(not(feature = "http"))]
+    let builder = builder.https_only();
+    #[cfg(feature = "http")]
+    let builder = builder.https_or_http();
+    builder.enable_all_versions().wrap_connector(connector)
+}
+
+/// The settings that all outcalls clients share, with `executor` running their
+/// connections.
+pub(crate) fn client_builder<E>(executor: E) -> hyper_util::client::legacy::Builder
+where
+    E: hyper::rt::Executor<Pin<Box<dyn Future<Output = ()> + Send>>>
+        + Send
+        + Sync
+        + Clone
+        + 'static,
+{
+    let mut builder = Client::builder(executor);
+    builder
+        .pool_timer(TokioTimer::new())
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .http2_max_header_list_size(MAX_HEADER_LIST_SIZE);
+    builder
+}
+
 /// Returns an outcalls client that opens its connections through `connector`.
 pub(crate) fn build_client<C, B>(connector: C) -> Client<HttpsConnector<C>, B>
 where
@@ -89,19 +122,7 @@ where
     B::Data: Send,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let builder = HttpsConnectorBuilder::new()
-        .with_native_roots()
-        .expect("Failed to set native roots");
-    #[cfg(not(feature = "http"))]
-    let builder = builder.https_only();
-    #[cfg(feature = "http")]
-    let builder = builder.https_or_http();
-
-    Client::builder(TokioExecutor::new())
-        .pool_timer(TokioTimer::new())
-        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-        .http2_max_header_list_size(MAX_HEADER_LIST_SIZE)
-        .build(builder.enable_all_versions().wrap_connector(connector))
+    client_builder(TokioExecutor::new()).build(https_connector(connector))
 }
 
 impl CanisterHttp {
@@ -112,6 +133,7 @@ impl CanisterHttp {
             cache: Arc::new(RwLock::new(BTreeMap::new())),
             streams: Arc::new(Streams::new(
                 config.http_connect_timeout_secs,
+                Duration::from_secs(config.http_request_timeout_secs),
                 logger.clone(),
                 metrics.clone(),
             )),
