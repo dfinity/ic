@@ -1,7 +1,11 @@
 //! Node operator approvals that let a node send `add_node` itself; see
 //! `AddNodePayload::node_operator_id`.
 //!
-//! Kept in heap memory, not in the registry, so they are lost on upgrade.
+//! Approvals live in heap memory, not in the registry: they last at most a
+//! day and only this canister reads them, so storing them in the registry
+//! would only create registry versions that every node replicates. They are
+//! lost on upgrade, which is fine, because node operators can simply approve
+//! again.
 
 use ic_base_types::{NodeId, PrincipalId};
 use ic_nervous_system_common::ONE_DAY_SECONDS;
