@@ -27,9 +27,9 @@ thread_local! {
 /// Approves `node_id` until `now + APPROVAL_LIFETIME`. Drops expired approvals
 /// and, if the node operator is full, its oldest one.
 pub(crate) fn approve_node_registration(
-    now: SystemTime,
     node_operator_id: PrincipalId,
     node_id: NodeId,
+    now: SystemTime,
 ) {
     APPROVALS.with_borrow_mut(|approvals| {
         let approvals_of_node_operator = approvals.entry(node_operator_id).or_default();

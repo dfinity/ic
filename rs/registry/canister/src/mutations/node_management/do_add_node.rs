@@ -1721,7 +1721,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
         let now = now_system_time();
-        approve_node_registration(now, node_operator_id, node_id);
+        approve_node_registration(node_operator_id, node_id, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
@@ -1764,7 +1764,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
         let approval_time = now_system_time();
-        approve_node_registration(approval_time, node_operator_id, node_id);
+        approve_node_registration(node_operator_id, node_id, approval_time);
 
         // Act
         let result = registry.do_add_node_(
@@ -1787,7 +1787,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
         let now = now_system_time();
-        approve_node_registration(now, other_node_operator_id, node_id);
+        approve_node_registration(other_node_operator_id, node_id, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
@@ -1806,7 +1806,7 @@ mod tests {
         let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
         payload.node_operator_id = None;
         let now = now_system_time();
-        approve_node_registration(now, node_operator_id, node_id);
+        approve_node_registration(node_operator_id, node_id, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
@@ -1826,7 +1826,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
         let now = now_system_time();
-        approve_node_registration(now, node_operator_id, node_id);
+        approve_node_registration(node_operator_id, node_id, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
@@ -1854,7 +1854,7 @@ mod tests {
             SEV_TEST_CHIP_ID,
         ));
         let now = now_system_time();
-        approve_node_registration(now, node_operator_id, node_id);
+        approve_node_registration(node_operator_id, node_id, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);

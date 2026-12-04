@@ -19,7 +19,7 @@ fn test_approval_expires_after_lifetime() {
     let now = some_time();
 
     // Step 2: Run the code under test.
-    approve_node_registration(now, node_operator(1), node(1));
+    approve_node_registration(node_operator(1), node(1), now);
 
     // Step 3: Verify results.
     assert_eq!(
@@ -37,10 +37,10 @@ fn test_approving_again_renews_approval() {
     // Step 1: Prepare the world.
     let first_approval_time = some_time();
     let second_approval_time = first_approval_time + Duration::from_secs(60 * 60);
-    approve_node_registration(first_approval_time, node_operator(1), node(1));
+    approve_node_registration(node_operator(1), node(1), first_approval_time);
 
     // Step 2: Run the code under test.
-    approve_node_registration(second_approval_time, node_operator(1), node(1));
+    approve_node_registration(node_operator(1), node(1), second_approval_time);
 
     // Step 3: Verify results.
     assert_eq!(
@@ -54,10 +54,10 @@ fn test_approvals_of_different_node_operators_are_independent() {
     // Step 1: Prepare the world.
     let now = some_time();
     let later = now + Duration::from_secs(60);
-    approve_node_registration(now, node_operator(1), node(1));
+    approve_node_registration(node_operator(1), node(1), now);
 
     // Step 2: Run the code under test. Node operator 2 approves and removes.
-    approve_node_registration(later, node_operator(2), node(1));
+    approve_node_registration(node_operator(2), node(1), later);
     remove_node_registration_approval(node_operator(2), node(1));
 
     // Step 3: Verify results. Node operator 1 is unaffected.
@@ -76,7 +76,7 @@ fn fill_up_approvals_of_node_operator_1(start: SystemTime) -> SystemTime {
     let mut now = start;
     for i in 0..MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64 {
         now = start + Duration::from_secs(i);
-        approve_node_registration(now, node_operator(1), node(i));
+        approve_node_registration(node_operator(1), node(i), now);
     }
     now
 }
@@ -90,7 +90,7 @@ fn test_approving_one_too_many_drops_oldest_approval() {
     let now = last_approval_time + Duration::from_secs(1);
 
     // Step 2: Run the code under test.
-    approve_node_registration(now, node_operator(1), new_node);
+    approve_node_registration(node_operator(1), new_node, now);
 
     // Step 3: Verify results. Only node 0, the oldest, is dropped.
     assert_eq!(
