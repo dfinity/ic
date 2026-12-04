@@ -114,9 +114,18 @@ fn mutations_for_canister_ranges(
         })
         .unzip();
 
-    new_shards.retain(|shard_key, _| match new_rt.lookup_entry(*shard_key) {
-        Some((range, _)) => range.start == *shard_key,
-        None => true,
+    // Drop the shard keys that split some canister ID range of the new routing table. This
+    // prevents a range from "bleeding" into the next shard, where `get_subnet_for_canister` would
+    // not look for it. In effect, this merges shards (not canister ID ranges!).
+    new_shards.retain(|shard_key, _| {
+        let Some((range, _)) = new_rt.lookup_entry(*shard_key) else {
+            // The shard key does not fall into any canister ID range, so it does not split any.
+            return true;
+        };
+
+        // The shard key lies in some canister ID range. It splits that range exactly if it is
+        // greater than the start of that range.
+        *shard_key == range.start
     });
 
     let zero_id = CanisterId::from_u64(0);
@@ -798,12 +807,17 @@ mod tests {
         );
         registry.maybe_apply_mutation_internal(mutations);
 
-        assert_subnet_for_canister(&registry, 0, 1);
-        assert_subnet_for_canister(&registry, 99, 1);
-        assert_subnet_for_canister(&registry, 100, 1);
-        assert_subnet_for_canister(&registry, 199, 1);
-        assert_subnet_for_canister(&registry, 200, 3);
+        for canister in 0..=199 {
+            let subnet_a = 1;
+            assert_subnet_for_canister(&registry, canister, subnet_a);
+        }
+        for canister in 200..=299 {
+            let subnet_c = 3;
+            assert_subnet_for_canister(&registry, canister, subnet_c);
+        }
+        assert_no_subnet_for_canister(&registry, 300);
 
+        // Shard key 100 is dropped, since it would split the merged range [0, 199].
         let shard_keys = get_key_family::<pb::RoutingTable>(&registry, CANISTER_RANGES_PREFIX)
             .into_iter()
             .map(|(key, _)| key)
@@ -818,9 +832,10 @@ mod tests {
     fn dropped_shard_key_overflows_previous_shard_and_forces_resplit() {
         let mut registry = invariant_compliant_registry(0);
 
-        // Shard 0 is full: it holds the 20 ranges [0, 9], [10, 19], ..., [190, 199], where the
-        // i-th range is assigned to the subnet with index i. Shard 200 holds 4 more ranges.
-        let full_shard = make_rt_entry_definitions(0..20, 10);
+        // Shard 0 is full: [0, 9] -> 0, [10, 19] -> 1, ..., [190, 199] -> 19.
+        let full_shard = (0..20)
+            .map(|i| ((10 * i, 10 * i + 9), test_subnet(i)))
+            .collect::<Vec<_>>();
         assert_eq!(full_shard.len(), MAX_RANGES_PER_CANISTER_RANGES as usize);
         let shards = shards(vec![
             (0, full_shard),
@@ -846,6 +861,19 @@ mod tests {
         );
         registry.maybe_apply_mutation_internal(mutations);
 
+        let before_merged_range = (0..19).map(|i| (10 * i..=10 * i + 9, i));
+        let merged_range = [(190..=209, 19)];
+        let after_merged_range = [(210..=219, 31), (220..=229, 32)];
+        for (canisters, subnet) in before_merged_range
+            .chain(merged_range)
+            .chain(after_merged_range)
+        {
+            for canister in canisters {
+                assert_subnet_for_canister(&registry, canister, subnet);
+            }
+        }
+        assert_no_subnet_for_canister(&registry, 230);
+
         // Shard 0 is split in the middle, i.e., at the start of its 11th range: [100, 109].
         let shard_keys_and_entry_counts =
             get_key_family::<pb::RoutingTable>(&registry, CANISTER_RANGES_PREFIX)
@@ -859,16 +887,6 @@ mod tests {
                 (hex::encode(CanisterId::from(100).get_ref().as_slice()), 12),
             ]
         );
-
-        assert_subnet_for_canister(&registry, 0, 0);
-        assert_subnet_for_canister(&registry, 99, 9);
-        assert_subnet_for_canister(&registry, 100, 10);
-        assert_subnet_for_canister(&registry, 190, 19);
-        assert_subnet_for_canister(&registry, 200, 19);
-        assert_subnet_for_canister(&registry, 209, 19);
-        assert_subnet_for_canister(&registry, 210, 31);
-        assert_subnet_for_canister(&registry, 229, 32);
-        assert_no_subnet_for_canister(&registry, 230);
     }
 
     // Simple helper to create SubnetId from index
