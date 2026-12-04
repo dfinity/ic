@@ -1,11 +1,11 @@
 use super::*;
-use crate::manifest::split::tests::{
-    canister_pbuf_path, empty_file_info, non_empty_file_and_chunk_infos, snapshot_pbuf_path,
-};
 use assert_matches::assert_matches;
 use ic_base_types::{CanisterId, SnapshotId};
-use ic_state_layout::{INGRESS_HISTORY_FILE, SUBNET_QUEUES_FILE, SYSTEM_METADATA_FILE};
-use ic_types::state_sync::CURRENT_STATE_SYNC_VERSION;
+use ic_state_layout::{
+    CheckpointLayout, INGRESS_HISTORY_FILE, ReadOnly, SUBNET_QUEUES_FILE, SYSTEM_METADATA_FILE,
+};
+use ic_types::{Height, state_sync::CURRENT_STATE_SYNC_VERSION};
+use std::path::PathBuf;
 
 const CANISTER_1: CanisterId = CanisterId::from_u64(1);
 const CANISTER_2: CanisterId = CanisterId::from_u64(2);
@@ -73,6 +73,10 @@ fn merge_manifests_takes_the_canisters_of_the_source() {
     builder.append(&empty_file_info(SYSTEM_METADATA_FILE), &[]);
     let expected = builder.build().unwrap();
 
+    assert_eq!(
+        merge_consistent_manifests(&destination, &source),
+        Ok(expected.clone())
+    );
     assert_eq!(merge_manifests(&destination, &source), Ok(expected));
 }
 
@@ -242,4 +246,77 @@ fn merge_manifests_version_mismatch() {
         Err(ManifestValidationError::InconsistentManifest { reason })
             if reason.contains("version")
     );
+}
+
+#[test]
+fn paths_agree_with_the_state_layout() {
+    assert_eq!(CANISTER_STATES_DIR, ic_state_layout::CANISTER_STATES_DIR);
+    assert_eq!(SNAPSHOTS_DIR, ic_state_layout::SNAPSHOTS_DIR);
+    assert_eq!(SUBNET_MERGED_FILE, ic_state_layout::SUBNET_MERGED_FILE);
+}
+
+/// Expected hash of a zero length file.
+const EMPTY_FILE_HASH: [u8; 32] = [
+    152, 19, 5, 215, 192, 178, 172, 224, 245, 63, 232, 34, 244, 7, 82, 120, 250, 40, 81, 30, 140,
+    52, 231, 15, 55, 253, 132, 37, 175, 101, 155, 54,
+];
+
+/// Generates a valid `FileInfo` for an empty file with the given relative path.
+fn empty_file_info(path: &str) -> FileInfo {
+    FileInfo {
+        relative_path: PathBuf::from(path),
+        size_bytes: 0,
+        hash: EMPTY_FILE_HASH,
+    }
+}
+
+/// Generates a valid `(FileInfo, ChunkInfo)` pair for a non-empty file with
+/// the given relative path.
+fn non_empty_file_and_chunk_infos(path: &str) -> (FileInfo, ChunkInfo) {
+    (
+        FileInfo {
+            relative_path: PathBuf::from(path),
+            size_bytes: 1234,
+            hash: [
+                217, 158, 192, 49, 225, 119, 140, 128, 19, 99, 6, 129, 241, 96, 101, 141, 119, 128,
+                26, 192, 93, 38, 226, 85, 228, 107, 177, 153, 164, 20, 235, 49,
+            ],
+        },
+        ChunkInfo {
+            file_index: 13,
+            size_bytes: 1234,
+            offset: 0,
+            hash: [13_u8; 32],
+        },
+    )
+}
+
+/// An empty-rooted checkpoint layout, so that all paths are relative like in
+/// the manifest.
+fn relative_checkpoint_layout() -> CheckpointLayout<ReadOnly> {
+    CheckpointLayout::<ReadOnly>::new_untracked("".into(), Height::new(0)).unwrap()
+}
+
+/// Returns the relative path to the `canister.pbuf` for the given canister.
+fn canister_pbuf_path(canister_id: CanisterId) -> String {
+    relative_checkpoint_layout()
+        .canister(&canister_id)
+        .unwrap()
+        .canister()
+        .raw_path()
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Returns the relative path to the `snapshot.pbuf` for the given snapshot.
+fn snapshot_pbuf_path(snapshot_id: SnapshotId) -> String {
+    relative_checkpoint_layout()
+        .snapshot(&snapshot_id)
+        .unwrap()
+        .snapshot()
+        .raw_path()
+        .to_str()
+        .unwrap()
+        .to_string()
 }

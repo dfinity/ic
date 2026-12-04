@@ -1,6 +1,6 @@
 [package]
 name = "ic-rosetta-api"
-version = "2.1.10"
+version = "2.1.11"
 authors = ["The Internet Computer Project Developers"]
 description = "Build Once. Integrate Your Blockchain Everywhere. "
 edition.workspace = true
@@ -73,7 +73,7 @@ icrc-ledger-agent = { path = "../../../packages/icrc-ledger-agent" }
 num-traits = { workspace = true }
 pocket-ic = { path = "../../../packages/pocket-ic" }
 proptest = { workspace = true }
-rand_chacha = { workspace = true }
+rand = { workspace = true, features = ["sys_rng"] }
 tempfile = { workspace = true }
 test-strategy = "0.4.0"
 

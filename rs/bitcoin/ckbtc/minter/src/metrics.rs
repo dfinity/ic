@@ -333,6 +333,12 @@ pub fn encode_metrics(
     )?;
 
     metrics.encode_gauge(
+        "ckbtc_minter_height_changed_outpoint_count",
+        state::read_state(|s| s.height_changed_outpoints.len()) as f64,
+        "Number of known outpoints found at a different height during update_balance (e.g. after a Bitcoin reorg) since the last upgrade.",
+    )?;
+
+    metrics.encode_gauge(
         "ckbtc_minter_concurrent_update_balance_count",
         state::read_state(|s| s.update_balance_accounts.len()) as f64,
         "Total number of concurrent update_balance requests.",
