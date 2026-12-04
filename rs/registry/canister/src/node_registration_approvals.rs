@@ -65,6 +65,8 @@ pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, n
         };
 
         let _removed_expiration = approvals_of_node_operator.remove(&node_id);
+
+        // Drop the node operator's entry once it has no approvals left.
         if approvals_of_node_operator.is_empty() {
             let _removed_approvals = approvals.remove(&node_operator_id);
         }
