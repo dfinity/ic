@@ -45,9 +45,11 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::test_helpers::invariant_compliant_registry;
-    use crate::node_registration_approvals::{
-        APPROVAL_LIFETIME, get_node_registration_approval_expiration_time,
+    use crate::{
+        common::test_helpers::invariant_compliant_registry,
+        node_registration_approvals::{
+            APPROVAL_LIFETIME, get_node_registration_approval_expiration_time,
+        },
     };
     use ic_protobuf::registry::node_operator::v1::NodeOperatorRecord;
     use ic_registry_keys::make_node_operator_record_key;
