@@ -24,6 +24,7 @@ impl Registry {
         caller_id: PrincipalId,
         now: SystemTime,
     ) -> Result<(), String> {
+        // Validate request.
         let Some(node_id) = payload.node_id else {
             return Err(format!(
                 "{LOG_PREFIX}do_approve_add_node: The payload must specify node_id."
