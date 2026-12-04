@@ -19,15 +19,20 @@ use prost::Message;
 
 /// Checks that the routing table shards (the `canister_ranges_*` keys) are consistent:
 ///
-/// * each shard key and value can be decoded;
-/// * the canister IDs in the shard keys are strictly increasing;
-/// * each shard is a valid routing table;
-/// * no entry of a shard starts before the canister ID in the shard's key;
-/// * no entry of a shard reaches the canister ID in the next shard's key.
+/// * The canister ID ranges of each shard do not overlap, i.e., each shard is a valid routing
+///   table.
+/// * The canister ID ranges of each shard lie within the shard's bounds, i.e., they start at or
+///   after the canister ID in the shard's key and end before the canister ID in the next shard's
+///   key. This is what makes a canister findable: `get_subnet_for_canister` only looks in the
+///   shard with the largest key that is not larger than the canister ID.
 ///
-/// Together, these imply that all shards concatenated form a valid routing table, since the
-/// entries of each shard are confined to the canister IDs between the shard's key (inclusive) and
-/// the next shard's key (exclusive).
+/// Together, these imply that all shards concatenated form a valid routing table: the shards'
+/// bounds do not overlap, so neither do the ranges of different shards.
+///
+/// Besides, the shard keys and values must be decodable, and the canister IDs in the shard keys
+/// must be strictly increasing. For keys produced by `make_canister_ranges_key`, the latter follows
+/// from the key encoding (fixed-width hex), but a non-canonical key could still decode to a
+/// canister ID that is out of order.
 ///
 /// Returns that routing table, so that other checks that need it (e.g.,
 /// `check_canister_migrations_invariants`) do not have to decode it again.
@@ -47,7 +52,8 @@ pub(crate) fn check_routing_table_invariants(
         {
             return Err(InvariantCheckError {
                 msg: format!(
-                    "Routing table shard key {shard_key} is not smaller than the next shard key {next_shard_key}"
+                    "Routing table shard key {shard_key} is not smaller than \
+                     the next shard key {next_shard_key}"
                 ),
                 source: None,
             });
@@ -76,7 +82,8 @@ pub(crate) fn check_routing_table_invariants(
         {
             return Err(InvariantCheckError {
                 msg: format!(
-                    "Routing table shard at key {shard_key} contains an entry ending at {}, which overlaps the next shard key {next_shard_key}",
+                    "Routing table shard at key {shard_key} contains an entry ending at {}, \
+                     which overlaps the next shard key {next_shard_key}",
                     last_range.end
                 ),
                 source: None,
@@ -517,7 +524,9 @@ mod tests {
 
     #[test]
     fn test_overlapping_routing_table_shards_fail_invariants_check() {
-        // Step 1: Prepare the world: two shards whose ranges overlap.
+        // Step 1: Prepare the world: two shards whose ranges overlap. The first shard's range,
+        // 0x000..=0x1ff, also does not lie within the first shard's bounds: it reaches past the
+        // next shard key 0x100.
         let mut snapshot = RegistrySnapshot::new();
         for (shard_key, start, end, subnet_id) in [
             (0x000, 0x000, 0x1ff, subnet_test_id(1)),
@@ -537,9 +546,8 @@ mod tests {
         // Step 2: Run the code under test.
         let result = check_routing_table_invariants(&snapshot);
 
-        // Step 3: Verify result: an error, not a panic. The first shard's range
-        // reaches into the second shard's key, which is where the overlap is
-        // detected.
+        // Step 3: Verify result: an error, not a panic. The overlap is detected because the first
+        // shard's range reaches the next shard key.
         let error = result.unwrap_err();
         assert!(
             error.msg.contains("overlaps the next shard key"),
@@ -667,11 +675,12 @@ mod tests {
     }
 
     #[test]
-    fn test_routing_table_shard_with_out_of_order_ranges_fails_invariants_check() {
-        // Step 1: Prepare the world. The shard with the larger key holds the lower range, so the
-        // highest range, 0x200..=0x2ff, is in the shard with the smaller key. If this were
-        // accepted, the last shard would end at 0x1ff, and a check that only looks at the last
-        // shard would miss that canister IDs up to 0x2ff are hosted.
+    fn test_routing_table_shard_with_range_beyond_next_shard_key_fails_invariants_check() {
+        // Step 1: Prepare the world. The shard with key 0x000 holds the range 0x200..=0x2ff,
+        // which does not lie within that shard's bounds (it is at or above the next shard key
+        // 0x100). `get_subnet_for_canister` would look up these canister IDs in the shard with key
+        // 0x100 and not find them. (The shards' ranges are also out of order: the shard with the
+        // larger key holds the lower range.)
         let mut snapshot = RegistrySnapshot::new();
         let shards = [
             (0x000, 0x200, 0x2ff, subnet_test_id(1)),
@@ -692,7 +701,7 @@ mod tests {
         // Step 2: Run the code under test.
         let result = check_routing_table_invariants(&snapshot);
 
-        // Step 3: Verify result. The range 0x200..=0x2ff reaches into the next shard's key.
+        // Step 3: Verify result. The range 0x200..=0x2ff reaches the next shard key.
         let error = result.unwrap_err();
         assert!(
             error.msg.contains("overlaps the next shard key"),
