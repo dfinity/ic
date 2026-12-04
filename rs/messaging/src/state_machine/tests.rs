@@ -857,6 +857,22 @@ fn checkpoint_round_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
         .with(always())
         .return_const(());
 
+    // The split state is populated with the registry records of the new subnet.
+    if let BatchContent::Splitting { new_subnet_id, .. } = provided_batch.content {
+        registry_reader
+            .expect_read_registry()
+            .times(1)
+            .in_sequence(&mut seq)
+            .with(eq(provided_batch.registry_version), eq(new_subnet_id))
+            .returning(|_, subnet_id| {
+                (
+                    checkpoint_round_network_topology(),
+                    own_subnet_info(subnet_id),
+                    Arc::new(test_registry_settings()),
+                )
+            });
+    }
+
     let metrics_registry = MetricsRegistry::new();
     let metrics = MessageRoutingMetrics::new(&metrics_registry);
 
@@ -928,6 +944,13 @@ fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> Repl
             &fixture.metrics_registry,
             "critical_errors"
         ))
+    );
+    // The split state holds the registry records of `new_subnet_id`, rather than
+    // those of the subnet being split.
+    assert_eq!(new_subnet_id, state_after_split.metadata.own_subnet_id);
+    assert_eq!(
+        own_subnet_info(new_subnet_id),
+        state_after_split.metadata.own_subnet_info
     );
 
     state_after_split

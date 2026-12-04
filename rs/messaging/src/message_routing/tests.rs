@@ -1077,11 +1077,12 @@ fn try_read_registry_succeeds_with_minimal_registry_records() {
     });
 }
 
-/// Tests that `RegistryReaderImpl::read_registry()` caches the values read at the most
-/// recent registry version: a second read at the same version returns `Arc` clones
-/// of the cached values, while a read at a different version reads the registry anew.
+/// Tests that `RegistryReaderImpl::read_registry()` caches the values of the most
+/// recent read: a second read at the same registry version for the same subnet
+/// returns `Arc` clones of the cached values, while a read at a different version or
+/// for a different subnet reads the registry anew.
 #[test]
-fn read_registry_caches_values_by_registry_version() {
+fn read_registry_caches_values_by_registry_version_and_subnet() {
     with_test_replica_logger(|log| {
         use Integrity::*;
 
@@ -1090,13 +1091,18 @@ fn read_registry_caches_values_by_registry_version() {
             max_number_of_canisters: 784,
             ..Default::default()
         };
-        let own_transcript = dummy_transcript_for_tests();
+        let other_subnet_id = subnet_test_id(17);
+        let other_subnet_record = SubnetRecord {
+            max_number_of_canisters: 387,
+            ..Default::default()
+        };
+        let transcript = dummy_transcript_for_tests();
         let nns_subnet_id = subnet_test_id(42);
 
         let input = TestRecords {
-            subnet_ids: Valid([own_subnet_id]),
-            subnet_records: [Valid(&own_subnet_record)],
-            ni_dkg_transcripts: [Valid(Some(&own_transcript))],
+            subnet_ids: Valid([own_subnet_id, other_subnet_id]),
+            subnet_records: [Valid(&own_subnet_record), Valid(&other_subnet_record)],
+            ni_dkg_transcripts: [Valid(Some(&transcript)), Valid(Some(&transcript))],
             nns_subnet_id: Valid(nns_subnet_id),
             chain_key_enabled_subnets: &BTreeMap::default(),
             provisional_whitelist: Missing,
@@ -1113,13 +1119,23 @@ fn read_registry_caches_values_by_registry_version() {
 
         let (registry_reader, _) = make_registry_reader(fixture.registry.clone(), log.clone());
 
-        // Two reads at the same registry version return `Arc` clones of the same
-        // (cached) values.
+        // Two reads at the same registry version for the same subnet return `Arc`
+        // clones of the same (cached) values.
         let (nt_1, osi_1, res_1) = registry_reader.read_registry(version_1, own_subnet_id);
         let (nt_2, osi_2, res_2) = registry_reader.read_registry(version_1, own_subnet_id);
         assert!(Arc::ptr_eq(&nt_1, &nt_2));
         assert!(Arc::ptr_eq(&osi_1, &osi_2));
         assert!(Arc::ptr_eq(&res_1, &res_2));
+        assert_eq!(784, res_1.max_number_of_canisters);
+
+        // A read at the same version for a different subnet bypasses the cache and
+        // returns the records of that subnet.
+        let (nt_other, osi_other, res_other) =
+            registry_reader.read_registry(version_1, other_subnet_id);
+        assert!(!Arc::ptr_eq(&nt_1, &nt_other));
+        assert!(!Arc::ptr_eq(&osi_1, &osi_other));
+        assert!(!Arc::ptr_eq(&res_1, &res_other));
+        assert_eq!(387, res_other.max_number_of_canisters);
 
         // Writing the same records again bumps the registry to a new version.
         fixture.write_test_records(&input).unwrap();
