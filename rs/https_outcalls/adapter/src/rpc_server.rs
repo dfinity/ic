@@ -393,6 +393,9 @@ impl HttpsOutcallsService for CanisterHttp {
                         .request_errors
                         .with_label_values(&[LABEL_RESPONSE_HEADERS])
                         .inc();
+                    // The body is left unread, so assume we consumed the full allowance.
+                    total_downloaded_bytes =
+                        total_downloaded_bytes.max(req.max_response_size_bytes);
                     CanisterHttpError {
                         kind: CanisterHttpErrorKind::Internal as i32,
                         message: format!("Failed to parse headers: {err}"),
