@@ -1,17 +1,19 @@
 use super::*;
-use crate::message_routing::{CRITICAL_ERROR_NON_INCREASING_BATCH_TIME, LatencyMetrics};
+use crate::message_routing::{
+    CRITICAL_ERROR_NON_INCREASING_BATCH_TIME, LatencyMetrics, MockRegistryReader,
+};
 use crate::routing::demux::MockDemux;
 use crate::routing::stream_builder::{MockStreamBuilder, StreamBuilderImpl};
 use crate::state_machine::StateMachineImpl;
 use ic_config::message_routing::{MAX_STREAM_MESSAGES, TARGET_STREAM_SIZE_BYTES};
-use ic_interfaces::execution_environment::Scheduler;
+use ic_interfaces::execution_environment::{RegistryExecutionSettings, Scheduler};
 use ic_limits::SYSTEM_SUBNET_STREAM_MSG_LIMIT;
 use ic_metrics::MetricsRegistry;
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_registry_subnet_features::SubnetFeatures;
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
-    InputQueueType, ReplicatedState, SubnetTopology,
+    InputQueueType, NetworkTopology, OwnSubnetInfo, ReplicatedState, SubnetTopology,
     metadata_state::testing::NetworkTopologyTesting,
     testing::{OutputRequestBuilder, ReplicatedStateTesting},
 };
@@ -163,6 +165,31 @@ fn test_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
     }
 }
 
+/// Returns the `OwnSubnetInfo` read by `fake_registry_reader()` for `subnet_id`;
+/// it is different for every subnet.
+fn own_subnet_info(subnet_id: SubnetId) -> Arc<OwnSubnetInfo> {
+    Arc::new(OwnSubnetInfo {
+        node_public_keys: btreemap! { node_test_id(1) => subnet_id.get().to_vec() },
+        ..Default::default()
+    })
+}
+
+/// Returns a registry reader that reads `network_topology`, `own_subnet_info()` of
+/// the requested subnet and `test_registry_settings()`, at any registry version.
+fn fake_registry_reader(network_topology: Arc<NetworkTopology>) -> Box<MockRegistryReader> {
+    let mut registry_reader = Box::new(MockRegistryReader::new());
+    registry_reader
+        .expect_read_registry()
+        .returning(move |_, subnet_id| {
+            (
+                Arc::clone(&network_topology),
+                own_subnet_info(subnet_id),
+                Arc::new(test_registry_settings()),
+            )
+        });
+    registry_reader
+}
+
 // Utility to build an Ingress message.
 fn signed_ingress() -> SignedIngress {
     SignedIngressBuilder::new()
@@ -170,8 +197,11 @@ fn signed_ingress() -> SignedIngress {
         .build()
 }
 
+/// Tests that the network topology and the own subnet info read from the registry
+/// are populated into the state. (`test_fixture()` checks that the registry
+/// execution settings are passed on to the scheduler.)
 #[test]
-fn state_machine_populates_network_topology() {
+fn state_machine_populates_registry_records() {
     let provided_batch = BatchBuilder::new().batch_number(Height::new(1)).build();
     let fixture = test_fixture(&provided_batch);
 
@@ -181,6 +211,7 @@ fn state_machine_populates_network_topology() {
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
+            fake_registry_reader(fixture.network_topology.clone()),
             log,
             fixture.metrics,
         ));
@@ -189,16 +220,15 @@ fn state_machine_populates_network_topology() {
             fixture.initial_state.metadata.network_topology,
             fixture.network_topology
         );
-
-        let state = state_machine.execute_round(
-            fixture.initial_state,
-            provided_batch,
-            fixture.network_topology.clone(),
-            Default::default(),
-            &test_registry_settings(),
+        assert_ne!(
+            fixture.initial_state.metadata.own_subnet_info,
+            own_subnet_info(SUBNET_1)
         );
 
+        let state = state_machine.execute_round(fixture.initial_state, provided_batch);
+
         assert_eq!(state.metadata.network_topology, fixture.network_topology);
+        assert_eq!(state.metadata.own_subnet_info, own_subnet_info(SUBNET_1));
     });
 }
 
@@ -213,17 +243,12 @@ fn test_delivered_batch(provided_batch: Batch) -> ReplicatedState {
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
+            fake_registry_reader(fixture.network_topology.clone()),
             log,
             fixture.metrics,
         ));
 
-        state_machine.execute_round(
-            fixture.initial_state,
-            provided_batch,
-            fixture.network_topology.clone(),
-            Default::default(),
-            &test_registry_settings(),
-        )
+        state_machine.execute_round(fixture.initial_state, provided_batch)
     })
 }
 
@@ -666,17 +691,12 @@ fn state_machine_handles_messages_to_deleted_subnet() {
             scheduler,
             demux,
             stream_builder,
+            fake_registry_reader(Arc::new(network_topology)),
             log,
             message_routing_metrics,
         ));
 
-        let mut state = state_machine.execute_round(
-            initial_state,
-            provided_batch,
-            Arc::new(network_topology),
-            Default::default(),
-            &test_registry_settings(),
-        );
+        let mut state = state_machine.execute_round(initial_state, provided_batch);
 
         // Stream to the deleted subnet (8 messages) is gone — all dropped silently.
         assert!(state.get_stream(&SUBNET_2).is_none());
@@ -858,17 +878,12 @@ fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> Repl
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
+            fake_registry_reader(fixture.network_topology.clone()),
             log,
             fixture.metrics,
         ));
 
-        state_machine.execute_round(
-            fixture.initial_state,
-            split_batch,
-            fixture.network_topology.clone(),
-            Default::default(),
-            &test_registry_settings(),
-        )
+        state_machine.execute_round(fixture.initial_state, split_batch)
     });
 
     assert_eq!(
@@ -943,17 +958,12 @@ fn test_checkpointing_without_execution() {
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
+            fake_registry_reader(fixture.network_topology.clone()),
             log,
             fixture.metrics,
         ));
 
-        state_machine.execute_round(
-            fixture.initial_state,
-            checkpointing_batch,
-            fixture.network_topology.clone(),
-            Default::default(),
-            &test_registry_settings(),
-        )
+        state_machine.execute_round(fixture.initial_state, checkpointing_batch)
     });
 
     assert_eq!(
@@ -1026,6 +1036,7 @@ fn test_batch_time_impl(
             fixture.scheduler,
             fixture.demux,
             fixture.stream_builder,
+            fake_registry_reader(fixture.network_topology.clone()),
             log,
             fixture.metrics,
         );
@@ -1036,13 +1047,7 @@ fn test_batch_time_impl(
         );
         assert_eq!(state_batch_time, fixture.initial_state.metadata.batch_time,);
 
-        let state = state_machine.execute_round(
-            fixture.initial_state,
-            provided_batch,
-            fixture.network_topology.clone(),
-            Default::default(),
-            &test_registry_settings(),
-        );
+        let state = state_machine.execute_round(fixture.initial_state, provided_batch);
 
         assert_eq!(
             Some(expected_regression_count),
