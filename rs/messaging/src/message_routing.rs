@@ -90,7 +90,6 @@ const STATUS_QUEUE_FULL: &str = "queue_full";
 const STATUS_SUCCESS: &str = "success";
 
 const PHASE_LOAD_STATE: &str = "load_state";
-const PHASE_READ_REGISTRY: &str = "read_registry";
 const PHASE_GARBAGE_COLLECT: &str = "garbage_collect";
 const PHASE_COMMIT: &str = "commit";
 
@@ -634,10 +633,9 @@ trait BatchProcessor: Send {
 }
 
 /// Implementation of [`BatchProcessor`].
-struct BatchProcessorImpl<RegistryClient_: RegistryClient> {
+struct BatchProcessorImpl {
     state_manager: Arc<dyn StateManager<State = ReplicatedState>>,
     state_machine: Box<dyn StateMachine>,
-    registry_reader: RegistryReader<RegistryClient_>,
     metrics: MessageRoutingMetrics,
     log: ReplicaLogger,
     /// Soft limit on the memory footprint of the ingress history; used when
@@ -694,7 +692,7 @@ pub(crate) type NodePublicKeys = BTreeMap<NodeId, Vec<u8>>;
 /// A mapping from node IDs to ApiBoundaryNodeEntry.
 pub(crate) type ApiBoundaryNodes = BTreeMap<NodeId, ApiBoundaryNodeEntry>;
 
-impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
+impl BatchProcessorImpl {
     #[allow(clippy::too_many_arguments)]
     fn new(
         state_manager: Arc<dyn StateManager<State = ReplicatedState>>,
@@ -709,7 +707,7 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
         metrics: MessageRoutingMetrics,
         metrics_registry: &MetricsRegistry,
         log: ReplicaLogger,
-        registry: Arc<RegistryClient_>,
+        registry: Arc<impl RegistryClient + 'static>,
         malicious_flags: MaliciousFlags,
     ) -> Self {
         let time_in_stream_metrics = Arc::new(Mutex::new(LatencyMetrics::new_time_in_stream(
@@ -744,26 +742,26 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
             time_in_stream_metrics,
             log.clone(),
         ));
+        let registry_reader = Box::new(RegistryReaderImpl::new(
+            registry,
+            hypervisor_config.bitcoin,
+            metrics.clone(),
+            log.clone(),
+        ));
         let state_machine = Box::new(StateMachineImpl::new(
             scheduler,
             demux,
             stream_builder,
+            registry_reader,
             log.clone(),
             metrics.clone(),
         ));
 
         let ingress_history_memory_capacity = hypervisor_config.ingress_history_memory_capacity;
-        let registry_reader = RegistryReader::new(
-            registry,
-            hypervisor_config.bitcoin,
-            metrics.clone(),
-            log.clone(),
-        );
 
         Self {
             state_manager,
             state_machine,
-            registry_reader,
             metrics,
             log,
             ingress_history_memory_capacity,
@@ -772,8 +770,28 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
     }
 }
 
+/// Reads the registry contents required to execute a round.
+#[cfg_attr(test, automock)]
+pub(crate) trait RegistryReader: Send {
+    /// Reads the network topology (as seen by `own_subnet_id`), the registry
+    /// records of `own_subnet_id` and the execution settings at `registry_version`.
+    ///
+    /// # Warning
+    /// If the registry is unavailable, this method loops until it becomes
+    /// available. If registry contents are invalid, the method loops forever.
+    fn read_registry(
+        &self,
+        registry_version: RegistryVersion,
+        own_subnet_id: SubnetId,
+    ) -> (
+        Arc<NetworkTopology>,
+        Arc<OwnSubnetInfo>,
+        Arc<RegistryExecutionSettings>,
+    );
+}
+
 /// The registry-derived values read at a given registry version, cached by
-/// [`RegistryReader`] so that repeated reads at the same version are cheap.
+/// [`RegistryReaderImpl`] so that repeated reads at the same version are cheap.
 struct CachedRegistryData {
     registry_version: RegistryVersion,
     network_topology: Arc<NetworkTopology>,
@@ -781,12 +799,12 @@ struct CachedRegistryData {
     registry_execution_settings: Arc<RegistryExecutionSettings>,
 }
 
-/// Reads the registry contents required by `BatchProcessorImpl::process_batch()`.
+/// Implementation of [`RegistryReader`].
 ///
 /// Caches the values read at the most recent registry version, so that a
 /// subsequent read at the same version returns `Arc` clones of the cached
 /// values instead of reading the registry again.
-struct RegistryReader<RegistryClient_: RegistryClient> {
+struct RegistryReaderImpl<RegistryClient_: RegistryClient> {
     registry: Arc<RegistryClient_>,
     bitcoin_config: BitcoinConfig,
     /// Cache holding the values read at the most recent registry version.
@@ -795,7 +813,7 @@ struct RegistryReader<RegistryClient_: RegistryClient> {
     log: ReplicaLogger,
 }
 
-impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
+impl<RegistryClient_: RegistryClient> RegistryReaderImpl<RegistryClient_> {
     fn new(
         registry: Arc<RegistryClient_>,
         bitcoin_config: BitcoinConfig,
@@ -810,16 +828,12 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
             log,
         }
     }
+}
 
-    /// Reads registry contents required by `BatchProcessorImpl::process_batch()`.
-    ///
+impl<RegistryClient_: RegistryClient> RegistryReader for RegistryReaderImpl<RegistryClient_> {
     /// Returns `Arc` clones of the cached values if they were previously read at
     /// the same `registry_version`; otherwise reads the registry, caches the
     /// results and returns them.
-    //
-    /// # Warning
-    /// If the registry is unavailable, this method loops until it becomes
-    /// available. If registry contents are invalid, the method loops forever.
     fn read_registry(
         &self,
         registry_version: RegistryVersion,
@@ -883,7 +897,9 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
             registry_execution_settings,
         )
     }
+}
 
+impl<RegistryClient_: RegistryClient> RegistryReaderImpl<RegistryClient_> {
     /// Loads the `NetworkTopology`, `OwnSubnetInfo` and execution settings from the
     /// registry.
     ///
@@ -1408,7 +1424,7 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
     }
 }
 
-impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<RegistryClient_> {
+impl BatchProcessor for BatchProcessorImpl {
     #[instrument(skip_all)]
     fn process_batch(&self, batch: Batch) {
         let since = Instant::now();
@@ -1492,7 +1508,6 @@ impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<Regi
 
         debug!(self.log, "Processing batch {}", batch.batch_number);
 
-        let read_registry_timer = self.metrics.start_phase_timer(PHASE_READ_REGISTRY);
         let certification_scope = if batch.requires_full_state_hash() {
             CertificationScope::Full
         } else {
@@ -1500,10 +1515,6 @@ impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<Regi
         };
 
         let registry_version = batch.registry_version;
-        let (network_topology, own_subnet_info, registry_execution_settings) = self
-            .registry_reader
-            .read_registry(registry_version, state.metadata.own_subnet_id);
-
         if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
             self.metrics.blocks_proposed_total.inc();
             self.metrics
@@ -1520,17 +1531,10 @@ impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<Regi
                 .blockmaker_metrics_time_series
                 .observe(batch.time, blockmaker_metrics);
         }
-        read_registry_timer.observe_duration();
 
         let batch_summary = batch.batch_summary.clone();
         let batch_number = batch.batch_number;
-        let mut state_after_round = self.state_machine.execute_round(
-            state,
-            batch,
-            network_topology,
-            own_subnet_info,
-            &registry_execution_settings,
-        );
+        let mut state_after_round = self.state_machine.execute_round(state, batch);
 
         let garbage_collect_timer = self.metrics.start_phase_timer(PHASE_GARBAGE_COLLECT);
         // Prune any orphaned canister priorities.
