@@ -31,7 +31,7 @@ use crate::mutations::node_management::{
     do_remove_node_directly::RemoveNodeDirectlyPayload,
 };
 use crate::node_registration_approvals::{
-    get_node_registration_approval_expiration, remove_node_registration_approval,
+    get_node_registration_approval_expiration_time, remove_node_registration_approval,
 };
 use crate::rate_limits::{commit_add_node_capacity, try_reserve_add_node_capacity};
 use ic_nervous_system_time_helpers::now_system_time;
@@ -401,7 +401,8 @@ fn try_get_node_operator_id_for_add_node(
         ));
     }
 
-    let Some(expiration) = get_node_registration_approval_expiration(node_operator_id, node_id)
+    let Some(expiration) =
+        get_node_registration_approval_expiration_time(node_operator_id, node_id)
     else {
         return Err(format!(
             "Node operator {node_operator_id} has not approved node {node_id}. The node \
@@ -1730,7 +1731,7 @@ mod tests {
         let node_record = registry.get_node_or_panic(node_id);
         assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
         assert_eq!(
-            get_node_registration_approval_expiration(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(node_operator_id, node_id),
             None
         );
     }
@@ -1806,7 +1807,7 @@ mod tests {
         // Assert
         assert_eq!(result, Ok(node_id));
         assert_eq!(
-            get_node_registration_approval_expiration(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(node_operator_id, node_id),
             None
         );
     }
@@ -1828,7 +1829,7 @@ mod tests {
         assert!(error.contains("must be signed by the node"), "{error}");
         assert!(registry.get_node(node_id).is_none());
         assert_eq!(
-            get_node_registration_approval_expiration(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(node_operator_id, node_id),
             Some(now + APPROVAL_LIFETIME)
         );
     }

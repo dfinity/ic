@@ -23,11 +23,11 @@ fn test_approval_expires_after_lifetime() {
 
     // Step 3: Verify results.
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
         Some(now + APPROVAL_LIFETIME),
     );
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(2)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(2)),
         None,
     );
 }
@@ -44,7 +44,7 @@ fn test_approving_again_renews_approval() {
 
     // Step 3: Verify results.
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
         Some(second_approval_time + APPROVAL_LIFETIME),
     );
 }
@@ -62,11 +62,11 @@ fn test_approvals_of_different_node_operators_are_independent() {
 
     // Step 3: Verify results. Node operator 1 is unaffected.
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
         Some(now + APPROVAL_LIFETIME),
     );
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(2), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(2), node(1)),
         None,
     );
 }
@@ -94,15 +94,15 @@ fn test_approving_one_too_many_drops_oldest_approval() {
 
     // Step 3: Verify results. Only node 0, the oldest, is dropped.
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(0)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(0)),
         None,
     );
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
         Some(start + Duration::from_secs(1) + APPROVAL_LIFETIME),
     );
     assert_eq!(
-        get_node_registration_approval_expiration(node_operator(1), new_node),
+        get_node_registration_approval_expiration_time(node_operator(1), new_node),
         Some(now + APPROVAL_LIFETIME),
     );
 }
