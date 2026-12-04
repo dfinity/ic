@@ -57,6 +57,7 @@ pub(crate) fn get_node_registration_approval_expiration_time(
     APPROVALS.with_borrow(|approvals| approvals.get(&node_operator_id)?.get(&node_id).copied())
 }
 
+/// Does nothing if there is no such approval.
 pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, node_id: NodeId) {
     APPROVALS.with_borrow_mut(|approvals| {
         let Some(approvals_of_node_operator) = approvals.get_mut(&node_operator_id) else {
