@@ -13,8 +13,6 @@ type Artifact = variant {
   SourceManifest;
   DestinationCup;
   DestinationManifest;
-  // The manifest of the merged state.
-  MergedManifest;
 };
 
 type AppendChunkArgs = record {

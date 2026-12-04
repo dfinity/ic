@@ -38,12 +38,10 @@ impl StagedArtifact {
     fn new(artifact: Artifact) -> Self {
         match artifact {
             Artifact::SourceCup | Artifact::DestinationCup => Self::Cup(vec![]),
-            Artifact::SourceManifest | Artifact::DestinationManifest | Artifact::MergedManifest => {
-                Self::Manifest {
-                    bytes: vec![],
-                    meta_manifest: MetaManifestBuilder::default(),
-                }
-            }
+            Artifact::SourceManifest | Artifact::DestinationManifest => Self::Manifest {
+                bytes: vec![],
+                meta_manifest: MetaManifestBuilder::default(),
+            },
         }
     }
 

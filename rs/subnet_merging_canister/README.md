@@ -29,7 +29,9 @@ whole manifests:
 |---|---|
 | `SourceCup`, `DestinationCup` | the CUP the subnet halted at, as a protobuf encoded `types.v1.CatchUpPackage` |
 | `SourceManifest`, `DestinationManifest` | the manifest of the state the subnet halted at, as a protobuf encoded `state.sync.v1.Manifest` |
-| `MergedManifest` | the manifest of the merged state, as a protobuf encoded `state.sync.v1.Manifest` |
+
+The manifest of the merged state is not staged: `submit_merge` computes it from
+the manifests of the two subnets.
 
 `append_chunk` takes the offset of the chunk within the artifact, which has to
 be the number of bytes of the artifact staged so far, so that a retried call
@@ -68,11 +70,10 @@ the destination subnet at `merged_registry_version`, and checks:
    version of `S`. So the source subnet stayed halted until it was
    deleted.
 4. *The merged state is the merge of the states the two subnets halted at.* The
-   root hash of the manifest of each subnet is the state hash of its CUP, the
-   root hash of the merged manifest is the state hash of `M`, and the merged
-   manifest is the result of merging the manifests of the two subnets (see
-   `ic_state_manifest::merge::merge_consistent_manifests`). `M` is above `S` and `D`, in
-   height and in time.
+   root hash of the manifest of each subnet is the state hash of its CUP, and
+   the root hash of the result of merging the manifests of the two subnets (see
+   `ic_state_manifest::merge::merge_consistent_manifests`) is the state hash of
+   `M`. `M` is above `S` and `D`, in height and in time.
 
 If any check fails, `submit_merge` traps, recording nothing and keeping the
 artifacts staged. Otherwise, it records the merge in stable memory, keyed by
@@ -84,9 +85,7 @@ To keep `submit_merge` cheap, `append_chunk` computes the root hash of each
 manifest as it is staged, hashing each sub-manifest (1 MiB of its encoding) as
 soon as it is complete. A manifest whose encoding hashes to the state hash of a
 signed CUP is the one the subnet computed, so `submit_merge` does not check that
-the manifests of the two subnets are internally consistent, nor does it decode
-the merged manifest: it compares its encoding with the encoding of the result
-of merging the manifests of the two subnets.
+the manifests of the two subnets are internally consistent.
 
 For large states, validation can exceed the instruction limit of a single
 message. The registry checks span several messages. Before each manifest step,

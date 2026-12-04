@@ -556,7 +556,6 @@ impl Submission {
                 Artifact::DestinationManifest,
                 encode_manifest(destination_manifest),
             ),
-            (Artifact::MergedManifest, encode_manifest(&merged_manifest)),
         ];
         Self {
             source_subnet_id,
@@ -1059,30 +1058,6 @@ fn rejects_invalid_merges() {
             .1
             .clone()
     };
-    let destination_manifest =
-        ic_state_manifest::decode_manifest(&artifact(Artifact::DestinationManifest)).unwrap();
-
-    // The merged manifest with an extra `/` in the path of its first file,
-    // which `Manifest` (comparing paths component by component) considers equal
-    // to the merged manifest, although its encoding, and thus its root hash,
-    // differs.
-    let merged_manifest =
-        ic_state_manifest::decode_manifest(&artifact(Artifact::MergedManifest)).unwrap();
-    let mut file_table = merged_manifest.file_table.clone();
-    let path = file_table[0].relative_path.to_str().unwrap().to_string();
-    assert!(path.starts_with("canister_states/"), "{path}");
-    file_table[0].relative_path = PathBuf::from(path.replacen('/', "//", 1));
-    let respelled_merged_manifest = Manifest::new(
-        merged_manifest.version,
-        file_table,
-        merged_manifest.chunk_table.clone(),
-    );
-    assert_eq!(respelled_merged_manifest, merged_manifest);
-    assert_ne!(
-        manifest_hash(&respelled_merged_manifest),
-        manifest_hash(&merged_manifest)
-    );
-
     let merged_root_hash_mismatch = format!(
         "merged CUP of subnet {}: manifest: manifest root hash mismatch",
         valid.destination_subnet_id
@@ -1090,8 +1065,8 @@ fn rejects_invalid_merges() {
     let cases = vec![
         (
             "a missing artifact",
-            valid.clone().without(Artifact::MergedManifest),
-            "MergedManifest is not staged",
+            valid.clone().without(Artifact::DestinationManifest),
+            "DestinationManifest is not staged",
         ),
         (
             "the same subnet as source and destination",
@@ -1179,22 +1154,6 @@ fn rejects_invalid_merges() {
                 .clone()
                 .with(Artifact::DestinationManifest, vec![1, 2, 3]),
             "destination subnet",
-        ),
-        (
-            "a merged manifest that is not the merge of the two manifests",
-            valid.clone().with(
-                Artifact::MergedManifest,
-                encode_manifest(&destination_manifest),
-            ),
-            "the merged manifest is not the result of merging",
-        ),
-        (
-            "a merged manifest with a respelled path",
-            valid.clone().with(
-                Artifact::MergedManifest,
-                encode_manifest(&respelled_merged_manifest),
-            ),
-            "the merged manifest is not the result of merging",
         ),
         (
             "a merged registry version at which the destination subnet was not recovered",
