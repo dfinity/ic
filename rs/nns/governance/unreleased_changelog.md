@@ -21,4 +21,6 @@ on the process that this file is part of, see
 
 ## Fixed
 
+* Reduced contention when refreshing a neuron.
+
 ## Security

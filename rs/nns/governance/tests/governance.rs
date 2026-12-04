@@ -5304,19 +5304,14 @@ fn refresh_neuron_by_id_or_subaccount(
         RefreshBy::Subaccount => NeuronIdOrSubaccount::Subaccount(subaccount.into()),
     };
 
-    let manage_neuron_response = gov
-        .manage_neuron(
-            &caller,
-            &ManageNeuron {
-                neuron_id_or_subaccount: Some(neuron_id_or_subaccount),
-                id: None,
-                command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
-                    by: Some(By::NeuronIdOrSubaccount(Empty {})),
-                })),
-            },
-        )
-        .now_or_never()
-        .unwrap();
+    let refresh = ManageNeuron {
+        neuron_id_or_subaccount: Some(neuron_id_or_subaccount),
+        id: None,
+        command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
+            by: Some(By::NeuronIdOrSubaccount(Empty {})),
+        })),
+    };
+    let manage_neuron_response = gov.manage_neuron(&caller, &refresh).now_or_never().unwrap();
 
     let nid = match manage_neuron_response.command.unwrap() {
         CommandResponse::ClaimOrRefresh(response) => response.refreshed_neuron_id,
@@ -5328,6 +5323,17 @@ fn refresh_neuron_by_id_or_subaccount(
     let nid = nid.unwrap();
     let neuron = gov.neuron_store.with_neuron(&nid, |n| n.clone()).unwrap();
     assert_eq!(neuron.controller(), owner);
+    assert_eq!(neuron.cached_neuron_stake_e8s, stake.get_e8s() * 2);
+
+    // Refreshing again finds nothing to update. This also records a TLA trace
+    // of refresh_neuron's early return.
+    let manage_neuron_response = gov.manage_neuron(&caller, &refresh).now_or_never().unwrap();
+    assert_matches!(
+        manage_neuron_response.command,
+        Some(CommandResponse::ClaimOrRefresh(_)),
+        "{manage_neuron_response:?}"
+    );
+    let neuron = gov.neuron_store.with_neuron(&nid, |n| n.clone()).unwrap();
     assert_eq!(neuron.cached_neuron_stake_e8s, stake.get_e8s() * 2);
 }
 
