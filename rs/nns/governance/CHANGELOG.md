@@ -11,6 +11,17 @@ here were moved from the adjacent `unreleased_changelog.md` file.
 INSERT NEW RELEASES HERE
 
 
+# 2026-12-04: Proposal 145270
+
+http://dashboard.internetcomputer.org/proposal/145270
+
+## Added
+
+* If neuron C follows neuron B on the NeuronManagement topic, and B follows
+  neuron A, then the controller and hotkeys of A can now read the full neuron C
+  via `get_full_neuron`.
+
+
 # 2026-11-27: Proposal 145078
 
 http://dashboard.internetcomputer.org/proposal/145078
