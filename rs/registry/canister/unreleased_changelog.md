@@ -9,10 +9,11 @@ on the process that this file is part of, see
 
 ## Added
 
-* The `approve_add_node` method, and the optional `node_operator_id` field of `add_node`. A node
-  operator can approve a node ID with `approve_add_node`; the node can then send `add_node` itself,
-  signed with its own node signing key and naming that node operator in `node_operator_id`.
-  Approvals expire after one hour and are used up when the node is added. `add_node` calls without
+* The `approve_add_node` method. A node operator can approve a node ID with it. Approvals are kept
+  for one hour.
+* The optional `node_operator_id` field of `add_node`. With it, the node can send `add_node` itself,
+  signed with its own node signing key, if the named node operator approved it with
+  `approve_add_node`. The approval is used up when the node is added. `add_node` calls without
   `node_operator_id` work as before.
 
 ## Changed
