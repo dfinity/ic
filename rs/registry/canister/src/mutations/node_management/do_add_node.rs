@@ -1824,6 +1824,8 @@ mod tests {
 
         // Assert
         assert_eq!(result, Ok(*NODE_ID));
+        let node_record = registry.get_node(*NODE_ID).unwrap();
+        assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
         assert_eq!(
             get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
