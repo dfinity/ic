@@ -36,7 +36,7 @@ fn test_approval_expires_after_lifetime() {
 fn test_approving_again_renews_approval() {
     // Step 1: Prepare the world.
     let first_approval_time = some_time();
-    let second_approval_time = first_approval_time + Duration::from_secs(60 * 60);
+    let second_approval_time = first_approval_time + APPROVAL_LIFETIME / 2;
     approve_node_registration(node_operator(1), node(1), first_approval_time);
 
     // Step 2: Run the code under test.

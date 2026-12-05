@@ -1,26 +1,28 @@
 //! Node operator approvals that let a node send `add_node` itself; see
 //! `AddNodePayload::node_operator_id`.
 //!
-//! Approvals live in heap memory, not in the registry: they last at most a
-//! day and only this canister reads them, so storing them in the registry
-//! would only create registry versions that every node replicates. They are
-//! lost on upgrade, which is fine, because node operators can simply approve
-//! again.
+//! Approvals are transient state of the registration flow: the node operator
+//! approves a node while installing it, and the node registers moments later.
+//! If anything goes wrong, the node operator simply approves again. So
+//! approvals live in heap memory, not in the registry, and are lost on upgrade.
 
+use crate::rate_limits::NODE_OPERATOR_MAX_SPIKE;
 use ic_base_types::{NodeId, PrincipalId};
-use ic_nervous_system_common::ONE_DAY_SECONDS;
+use ic_nervous_system_common::ONE_HOUR_SECONDS;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     time::{Duration, SystemTime},
 };
 
-/// How long an approval is valid.
-pub(crate) const APPROVAL_LIFETIME: Duration = Duration::from_secs(ONE_DAY_SECONDS);
+/// How long an approval is valid. The node registers moments after it is
+/// approved; an hour leaves room for retries, e.g. after a restart.
+pub(crate) const APPROVAL_LIFETIME: Duration = Duration::from_secs(ONE_HOUR_SECONDS);
 
-/// Bounds memory. When full, the oldest approval is dropped. Above the largest
-/// `add_node` burst the rate limiter allows (140).
-pub(crate) const MAX_OPEN_APPROVALS_PER_NODE_OPERATOR: usize = 200;
+/// Bounds memory. When full, the oldest approval is dropped. Equal to the
+/// largest `add_node` burst the node operator rate limiter allows, so it does
+/// not get in the way of bulk installation.
+pub(crate) const MAX_OPEN_APPROVALS_PER_NODE_OPERATOR: usize = NODE_OPERATOR_MAX_SPIKE as usize;
 
 thread_local! {
     /// Node operator -> approved node -> expiration.
