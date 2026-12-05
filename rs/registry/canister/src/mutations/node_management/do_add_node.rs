@@ -1693,7 +1693,8 @@ mod tests {
     lazy_static! {
         static ref NODE_OPERATOR_ID: PrincipalId = PrincipalId::new_user_test_id(123_456);
 
-        /// Names `NODE_OPERATOR_ID`, so it must be sent by the node itself.
+        /// An `add_node` payload naming `NODE_OPERATOR_ID`, so the node itself
+        /// must send it.
         static ref PRE_APPROVED_ADD_NODE_PAYLOAD: AddNodePayload = {
             let (mut payload, _keys) = prepare_add_node_payload(1, NodeRewardType::Type1);
             payload.node_operator_id = Some(*NODE_OPERATOR_ID);
