@@ -381,9 +381,13 @@ pub fn connection_endpoint_from_string(endpoint: &str) -> ConnectionEndpoint {
     }
 }
 
-/// Returns the node operator to add the node for. If `payload.node_operator_id` is
-/// set, checks that the caller is the node and has that node operator's
-/// approval.
+/// Determines the node operator that the node is added for. There are two ways,
+/// depending on `payload.node_operator_id`:
+///
+/// 1. `None` (the original way): the caller is the node operator.
+/// 2. `Some(node_operator_id)`: the caller must be the node itself, and that
+///    node operator must have approved the node with `approve_add_node` within
+///    `APPROVAL_LIFETIME`.
 fn try_get_node_operator_id_for_add_node(
     payload: &AddNodePayload,
     caller_id: PrincipalId,
