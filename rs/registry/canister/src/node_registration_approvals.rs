@@ -44,17 +44,17 @@ pub(crate) fn approve_node_registration(
         // unexpired ones.
         approvals_of_node_operator.retain(|_node_id, expiration| *expiration > now);
 
-        // Make room before inserting, so that the new approval is never the
-        // one dropped. Renewing an existing approval needs no room.
-        let is_new = !approvals_of_node_operator.contains_key(&node_id);
-        let is_full = approvals_of_node_operator.len() >= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR;
-        if is_new && is_full {
-            remove_earliest_expiring_approval(approvals_of_node_operator);
-        }
-
         let _previous_expiration =
             approvals_of_node_operator.insert(node_id, now + APPROVAL_LIFETIME);
 
+        // Drop excess.
+        let drop_count = approvals_of_node_operator
+            .len()
+            .saturating_sub(MAX_OPEN_APPROVALS_PER_NODE_OPERATOR);
+        debug_assert!(drop_count <= 1, "{node_operator_id}: {drop_count}");
+        for _ in 0..drop_count {
+            remove_earliest_expiring_approval(approvals_of_node_operator, node_id);
+        }
         debug_assert!(
             approvals_of_node_operator.len() <= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR,
             "{node_operator_id}",
@@ -86,14 +86,18 @@ pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, n
     });
 }
 
-/// All approvals last equally long, so this removes the oldest one.
+/// All approvals last equally long, so this removes the oldest one, except for
+/// `node_id_to_keep`'s. Approvals made in the same round expire at the same
+/// time, so the one just made could otherwise be picked.
 fn remove_earliest_expiring_approval(
     approvals_of_node_operator: &mut BTreeMap<NodeId, SystemTime>,
+    node_id_to_keep: NodeId,
 ) {
     let oldest_node_id = approvals_of_node_operator
         // A linear scan is fine: there are at most
         // MAX_OPEN_APPROVALS_PER_NODE_OPERATOR entries.
         .iter()
+        .filter(|(node_id, _expiration)| **node_id != node_id_to_keep)
         .min_by_key(|(_node_id, expiration)| **expiration)
         .map(|(node_id, _expiration)| *node_id);
 
