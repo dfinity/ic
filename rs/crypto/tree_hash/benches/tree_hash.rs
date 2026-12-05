@@ -96,15 +96,15 @@ pub fn criterion_benchmark(c: &mut Criterion) {
             let mut g = c.benchmark_group("cbor_serialization");
 
             g.bench_function(BenchmarkId::new("hash_tree", num_subtrees), |b| {
-                b.iter(|| black_box(serde_cbor::to_vec(&hash_tree).unwrap()))
+                b.iter(|| black_box(serde_cbor_2::to_vec(&hash_tree).unwrap()))
             });
 
             g.bench_function(BenchmarkId::new("mixed_hash_tree", num_subtrees), |b| {
-                b.iter(|| black_box(serde_cbor::to_vec(&mixed_hash_tree).unwrap()))
+                b.iter(|| black_box(serde_cbor_2::to_vec(&mixed_hash_tree).unwrap()))
             });
 
             g.bench_function(BenchmarkId::new("labeled_tree", num_subtrees), |b| {
-                b.iter(|| black_box(serde_cbor::to_vec(&labeled_tree).unwrap()))
+                b.iter(|| black_box(serde_cbor_2::to_vec(&labeled_tree).unwrap()))
             });
 
             g.finish();
@@ -113,28 +113,28 @@ pub fn criterion_benchmark(c: &mut Criterion) {
         {
             let mut g = c.benchmark_group("cbor_deserialization");
 
-            let serialized_hash_tree = serde_cbor::to_vec(&hash_tree).unwrap();
+            let serialized_hash_tree = serde_cbor_2::to_vec(&hash_tree).unwrap();
             g.bench_function(BenchmarkId::new("hash_tree", num_subtrees), |b| {
                 b.iter(|| {
-                    black_box(serde_cbor::from_slice::<HashTree>(&serialized_hash_tree).unwrap())
+                    black_box(serde_cbor_2::from_slice::<HashTree>(&serialized_hash_tree).unwrap())
                 })
             });
 
-            let serialized_mixed_hash_tree = serde_cbor::to_vec(&mixed_hash_tree).unwrap();
+            let serialized_mixed_hash_tree = serde_cbor_2::to_vec(&mixed_hash_tree).unwrap();
             g.bench_function(BenchmarkId::new("mixed_hash_tree", num_subtrees), |b| {
                 b.iter(|| {
                     black_box(
-                        serde_cbor::from_slice::<MixedHashTree>(&serialized_mixed_hash_tree)
+                        serde_cbor_2::from_slice::<MixedHashTree>(&serialized_mixed_hash_tree)
                             .unwrap(),
                     )
                 })
             });
 
-            let serialized_labeled_tree = serde_cbor::to_vec(&labeled_tree).unwrap();
+            let serialized_labeled_tree = serde_cbor_2::to_vec(&labeled_tree).unwrap();
             g.bench_function(BenchmarkId::new("labeled_tree", num_subtrees), |b| {
                 b.iter(|| {
                     black_box(
-                        serde_cbor::from_slice::<LabeledTree<Vec<u8>>>(&serialized_labeled_tree)
+                        serde_cbor_2::from_slice::<LabeledTree<Vec<u8>>>(&serialized_labeled_tree)
                             .unwrap(),
                     )
                 })

@@ -21,7 +21,7 @@ fn deserialize_out_of_order_keys() {
         keys: vec![2, 1, 3],
         values: vec![20, 10, 30],
     };
-    let bytes = serde_cbor::to_vec(&map).unwrap();
+    let bytes = serde_cbor_2::to_vec(&map).unwrap();
 
-    serde_cbor::from_slice::<FlatMap<i32, i32>>(bytes.as_slice()).unwrap();
+    serde_cbor_2::from_slice::<FlatMap<i32, i32>>(bytes.as_slice()).unwrap();
 }

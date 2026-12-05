@@ -65,7 +65,7 @@ regex = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 sha3 = { workspace = true }
 simple_moving_average = "1.0.2"

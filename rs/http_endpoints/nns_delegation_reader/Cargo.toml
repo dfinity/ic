@@ -16,7 +16,7 @@ ic-logger = { path = "../../monitoring/logger" }
 ic-registry-routing-table = { path = "../../registry/routing_table" }
 ic-types = { path = "../../types/types" }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]

@@ -3762,7 +3762,7 @@ dependencies = [
  "serde-bytes-repr",
  "serde-saphyr",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "serde_regex",
  "serde_with",
@@ -10817,6 +10817,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bef2ebfde456fb76bbcf9f59315333decc4fda0b2b44b420243c11e0f5ec1f5"
 dependencies = [
  "half 1.8.3",
+ "serde",
+]
+
+[[package]]
+name = "serde_cbor_2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34aec2709de9078e077090abd848e967abab63c9fb3fdb5d4799ad359d8d482c"
+dependencies = [
+ "half 2.7.1",
  "serde",
 ]
 

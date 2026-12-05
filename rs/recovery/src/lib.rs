@@ -892,7 +892,7 @@ impl Recovery {
                 RecoveryError::invalid_output_error(format!("Failed to create request: {err}"))
             })?;
 
-        let cbor_response = serde_cbor::from_slice(&response.bytes().await.map_err(|e| {
+        let cbor_response = serde_cbor_2::from_slice(&response.bytes().await.map_err(|e| {
             RecoveryError::invalid_output_error(format!(
                 "failed to convert a response to bytes: {e}"
             ))
@@ -901,7 +901,7 @@ impl Recovery {
             RecoveryError::invalid_output_error(format!("response is not encoded as cbor: {e}"))
         })?;
 
-        serde_cbor::value::from_value::<HttpStatusResponse>(cbor_response).map_err(|e| {
+        serde_cbor_2::value::from_value::<HttpStatusResponse>(cbor_response).map_err(|e| {
             RecoveryError::invalid_output_error(format!(
                 "failed to deserialize a response to HttpStatusResponse: {e}"
             ))

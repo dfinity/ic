@@ -662,7 +662,7 @@ impl CertifiedStreamStore for FakeStateManager {
         &self,
         certified_slice: &CertifiedStreamSlice,
     ) -> Result<StreamSlice, DecodeStreamError> {
-        serde_cbor::from_slice(&certified_slice.payload[..])
+        serde_cbor_2::from_slice(&certified_slice.payload[..])
             .map_err(|err| DecodeStreamError::SerializationError(err.to_string()))
             .map(|slice: SerializableStreamSlice| slice.into())
     }
@@ -689,7 +689,7 @@ pub fn encode_certified_stream_slice(slice: StreamSlice) -> CertifiedStreamSlice
     let slice: SerializableStreamSlice = slice.into();
 
     CertifiedStreamSlice {
-        payload: serde_cbor::to_vec(&slice).expect("failed to serialize stream slice"),
+        payload: serde_cbor_2::to_vec(&slice).expect("failed to serialize stream slice"),
         merkle_proof: vec![],
         certification: Signed {
             signature: ThresholdSignature {
