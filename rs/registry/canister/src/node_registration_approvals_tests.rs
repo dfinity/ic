@@ -85,6 +85,14 @@ fn test_overflow() {
     let now = start + Duration::from_secs(approval_count);
 
     // Step 2: Run the code under test.
+    // This approval is doomed, but it's still alive.
+    assert_eq!(
+        get_node_registration_approval_expiration_time(node_operator(1), node(0)),
+        Some(start + APPROVAL_LIFETIME),
+    );
+
+    // This is the "straw that broke the camel's back". As a result, node(0)'s approval
+    // gets thrown under a bus. (Sorry for the mixed metaphors.)
     approve_node_registration(node_operator(1), new_node, now);
 
     // Step 3: Verify results. Node 0, the oldest, is dropped.
