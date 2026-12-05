@@ -43,8 +43,7 @@ use crate::driver::{
     test_env_api::{HasTopologySnapshot, IcNodeContainer},
     test_setup::GroupSetup,
 };
-use crate::util::block_on;
-use chrono::{DateTime, SecondsFormat, Utc};
+use crate::util::{block_on, rfc3339::to_rfc3339};
 use slog::{Logger, info, warn};
 use std::{
     borrow::Cow,
@@ -53,6 +52,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use time::{OffsetDateTime, macros::format_description};
 
 /// Map from an unallowed log phrase to its set of exclusion phrases, as stored
 /// in `SystemTestGroup::unallowed_log_patterns`.
@@ -156,7 +156,13 @@ fn check_elasticsearch(
             return None;
         }
     };
-    let hits = fetch_elasticsearch_lines(logger, group_name, start_time, Utc::now(), patterns)?;
+    let hits = fetch_elasticsearch_lines(
+        logger,
+        group_name,
+        start_time,
+        OffsetDateTime::now_utc(),
+        patterns,
+    )?;
     if hits.is_empty() {
         return None;
     }
@@ -391,8 +397,16 @@ fn render_realtime_timestamp(realtime_us: Option<&str>) -> String {
     };
     raw.parse::<i64>()
         .ok()
-        .and_then(DateTime::<Utc>::from_timestamp_micros)
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Micros, true))
+        .and_then(|micros| {
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()
+        })
+        .and_then(|timestamp| {
+            timestamp
+                .format(format_description!(
+                    "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z"
+                ))
+                .ok()
+        })
         .unwrap_or_else(|| raw.to_string())
 }
 
@@ -450,45 +464,11 @@ fn panic_with_report(group_name: &str, report: &str) -> ! {
 fn fetch_elasticsearch_lines(
     logger: &Logger,
     group_name: &str,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     patterns: &UnallowedLogPatterns,
 ) -> Option<Vec<LogLine>> {
-    // One `should` clause per pattern: match_phrase on the pattern, minus match_phrase on
-    // any of its exclusions. A hit needs to satisfy at least one such clause.
-    let should: Vec<serde_json::Value> = patterns
-        .iter()
-        .map(|(pattern, exclusions)| {
-            let must_not: Vec<serde_json::Value> = exclusions
-                .iter()
-                .map(|e| serde_json::json!({ "match_phrase": { "MESSAGE": e } }))
-                .collect();
-            serde_json::json!({
-                "bool": {
-                    "filter": [ { "match_phrase": { "MESSAGE": pattern } } ],
-                    "must_not": must_not,
-                }
-            })
-        })
-        .collect();
-
-    let body = serde_json::json!({
-        "size": 100,
-        "query": {
-            "bool": {
-                "must": [
-                    { "match_phrase": { "ic": group_name } },
-                    { "range": { "timestamp": {
-                        "gte": start_time.to_rfc3339(),
-                        "lte": end_time.to_rfc3339(),
-                    }}},
-                ],
-                "should": should,
-                "minimum_should_match": 1,
-            }
-        },
-        "_source": ["timestamp", "ic_node", "MESSAGE"],
-    });
+    let body = elasticsearch_search_body(group_name, start_time, end_time, patterns);
 
     info!(
         logger,
@@ -560,6 +540,50 @@ fn fetch_elasticsearch_lines(
             })
             .collect(),
     )
+}
+
+/// The ElasticSearch search request body of [`fetch_elasticsearch_lines`].
+fn elasticsearch_search_body(
+    group_name: &str,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
+    patterns: &UnallowedLogPatterns,
+) -> serde_json::Value {
+    // One `should` clause per pattern: match_phrase on the pattern, minus match_phrase on
+    // any of its exclusions. A hit needs to satisfy at least one such clause.
+    let should: Vec<serde_json::Value> = patterns
+        .iter()
+        .map(|(pattern, exclusions)| {
+            let must_not: Vec<serde_json::Value> = exclusions
+                .iter()
+                .map(|e| serde_json::json!({ "match_phrase": { "MESSAGE": e } }))
+                .collect();
+            serde_json::json!({
+                "bool": {
+                    "filter": [ { "match_phrase": { "MESSAGE": pattern } } ],
+                    "must_not": must_not,
+                }
+            })
+        })
+        .collect();
+
+    serde_json::json!({
+        "size": 100,
+        "query": {
+            "bool": {
+                "must": [
+                    { "match_phrase": { "ic": group_name } },
+                    { "range": { "timestamp": {
+                        "gte": to_rfc3339(start_time),
+                        "lte": to_rfc3339(end_time),
+                    }}},
+                ],
+                "should": should,
+                "minimum_should_match": 1,
+            }
+        },
+        "_source": ["timestamp", "ic_node", "MESSAGE"],
+    })
 }
 
 #[derive(Debug, Default)]
@@ -919,6 +943,71 @@ mod tests {
         );
         assert_eq!(render_realtime_timestamp(Some("garbage")), "garbage");
         assert_eq!(render_realtime_timestamp(None), "");
+        assert_eq!(
+            render_realtime_timestamp(Some("1700000000000000")),
+            "2023-11-14T22:13:20.000000Z"
+        );
+        assert_eq!(
+            render_realtime_timestamp(Some("-1")),
+            "1969-12-31T23:59:59.999999Z"
+        );
+    }
+
+    #[test]
+    fn elasticsearch_search_body_is_stable() {
+        let patterns = BTreeMap::from([(
+            "panicked".to_string(),
+            BTreeSet::from(["canister".to_string()]),
+        )]);
+        let start = OffsetDateTime::from_unix_timestamp_nanos(1_709_164_800_000_000_000).unwrap();
+        let end = OffsetDateTime::from_unix_timestamp_nanos(1_709_168_523_123_456_789).unwrap();
+        assert_eq!(
+            elasticsearch_search_body("group", start, end, &patterns),
+            serde_json::json!({
+                "size": 100,
+                "query": {
+                    "bool": {
+                        "must": [
+                            { "match_phrase": { "ic": "group" } },
+                            { "range": { "timestamp": {
+                                "gte": "2024-02-29T00:00:00+00:00",
+                                "lte": "2024-02-29T01:02:03.123456789+00:00",
+                            }}},
+                        ],
+                        "should": [{
+                            "bool": {
+                                "filter": [ { "match_phrase": { "MESSAGE": "panicked" } } ],
+                                "must_not": [ { "match_phrase": { "MESSAGE": "canister" } } ],
+                            }
+                        }],
+                        "minimum_should_match": 1,
+                    }
+                },
+                "_source": ["timestamp", "ic_node", "MESSAGE"],
+            })
+        );
+
+        for (nanos, expected) in [
+            (1_709_164_800_100_000_000, "2024-02-29T00:00:00.100+00:00"),
+            (
+                1_709_164_800_123_400_000,
+                "2024-02-29T00:00:00.123400+00:00",
+            ),
+            (
+                1_709_164_800_000_120_000,
+                "2024-02-29T00:00:00.000120+00:00",
+            ),
+            (
+                1_709_164_800_123_456_780,
+                "2024-02-29T00:00:00.123456780+00:00",
+            ),
+        ] {
+            let time = OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap();
+            let body = elasticsearch_search_body("group", time, time, &patterns);
+            let range = &body["query"]["bool"]["must"][1]["range"]["timestamp"];
+            assert_eq!(range["gte"], expected);
+            assert_eq!(range["lte"], expected);
+        }
     }
 
     #[test]

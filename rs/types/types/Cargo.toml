@@ -41,7 +41,7 @@ strum_macros = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-chrono = { workspace = true }
+time = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
 assert_matches = { workspace = true }

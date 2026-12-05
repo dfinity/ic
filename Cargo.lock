@@ -2899,7 +2899,6 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "canister-test",
- "chrono",
  "futures",
  "ic-agent",
  "ic-base-types",
@@ -2924,6 +2923,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "slog",
+ "time",
  "tokio",
  "url",
 ]
@@ -6251,7 +6251,6 @@ dependencies = [
  "base64 0.23.1",
  "candid",
  "canister-test",
- "chrono",
  "clap",
  "cycles-minting-canister",
  "futures",
@@ -6475,7 +6474,6 @@ name = "ic-backup"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "ic-config",
  "ic-crypto-utils-threshold-sig-der",
@@ -6497,6 +6495,7 @@ dependencies = [
  "slog",
  "slog-async",
  "slog-term",
+ "time",
  "tokio",
  "tokio-util",
  "url",
@@ -10172,7 +10171,6 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "reqwest",
- "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -10633,7 +10631,6 @@ dependencies = [
  "actix-rt",
  "async-trait",
  "candid",
- "chrono",
  "ciborium",
  "dfn_protobuf",
  "ic-agent",
@@ -10652,6 +10649,7 @@ dependencies = [
  "rosetta-core",
  "rusqlite",
  "serde",
+ "time",
  "tokio",
  "tracing",
  "url",
@@ -10887,7 +10885,6 @@ version = "0.9.0"
 name = "ic-logger"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "ic-config",
  "ic-protobuf",
  "ic-utils 0.9.0",
@@ -10896,6 +10893,7 @@ dependencies = [
  "slog-json",
  "slog-scope",
  "slog-term",
+ "time",
 ]
 
 [[package]]
@@ -11892,7 +11890,6 @@ dependencies = [
  "canbench-rs",
  "candid",
  "candid_parser",
- "chrono",
  "comparable",
  "criterion",
  "cycles-minting-canister",
@@ -11974,6 +11971,7 @@ dependencies = [
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "tempfile",
+ "time",
  "tla_instrumentation",
  "tla_instrumentation_proc_macros",
  "tokio",
@@ -12197,7 +12195,6 @@ dependencies = [
  "bytes",
  "candid",
  "canister-test",
- "chrono",
  "crossbeam-channel",
  "cycles-minting-canister",
  "dfn_candid",
@@ -12280,6 +12277,7 @@ dependencies = [
  "serde_cbor",
  "strum 0.28.0",
  "tempfile",
+ "time",
  "tokio",
  "wat",
  "xrc-mock",
@@ -12395,7 +12393,6 @@ dependencies = [
  "async-trait",
  "candid",
  "candid_parser",
- "chrono",
  "futures",
  "futures-util",
  "ic-base-types",
@@ -12430,6 +12427,7 @@ dependencies = [
  "rewards-calculation",
  "rust_decimal",
  "serde_json",
+ "time",
  "tokio",
 ]
 
@@ -12438,12 +12436,12 @@ name = "ic-node-rewards-canister-api"
 version = "0.9.0"
 dependencies = [
  "candid",
- "chrono",
  "ic-base-types",
  "ic-protobuf",
  "rewards-calculation",
  "rust_decimal",
  "serde",
+ "time",
 ]
 
 [[package]]
@@ -12983,7 +12981,6 @@ version = "0.9.0"
 dependencies = [
  "async-trait",
  "candid",
- "chrono",
  "futures-util",
  "ic-canister-client",
  "ic-certification 0.9.0",
@@ -13547,7 +13544,6 @@ dependencies = [
  "rand 0.10.4",
  "registry-canister",
  "reqwest",
- "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -14687,7 +14683,6 @@ dependencies = [
  "bincode",
  "candid",
  "canister-test",
- "chrono",
  "clap",
  "config_tool",
  "config_types",
@@ -15320,7 +15315,6 @@ dependencies = [
  "base64 0.23.1",
  "bincode",
  "candid",
- "chrono",
  "hex",
  "hex-literal 1.1.0",
  "ic-base-types",
@@ -15361,6 +15355,7 @@ dependencies = [
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -15907,7 +15902,6 @@ dependencies = [
  "base64 0.23.1",
  "candid",
  "canister-test",
- "chrono",
  "futures",
  "ic-agent",
  "ic-base-types",
@@ -15935,6 +15929,7 @@ dependencies = [
  "slog",
  "ssh2",
  "tempfile",
+ "time",
  "tokio",
  "url",
 ]
@@ -16544,7 +16539,6 @@ name = "infogetty"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "crossterm",
  "libsystemd",
@@ -16552,6 +16546,7 @@ dependencies = [
  "nix 0.32.0",
  "rustix 1.1.6",
  "signal-hook 0.4.6",
+ "time",
 ]
 
 [[package]]
@@ -21191,10 +21186,10 @@ name = "release-runscript"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "colored 3.1.1",
  "itertools 0.15.0",
+ "time",
  "url",
 ]
 
@@ -21297,7 +21292,6 @@ checksum = "6dd400c4eba9cb4ba35c5193c527b6fcac9111018e2f99e69773e82e06e79ee8"
 name = "rewards-calculation"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "futures",
  "ic-base-types",
  "ic-protobuf",
@@ -21307,6 +21301,7 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "time",
 ]
 
 [[package]]
@@ -21401,15 +21396,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rolling-file"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906"
-dependencies = [
- "chrono",
-]
-
-[[package]]
 name = "rosetta-core"
 version = "0.9.0"
 dependencies = [
@@ -21435,6 +21421,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "serde_with",
+ "tempfile",
  "tokio",
  "tower",
  "tracing",
@@ -21891,7 +21878,6 @@ version = "0.9.0"
 dependencies = [
  "candid",
  "canister-test",
- "chrono",
  "ic-crypto-sha2",
  "ic-http-types",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -21902,6 +21888,7 @@ dependencies = [
  "pocket-ic",
  "salt-sharing-api",
  "serde",
+ "time",
  "tokio",
 ]
 

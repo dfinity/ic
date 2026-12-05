@@ -653,11 +653,6 @@ canbench-rs = "0.7.0"
 candid = { version = "0.10.37" }
 candid_parser = { version = "0.4.2" }
 cargo_metadata = "0.23"
-chrono = { version = "0.4.42", default-features = false, features = [
-    "alloc",
-    "clock",
-    "serde",
-] }
 ciborium = "0.2.2"
 clap = { version = "4.5.20", features = ["derive", "string"] }
 colored = "3.1.1"
@@ -884,7 +879,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 rgb = "^0.8.37"
-rolling-file = "0.2.0"
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rstest = { version = "0.28.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["fallible_uint"] }

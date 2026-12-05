@@ -8,7 +8,6 @@ documentation.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 ic-config = { path = "../config" }
 ic-crypto-utils-threshold-sig-der = { path = "../crypto/utils/threshold_sig_der" }
@@ -25,6 +24,7 @@ serde_json = { workspace = true }
 slog = { workspace = true }
 slog-async = { workspace = true }
 slog-term = { workspace = true }
+time = { workspace = true, features = ["macros", "parsing"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }

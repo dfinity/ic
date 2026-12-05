@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "0f1dd03a9460170f76acef50d8552607f40359b9a18f5655e99ac2b00f4e2ac3",
+  "checksum": "936753bd486ffbdfdee4fc794f31704dd76706ba71e18f864d8d87105a6222e3",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -10176,46 +10176,6 @@
       ],
       "version": "0.10.1"
     },
-    "chrono 0.4.44": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc"
-        ],
-        "deps": [
-          {
-            "id": "num-traits 0.2.19",
-            "target": "num_traits"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "chrono",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE.txt",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "chrono",
-      "package_url": "https://github.com/chronotope/chrono",
-      "repository": {
-        "Git": {
-          "commitish": {
-            "Rev": "c14b4599d07ef36ffa1f8a531fb0bc7eb3b42464"
-          },
-          "remote": "https://github.com/chronotope/chrono.git"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "chrono",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.4.44"
-    },
     "chrono 0.4.45": {
       "common_attrs": {
         "crate_features": [
@@ -16385,15 +16345,6 @@
             "target": "cfg_if"
           },
           {
-            "alias": "chrono_canisters",
-            "id": "chrono 0.4.44",
-            "target": "chrono"
-          },
-          {
-            "id": "chrono 0.4.45",
-            "target": "chrono"
-          },
-          {
             "id": "ciborium 0.2.2",
             "target": "ciborium"
           },
@@ -17052,10 +17003,6 @@
           {
             "id": "rocksdb 0.25.0",
             "target": "rocksdb"
-          },
-          {
-            "id": "rolling-file 0.2.0",
-            "target": "rolling_file"
           },
           {
             "id": "rsa 0.10.0",
@@ -46170,41 +46117,6 @@
       ],
       "version": "0.25.0"
     },
-    "rolling-file 0.2.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "chrono 0.4.45",
-            "target": "chrono"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "rolling_file",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "rolling-file",
-      "package_url": "https://github.com/Axcient/rolling-file-rs",
-      "repository": {
-        "Http": {
-          "sha256": "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906",
-          "url": "https://static.crates.io/crates/rolling-file/0.2.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "rolling_file",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.0"
-    },
     "rsa 0.10.0": {
       "common_attrs": {
         "crate_features": [
@@ -65507,8 +65419,6 @@
     "cargo_metadata 0.23.1",
     "cc 1.12.0",
     "cfg-if 1.0.5",
-    "chrono 0.4.44",
-    "chrono 0.4.45",
     "ciborium 0.2.2",
     "clap 4.6.10",
     "colored 3.1.1",
@@ -65677,7 +65587,6 @@
     "ripemd 0.2.0",
     "rlp 0.6.1",
     "rocksdb 0.25.0",
-    "rolling-file 0.2.0",
     "rsa 0.10.0",
     "rstest 0.28.0",
     "rusb 0.9.4",
