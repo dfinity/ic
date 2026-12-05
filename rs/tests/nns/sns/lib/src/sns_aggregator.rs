@@ -28,7 +28,7 @@ use ic_system_test_driver::{
         test_env::{TestEnv, TestEnvAttribute},
         test_env_api::{
             GetFirstHealthyNodeSnapshot, HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer,
-            get_dependency_path, load_wasm,
+            get_dependency_path_from_env, load_wasm,
         },
     },
     util::block_on,
@@ -305,7 +305,7 @@ impl AggregatorClient {
                 "Validating aggregator canister's installation via public endpoint {}",
                 app_node.get_public_url().as_str(),
             );
-            let p = get_dependency_path("external/sns_aggregator/file/sns_aggregator_dev.wasm.gz");
+            let p = get_dependency_path_from_env("SNS_AGGREGATOR_WASM_PATH");
             let p = std::fs::canonicalize(p.clone())
                 .unwrap_or_else(|e| panic!("cannot obtain canonical path from {p:?}: {e:?}"));
             let canister_bytes = load_wasm(p);
