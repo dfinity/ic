@@ -1709,7 +1709,7 @@ mod tests {
     }
 
     /// Returns a payload naming `node_operator_id`, and the node ID that must send it.
-    fn prepare_node_signed_add_node_payload(
+    fn new_pre_approved_add_node_payload(
         node_operator_id: PrincipalId,
     ) -> (AddNodePayload, NodeId) {
         let (mut payload, _) = prepare_add_node_payload(1, NodeRewardType::Type1);
@@ -1723,7 +1723,7 @@ mod tests {
         // Arrange
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         let now = now_system_time();
         approve_node_registration(node_operator_id, node_id, now);
 
@@ -1745,7 +1745,7 @@ mod tests {
         // Arrange
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
 
         // Act
         let result = registry.do_add_node_(
@@ -1766,7 +1766,7 @@ mod tests {
         // Arrange
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         let approval_time = now_system_time();
         approve_node_registration(node_operator_id, node_id, approval_time);
 
@@ -1789,7 +1789,7 @@ mod tests {
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let other_node_operator_id = PrincipalId::new_user_test_id(1);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         let now = now_system_time();
         approve_node_registration(other_node_operator_id, node_id, now);
 
@@ -1807,7 +1807,7 @@ mod tests {
         // Arrange: the node operator approves the node, then adds it itself.
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (mut payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         payload.node_operator_id = None;
         let now = now_system_time();
         approve_node_registration(node_operator_id, node_id, now);
@@ -1828,7 +1828,7 @@ mod tests {
         // Arrange: the node operator sends a payload that names a node operator.
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         let now = now_system_time();
         approve_node_registration(node_operator_id, node_id, now);
 
@@ -1851,7 +1851,7 @@ mod tests {
         let node_operator_id = PrincipalId::new_user_test_id(0);
         let mut registry = registry_with_type1_node_operator(node_operator_id);
         add_elected_measurement_to_registry(&mut registry, &SEV_TEST_MEASUREMENT);
-        let (mut payload, node_id) = prepare_node_signed_add_node_payload(node_operator_id);
+        let (mut payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
         payload.node_registration_attestation = Some(create_mock_sev_attestation_package(
             &payload.node_signing_pk,
             SEV_TEST_MEASUREMENT,
