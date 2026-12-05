@@ -44,17 +44,17 @@ pub(crate) fn approve_node_registration(
         // unexpired ones.
         approvals_of_node_operator.retain(|_node_id, expiration| *expiration > now);
 
+        // Make room before inserting, so that the new approval is never the
+        // one dropped. Renewing an existing approval needs no room.
+        let is_new = !approvals_of_node_operator.contains_key(&node_id);
+        let is_full = approvals_of_node_operator.len() >= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR;
+        if is_new && is_full {
+            remove_earliest_expiring_approval(approvals_of_node_operator);
+        }
+
         let _previous_expiration =
             approvals_of_node_operator.insert(node_id, now + APPROVAL_LIFETIME);
 
-        // Drop excess.
-        let drop_count = approvals_of_node_operator
-            .len()
-            .saturating_sub(MAX_OPEN_APPROVALS_PER_NODE_OPERATOR);
-        debug_assert!(drop_count <= 1, "{node_operator_id}: {drop_count}");
-        for _ in 0..drop_count {
-            remove_earliest_expiring_approval(approvals_of_node_operator);
-        }
         debug_assert!(
             approvals_of_node_operator.len() <= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR,
             "{node_operator_id}",
