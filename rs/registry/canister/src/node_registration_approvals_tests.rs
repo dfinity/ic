@@ -19,15 +19,15 @@ fn test_approval_expires_after_lifetime() {
     let now = some_time();
 
     // Step 2: Run the code under test.
-    approve_node_registration(node_operator(1), node(1), now);
+    approve_node_registration(node_operator(1), node(42), now);
 
     // Step 3: Verify results.
     assert_eq!(
-        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(42)),
         Some(now + APPROVAL_LIFETIME),
     );
     assert_eq!(
-        get_node_registration_approval_expiration_time(node_operator(1), node(2)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(43)),
         None,
     );
 }
@@ -37,14 +37,14 @@ fn test_approving_again_renews_approval() {
     // Step 1: Prepare the world.
     let first_approval_time = some_time();
     let second_approval_time = first_approval_time + APPROVAL_LIFETIME / 2;
-    approve_node_registration(node_operator(1), node(1), first_approval_time);
+    approve_node_registration(node_operator(1), node(42), first_approval_time);
 
     // Step 2: Run the code under test.
-    approve_node_registration(node_operator(1), node(1), second_approval_time);
+    approve_node_registration(node_operator(1), node(42), second_approval_time);
 
     // Step 3: Verify results.
     assert_eq!(
-        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(42)),
         Some(second_approval_time + APPROVAL_LIFETIME),
     );
 }
@@ -54,19 +54,19 @@ fn test_approvals_of_different_node_operators_are_independent() {
     // Step 1: Prepare the world.
     let now = some_time();
     let later = now + Duration::from_secs(60);
-    approve_node_registration(node_operator(1), node(1), now);
+    approve_node_registration(node_operator(1), node(42), now);
 
     // Step 2: Run the code under test. Node operator 2 approves and removes.
-    approve_node_registration(node_operator(2), node(1), later);
-    remove_node_registration_approval(node_operator(2), node(1));
+    approve_node_registration(node_operator(2), node(42), later);
+    remove_node_registration_approval(node_operator(2), node(42));
 
     // Step 3: Verify results. Node operator 1 is unaffected.
     assert_eq!(
-        get_node_registration_approval_expiration_time(node_operator(1), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(1), node(42)),
         Some(now + APPROVAL_LIFETIME),
     );
     assert_eq!(
-        get_node_registration_approval_expiration_time(node_operator(2), node(1)),
+        get_node_registration_approval_expiration_time(node_operator(2), node(42)),
         None,
     );
 }
