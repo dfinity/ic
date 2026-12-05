@@ -204,7 +204,7 @@ fn test_load_canister_snapshot_fails_when_target_is_no_longer_a_dapp() {
     // Step 1: Prepare the world. Root no longer lists the target as a dapp canister. Governance
     // must not even try to call Root's load_canister_snapshot method (new_env makes any such
     // call fail, but the error below shows that it was not made).
-    let env = new_env(vec![]);
+    let env = new_env(/* dapps = */ vec![]);
 
     // Step 2: Run the code under test.
     let proposal_data = execute_load_canister_snapshot(env, btreemap! {});

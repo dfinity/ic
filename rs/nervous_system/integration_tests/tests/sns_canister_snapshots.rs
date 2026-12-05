@@ -358,6 +358,9 @@ async fn test_load_canister_snapshot() {
     assert_eq!(get(&pocket_ic, dapp_canister_id).await, 3);
     inc(&pocket_ic, dapp_canister_id).await;
     assert_eq!(get(&pocket_ic, dapp_canister_id).await, 4);
+
+    // Later, we will attempt to take a snapshot, and since that is supposed to fail,
+    // we need this in order to verify that indeed, no new snapshot was created.
     let snapshots_after_proposal = pocket_ic
         .list_canister_snapshots(dapp_canister_id.into(), Some(sns.root.canister_id.0))
         .await
@@ -366,10 +369,6 @@ async fn test_load_canister_snapshot() {
     // Only SNS Governance may call SNS Root's snapshot methods. Root rejects other callers by
     // comparing the caller with the Governance canister ID, so both appear in the error.
     let not_governance = PrincipalId::new_user_test_id(42).0;
-    let expected_in_reject_message = [
-        not_governance.to_text(),
-        sns.governance.canister_id.to_string(),
-    ];
     let err = pocket_ic
         .update_call(
             sns.root.canister_id.0,
@@ -383,8 +382,11 @@ async fn test_load_canister_snapshot() {
         )
         .await
         .unwrap_err();
-    for expected in &expected_in_reject_message {
-        assert!(err.reject_message.contains(expected), "{err:?}");
+    for key_word in [
+        not_governance.to_text(),
+        sns.governance.canister_id.to_string(),
+    ] {
+        assert!(err.reject_message.contains(&key_word), "{err:?}");
     }
     let err = pocket_ic
         .update_call(
@@ -399,8 +401,11 @@ async fn test_load_canister_snapshot() {
         )
         .await
         .unwrap_err();
-    for expected in &expected_in_reject_message {
-        assert!(err.reject_message.contains(expected), "{err:?}");
+    for key_word in [
+        not_governance.to_text(),
+        sns.governance.canister_id.to_string(),
+    ] {
+        assert!(err.reject_message.contains(&key_word), "{err:?}");
     }
     // Neither call had any effect.
     assert_eq!(get(&pocket_ic, dapp_canister_id).await, 4);
