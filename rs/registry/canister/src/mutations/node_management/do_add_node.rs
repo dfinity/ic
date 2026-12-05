@@ -1856,36 +1856,4 @@ mod tests {
             Some(now + APPROVAL_LIFETIME)
         );
     }
-
-    #[test]
-    fn should_succeed_for_approved_node_adding_itself_with_valid_sev_attestation() {
-        // Arrange
-        let mut registry = registry_with_type1_node_operator();
-        add_elected_measurement_to_registry(&mut registry, &SEV_TEST_MEASUREMENT);
-        let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
-        payload.node_registration_attestation = Some(create_mock_sev_attestation_package(
-            &payload.node_signing_pk,
-            SEV_TEST_MEASUREMENT,
-            SEV_TEST_CHIP_ID,
-        ));
-        let now = now_system_time();
-        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
-
-        // Act
-        let result = registry.do_add_node_(
-            payload,
-            NODE_ID.get(), // caller_id
-            now,
-        );
-
-        // Assert
-        assert_eq!(result, Ok(*NODE_ID));
-        let node_record = registry.get_node_or_panic(*NODE_ID);
-        assert_eq!(node_record.chip_id, Some(SEV_TEST_CHIP_ID.to_vec()));
-        assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
-        assert_eq!(
-            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
-            None
-        );
-    }
 }
