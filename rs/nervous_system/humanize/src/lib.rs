@@ -45,7 +45,7 @@ pub fn parse_tokens(s: &str) -> Result<nervous_system_pb::Tokens, String> {
     Ok(nervous_system_pb::Tokens { e8s })
 }
 
-/// A wrapper around humantime::parse_duration that does some additional
+/// A wrapper around `humantime_vendored::parse_duration` that does some additional
 /// mechanical conversions.
 ///
 /// To recapitulate the docs for humantime, "1w 2d 3h" gets parsed as
@@ -56,7 +56,7 @@ pub fn parse_tokens(s: &str) -> Result<nervous_system_pb::Tokens, String> {
 ///
 /// Inverse of [`format_duration`].
 pub fn parse_duration(s: &str) -> Result<nervous_system_pb::Duration, String> {
-    humantime::parse_duration(s)
+    humantime_vendored::parse_duration(s)
         .map(|d| nervous_system_pb::Duration {
             seconds: Some(d.as_secs()),
         })
@@ -234,7 +234,7 @@ pub fn format_duration(duration: &nervous_system_pb::Duration) -> String {
     let nervous_system_pb::Duration { seconds } = duration;
     let seconds = seconds.unwrap_or(0);
 
-    humantime::format_duration(std::time::Duration::from_secs(seconds)).to_string()
+    humantime_vendored::format_duration(std::time::Duration::from_secs(seconds)).to_string()
 }
 
 /// The inverse of [`parse_percentage`].

@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "3a2665038d5736f39d2045b71ca6b2c9218a6f5b4bee652d4ff61ea8ebe5e4c1",
+  "checksum": "721c52805478a95e1ea8aac00d07daff7608becbebbcaf18872c0c6b294a7154",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16496,10 +16496,6 @@
           {
             "id": "http-body-util 0.1.5",
             "target": "http_body_util"
-          },
-          {
-            "id": "humantime 2.4.0",
-            "target": "humantime"
           },
           {
             "id": "hyper 1.13.0",
@@ -65355,7 +65351,6 @@
     "http 1.5.0",
     "http-body 1.1.0",
     "http-body-util 0.1.5",
-    "humantime 2.4.0",
     "hyper 1.13.0",
     "hyper-rustls 0.27.10",
     "hyper-socks2 0.9.1",
