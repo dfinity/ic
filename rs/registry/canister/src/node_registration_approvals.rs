@@ -63,6 +63,17 @@ pub(crate) fn approve_node_registration(
     });
 }
 
+/// Whether `node_operator_id` approved `node_id` and that approval is still
+/// valid at `now`.
+pub(crate) fn is_node_registration_approved(
+    node_operator_id: PrincipalId,
+    node_id: NodeId,
+    now: SystemTime,
+) -> bool {
+    get_node_registration_approval_expiration_time(node_operator_id, node_id)
+        .is_some_and(|expiration_time| now < expiration_time)
+}
+
 /// Returns when `node_operator_id`'s approval of `node_id` expires, or `None` if
 /// there is no such approval. The result may lie in the past.
 pub(crate) fn get_node_registration_approval_expiration_time(
