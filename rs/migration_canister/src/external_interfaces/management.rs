@@ -77,11 +77,23 @@ pub async fn set_exclusive_controller(
     }
 }
 
+/// The reason why a call to `set_controllers` definitely had no effect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetControllersError {
+    /// The canister does not exist.
+    CanisterNotFound,
+    /// The management canister rejected the call with a reject code that is not
+    /// expected to go away by retrying the call right away (e.g., because the subnet
+    /// cannot accommodate the canister history entry recorded by the call).
+    Rejected(String),
+}
+
 /// Sets the controllers of the given canister and, if `memory_allocation` is not `None`,
 /// its memory allocation in the same call (see `MEMORY_RESERVED_FOR_CANISTER_HISTORY`).
 ///
-/// This is a success if the call is a success
-/// and a fatal failure if the canister does not exist.
+/// This is a success if the call is a success and a fatal failure if the call definitely
+/// had no effect and either the canister does not exist or the call was rejected
+/// with a non-transient reject code (`SysFatal`, `CanisterReject`, or `CanisterError`).
 /// Otherwise, this function returns no progress.
 /// If applicable, failures due to the caller not being a controller of the given canister
 /// should be detected separately using `canister_info`.
@@ -90,7 +102,7 @@ pub async fn set_controllers(
     controllers: Vec<Principal>,
     memory_allocation: Option<u64>,
     subnet_id: Principal,
-) -> ProcessingResult<(), ()> {
+) -> ProcessingResult<(), SetControllersError> {
     let args = UpdateSettingsArgs {
         canister_id,
         settings: CanisterSettings {
@@ -106,13 +118,23 @@ pub async fn set_controllers(
         Err(ref e) => {
             println!("Call `update_settings` for {} failed: {:?}", canister_id, e);
             match e {
-                CallFailed::CallRejected(e) => {
-                    if e.reject_code() == Ok(RejectCode::DestinationInvalid) {
-                        ProcessingResult::FatalFailure(())
-                    } else {
+                CallFailed::CallRejected(e) => match e.reject_code() {
+                    Ok(RejectCode::DestinationInvalid) => {
+                        ProcessingResult::FatalFailure(SetControllersError::CanisterNotFound)
+                    }
+                    Ok(
+                        RejectCode::SysFatal
+                        | RejectCode::CanisterReject
+                        | RejectCode::CanisterError,
+                    ) => ProcessingResult::FatalFailure(SetControllersError::Rejected(format!(
+                        "Failed to set the controllers of canister {canister_id}: {e}"
+                    ))),
+                    // `SysTransient` rejects are retried and the outcome of a call rejected
+                    // with `SysUnknown` (or an unrecognized reject code) is unknown.
+                    Ok(RejectCode::SysTransient | RejectCode::SysUnknown) | Err(_) => {
                         ProcessingResult::NoProgress
                     }
-                }
+                },
                 _ => ProcessingResult::NoProgress,
             }
         }

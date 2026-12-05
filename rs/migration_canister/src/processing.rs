@@ -4,19 +4,20 @@
 //! process several requests concurrently.
 
 use crate::{
-    CYCLES_COST_PER_MIGRATION, EventType, MIN_DURATION_UNTIL_FROZEN, ManagedMemoryAllocation,
-    RecoveryState, RequestState, ValidationError,
+    AbortedControllerRecovery, CYCLES_COST_PER_MIGRATION, EventType, MIN_DURATION_UNTIL_FROZEN,
+    ManagedMemoryAllocation, RecoveryState, RequestState, ValidationError,
     canister_state::{
-        MethodGuard,
+        CanisterGuard, MethodGuard,
+        aborted_controller_recoveries::insert_aborted_controller_recovery,
         events::insert_event,
         requests::{insert_request, list_by, remove_request},
     },
-    controller_recovery::controller_recovery,
+    controller_recovery::{ControllerRecoveryState, controller_recovery},
     external_interfaces::{
         management::{
-            CanisterStatusResponse, CanisterStatusType, assert_no_snapshots, canister_status,
-            delete_canister, get_canister_info, get_registry_version, rename_canister,
-            set_controllers, set_exclusive_controller,
+            CanisterStatusResponse, CanisterStatusType, SetControllersError, assert_no_snapshots,
+            canister_status, delete_canister, get_canister_info, get_registry_version,
+            rename_canister, set_controllers, set_exclusive_controller,
         },
         registry::migrate_canister,
     },
@@ -451,8 +452,12 @@ pub async fn process_migrated_canister_deleted(
     )
     .await
     {
-        ProcessingResult::Success(()) | ProcessingResult::FatalFailure(()) => {}
-        ProcessingResult::NoProgress => return ProcessingResult::NoProgress,
+        ProcessingResult::Success(())
+        | ProcessingResult::FatalFailure(SetControllersError::CanisterNotFound) => {}
+        ProcessingResult::NoProgress
+        | ProcessingResult::FatalFailure(SetControllersError::Rejected(_)) => {
+            return ProcessingResult::NoProgress;
+        }
     }
     ProcessingResult::Success(RequestState::RestoredControllers { request })
 }
@@ -462,18 +467,23 @@ pub async fn process_all_failed() {
     let Ok(_guard) = MethodGuard::new("failed") else {
         return;
     };
-    let mut tasks = vec![];
     let requests = list_by(|r| matches!(r, RequestState::Failed { .. }));
     if requests.is_empty() {
         return;
     }
     println!("Entering `failed` with {} pending requests", requests.len());
-    for request in requests.iter() {
-        tasks.push(process_failed(request.clone()));
-    }
+    let tasks = requests.into_iter().map(|state| async move {
+        // A manual retry may still be using an earlier recovery record for either
+        // canister. Skip this request until the next tick if either lock is held.
+        let migrated = CanisterGuard::new(state.request().migrated_canister).ok()?;
+        let replaced = CanisterGuard::new(state.request().replaced_canister).ok()?;
+        let result = process_failed(state.clone()).await;
+        // Keep both guards until transition has written the new recovery records.
+        Some((state, result, [migrated, replaced]))
+    });
     let results = join_all(tasks).await;
     let mut success_counter = 0;
-    for (req, res) in zip(requests, results) {
+    for (req, res, _guards) in results.into_iter().flatten() {
         if res.is_success() {
             success_counter += 1;
         }
@@ -485,8 +495,9 @@ pub async fn process_all_failed() {
     );
 }
 
-/// Accepts a `Failed` request, returns `EventType::Failed` or
-/// `RequestState::Failed` with updated recovery state.
+/// Accepts a `Failed` request, returns `EventType::Failed` (together with the canisters
+/// whose controller recovery has been aborted) or `RequestState::Failed` with updated
+/// recovery state.
 async fn process_failed(request: RequestState) -> RecoveryResult {
     let RequestState::Failed {
         request,
@@ -519,8 +530,46 @@ async fn process_failed(request: RequestState) -> RecoveryResult {
     )
     .await;
 
-    if recovery_state.is_done() {
-        RecoveryResult::Success(EventType::Failed { request, reason })
+    if recovery_state.is_finished() {
+        let mut reason = reason;
+        let mut aborted_recoveries = vec![];
+        for (canister_id, state, original_controllers, memory_allocation) in [
+            (
+                request.migrated_canister,
+                &recovery_state.restore_migrated_canister_controllers,
+                &request.migrated_canister_original_controllers,
+                request.migrated_canister_memory_allocation,
+            ),
+            (
+                request.replaced_canister,
+                &recovery_state.restore_replaced_canister_controllers,
+                &request.replaced_canister_original_controllers,
+                request.replaced_canister_memory_allocation,
+            ),
+        ] {
+            if let ControllerRecoveryState::Failed {
+                total_num_changes_before,
+                reason: recovery_failure,
+            } = state
+            {
+                reason.push_str(&format!(
+                    " Restoring the original controllers of canister {canister_id} failed: {recovery_failure} Call `retry_controller_recovery` to retry."
+                ));
+                aborted_recoveries.push((
+                    canister_id,
+                    AbortedControllerRecovery {
+                        original_controllers: original_controllers.clone(),
+                        original_memory_allocation: memory_allocation
+                            .map(|memory_allocation| memory_allocation.original),
+                        total_num_changes_before: *total_num_changes_before,
+                    },
+                ));
+            }
+        }
+        RecoveryResult::Success {
+            event: EventType::Failed { request, reason },
+            aborted_recoveries,
+        }
     } else {
         RecoveryResult::InProgress(RequestState::Failed {
             request,
@@ -632,7 +681,12 @@ impl ProcessingResult<RequestState, RequestState> {
 }
 
 enum RecoveryResult {
-    Success(EventType),
+    /// Controller recovery has completed or been aborted for both the migrated
+    /// and replaced canisters: the latter are recorded in `aborted_recoveries`.
+    Success {
+        event: EventType,
+        aborted_recoveries: Vec<(Principal, AbortedControllerRecovery)>,
+    },
     InProgress(RequestState),
     Unreachable,
 }
@@ -642,7 +696,7 @@ enum RecoveryResult {
 impl RecoveryResult {
     fn is_success(&self) -> bool {
         match self {
-            RecoveryResult::Success(_) => true,
+            RecoveryResult::Success { .. } => true,
             RecoveryResult::InProgress(_) => false,
             RecoveryResult::Unreachable => false,
         }
@@ -650,9 +704,19 @@ impl RecoveryResult {
 
     fn transition(self, old_state: RequestState) {
         match self {
-            RecoveryResult::Success(event) => {
-                // Recovery successful.
+            RecoveryResult::Success {
+                event,
+                aborted_recoveries,
+            } => {
+                // Recovery completed or aborted.
                 remove_request(&old_state);
+                for (canister_id, recovery) in aborted_recoveries {
+                    println!(
+                        "Aborted controller recovery of canister {} for request {}.",
+                        canister_id, old_state
+                    );
+                    insert_aborted_controller_recovery(canister_id, recovery);
+                }
                 insert_event(event);
             }
             RecoveryResult::InProgress(new_state) => {

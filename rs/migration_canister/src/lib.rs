@@ -19,7 +19,9 @@ use crate::{
     },
 };
 
-pub use crate::migration_canister::{MigrateCanisterArgs, MigrationStatus};
+pub use crate::migration_canister::{
+    MigrateCanisterArgs, MigrationStatus, RetryControllerRecoveryArgs, RetryControllerRecoveryError,
+};
 
 mod canister_state;
 mod controller_recovery;
@@ -35,11 +37,12 @@ mod validation;
 /// - active (in REQUESTS)
 /// - succeeded (in HISTORY) and not older than 24 hours.
 ///
-/// Note that RATE_LIMIT + MAX_ONGOING_VALIDATIONS < 500, which is the
+/// Note that RATE_LIMIT + MAX_CONCURRENT_API_CALLS < 500, which is the
 /// subnet queue capacity.
 const RATE_LIMIT: u64 = 50;
-/// Validations cause xnet calls, so we limit them.
-const MAX_ONGOING_VALIDATIONS: u64 = 200;
+/// Validations and manual controller recovery retries share this limit on concurrent
+/// calls because both use the management canister's queue.
+const MAX_CONCURRENT_API_CALLS: u64 = 200;
 /// 10 Trillion Cycles
 const CYCLES_COST_PER_MIGRATION: u64 = 10_000_000_000_000;
 /// Both the migrated and replaced canisters must have enough cycles
@@ -255,15 +258,34 @@ impl RecoveryState {
         }
     }
 
-    pub fn is_done(&self) -> bool {
-        matches!(
-            self.restore_migrated_canister_controllers,
-            ControllerRecoveryState::Done
-        ) && matches!(
-            self.restore_replaced_canister_controllers,
-            ControllerRecoveryState::Done
-        )
+    /// Returns whether controller recovery has completed or been aborted
+    /// for both the migrated and replaced canisters.
+    pub fn is_finished(&self) -> bool {
+        let is_finished = |state: &ControllerRecoveryState| {
+            matches!(
+                state,
+                ControllerRecoveryState::Done | ControllerRecoveryState::Failed { .. }
+            )
+        };
+        is_finished(&self.restore_migrated_canister_controllers)
+            && is_finished(&self.restore_replaced_canister_controllers)
     }
+}
+
+/// The data needed to retry the controller recovery of a canister after it has been aborted
+/// (see `ControllerRecoveryState::Failed`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbortedControllerRecovery {
+    /// The original controllers of the canister.
+    pub original_controllers: Vec<Principal>,
+    /// The original memory allocation of the canister (if it is managed by the migration
+    /// canister) which is restored together with the original controllers.
+    pub original_memory_allocation: Option<u64>,
+    /// The total number of changes in the canister history of the canister while the migration
+    /// canister was its exclusive controller and its original controllers were not restored yet.
+    /// A retry resumes controller recovery from this number of changes
+    /// (see `controller_recovery`).
+    pub total_num_changes_before: u64,
 }
 
 /// Represents the state a `Request` is currently in and contains all data necessary
@@ -501,6 +523,22 @@ impl Storable for RequestState {
 
     fn from_bytes(bytes: Cow<[u8]>) -> Self {
         from_slice(&bytes).expect("RequestState deserialization failed")
+    }
+
+    const BOUND: Bound = Bound::Unbounded;
+}
+
+impl Storable for AbortedControllerRecovery {
+    fn to_bytes(&self) -> Cow<'_, [u8]> {
+        Cow::Owned(to_vec(&self).expect("AbortedControllerRecovery serialization failed"))
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().to_vec()
+    }
+
+    fn from_bytes(bytes: Cow<[u8]>) -> Self {
+        from_slice(&bytes).expect("AbortedControllerRecovery deserialization failed")
     }
 
     const BOUND: Bound = Bound::Unbounded;
