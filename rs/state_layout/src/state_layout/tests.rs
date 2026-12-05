@@ -589,6 +589,44 @@ fn checkpoints_files_are_removed_after_flushing_removal_channel() {
 }
 
 #[test]
+fn moving_or_removing_a_checkpoint_removes_its_manifest_file() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout =
+            StateLayout::try_new(log, tempdir.path().to_path_buf(), &metrics_registry).unwrap();
+        let scratchpad_dir = tmpdir("scratchpad");
+        for h in (1..=4).map(Height::new) {
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                scratchpad_dir.path().join(h.get().to_string()),
+                h,
+            )
+            .unwrap();
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, h)
+                .unwrap()
+                .as_readonly()
+                .finalize_and_remove_unverified_marker(None)
+                .unwrap();
+            std::fs::write(state_layout.manifest_file(h), b"manifest").unwrap();
+        }
+
+        state_layout.archive_checkpoint(Height::new(1)).unwrap();
+        state_layout
+            .mark_checkpoint_diverged(Height::new(2))
+            .unwrap();
+        state_layout
+            .force_remove_checkpoint(Height::new(3))
+            .unwrap();
+
+        assert_eq!(
+            state_layout.manifest_heights().unwrap(),
+            vec![Height::new(4)]
+        );
+    });
+}
+
+#[test]
 #[should_panic]
 #[cfg(debug_assertions)]
 fn test_last_removal_panics_in_debug() {

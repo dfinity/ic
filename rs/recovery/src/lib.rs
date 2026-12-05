@@ -25,6 +25,7 @@ use ic_replay::{
     cmd::{AddRegistryContentCmd, SubCommand, UpgradeSubnetToReplicaVersionCmd},
     player::ReplayOutput,
 };
+use ic_state_layout::MANIFESTS_DIR;
 use ic_types::{Height, ReplicaVersion, SubnetId, messages::HttpStatusResponse};
 use registry_helper::RegistryPollingStrategy;
 use serde::{Deserialize, Serialize};
@@ -438,12 +439,16 @@ impl Recovery {
             "Will download checkpoint {checkpoint_name} at height {checkpoint_height}"
         );
 
-        Ok(
-            Self::get_state_includes_with_given_checkpoint(&checkpoint_name)
-                .iter()
-                .map(|p| PathBuf::from(IC_STATE).join(p))
-                .collect(),
-        )
+        let mut includes = vec![];
+        for path in Self::get_state_includes_with_given_checkpoint(&checkpoint_name) {
+            let path = PathBuf::from(IC_STATE).join(path);
+            if !Self::is_optional_state_include(&path)
+                || execution_mode.path_exists(&PathBuf::from(IC_DATA_PATH).join(&path))?
+            {
+                includes.push(path);
+            }
+        }
+        Ok(includes)
     }
 
     /// Return the list of paths to include when downloading/uploading the state with rsync.
@@ -453,7 +458,19 @@ impl Recovery {
         vec![
             PathBuf::from(STATES_METADATA),
             PathBuf::from(CHECKPOINTS).join(checkpoint_name),
+            // See `StateLayout::manifest_file`.
+            PathBuf::from(MANIFESTS_DIR).join(format!("{checkpoint_name}.pbuf")),
         ]
+    }
+
+    /// Whether `path`, one of `get_state_includes_with_given_checkpoint` (relative
+    /// to the state directory or not), holds persisted manifests. The state manager
+    /// recomputes them if missing, so they are only transferred if present: the
+    /// checkpoint's manifest file, or the states metadata, where earlier releases
+    /// persisted the manifests of all checkpoints.
+    pub fn is_optional_state_include(path: &Path) -> bool {
+        let path = path.strip_prefix(IC_STATE).unwrap_or(path);
+        path == Path::new(STATES_METADATA) || path.starts_with(MANIFESTS_DIR)
     }
 
     /// Return a [DownloadIcDataStep] downloading the ic_state of the given node.
@@ -1323,14 +1340,26 @@ mod tests {
         assert_eq!(
             includes,
             vec![
-                PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
                     .join("000000000000fd84")
             ]
         );
 
-        // Test: with specified download height, should include the checkpoint at the download height
+        // The persisted manifests, which are only included if present.
+        let ic_state_path = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
+        std::fs::write(ic_state_path.join(STATES_METADATA), b"").unwrap();
+        std::fs::create_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
+        std::fs::write(
+            ic_state_path
+                .join(MANIFESTS_DIR)
+                .join("000000000000fd20.pbuf"),
+            b"",
+        )
+        .unwrap();
+
+        // Test: with specified download height, should include the checkpoint
+        // at the download height, and the persisted manifests
         let includes = Recovery::get_ic_state_includes(
             &logger,
             ExecutionMode::Local,
@@ -1343,7 +1372,10 @@ mod tests {
                 PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
-                    .join("000000000000fd20")
+                    .join("000000000000fd20"),
+                PathBuf::from(IC_STATE)
+                    .join(MANIFESTS_DIR)
+                    .join("000000000000fd20.pbuf"),
             ]
         );
 
@@ -1355,6 +1387,8 @@ mod tests {
         );
         assert_matches!(result, Err(RecoveryError::OutputError(e)) if e.contains("does not exist"));
 
+        std::fs::remove_file(ic_state_path.join(STATES_METADATA)).unwrap();
+        std::fs::remove_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
         remove_dir(&ic_checkpoints_path).unwrap();
     }
 
