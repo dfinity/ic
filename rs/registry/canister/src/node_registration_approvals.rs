@@ -19,7 +19,8 @@ use std::{
 /// approved; an hour leaves room for retries, e.g. after a restart.
 pub(crate) const APPROVAL_LIFETIME: Duration = Duration::from_secs(ONE_HOUR_SECONDS);
 
-/// Bounds memory. When full, the oldest approval is dropped. Equal to the
+/// The most unexpired approvals a node operator can have. When full, approving
+/// another node drops the oldest approval. This bounds memory. Equal to the
 /// largest `add_node` burst the node operator rate limiter allows, so it does
 /// not get in the way of bulk installation.
 pub(crate) const MAX_OPEN_APPROVALS_PER_NODE_OPERATOR: usize = NODE_OPERATOR_MAX_SPIKE as usize;
@@ -62,7 +63,8 @@ pub(crate) fn approve_node_registration(
     });
 }
 
-/// The result may lie in the past.
+/// Returns when `node_operator_id`'s approval of `node_id` expires, or `None` if
+/// there is no such approval. The result may lie in the past.
 pub(crate) fn get_node_registration_approval_expiration_time(
     node_operator_id: PrincipalId,
     node_id: NodeId,
@@ -70,7 +72,7 @@ pub(crate) fn get_node_registration_approval_expiration_time(
     APPROVALS.with_borrow(|approvals| approvals.get(&node_operator_id)?.get(&node_id).copied())
 }
 
-/// Does nothing if there is no such approval.
+/// Removes `node_operator_id`'s approval of `node_id`, if there is one.
 pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, node_id: NodeId) {
     APPROVALS.with_borrow_mut(|approvals| {
         let Some(approvals_of_node_operator) = approvals.get_mut(&node_operator_id) else {
@@ -86,9 +88,10 @@ pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, n
     });
 }
 
-/// All approvals last equally long, so this removes the oldest one, except for
-/// `node_id_to_keep`'s. Approvals made in the same round expire at the same
-/// time, so the one just made could otherwise be picked.
+/// Removes the oldest approval, other than `node_id_to_keep`'s. All approvals
+/// last equally long, so the oldest expires first. Approvals made in the same
+/// round expire at the same time, so `node_id_to_keep` protects the one just
+/// made.
 fn remove_earliest_expiring_approval(
     approvals_of_node_operator: &mut BTreeMap<NodeId, SystemTime>,
     node_id_to_keep: NodeId,
