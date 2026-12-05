@@ -63,10 +63,16 @@ impl NNSDelegationReader {
         Self { receiver }
     }
 
-    /// Returns a snapshot of the most recent NNS delegation known to the replica.
-    /// Consecutive calls might return different delegations.
-    pub fn snapshot(&self) -> NNSDelegationSnapshot {
-        NNSDelegationSnapshot(self.receiver.borrow().clone())
+    /// Returns a snapshot of the most recent NNS delegation known to the replica, which will
+    /// be verified according to `ranges_check` before being served. Consecutive calls might return
+    /// different delegations.
+    pub fn snapshot(&self, ranges_check: CanisterRangesCheck) -> NNSDelegationSnapshot {
+        NNSDelegationSnapshot(
+            self.receiver
+                .borrow()
+                .clone()
+                .map(|builder| (builder, ranges_check)),
+        )
     }
 
     pub async fn wait_until_updated(&mut self) -> Result<(), watch::error::RecvError> {
@@ -74,9 +80,13 @@ impl NNSDelegationReader {
     }
 }
 
-/// An immutable snapshot of the NNS delegation to serve. It holds none on the NNS subnet.
+/// An immutable snapshot of the NNS delegation to serve, together with the
+/// [`CanisterRangesCheck`] it will use to verify the delegation before serving it.
+/// The check also determines which canister ranges the served delegation carries.
+///
+/// It holds no delegation on the NNS subnet.
 #[derive(Clone, Debug)]
-pub struct NNSDelegationSnapshot(Option<Arc<NNSDelegationBuilder>>);
+pub struct NNSDelegationSnapshot(Option<(Arc<NNSDelegationBuilder>, CanisterRangesCheck)>);
 
 impl NNSDelegationSnapshot {
     /// A snapshot holding no delegation, e.g. on the NNS subnet.
@@ -89,33 +99,42 @@ impl NNSDelegationSnapshot {
     /// Returns `Ok(None)` when the snapshot holds no delegation.
     pub fn get_delegation(
         &self,
-        ranges_check: CanisterRangesCheck,
         state: &dyn StateForDelegationVerification,
     ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
-        self.0
-            .as_deref()
-            .map(|builder| builder.build_verified(ranges_check, state))
-            .transpose()
+        let (builder, ranges_check) = match &self.0 {
+            Some((builder, ranges_check)) => (builder, *ranges_check),
+            None => return Ok(None),
+        };
+
+        let delegation = builder.build_verified(ranges_check, state)?;
+        Ok(Some(delegation))
     }
 
-    /// Returns the delegation together with some metadata.
-    /// Returns `None` when the snapshot holds no delegation.
-    /// TODO: Make this method also verify the delegation against a given replicated state
+    /// Same as [`Self::get_delegation`], but also returns the metadata describing the format of the
+    /// returned delegation.
     pub fn get_delegation_with_metadata(
         &self,
-        canister_ranges_filter: CanisterRangesFilter,
-    ) -> Option<(CertificateDelegation, CertificateDelegationMetadata)> {
+        state: &dyn StateForDelegationVerification,
+    ) -> Result<
+        Option<(CertificateDelegation, CertificateDelegationMetadata)>,
+        DelegationVerificationError,
+    > {
+        let (builder, ranges_check) = match &self.0 {
+            Some((builder, ranges_check)) => (builder, *ranges_check),
+            None => return Ok(None),
+        };
+
+        let delegation = builder.build_verified(ranges_check, state)?;
+
         let metadata = CertificateDelegationMetadata {
-            format: match canister_ranges_filter {
+            format: match CanisterRangesFilter::from(ranges_check) {
                 CanisterRangesFilter::Flat => CertificateDelegationFormat::Flat,
                 CanisterRangesFilter::Tree(_canister_id) => CertificateDelegationFormat::Tree,
                 CanisterRangesFilter::None => CertificateDelegationFormat::Pruned,
             },
         };
 
-        self.0
-            .as_deref()
-            .map(|builder| (builder.build_unverified(canister_ranges_filter), metadata))
+        Ok(Some((delegation, metadata)))
     }
 }
 
@@ -790,6 +809,55 @@ mod tests {
             Err(DelegationVerificationError::Validation(
                 DelegationValidationError::UnknownSubnet(subnet_id)
             )) if subnet_id == SUBNET_0
+        );
+    }
+
+    #[rstest]
+    #[case::all_subnet_ranges(
+        CanisterRangesCheck::AllSubnetRanges,
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::canister_in_flat(
+        CanisterRangesCheck::CanisterInFlat(CanisterId::from(150)),
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::canister_in_tree(
+        CanisterRangesCheck::CanisterInTree(CanisterId::from(150)),
+        CertificateDelegationFormat::Tree
+    )]
+    #[case::no_check_flat(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat),
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::no_check_tree(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Tree(CanisterId::from(150))),
+        CertificateDelegationFormat::Tree
+    )]
+    #[case::no_check_none(
+        CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
+        CertificateDelegationFormat::Pruned
+    )]
+    fn snapshot_serves_the_verified_delegation_with_its_format(
+        #[case] canister_ranges_check: CanisterRangesCheck,
+        #[case] expected_format: CertificateDelegationFormat,
+    ) {
+        let (builder, public_key) = create_consistency_check_fixture();
+        let snapshot = NNSDelegationSnapshot(Some((Arc::new(builder), canister_ranges_check)));
+        let state = state_with(RANGES, Some(&public_key));
+
+        let (delegation, metadata) = snapshot
+            .get_delegation_with_metadata(&state)
+            .expect("the delegation should be consistent with the state view")
+            .expect("the snapshot holds a delegation");
+
+        assert_eq!(
+            Some(delegation),
+            snapshot.get_delegation(&state).unwrap(),
+            "The snapshot should serve the same verified delegation with or without metadata"
+        );
+        assert_eq!(
+            metadata.format, expected_format,
+            "The metadata should report the format of the served delegation"
         );
     }
 }

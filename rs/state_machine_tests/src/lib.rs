@@ -77,7 +77,7 @@ use ic_management_canister_types_private::{
 };
 use ic_messaging::SyncMessageRouting;
 use ic_metrics::MetricsRegistry;
-use ic_nns_delegation_reader::{CanisterRangesFilter, NNSDelegationSnapshot};
+use ic_nns_delegation_reader::NNSDelegationSnapshot;
 use ic_protobuf::{
     registry::{
         crypto::v1::{ChainKeyEnabledSubnetList, PublicKey as PublicKeyProto, X509PublicKeyCert},
@@ -4694,7 +4694,7 @@ impl StateMachine {
     }
 
     /// Queries the canister with the specified ID, with sender info and the NNS delegation held by
-    /// `delegation_snapshot`, served in the flat format (as on the `/api/v2` query endpoint).
+    /// `delegation_snapshot`, verified and served according to the canister ranges check it carries.
     pub fn query_as_with_delegation_and_sender_info(
         &self,
         sender: PrincipalId,
@@ -4719,8 +4719,7 @@ impl StateMachine {
         let query_svc = self.query_handler.lock().unwrap().clone();
         let input = QueryExecutionInput {
             query: user_query,
-            certificate_delegation_with_metadata: delegation_snapshot
-                .get_delegation_with_metadata(CanisterRangesFilter::Flat),
+            nns_delegation: delegation_snapshot,
         };
         if let Ok((result, _)) = self.runtime.block_on(query_svc.oneshot(input)).unwrap() {
             result
