@@ -71,24 +71,18 @@ fn test_approvals_of_different_node_operators_are_independent() {
     );
 }
 
-/// Fills node operator 1's approvals, one second apart. Returns the last time.
-fn fill_up_approvals_of_node_operator_1(start: SystemTime) -> SystemTime {
-    let mut now = start;
-    for i in 0..MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64 {
-        now = start + Duration::from_secs(i);
-        approve_node_registration(node_operator(1), node(i), now);
-    }
-    now
-}
-
 #[test]
 /// The oldest approval gets dropped when things get full.
 fn test_overflow() {
-    // Step 1: Prepare the world.
+    // Step 1: Prepare the world. Fill up node operator 1's approvals, one
+    // second apart, so node 0 is the oldest.
     let start = some_time();
-    let last_approval_time = fill_up_approvals_of_node_operator_1(start);
-    let new_node = node(MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64);
-    let now = last_approval_time + Duration::from_secs(1);
+    let approval_count = MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64;
+    for i in 0..approval_count {
+        approve_node_registration(node_operator(1), node(i), start + Duration::from_secs(i));
+    }
+    let new_node = node(approval_count);
+    let now = start + Duration::from_secs(approval_count);
 
     // Step 2: Run the code under test.
     approve_node_registration(node_operator(1), new_node, now);
