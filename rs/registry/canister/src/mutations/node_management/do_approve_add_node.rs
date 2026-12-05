@@ -78,7 +78,7 @@ mod tests {
             ApproveAddNodePayload {
                 node_id: Some(node_id.get()),
             },
-            /* caller = */ node_operator_id,
+            node_operator_id, // caller_id
             now,
         );
 
@@ -103,7 +103,7 @@ mod tests {
             ApproveAddNodePayload {
                 node_id: Some(node_id.get()),
             },
-            /* caller = */ stranger_id,
+            stranger_id, // caller_id
             now_system_time(),
         );
 
@@ -126,7 +126,7 @@ mod tests {
         // Step 2: Run the code under test.
         let result = registry.do_approve_add_node_(
             ApproveAddNodePayload { node_id: None },
-            /* caller = */ node_operator_id,
+            node_operator_id, // caller_id
             now_system_time(),
         );
 
