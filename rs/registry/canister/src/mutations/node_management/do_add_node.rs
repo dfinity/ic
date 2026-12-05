@@ -1690,47 +1690,51 @@ mod tests {
 
     // --- Nodes that register themselves ---
 
-    fn registry_with_type1_node_operator(node_operator_id: PrincipalId) -> Registry {
+    lazy_static! {
+        static ref NODE_OPERATOR_ID: PrincipalId = PrincipalId::new_user_test_id(123_456);
+
+        /// Names `NODE_OPERATOR_ID`, so it must be sent by the node itself.
+        static ref PRE_APPROVED_ADD_NODE_PAYLOAD: AddNodePayload = {
+            let (mut payload, _keys) = prepare_add_node_payload(1, NodeRewardType::Type1);
+            payload.node_operator_id = Some(*NODE_OPERATOR_ID);
+            payload
+        };
+
+        static ref NODE_ID: NodeId =
+            try_derive_node_id_from_public_key(&PRE_APPROVED_ADD_NODE_PAYLOAD.node_signing_pk)
+                .unwrap();
+    }
+
+    fn registry_with_type1_node_operator() -> Registry {
         let mut registry = invariant_compliant_registry(0);
         let node_operator_record = NodeOperatorRecord {
             max_rewardable_nodes: btreemap! { "type1".to_string() => 1 },
             ..Default::default()
         };
         registry.maybe_apply_mutation_internal(vec![insert(
-            make_node_operator_record_key(node_operator_id),
+            make_node_operator_record_key(*NODE_OPERATOR_ID),
             node_operator_record.encode_to_vec(),
         )]);
         registry
     }
 
-    /// Returns a payload naming `node_operator_id`, and the node ID that must send it.
-    fn new_pre_approved_add_node_payload(
-        node_operator_id: PrincipalId,
-    ) -> (AddNodePayload, NodeId) {
-        let (mut payload, _) = prepare_add_node_payload(1, NodeRewardType::Type1);
-        payload.node_operator_id = Some(node_operator_id);
-        let node_id = try_derive_node_id_from_public_key(&payload.node_signing_pk).unwrap();
-        (payload, node_id)
-    }
-
     #[test]
     fn should_succeed_for_approved_node_adding_itself() {
         // Arrange
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(node_operator_id, node_id, now);
+        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
-        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
-        assert_eq!(result, Ok(node_id));
-        let node_record = registry.get_node_or_panic(node_id);
-        assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
+        assert_eq!(result, Ok(*NODE_ID));
+        let node_record = registry.get_node_or_panic(*NODE_ID);
+        assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
         assert_eq!(
-            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
         );
     }
@@ -1738,82 +1742,78 @@ mod tests {
     #[test]
     fn should_fail_for_node_adding_itself_without_approval() {
         // Arrange
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
 
         // Act
         let result = registry.do_add_node_(
             payload,
-            /* caller = */ node_id.get(),
+            /* caller = */ NODE_ID.get(),
             now_system_time(),
         );
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
-        assert!(error.contains(&node_id.to_string()), "{error}");
-        assert!(registry.get_node(node_id).is_none());
+        assert!(error.contains(&NODE_ID.to_string()), "{error}");
+        assert!(registry.get_node(*NODE_ID).is_none());
     }
 
     #[test]
     fn should_fail_for_node_adding_itself_with_expired_approval() {
         // Arrange
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let approval_time = now_system_time();
-        approve_node_registration(node_operator_id, node_id, approval_time);
+        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, approval_time);
 
         // Act
         let result = registry.do_add_node_(
             payload,
-            /* caller = */ node_id.get(),
+            /* caller = */ NODE_ID.get(),
             approval_time + APPROVAL_LIFETIME,
         );
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
-        assert!(registry.get_node(node_id).is_none());
+        assert!(registry.get_node(*NODE_ID).is_none());
     }
 
     #[test]
     fn should_fail_for_node_adding_itself_with_approval_by_other_node_operator() {
         // Arrange: only another node operator approved the node.
-        let node_operator_id = PrincipalId::new_user_test_id(0);
         let other_node_operator_id = PrincipalId::new_user_test_id(1);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(other_node_operator_id, node_id, now);
+        approve_node_registration(other_node_operator_id, *NODE_ID, now);
 
         // Act
-        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
-        assert!(registry.get_node(node_id).is_none());
+        assert!(registry.get_node(*NODE_ID).is_none());
     }
 
     #[test]
     fn should_use_up_approval_when_node_operator_adds_approved_node() {
         // Arrange: the node operator approves the node, then adds it itself.
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (mut payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         payload.node_operator_id = None;
         let now = now_system_time();
-        approve_node_registration(node_operator_id, node_id, now);
+        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
-        let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
+        let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
 
         // Assert
-        assert_eq!(result, Ok(node_id));
+        assert_eq!(result, Ok(*NODE_ID));
         assert_eq!(
-            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
         );
     }
@@ -1821,21 +1821,20 @@ mod tests {
     #[test]
     fn should_fail_if_node_operator_is_named_but_node_does_not_send_request() {
         // Arrange: the node operator sends a payload that names a node operator.
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
-        let (payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(node_operator_id, node_id, now);
+        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
-        let result = registry.do_add_node_(payload, /* caller = */ node_operator_id, now);
+        let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("must be signed by the node"), "{error}");
-        assert!(registry.get_node(node_id).is_none());
+        assert!(registry.get_node(*NODE_ID).is_none());
         assert_eq!(
-            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             Some(now + APPROVAL_LIFETIME)
         );
     }
@@ -1843,28 +1842,27 @@ mod tests {
     #[test]
     fn should_succeed_for_approved_node_adding_itself_with_valid_sev_attestation() {
         // Arrange
-        let node_operator_id = PrincipalId::new_user_test_id(0);
-        let mut registry = registry_with_type1_node_operator(node_operator_id);
+        let mut registry = registry_with_type1_node_operator();
         add_elected_measurement_to_registry(&mut registry, &SEV_TEST_MEASUREMENT);
-        let (mut payload, node_id) = new_pre_approved_add_node_payload(node_operator_id);
+        let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         payload.node_registration_attestation = Some(create_mock_sev_attestation_package(
             &payload.node_signing_pk,
             SEV_TEST_MEASUREMENT,
             SEV_TEST_CHIP_ID,
         ));
         let now = now_system_time();
-        approve_node_registration(node_operator_id, node_id, now);
+        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
-        let result = registry.do_add_node_(payload, /* caller = */ node_id.get(), now);
+        let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
-        assert_eq!(result, Ok(node_id));
-        let node_record = registry.get_node_or_panic(node_id);
+        assert_eq!(result, Ok(*NODE_ID));
+        let node_record = registry.get_node_or_panic(*NODE_ID);
         assert_eq!(node_record.chip_id, Some(SEV_TEST_CHIP_ID.to_vec()));
-        assert_eq!(node_record.node_operator_id, node_operator_id.to_vec());
+        assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
         assert_eq!(
-            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
         );
     }
