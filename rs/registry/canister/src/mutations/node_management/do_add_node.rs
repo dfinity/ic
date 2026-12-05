@@ -31,7 +31,7 @@ use crate::mutations::node_management::{
     do_remove_node_directly::RemoveNodeDirectlyPayload,
 };
 use crate::node_registration_approvals::{
-    get_node_registration_approval_expiration_time, remove_node_registration_approval,
+    is_node_registration_approved, remove_node_registration_approval,
 };
 use crate::rate_limits::{commit_add_node_capacity, try_reserve_add_node_capacity};
 use ic_nervous_system_time_helpers::now_system_time;
@@ -405,18 +405,10 @@ fn try_get_node_operator_id_for_add_node(
         ));
     }
 
-    let Some(expiration) =
-        get_node_registration_approval_expiration_time(node_operator_id, node_id)
-    else {
+    if !is_node_registration_approved(node_operator_id, node_id, now) {
         return Err(format!(
-            "Node operator {node_operator_id} has not approved node {node_id}. The node \
-             operator must call approve_add_node first."
-        ));
-    };
-    if expiration <= now {
-        return Err(format!(
-            "The approval of node {node_id} by node operator {node_operator_id} expired at \
-             {expiration:?}. The node operator must call approve_add_node again."
+            "Node operator {node_operator_id} has no active approval for node {node_id}. \
+             The node operator must call approve_add_node."
         ));
     }
 
@@ -512,7 +504,10 @@ mod tests {
         invariant_compliant_registry, prepare_registry_with_nodes,
         registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
     };
-    use crate::node_registration_approvals::{APPROVAL_LIFETIME, approve_node_registration};
+    use crate::node_registration_approvals::{
+        APPROVAL_LIFETIME, approve_node_registration,
+        get_node_registration_approval_expiration_time,
+    };
     use crate::rate_limits::get_available_add_node_capacity;
     use attestation::{LAUNCH_MEASUREMENT_LEN, SevAttestationPackage};
     use attestation_testing::attestation_package::ParsedSevAttestationPackageBuilder;
@@ -1756,7 +1751,7 @@ mod tests {
 
         // Assert
         let error = result.unwrap_err();
-        assert!(error.contains("has not approved"), "{error}");
+        assert!(error.contains("no active approval"), "{error}");
         assert!(error.contains(&node_id.to_string()), "{error}");
         assert!(registry.get_node(node_id).is_none());
     }
@@ -1779,7 +1774,7 @@ mod tests {
 
         // Assert
         let error = result.unwrap_err();
-        assert!(error.contains("expired"), "{error}");
+        assert!(error.contains("no active approval"), "{error}");
         assert!(registry.get_node(node_id).is_none());
     }
 
@@ -1798,7 +1793,7 @@ mod tests {
 
         // Assert
         let error = result.unwrap_err();
-        assert!(error.contains("has not approved"), "{error}");
+        assert!(error.contains("no active approval"), "{error}");
         assert!(registry.get_node(node_id).is_none());
     }
 
