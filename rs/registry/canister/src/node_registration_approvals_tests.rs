@@ -115,8 +115,8 @@ fn test_overflow() {
 }
 
 #[test]
-/// Approvals in the same round share a timestamp. A new approval must not be
-/// the one dropped, even if it would win the tie.
+/// A new approval is kept when the approvals are full and all share its
+/// timestamp, as approvals made in the same round do.
 fn test_overflow_with_equal_approval_times() {
     // Step 1: Prepare the world. Fill up node operator 1's approvals, all at
     // the same time.
