@@ -2,7 +2,7 @@ use attestation::SevAttestationPackage;
 use attestation::custom_data::{DerEncodedCustomData, SevCustomDataNamespace};
 use candid::{CandidType, Deserialize};
 use der::asn1::OctetStringRef;
-use ic_base_types::NodeId;
+use ic_base_types::{NodeId, PrincipalId};
 use serde::Serialize;
 use std::{collections::HashSet, fmt, net::Ipv4Addr, str::FromStr};
 use thiserror::Error;
@@ -216,6 +216,13 @@ pub struct AddNodePayload {
     // See registry/canister/src/mutations/do_add_node.rs, fn `validate_str_as_node_reward_type` for currently
     // accepted types.
     pub node_reward_type: Option<String>,
+}
+
+/// See `AddNodePayload::node_operator_id`.
+#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
+pub struct ApproveAddNodePayload {
+    /// Required.
+    pub node_id: Option<PrincipalId>,
 }
 
 /// The payload of a request to update keys of the existing node.

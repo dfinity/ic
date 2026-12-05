@@ -9,6 +9,9 @@ on the process that this file is part of, see
 
 ## Added
 
+* The `approve_add_node` method. A node operator can approve a node ID with it. Approvals are kept
+  for one hour. They have no effect yet.
+
 ## Changed
 
 * `add_node` accepts SEV-SNP attestation reports from AMD EPYC Turin CPUs with models 0x12 to 0x1F, as
