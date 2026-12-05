@@ -80,6 +80,7 @@ use registry_canister::{
         },
         merge_subnets::MergeSubnetsPayload,
         node_management::{
+            do_approve_add_node::ApproveAddNodePayload,
             do_remove_node_directly::RemoveNodeDirectlyPayload,
             do_remove_nodes::RemoveNodesPayload,
             do_update_node_domain_directly::UpdateNodeDomainDirectlyPayload,
@@ -1239,6 +1240,32 @@ fn add_node_(payload: AddNodePayload) -> NodeId {
 
     recertify_registry();
     node_id
+}
+
+#[unsafe(export_name = "canister_update approve_add_node")]
+fn approve_add_node() {
+    // This method can be called by anyone, but only succeeds for node operators.
+    println!(
+        "{}call: approve_add_node from: {}",
+        LOG_PREFIX,
+        dfn_core::api::caller()
+    );
+    over(candid_one, approve_add_node_);
+}
+
+/// See `AddNodePayload::node_operator_id`.
+#[candid_method(update, rename = "approve_add_node")]
+fn approve_add_node_(payload: ApproveAddNodePayload) {
+    registry()
+        .do_approve_add_node(payload)
+        .unwrap_or_else(|error_message| {
+            trap_with(&format!(
+                "{LOG_PREFIX} Approve add node failed: {error_message}"
+            ))
+        });
+
+    // We do not recertify here, because approvals are not part of the
+    // certified content.
 }
 
 #[unsafe(export_name = "canister_update update_node_directly")]
