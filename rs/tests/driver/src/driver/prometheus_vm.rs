@@ -215,21 +215,7 @@ impl PrometheusVm {
 
             let dashboard_dir = match maybe_kustomization {
                 Some(file) => {
-                    let parsed: serde_yaml::Value =
-                        serde_yaml::from_str(&std::fs::read_to_string(file.path()).unwrap())?;
-
-                    parsed
-                        .get("commonAnnotations")
-                        .ok_or(anyhow::anyhow!(
-                            "Unexpected yaml schema for kustomization.yaml"
-                        ))?
-                        .get("k8s-sidecar-target-directory")
-                        .ok_or(anyhow::anyhow!(
-                            "Unexpected yaml schema for kustomization.yaml"
-                        ))?
-                        .as_str()
-                        .ok_or(anyhow::anyhow!("Expected string for the name of directory"))?
-                        .to_string()
+                    kustomization_target_directory(&std::fs::read_to_string(file.path()).unwrap())?
                 }
                 None => entry.file_name().to_string_lossy().to_string(),
             };
@@ -392,6 +378,35 @@ chown -R {SSH_USERNAME}:users {PROMETHEUS_SCRAPING_TARGETS_DIR}
         );
         Ok(())
     }
+}
+
+/// Returns the `commonAnnotations.k8s-sidecar-target-directory` value of a
+/// `kustomization.yaml` file.
+fn kustomization_target_directory(kustomization: &str) -> Result<String> {
+    let options = serde_saphyr::options! {
+        // Read words such as `yes` and `on`, and numbers with leading zeros or
+        // underscores, such as `0123` and `1_000`, as strings.
+        strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        underscored_numbers_as_strings: true,
+        // Accept null keys and non-finite numbers, such as `.inf`.
+        null_as_string: true,
+        non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
+    };
+    let parsed: serde_json::Value = serde_saphyr::from_str_with_options(kustomization, options)?;
+
+    Ok(parsed
+        .get("commonAnnotations")
+        .ok_or(anyhow::anyhow!(
+            "Unexpected yaml schema for kustomization.yaml"
+        ))?
+        .get("k8s-sidecar-target-directory")
+        .ok_or(anyhow::anyhow!(
+            "Unexpected yaml schema for kustomization.yaml"
+        ))?
+        .as_str()
+        .ok_or(anyhow::anyhow!("Expected string for the name of directory"))?
+        .to_string())
 }
 
 /// The Prometheus trait allows starting a Prometheus VM,
@@ -963,4 +978,80 @@ fn scraping_target_url(node: &IcNodeSnapshot, port: u16) -> String {
 fn emit_event(log: &slog::Logger, message: &str, event_name: &str) {
     let event = log_events::LogEvent::new(event_name.to_string(), message.to_string());
     event.emit_log(log);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target_directory(value: &str) -> Result<String, String> {
+        kustomization_target_directory(&format!(
+            "commonAnnotations:\n  k8s-sidecar-target-directory: {value}\n"
+        ))
+        .map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn reads_plain_scalars_that_are_not_bools_nulls_or_numbers_as_directory_names() {
+        for value in [
+            "IC",
+            "dashboards",
+            "yes",
+            "No",
+            "on",
+            "OFF",
+            "y",
+            "N",
+            "tRUE",
+            "0123",
+            "00",
+            "1_000",
+            "1:20",
+            "2001-12-14",
+            "nan",
+        ] {
+            assert_eq!(target_directory(value), Ok(value.to_string()));
+        }
+        assert_eq!(target_directory("'0x1F'"), Ok("0x1F".to_string()));
+    }
+
+    #[test]
+    fn rejects_directory_names_that_are_not_strings() {
+        for value in [
+            "true", "True", "null", "~", "", "0", "+1", "0x1F", "1.0", "1e3", ".inf", ".nan",
+            "[a]", "{a: b}",
+        ] {
+            assert_eq!(
+                target_directory(value),
+                Err("Expected string for the name of directory".to_string()),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_null_keys_and_non_finite_numbers_elsewhere() {
+        for other in ["null: x", "~: x", "x: .inf", "x: -.inf", "x: .nan"] {
+            let kustomization =
+                format!("commonAnnotations:\n  k8s-sidecar-target-directory: IC\n{other}\n");
+            assert_eq!(
+                kustomization_target_directory(&kustomization).unwrap(),
+                "IC",
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_kustomizations_without_a_target_directory() {
+        for kustomization in ["", "resources: []\n", "commonAnnotations: x\n", "[]\n"] {
+            assert_eq!(
+                kustomization_target_directory(kustomization)
+                    .unwrap_err()
+                    .to_string(),
+                "Unexpected yaml schema for kustomization.yaml",
+                "{kustomization:?}"
+            );
+        }
+    }
 }

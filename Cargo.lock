@@ -740,6 +740,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
+name = "annotate-snippets"
+version = "0.12.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
+dependencies = [
+ "anstyle",
+ "memchr",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -853,6 +864,12 @@ name = "array-init"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d62b7694a562cdf5a74227903507c56ab2cc8bdd1f781ed5cb4cf9c9f810bfc"
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "arrayvec"
@@ -2776,9 +2793,9 @@ dependencies = [
  "regex",
  "reqwest",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "serde_with",
- "serde_yaml",
  "sev_guest",
  "strum 0.28.0",
  "tempfile",
@@ -4553,6 +4570,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "encoding_rs_io"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fba3fe847045ecff794b9c138293a80db914678c453ad63fbf0c6a9eb6e00b22"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
 name = "enum-ordinalize"
 version = "4.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5310,6 +5336,16 @@ dependencies = [
  "crc",
  "simple-bytes",
  "uuid",
+]
+
+[[package]]
+name = "granit-parser"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+dependencies = [
+ "arraydeque",
+ "smallvec",
 ]
 
 [[package]]
@@ -6676,7 +6712,6 @@ dependencies = [
  "serde",
  "serde_cbor",
  "serde_json",
- "serde_yaml",
  "sha3 0.10.9",
  "simple_moving_average",
  "strum 0.28.0",
@@ -11349,7 +11384,7 @@ dependencies = [
  "lazy_static",
  "regex",
  "serde",
- "serde_yaml",
+ "serde-saphyr",
 ]
 
 [[package]]
@@ -11597,8 +11632,8 @@ dependencies = [
  "ic-nns-constants",
  "ic-nns-governance-api",
  "serde",
+ "serde-saphyr",
  "serde_json",
- "serde_yaml",
  "tokio",
 ]
 
@@ -13707,8 +13742,8 @@ dependencies = [
  "lazy_static",
  "pretty_assertions",
  "serde",
+ "serde-saphyr",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -13911,7 +13946,7 @@ dependencies = [
  "pretty_assertions",
  "prost",
  "serde",
- "serde_yaml",
+ "serde-saphyr",
  "tempfile",
 ]
 
@@ -13983,7 +14018,6 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "serde_bytes",
- "serde_yaml",
  "tokio",
  "wat",
 ]
@@ -14731,11 +14765,11 @@ dependencies = [
  "reqwest",
  "rsa",
  "serde",
+ "serde-saphyr",
  "serde_bytes",
  "serde_cbor",
  "serde_json",
  "serde_regex",
- "serde_yaml",
  "setupos-image-config",
  "slog",
  "slog-async",
@@ -17941,7 +17975,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "serde",
- "serde_yaml",
+ "serde-saphyr",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -18472,6 +18506,12 @@ dependencies = [
  "tempfile",
  "tokio",
 ]
+
+[[package]]
+name = "nohash-hasher"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
 name = "nom"
@@ -20773,7 +20813,7 @@ dependencies = [
  "ic-agent",
  "rate-limits-api",
  "serde",
- "serde_yaml",
+ "serde-saphyr",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -20790,9 +20830,9 @@ dependencies = [
  "ipnet",
  "regex",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "serde_regex",
- "serde_yaml",
 ]
 
 [[package]]
@@ -22173,6 +22213,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde-saphyr"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+dependencies = [
+ "annotate-snippets",
+ "base64 0.23.1",
+ "encoding_rs_io",
+ "granit-parser",
+ "nohash-hasher",
+ "num-traits",
+ "serde_core",
+ "smallvec",
+ "zmij",
+]
+
+[[package]]
 name = "serde_bytes"
 version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -22345,19 +22402,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "serde_yaml"
-version = "0.9.34+deprecated"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
-dependencies = [
- "indexmap 2.14.2",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
 ]
 
 [[package]]

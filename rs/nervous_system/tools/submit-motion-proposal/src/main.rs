@@ -135,7 +135,12 @@ fn load_proposal(proposal_file_path: &str, neuron_id: u64, verbose: bool) -> Man
         url: String,
     }
 
-    let Header { title, url } = serde_yaml::from_str::<Header>(header).unwrap();
+    let options = serde_saphyr::options! {
+        // Read plain `null`, `~` and empty values as text, e.g. `url:` as an empty URL.
+        null_as_string: true,
+    };
+    let Header { title, url } =
+        serde_saphyr::from_str_with_options::<Header>(header, options).unwrap();
     println!("Title: {title}");
     if verbose {
         println!("URL: {url}");
