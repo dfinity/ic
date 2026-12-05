@@ -1,6 +1,6 @@
 use ic_crypto_internal_csp::key_id::KeyId;
 use ic_types::crypto::AlgorithmId;
-use paste::paste;
+use pastey::paste;
 use proptest::array::uniform32;
 use proptest::collection::vec;
 use proptest::prelude::any;

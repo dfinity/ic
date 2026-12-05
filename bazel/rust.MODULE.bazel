@@ -1148,8 +1148,8 @@ crate.spec(
     version = "^0.12.3",
 )
 crate.spec(
-    package = "paste",
-    version = "^1.0.15",
+    package = "pastey",
+    version = "^0.2.3",
 )
 crate.spec(
     default_features = False,
