@@ -397,7 +397,7 @@ fn try_get_node_operator_id_for_add_node(
         return Ok(caller_id);
     };
 
-    let node_id = try_derive_node_id_from_payload(payload)?;
+    let node_id = try_derive_node_id_from_public_key(&payload.node_signing_pk[..])?;
     if caller_id != node_id.get() {
         return Err(format!(
             "The payload names node operator {node_operator_id}, so the request must be \
@@ -423,8 +423,8 @@ fn try_get_node_operator_id_for_add_node(
     Ok(node_operator_id)
 }
 
-fn try_derive_node_id_from_payload(payload: &AddNodePayload) -> Result<NodeId, String> {
-    let node_signing_pk = PublicKey::decode(&payload.node_signing_pk[..])
+fn try_derive_node_id_from_public_key(node_signing_pk: &[u8]) -> Result<NodeId, String> {
+    let node_signing_pk = PublicKey::decode(node_signing_pk)
         .map_err(|e| format!("node_signing_pk is not in the expected format: {e:?}"))?;
 
     crypto_basicsig_conversions::derive_node_id(&node_signing_pk)
@@ -1714,7 +1714,7 @@ mod tests {
     ) -> (AddNodePayload, NodeId) {
         let (mut payload, _) = prepare_add_node_payload(1, NodeRewardType::Type1);
         payload.node_operator_id = Some(node_operator_id);
-        let node_id = try_derive_node_id_from_payload(&payload).unwrap();
+        let node_id = try_derive_node_id_from_public_key(&payload.node_signing_pk).unwrap();
         (payload, node_id)
     }
 
