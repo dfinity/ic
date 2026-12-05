@@ -1253,7 +1253,8 @@ fn approve_add_node() {
     over(candid_one, approve_add_node_);
 }
 
-/// See `AddNodePayload::node_operator_id`.
+/// Approves `payload.node_id` for the calling node operator, so that the node
+/// can send `add_node` itself; see `AddNodePayload::node_operator_id`.
 #[candid_method(update, rename = "approve_add_node")]
 fn approve_add_node_(payload: ApproveAddNodePayload) {
     registry()

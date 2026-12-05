@@ -218,7 +218,8 @@ pub struct AddNodePayload {
     pub node_reward_type: Option<String>,
 }
 
-/// See `AddNodePayload::node_operator_id`.
+/// The argument of `approve_add_node`, with which a node operator approves a
+/// node to send `add_node` itself; see `AddNodePayload::node_operator_id`.
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
 pub struct ApproveAddNodePayload {
     /// Required.
