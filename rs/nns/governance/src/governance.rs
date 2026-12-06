@@ -181,7 +181,7 @@ pub use tla::{
     CLAIM_NEURON_DESC, DISBURSE_MATURITY_DESC, DISBURSE_NEURON_DESC, DISBURSE_TO_NEURON_DESC,
     InstrumentationState, MERGE_NEURONS_DESC, REFRESH_NEURON_DESC, SPAWN_NEURON_DESC,
     SPAWN_NEURONS_DESC, SPLIT_NEURON_DESC, TLA_INSTRUMENTATION_STATE, TLA_TRACES_LKEY,
-    TLA_TRACES_MUTEX, ToTla, tla_update_method,
+    TLA_TRACES_MUTEX, ToTla, tla_function, tla_update_method,
 };
 
 // 70 KB (for executing NNS functions that are not canister upgrades)
@@ -5972,10 +5972,45 @@ impl Governance {
         subaccount: Subaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
+        /// This is purely for TLA+. It does what it says: it is the same as
+        /// calling `ledger.account_balance`, but lets the TLA+ trace tell this
+        /// ledger call apart from the one made later, while holding the lock.
+        #[cfg_attr(feature = "tla", tla_function)]
+        async fn read_neuron_account_balance_without_lock(
+            ledger: &dyn IcpLedger,
+            account: AccountIdentifier,
+        ) -> Result<Tokens, NervousSystemError> {
+            ledger.account_balance(account).await
+        }
+
         let account = neuron_subaccount(subaccount);
+
+        // Return early if the balance has not changed.
+        //
+        // This check is made WITHOUT holding the neuron's lock. That is safe,
+        // because it does not modify the neuron. If the balance it reads is
+        // already out of date, returning early has the same effect as if this
+        // refresh had happened before the balance changed.
+        //
+        // Not taking the lock here matters, because anyone can refresh any
+        // neuron, and while the lock is held, the neuron's controller cannot
+        // manage it.
+        tla_log_label!("RefreshNeuron_Unlocked");
+        tla_log_locals! { neuron_id: nid.id };
+        let unlocked_balance =
+            read_neuron_account_balance_without_lock(&*self.ledger, account).await?;
+        self.validate_neuron_stake_amount(unlocked_balance)?;
+        let cached_neuron_stake_e8s =
+            self.with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)?;
+        if unlocked_balance.get_e8s() == cached_neuron_stake_e8s {
+            return Ok(nid);
+        }
+
         // We need to lock the neuron to make sure it doesn't undergo
         // concurrent changes while we're checking the balance and
-        // refreshing the stake.
+        // refreshing the stake. For the same reason, the balance has to be
+        // read again: the one read above may be out of date by now (e.g. a
+        // split may have moved tokens out of the neuron's account).
         let now = self.env.now();
         let _neuron_lock = self.lock_neuron_for_command(
             nid.id,
@@ -5990,18 +6025,7 @@ impl Governance {
         // Get the balance of the neuron from the ledger canister.
         tla_log_locals! { neuron_id: nid.id };
         let balance = self.ledger.account_balance(account).await?;
-        let min_stake = self.economics().neuron_minimum_stake_e8s;
-        if balance.get_e8s() < min_stake {
-            return Err(GovernanceError::new_with_message(
-                ErrorType::InsufficientFunds,
-                format!(
-                    "Account does not have enough funds to refresh a neuron. \
-                     Please make sure that account has at least {:?} e8s (was {:?} e8s)",
-                    min_stake,
-                    balance.get_e8s()
-                ),
-            ));
-        }
+        self.validate_neuron_stake_amount(balance)?;
         self.with_neuron_mut(&nid, |neuron| {
             match neuron.cached_neuron_stake_e8s.cmp(&balance.get_e8s()) {
                 Ordering::Greater => {
@@ -6028,6 +6052,26 @@ impl Governance {
         })?;
 
         Ok(nid)
+    }
+
+    /// Returns an error if a neuron must not have a stake of `amount`, because
+    /// it is below the minimum stake. `refresh_neuron` uses this to check the
+    /// balance of the neuron's account before updating the neuron's stake.
+    fn validate_neuron_stake_amount(&self, amount: Tokens) -> Result<(), GovernanceError> {
+        let min_stake = self.economics().neuron_minimum_stake_e8s;
+        if amount.get_e8s() >= min_stake {
+            return Ok(());
+        }
+
+        Err(GovernanceError::new_with_message(
+            ErrorType::InsufficientFunds,
+            format!(
+                "Account does not have enough funds to refresh a neuron. \
+                 Please make sure that account has at least {:?} e8s (was {:?} e8s)",
+                min_stake,
+                amount.get_e8s()
+            ),
+        ))
     }
 
     /// Claim a new neuron, unless the account doesn't have enough to stake a
