@@ -1407,6 +1407,7 @@ crate.spec(
         "aws_lc_rs",
         "std",
         "brotli",
+        "prefer-post-quantum",
         "tls12",
     ],
     package = "rustls",

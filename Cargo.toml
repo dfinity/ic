@@ -904,6 +904,7 @@ rustls = { version = "0.23.46", default-features = false, features = [
     "aws_lc_rs",
     "std",
     "brotli",
+    "prefer-post-quantum",
     "tls12",
 ] }
 rusty-fork = "^0.3.0"
