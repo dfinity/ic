@@ -2,7 +2,8 @@
 use crate::migration_canister::MigrationCanisterInitArgs;
 use crate::privileged::MigrationCanisterError;
 use crate::{
-    MEMORY_RESERVED_FOR_CANISTER_HISTORY, MigrateCanisterArgs, MigrationStatus, ValidationError,
+    MEMORY_RESERVED_FOR_CANISTER_HISTORY, MigrateCanisterArgs, MigrationStatus,
+    RetryControllerRecoveryArgs, RetryControllerRecoveryError, ValidationError,
 };
 use candid::Principal;
 use candid_parser::utils::{CandidSource, service_equal};
@@ -14,8 +15,14 @@ use ic_management_canister_types_private::{
 };
 
 use crate::{
-    Request, RequestState,
-    canister_state::requests::{find_request, insert_request},
+    ControllerRecoveryState, MAX_CONCURRENT_API_CALLS, RecoveryState, Request, RequestState,
+    canister_state::{
+        ApiCallGuard, CanisterGuard,
+        aborted_controller_recoveries::get_aborted_controller_recovery,
+        num_validations,
+        requests::{find_request, insert_request},
+    },
+    processing::process_all_failed,
 };
 
 /// The migration canister checks that the memory usage of the migrated and replaced canisters
@@ -81,6 +88,70 @@ fn test() {
     );
     insert_request(RequestState::Accepted { request });
     assert!(find_request(migrated_canister, replaced_canister).is_some());
+}
+
+#[test]
+fn validations_and_recovery_retries_share_concurrency_limit() {
+    let _retries: Vec<_> = (1..MAX_CONCURRENT_API_CALLS)
+        .map(|_| ApiCallGuard::for_recovery_retry().unwrap())
+        .collect();
+    let validation = ApiCallGuard::for_validation().unwrap();
+    assert_eq!(num_validations(), 1);
+    assert!(ApiCallGuard::for_recovery_retry().is_none());
+    assert!(ApiCallGuard::for_validation().is_none());
+
+    drop(validation);
+    let retry = ApiCallGuard::for_recovery_retry().unwrap();
+    assert_eq!(num_validations(), 0);
+    assert!(ApiCallGuard::for_validation().is_none());
+    drop(retry);
+    assert!(ApiCallGuard::for_validation().is_some());
+}
+
+#[tokio::test]
+async fn failed_request_waits_for_either_canister_lock_before_recording_recovery() {
+    let migrated = Principal::from_slice(&[1]);
+    let replaced = Principal::from_slice(&[2]);
+    let controller = Principal::from_slice(&[3]);
+    let request = Request::new(
+        migrated,
+        Principal::from_slice(&[4]),
+        vec![controller],
+        None,
+        replaced,
+        Principal::from_slice(&[5]),
+        vec![controller],
+        None,
+        controller,
+    );
+    let aborted = ControllerRecoveryState::Failed {
+        total_num_changes_before: 7,
+        reason: "rejected".to_string(),
+    };
+    insert_request(RequestState::Failed {
+        request,
+        reason: "migration failed".to_string(),
+        recovery_state: RecoveryState {
+            restore_migrated_canister_controllers: aborted.clone(),
+            restore_replaced_canister_controllers: aborted,
+        },
+    });
+
+    for canister_id in [migrated, replaced] {
+        let _retry_guard = CanisterGuard::new(canister_id).unwrap();
+        process_all_failed().await;
+        assert!(find_request(migrated, replaced).is_some());
+        assert!(get_aborted_controller_recovery(migrated).is_none());
+        assert!(get_aborted_controller_recovery(replaced).is_none());
+    }
+
+    process_all_failed().await;
+    assert!(find_request(migrated, replaced).is_none());
+    for canister_id in [migrated, replaced] {
+        let recovery = get_aborted_controller_recovery(canister_id).unwrap();
+        assert_eq!(recovery.total_num_changes_before, 7);
+        assert_eq!(recovery.original_controllers, vec![controller]);
+    }
 }
 
 #[test]
