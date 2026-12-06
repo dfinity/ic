@@ -238,6 +238,11 @@ pub(crate) const CRITICAL_ERROR_TIP_CANISTERS_FILTERED: &str =
 pub(crate) const CRITICAL_ERROR_TIP_SNAPSHOTS_FILTERED: &str =
     "state_manager_tip_snapshots_filtered";
 
+/// Critical error tracking failures to persist a manifest (see `StateLayout::manifest_file`),
+/// after which a restart has to recompute that manifest.
+const CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED: &str =
+    "state_manager_checkpoint_manifest_not_persisted";
+
 /// How long to keep archived and diverged states.
 const ARCHIVED_DIVERGED_CHECKPOINT_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60); // 30 days
 
@@ -298,7 +303,6 @@ pub struct StateManagerMetrics {
     unfiltered_checkpoint_heights_count: IntGauge,
     state_sync_metrics: StateSyncMetrics,
     state_size: IntGauge,
-    states_metadata_pbuf_size: IntGauge,
     hot_canisters_count: Histogram,
     checkpoint_metrics: CheckpointMetrics,
     manifest_metrics: ManifestMetrics,
@@ -354,6 +358,7 @@ pub struct CheckpointMetrics {
     replicated_state_altered_after_checkpoint: IntCounter,
     tip_canisters_filtered: IntCounter,
     tip_snapshots_filtered: IntCounter,
+    checkpoint_manifest_not_persisted: IntCounter,
     tip_handler_request_duration: HistogramVec,
     num_page_maps_by_load_status: IntGaugeVec,
     num_loaded_wasm_files_by_source: IntGaugeVec,
@@ -397,6 +402,9 @@ impl CheckpointMetrics {
         let tip_snapshots_filtered =
             metrics_registry.error_counter(CRITICAL_ERROR_TIP_SNAPSHOTS_FILTERED);
 
+        let checkpoint_manifest_not_persisted =
+            metrics_registry.error_counter(CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED);
+
         let tip_handler_request_duration = metrics_registry.histogram_vec(
             "state_manager_tip_handler_request_duration_seconds",
             "Duration to execute requests to Tip handling thread in seconds.",
@@ -424,6 +432,7 @@ impl CheckpointMetrics {
             replicated_state_altered_after_checkpoint,
             tip_canisters_filtered,
             tip_snapshots_filtered,
+            checkpoint_manifest_not_persisted,
             tip_handler_request_duration,
             num_page_maps_by_load_status,
             num_loaded_wasm_files_by_source,
@@ -571,11 +580,6 @@ impl StateManagerMetrics {
             "Total size of the state on disk in bytes.",
         );
 
-        let states_metadata_pbuf_size = metrics_registry.int_gauge(
-            "state_manager_states_metadata_pbuf_size_bytes",
-            "Size of states_metadata.pbuf in bytes.",
-        );
-
         let hot_canisters_count = metrics_registry.histogram(
             "state_manager_hot_canisters_count",
             "Number of canisters in the hot pool before repartitioning.",
@@ -675,7 +679,6 @@ impl StateManagerMetrics {
             unfiltered_checkpoint_heights_count,
             state_sync_metrics: StateSyncMetrics::new(metrics_registry),
             state_size,
-            states_metadata_pbuf_size,
             hot_canisters_count,
             checkpoint_metrics: CheckpointMetrics::new(metrics_registry, log),
             manifest_metrics: ManifestMetrics::new(metrics_registry),
@@ -1389,94 +1392,131 @@ struct PopulatedMetadata {
     snapshots_with_checkpoint_layouts: Vec<(Snapshot, CheckpointLayout<ReadOnly>)>,
 }
 
-/// Persists metadata after releasing the write lock
+/// Persists the manifest at `height` (see `StateLayout::manifest_file`) after
+/// releasing the `states` write lock, under which it was published.
 ///
-/// A common pattern is that we modify the metadata in
-/// StateManagerImpl.states.states_metadata and then want to persist
-/// this change to disk using persist_metadata_or_die.
-///
-/// In order to modify states_metadata a write lock on states is
-/// required. As persisting needs to interact with the disk and hence
-/// is slow, we can't afford to hold the write lock for the duration
-/// of that step. At the same time, we want to ensure that all changes
-/// are persisted, with no race conditions such as reordering of write
-/// commands.
-///
-/// Hence we do the following pattern:
-/// 1. Clone the relevant data
-/// 2. Grab a lock to be held for the duration of the persist step
-/// 3. Release the write lock on states_metadata
-/// 4. Persist the cloned data
-fn release_lock_and_persist_metadata(
+/// `persist_metadata_lock` is taken before the write lock is released and held
+/// until the manifest is persisted, so that waiting for it also waits for the
+/// persisting of any manifest seen published.
+fn release_lock_and_persist_manifest(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
     state_layout: &StateLayout,
     states: parking_lot::RwLockWriteGuard<SharedState>,
     persist_metadata_lock: &Arc<Mutex<()>>,
+    height: Height,
 ) {
-    let states_metadata = states.states_metadata.clone();
+    let manifest = states
+        .states_metadata
+        .get(&height)
+        .and_then(|metadata| metadata.manifest().cloned());
     // The only place where this mutex is locked to persist (`wait_for_latest_checkpoint`
     // locks it only to wait for a persist to complete).
     let _guard = persist_metadata_lock.lock().unwrap();
     drop(states);
-    persist_metadata_or_die(log, metrics, state_layout, &states_metadata);
+    if let Some(manifest) = manifest {
+        persist_manifest(log, metrics, state_layout, height, &manifest);
+    }
 }
 
-/// Persist the metadata of `StateManagerImpl` to disk
-///
-/// This function is a free function, so that it can easily be called
-/// by threads computing manifests.
-///
-/// An important principle is that any persisted metadata is not
-/// necessary for correct behavior of `StateManager`, and the
-/// checkpoints alone are sufficient. The metadata does however
-/// improve performance. For example, if the metadata is missing or
-/// corrupt, manifests will have to be recomputed for any checkpoints
-/// on disk.
-fn persist_metadata_or_die(
+/// Persists `manifest`, of the checkpoint at `height`
+/// (see `StateLayout::manifest_file`). It only saves recomputing the manifest
+/// after a restart, so a failure is a critical error rather than fatal.
+fn persist_manifest(
     log: &ReplicaLogger,
     metrics: &StateManagerMetrics,
     state_layout: &StateLayout,
-    metadata: &StatesMetadata,
+    height: Height,
+    manifest: &Manifest,
 ) {
     use std::io::Write;
 
-    let started_at = Instant::now();
-    let tmp = state_layout.tmp().join("tmp_states_metadata.pb");
-
-    ic_sys::fs::write_atomically_using_tmp_file(
-        state_layout.states_metadata(),
-        &tmp,
-        Clobber::Yes,
-        |w| {
-            let mut pb_meta = pb::StatesMetadata::default();
-            for (h, m) in metadata.iter() {
-                pb_meta.by_height.insert(h.get(), m.into());
-            }
-
-            let mut buf = vec![];
-            pb_meta.encode(&mut buf).unwrap_or_else(|e| {
-                fatal!(log, "Failed to encode states metadata to protobuf: {}", e);
-            });
-            metrics.states_metadata_pbuf_size.set(buf.len() as i64);
-            w.write_all(&buf[..])
-        },
-    )
-    .unwrap_or_else(|err| {
-        fatal!(
-            log,
-            "Failed to serialize states metadata to {}: {}",
-            tmp.display(),
-            err
-        )
-    });
-    let elapsed = started_at.elapsed();
-    metrics
+    let _timer = metrics
         .checkpoint_op_duration
         .with_label_values(&["persist_meta"])
-        .observe(elapsed.as_secs_f64());
+        .start_timer();
+    let path = state_layout.manifest_file(height);
+    let tmp = state_layout.tmp().join(format!("tmp_manifest_{height}.pb"));
+    let result = ic_sys::fs::write_atomically_using_tmp_file(&path, &tmp, Clobber::Yes, |w| {
+        let proto = pb::StateMetadata {
+            manifest: Some(manifest.clone().into()),
+        };
+        w.write_all(&proto.encode_to_vec())
+    });
+    if let Err(err) = result {
+        error!(
+            log,
+            "{}: Failed to persist the manifest of checkpoint @{} to {}: {}",
+            CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED,
+            height,
+            path.display(),
+            err
+        );
+        metrics
+            .checkpoint_metrics
+            .checkpoint_manifest_not_persisted
+            .inc();
+    }
+}
 
-    debug!(log, "Persisted states metadata in {:?}", elapsed);
+/// Makes the persisted manifests (see `StateLayout::manifest_file`) match
+/// `states_metadata`, the metadata loaded at startup, durably and before any
+/// checkpoint can be re-created. Failing to remove a file is fatal, as a
+/// checkpoint re-created at its height could otherwise get it.
+/// * If the manifests were taken from the states metadata left by an earlier
+///   release (`from_states_metadata`): removes all manifest files, which were
+///   written before that release ran and may describe checkpoints it
+///   re-created at their heights; persists the loaded manifests into their own
+///   files (a failure only means recomputing that manifest after a restart);
+///   and removes the states metadata.
+/// * Otherwise, removes the manifest files of heights without a loaded
+///   manifest (e.g. of archived checkpoints).
+fn reconcile_persisted_manifests(
+    log: &ReplicaLogger,
+    metrics: &StateManagerMetrics,
+    state_layout: &StateLayout,
+    states_metadata: &StatesMetadata,
+    from_states_metadata: bool,
+) {
+    if from_states_metadata {
+        state_layout
+            .remove_all_manifests()
+            .unwrap_or_else(|err| fatal!(log, "Failed to remove the persisted manifests: {}", err));
+        for (height, metadata) in states_metadata {
+            if let Some(manifest) = metadata.manifest() {
+                persist_manifest(log, metrics, state_layout, *height, manifest);
+            }
+        }
+        // Until removed, every startup takes the manifests from it, even for
+        // checkpoints re-created since.
+        let path = state_layout.states_metadata();
+        std::fs::remove_file(&path)
+            .and_then(|()| ic_sys::fs::sync_path(state_layout.raw_path()))
+            .unwrap_or_else(|err| fatal!(log, "Failed to remove {}: {}", path.display(), err));
+    } else {
+        let orphans: Vec<_> = state_layout
+            .manifest_heights()
+            .unwrap_or_else(|err| fatal!(log, "Failed to list the persisted manifests: {}", err))
+            .into_iter()
+            .filter(|height| {
+                !states_metadata
+                    .get(height)
+                    .is_some_and(|metadata| metadata.manifest().is_some())
+            })
+            .collect();
+        // Even with none, as this also makes durable the removal of the manifest
+        // files of the checkpoints archived at startup.
+        state_layout
+            .remove_manifests(&orphans)
+            .unwrap_or_else(|err| {
+                fatal!(
+                    log,
+                    "Failed to remove the manifests of {:?}: {}",
+                    orphans,
+                    err
+                )
+            });
+    }
 }
 
 struct CreateCheckpointResult {
@@ -1574,16 +1614,17 @@ impl StateManagerImpl {
             malicious_flags.clone(),
         );
         let persist_metadata_guard = Arc::new(Mutex::new(()));
-        let (_hash_thread_handle, hash_channel) = spawn_hash_thread(
-            state_layout.clone(),
-            persist_metadata_guard.clone(),
-            metrics.clone(),
-            log.clone(),
-        );
+        let (_hash_thread_handle, hash_channel) =
+            spawn_hash_thread(state_layout.clone(), metrics.clone(), log.clone());
 
         let starting_time = Instant::now();
-        let loaded_states_metadata =
-            Self::load_metadata(&log, state_layout.states_metadata().as_path());
+        // Left by an earlier release, which persisted the manifests of all
+        // checkpoints there.
+        let loaded_states_metadata = state_layout
+            .states_metadata()
+            .exists()
+            .then(|| Self::load_metadata(&log, state_layout.states_metadata().as_path()));
+        let from_states_metadata = loaded_states_metadata.is_some();
         info!(log, "Loading metadata took {:?}", starting_time.elapsed());
 
         let starting_time = Instant::now();
@@ -1717,7 +1758,13 @@ impl StateManagerImpl {
             states_metadata,
             checkpoint_layouts_to_compute_manifest,
             snapshots_with_checkpoint_layouts,
-        } = Self::populate_metadata(&log, &metrics, loaded_states_metadata, states);
+        } = Self::populate_metadata(
+            &log,
+            &metrics,
+            &state_layout,
+            loaded_states_metadata,
+            states,
+        );
 
         info!(
             log,
@@ -1792,6 +1839,13 @@ impl StateManagerImpl {
             tip_height: tip_height_and_state.0,
             tip: Some(tip_height_and_state.1),
         }));
+        reconcile_persisted_manifests(
+            &log,
+            &metrics,
+            &state_layout,
+            &states.read().states_metadata,
+            from_states_metadata,
+        );
 
         let deallocator_thread =
             DeallocatorThread::new("StateDeallocator", Duration::from_millis(1));
@@ -1958,6 +2012,44 @@ impl StateManagerImpl {
             .set(num_loaded_snapshot_wasm as i64);
     }
 
+    /// Loads the manifest persisted for the checkpoint at `height` (see
+    /// `StateLayout::manifest_file`), if any.
+    fn load_manifest_file(
+        state_layout: &StateLayout,
+        height: Height,
+        log: &ReplicaLogger,
+    ) -> Option<BundledManifest> {
+        let path = state_layout.manifest_file(height);
+        let buf = match std::fs::read(&path) {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(err) => {
+                warn!(log, "Failed to read {}: {}", path.display(), err);
+                return None;
+            }
+        };
+        let metadata = pb::StateMetadata::decode(&buf[..])
+            .map_err(|err| err.to_string())
+            .and_then(|proto| StateMetadata::try_from(proto).map_err(|err| err.to_string()));
+        match metadata {
+            Ok(metadata) => {
+                if let Some(root_hash) = metadata.root_hash() {
+                    info!(
+                        log,
+                        "Root hash {:?} when loading the manifest of checkpoint @{}",
+                        root_hash,
+                        height
+                    );
+                }
+                metadata.bundled_manifest
+            }
+            Err(err) => {
+                warn!(log, "Failed to decode {}: {}", path.display(), err);
+                None
+            }
+        }
+    }
+
     /// Reads states metadata file, returning an empty one if any errors occurs.
     ///
     /// It's OK to miss some (or all) metadata entries as it will be re-computed
@@ -2025,19 +2117,6 @@ impl StateManagerImpl {
                 Default::default()
             }
         }
-    }
-
-    fn release_lock_and_persist_metadata(
-        &self,
-        states: parking_lot::RwLockWriteGuard<SharedState>,
-    ) {
-        release_lock_and_persist_metadata(
-            &self.log,
-            &self.metrics,
-            &self.state_layout,
-            states,
-            &self.persist_metadata_guard,
-        );
     }
 
     fn latest_certified_state(
@@ -2131,12 +2210,14 @@ impl StateManagerImpl {
     }
 
     /// Populates appropriate CertificationsMetadata and StatesMetadata for a StateManager
-    /// that contains the heights from `states`. A StateMetadata for that state can also
-    /// be provided for a subnet of the heights if available.
+    /// that contains the heights from `states`, with the persisted manifests: from the states
+    /// metadata left by an earlier release (`loaded_states_metadata`), if any, else from their own
+    /// files (see `StateLayout::manifest_file`).
     fn populate_metadata(
         log: &ReplicaLogger,
         metrics: &StateManagerMetrics,
-        mut metadatas: BTreeMap<Height, StateMetadata>,
+        state_layout: &StateLayout,
+        mut loaded_states_metadata: Option<StatesMetadata>,
         states: Vec<(CheckpointLayout<ReadOnly>, ReplicatedState)>,
     ) -> PopulatedMetadata {
         let mut checkpoint_layouts_to_compute_manifest = Vec::<CheckpointLayout<ReadOnly>>::new();
@@ -2159,9 +2240,15 @@ impl StateManagerImpl {
             );
             certifications_metadata.insert(height, certification);
 
-            let metadata = metadatas.remove(&height);
-
-            let bundled_manifest = metadata.and_then(|metadata| metadata.bundled_manifest);
+            let bundled_manifest = match &mut loaded_states_metadata {
+                // The earlier release ran after any manifest file was written,
+                // so the files may describe checkpoints that it re-created at
+                // their heights.
+                Some(metadatas) => metadatas
+                    .remove(&height)
+                    .and_then(|metadata| metadata.bundled_manifest),
+                None => Self::load_manifest_file(state_layout, height, log),
+            };
 
             if bundled_manifest.is_some() {
                 states_metadata.insert(
@@ -2367,7 +2454,14 @@ impl StateManagerImpl {
             self.metrics.state_size.set(state_size_bytes);
         }
 
-        self.release_lock_and_persist_metadata(states);
+        release_lock_and_persist_manifest(
+            &self.log,
+            &self.metrics,
+            &self.state_layout,
+            states,
+            &self.persist_metadata_guard,
+            height,
+        );
 
         // Note: it might feel tempting to also set states.tip here.  We should
         // NOT do that.  We might be applying blocks and fetching states in
@@ -2424,8 +2518,6 @@ impl StateManagerImpl {
         };
 
         let mut states = self.states.write();
-
-        let number_of_checkpoints = states.states_metadata.len();
 
         // We obtain the latest certified state inside the state mutex to avoid race conditions where new certifications might arrive
         let latest_certified_height = self.latest_certified_height();
@@ -2614,12 +2706,7 @@ impl StateManagerImpl {
             self.deallocator_thread.send(Box::new(metadata_to_keep));
         }
 
-        if number_of_checkpoints != states.states_metadata.len() {
-            // We removed a checkpoint, so states_metadata needs to be updated on disk
-            self.release_lock_and_persist_metadata(states);
-        } else {
-            drop(states);
-        }
+        drop(states);
 
         #[cfg(debug_assertions)]
         {
@@ -3848,9 +3935,7 @@ impl StateManager for StateManagerImpl {
         // tip if needed.
         states.tip_height = next_tip.0;
         states.tip = Some(next_tip.1);
-        // Note: for `Full` scope, `states_metadata` has already been persisted to disk by
-        // the hash thread (under the same write lock that inserted the entry), so there is
-        // no need to persist here.
+        // For `Full` scope, the checkpoint's manifest is persisted when published.
         drop(states);
         for req in follow_up_tip_requests {
             self.tip_channel
@@ -3867,7 +3952,7 @@ impl StateManager for StateManagerImpl {
     }
 
     fn report_diverged_checkpoint(&self, height: Height) {
-        let mut states = self.states.write();
+        let _states = self.states.write();
         // Unverified checkpoints should also be considered when removing checkpoints higher than the diverged height.
         let heights = self
             .state_layout
@@ -3893,7 +3978,6 @@ impl StateManager for StateManagerImpl {
         // But the rename is atomic, and all the work past this comment is optional. If we don't
         // remove further diverged checkpoint, we crash again at the next startup but each restart
         // we do progress by removing the diverged checkpoints.
-        // The metadata part is for performance.
         for h in heights {
             if h > height {
                 info!(self.log, "Removing diverged checkpoint @{}", h);
@@ -3905,10 +3989,6 @@ impl StateManager for StateManagerImpl {
                 }
             }
         }
-
-        states.states_metadata.split_off(&height);
-
-        self.release_lock_and_persist_metadata(states);
 
         panic_with_replica_diverged_at_height(height);
     }
@@ -3941,7 +4021,6 @@ enum HashRequest {
 
 fn spawn_hash_thread(
     state_layout: StateLayout,
-    persist_metadata_guard: Arc<Mutex<()>>,
     metrics: StateManagerMetrics,
     log: ReplicaLogger,
 ) -> (JoinOnDrop<()>, Sender<HashRequest>) {
@@ -4031,7 +4110,8 @@ fn spawn_hash_thread(
                             // For checkpointing heights, insert `states_metadata` under the same
                             // write lock as `certifications_metadata`, so the two maps are always
                             // consistent. We use `or_insert` so that an existing entry (e.g.
-                            // populated by state sync) is preserved.
+                            // populated by state sync) is preserved. Its manifest is persisted
+                            // when published.
                             if let Some(state_metadata) = state_metadata {
                                 states
                                     .states_metadata
@@ -4086,20 +4166,6 @@ fn spawn_hash_thread(
                                         height,
                                     );
                                 }
-                            }
-
-                            // For checkpointing heights, persist `states_metadata` to disk while
-                            // still holding (and then releasing) the same write lock used to insert
-                            // the in-memory entry above. This keeps the persisted file in lockstep
-                            // with the in-memory state.
-                            if scope == CertificationScope::Full {
-                                release_lock_and_persist_metadata(
-                                    &log,
-                                    &metrics,
-                                    &state_layout,
-                                    states,
-                                    &persist_metadata_guard,
-                                );
                             }
                         }
                         HashRequest::Wait { sender } => {
@@ -4877,24 +4943,14 @@ pub mod testing {
         }
 
         fn purge_manifest(&mut self, height: Height) -> bool {
-            let mut guard = self.states.write();
-            let purged = match guard.states_metadata.get_mut(&height) {
+            match self.states.write().states_metadata.get_mut(&height) {
                 Some(metadata) => {
                     metadata.bundled_manifest = None;
+                    std::fs::remove_file(self.state_layout.manifest_file(height)).ok();
                     true
                 }
                 None => false,
-            };
-            if purged {
-                release_lock_and_persist_metadata(
-                    &self.log,
-                    &self.metrics,
-                    &self.state_layout,
-                    guard,
-                    &self.persist_metadata_guard,
-                );
             }
-            purged
         }
 
         fn flush_deallocation_channel(&self) {
@@ -4977,5 +5033,40 @@ pub mod testing {
                 &mut states,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ic_test_utilities_logger::with_test_replica_logger;
+    use ic_test_utilities_tmpdir::tmpdir;
+
+    #[test]
+    fn reconciling_with_the_states_metadata_removes_all_manifest_files() {
+        with_test_replica_logger(|log| {
+            let tmp = tmpdir("state_manager");
+            let metrics_registry = MetricsRegistry::new();
+            let state_layout =
+                StateLayout::try_new(log.clone(), tmp.path().to_path_buf(), &metrics_registry)
+                    .unwrap();
+            let metrics = StateManagerMetrics::new(&metrics_registry, log.clone());
+            std::fs::write(state_layout.states_metadata(), b"").unwrap();
+            std::fs::write(state_layout.manifest_file(Height::new(2)), b"stale").unwrap();
+
+            // Nothing loaded from the states metadata, e.g. for a checkpoint
+            // that the earlier release re-created without persisting its
+            // manifest.
+            reconcile_persisted_manifests(
+                &log,
+                &metrics,
+                &state_layout,
+                &StatesMetadata::default(),
+                true,
+            );
+
+            assert!(state_layout.manifest_heights().unwrap().is_empty());
+            assert!(!state_layout.states_metadata().exists());
+        });
     }
 }
