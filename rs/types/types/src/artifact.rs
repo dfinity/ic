@@ -40,6 +40,23 @@ pub trait PbArtifact: IdentifiableArtifact + Send + Sized + 'static {
         + TryInto<Self, Error = Self::PbMessageError>
         + Default;
     type PbMessageError: std::error::Error + Into<ProxyDecodeError>;
+
+    /// Checks the integrity of the content of this artifact.
+    ///
+    /// P2P runs this check on every artifact it receives and fetches the artifact again if the
+    /// check fails. Artifacts can implement it to make P2P check content that their ID doesn't
+    /// cover. By default, it checks nothing.
+    fn check_integrity(&self) -> bool {
+        true
+    }
+
+    /// The only peer that sends the artifact with the given ID, if there is one.
+    ///
+    /// P2P ignores adverts and pushes of the artifact from any other peer. By default, any peer
+    /// may send it.
+    fn sole_sender(_id: &Self::Id) -> Option<NodeId> {
+        None
+    }
 }
 
 #[derive(Eq, PartialEq, Debug)]

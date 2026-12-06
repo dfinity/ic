@@ -460,38 +460,23 @@ EOF
 }
 
 ##: generate_forum_post_nns_upgrades
-## Usage: $1 <proposal_file> (<proposal_file>...)
-## Example: $1 directory_with_new_proposals/*
-## Example: $1 proposal_1.md proposal_2.md
+## Usage: $1 <proposal_file>:<proposal_id> ...
+## Example: $1 nns-cycles-minting.md:144844 nns-registry.md:144845
 generate_forum_post_nns_upgrades() {
     if [ $# -eq 0 ]; then
         echo "No proposal files provided"
         exit 1
     fi
 
-    PROPOSAL_FILES=$(ls "$@")
+    PROPOSALS_SECTION=$(generate_forum_post_proposals_section "$@")
 
     VOTE_DATE=$(date -d "+3 days" +'%A, %B %-d, %Y' 2>/dev/null || date -v+3d +'%A, %B %-d, %Y')
 
     OUTPUT=$(
         cat <<EOF
-The NNS Team submitted the following proposals.  DFINITY plans to vote on these proposals on $VOTE_DATE.
+The NNS Team submitted the following proposals. DFINITY plans to vote on these proposals on $VOTE_DATE.
 
-TODO proposal links
-
-## Additional Notes / Breaking Changes
-
-TODO - delete if nothing relevant
-
-## Submitted Proposals
-
-$(for file in $PROPOSAL_FILES; do
-            echo "### $(nns_upgrade_proposal_canister_raw_name $file)"
-            echo '````'
-            cat $file
-            echo '````'
-            echo
-        done)
+$PROPOSALS_SECTION
 EOF
     )
 
@@ -499,42 +484,78 @@ EOF
 }
 
 ##: generate_forum_post_sns_wasm_publish
-## Usage: $1 <proposal_file> (<proposal_file>...)
-## Example: $1 directory_with_new_proposals/*
-## Example: $1 proposal_1.md proposal_2.md
+## Usage: $1 <proposal_file>:<proposal_id> ...
+## Example: $1 sns-root.md:144846 sns-governance.md:144847
 generate_forum_post_sns_wasm_publish() {
     if [ $# -eq 0 ]; then
         echo "No proposal files provided"
         exit 1
     fi
 
-    PROPOSAL_FILES=$(ls "$@")
+    PROPOSALS_SECTION=$(generate_forum_post_proposals_section "$@")
 
     VOTE_DATE=$(date -d "+3 days" +'%A, %B %-d, %Y' 2>/dev/null || date -v+3d +'%A, %B %-d, %Y')
 
     OUTPUT=$(
         cat <<EOF
-The NNS Team submitted the following proposals to publish new versions of SNS canisters to SNS-WASM.  DFINITY plans to vote on these proposals on $VOTE_DATE.
+The NNS Team submitted the following proposals to publish new versions of SNS canisters to SNS-WASM. DFINITY plans to vote on these proposals on $VOTE_DATE.
 
-TODO proposal links
-
-## Additional Notes / Breaking Changes
-
-TODO - delete if nothing relevant
-
-## Submitted Proposals
-
-$(for file in $PROPOSAL_FILES; do
-            echo "### $(sns_wasm_publish_proposal_canister_raw_name $file)"
-            echo '````'
-            cat $file
-            echo '````'
-            echo
-        done)
+$PROPOSALS_SECTION
 EOF
     )
 
     echo "$OUTPUT"
+}
+
+# Prints the "Submitted Proposals" section of a forum post: that heading,
+# followed by one subsection per proposal, in order of proposal ID. Each
+# subsection is the canister's name (as a heading), a link to the proposal, and
+# the proposal text (quoted).
+#
+# Arguments are like those of generate_forum_post_nns_upgrades.
+generate_forum_post_proposals_section() {
+    # Validate arguments.
+    local BAD_ARGS=()
+    local ARG
+    for ARG in "$@"; do
+        if [[ ! "$ARG" =~ :[0-9]+$ ]]; then
+            BAD_ARGS+=("$ARG")
+        fi
+    done
+    if [ ${#BAD_ARGS[@]} -gt 0 ]; then
+        echo >&2 "Arguments must be of the form <proposal_file>:<proposal_id> (e.g. nns-registry.md:144845), but these are not: ${BAD_ARGS[*]}"
+        return 1
+    fi
+
+    # Cram arguments into one string, one line per proposal.
+    # Sort by proposal ID.
+    local PROPOSAL_LINES
+    PROPOSAL_LINES=$(
+        for ARG in "$@"; do
+            # Print ${proposal_id} ${proposal_file_path}
+            echo "${ARG##*:} ${ARG%:*}"
+        done | sort -n
+    )
+
+    echo "## Submitted Proposals"
+    echo
+
+    # Print a subsection for each proposal.
+    # (This includes heading and link to the proposal in Dashboard.)
+    local PROPOSAL_ID PROPOSAL_FILE
+    while read -r PROPOSAL_ID PROPOSAL_FILE; do
+        local CANISTER_NAME
+        CANISTER_NAME=$(extract_canister_name_from_proposal "$PROPOSAL_FILE") || return 1
+
+        echo "### ${CANISTER_NAME}"
+        echo
+        echo "[Proposal $PROPOSAL_ID](https://dashboard.internetcomputer.org/proposal/$PROPOSAL_ID)"
+        echo
+        echo '````'
+        cat "$PROPOSAL_FILE" || return 1
+        echo '````'
+        echo
+    done <<<"$PROPOSAL_LINES"
 }
 
 #### Helper functions
@@ -640,14 +661,25 @@ proposal_field_value() {
     extract_first_markdown_link_display_name "$VALUE"
 }
 
-nns_upgrade_proposal_canister_raw_name() {
+# Prints the name of the canister that a proposal is about, e.g. "Registry".
+# The name is taken from the proposal's title (its first line), which is either
+#
+#     # Upgrade the Registry Canister to Commit ...      (NNS)
+#     # Publish SNS Governance WASM Built at Commit ...  (SNS)
+extract_canister_name_from_proposal() {
     local FILE=$1
-    cat "$FILE" | grep "# Upgrade the" | cut -d' ' -f4
-}
 
-sns_wasm_publish_proposal_canister_raw_name() {
-    local FILE=$1
-    cat "$FILE" | grep "# Publish SNS" | cut -d' ' -f4
+    local TITLE
+    TITLE=$(head -n 1 "$FILE")
+
+    if [[ "$TITLE" =~ ^"# Upgrade the "(.+)" Canister to Commit " ]] \
+        || [[ "$TITLE" =~ ^"# Publish SNS "(.+)" WASM Built at Commit " ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return
+    fi
+
+    echo >&2 "Unable to find the canister name in the title of $FILE: $TITLE"
+    return 1
 }
 #### Proposal text validators
 
@@ -706,24 +738,57 @@ _base_validate_version_wasm_sha() {
 
 #### User interaction helper for proposals
 
-confirm_submit_proposal_command() {
-    print_green "Would you like to run the following command?"
-    echo
+# Runs the given ic-admin command (which must submit a proposal), and prints the
+# ID of the new proposal.
+#
+# ic-admin's standard output repeats the whole proposal, including its payload.
+# When the payload contains a WASM, that is every byte of the WASM, one per line.
+# Therefore, this saves standard output to a file, rather than printing it.
+# ic-admin's error messages go to standard error, so they still show up.
+#
+# On success, this prints a link to the new proposal, of the form
+#
+#     https://dashboard.internetcomputer.org/proposal/123456
+#
+# In a dry run, there is no new proposal, so this line is not printed.
+submit_proposal_using_ic_admin() {
+    local IC_ADMIN_OUTPUT_FILE
+    IC_ADMIN_OUTPUT_FILE=$(mktemp -t ic-admin-output.XXXXXX)
 
-    # Preview the command.
-    first=true
-    for arg in "$@"; do
-        # Indent, except the first line.
-        if [ "$first" == false ]; then
-            echo -n '    '
-        fi
-        first=false
+    echo "Sending the proposal..."
+    if ! "$@" >"$IC_ADMIN_OUTPUT_FILE"; then
+        echo
+        echo "😬 It very much seems that the proposal was NOT submitted, because"
+        echo "ic-admin failed. See its error messages above. It could be you"
+        echo "entered the wrong PIN for your HSM. In that case, trying again"
+        echo "should work. ic-admin's standard output is in"
+        echo "    $IC_ADMIN_OUTPUT_FILE"
+        exit 1
+    fi
 
-        # Quote arguments (in case there is a space).
-        printf '%q \\\n' "$arg" \
-            | sed 's~pin=.*~pin=******~'
-    done
-    echo
+    if [ "${DRY_RUN:-false}" = true ]; then
+        print_yellow "This was just a dry run. Still, everything went ok."
+        echo "What would have been submitted is in $IC_ADMIN_OUTPUT_FILE."
+        return
+    fi
 
-    confirm
+    # Scan the output of ic-admin for the proposal ID (expected to appear as
+    # "proposal 123456").
+    local PROPOSAL_ID
+    PROPOSAL_ID=$(
+        grep -E -o 'proposal [0-9]+' "$IC_ADMIN_OUTPUT_FILE" \
+            | tail -n 1 \
+            | awk '{print $2}' \
+            || true
+    )
+
+    # Handle no proposal ID found.
+    if [ -z "$PROPOSAL_ID" ]; then
+        print_yellow "ic-admin succeeded, but its output does not contain a proposal ID."
+        echo "Look for it in $IC_ADMIN_OUTPUT_FILE."
+        return
+    fi
+
+    echo "🎉 Success!"
+    echo "https://dashboard.internetcomputer.org/proposal/$PROPOSAL_ID"
 }

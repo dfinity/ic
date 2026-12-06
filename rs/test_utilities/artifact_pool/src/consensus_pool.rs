@@ -192,6 +192,7 @@ impl TestConsensusPool {
             .expect("Failed to retreive the DKG transcripts from registry");
         let summary = get_dkg_summary_from_cup_contents(
             cup_contents.value.expect("Missing CUP contents"),
+            Height::from(0),
             subnet_id,
             &*registry_client,
             cup_contents.version,
@@ -336,9 +337,9 @@ impl TestConsensusPool {
             version: self.replica_version.clone(),
             height,
             subnet_id: self.subnet_id,
-            hash1: CryptoHashOf::new(CryptoHash(vec![1, 2, 3])),
+            hash1: CryptoHashOf::new(CryptoHash::from([1; 32])),
             signature1: BasicSigOf::new(BasicSig(vec![])),
-            hash2: CryptoHashOf::new(CryptoHash(vec![4, 5, 6])),
+            hash2: CryptoHashOf::new(CryptoHash::from([4; 32])),
             signature2: BasicSigOf::new(BasicSig(vec![])),
         }
     }
@@ -380,7 +381,7 @@ impl TestConsensusPool {
         fake_catch_up_package(CatchUpContent::new(
             HashedBlock::new(ic_types::crypto::crypto_hash, block),
             HashedRandomBeacon::new(ic_types::crypto::crypto_hash, random_beacon),
-            CryptoHashOf::from(CryptoHash(Vec::new())),
+            CryptoHashOf::from(CryptoHash::for_test()),
             None,
         ))
     }
@@ -891,8 +892,8 @@ impl ConsensusPool for TestConsensusPool {
         self.pool.build_block_chain(start_height, end)
     }
 
-    fn block_instant(&self, hash: &CryptoHashOf<Block>) -> Option<Instant> {
-        self.pool.block_instant(hash)
+    fn block_instant(&self, block: &HashedBlock) -> Option<Instant> {
+        self.pool.block_instant(block)
     }
 
     fn message_instant(&self, id: &ConsensusMessageId) -> Option<Instant> {

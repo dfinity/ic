@@ -14,7 +14,7 @@ use ic_types::{
     crypto::canister_threshold_sig::idkg::IDkgTranscript,
 };
 use more_asserts::debug_unreachable;
-use rand::RngCore;
+use rand::Rng;
 
 use super::SchedulerMetrics;
 
@@ -266,7 +266,7 @@ mod tests {
             MasterPublicKeyId::VetKd(_) => panic!("vetKD does not have pre-signatures"),
         };
         let context = SignWithThresholdContext {
-            request: RequestBuilder::new().build(),
+            request: RequestBuilder::new().build_arc(),
             args,
             derivation_path: Arc::new(vec![]),
             batch_time: UNIX_EPOCH,

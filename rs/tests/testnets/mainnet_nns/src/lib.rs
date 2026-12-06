@@ -45,15 +45,15 @@ pub const MAINNET_NODE_VM_RESOURCE_OVERRIDES: VmResourceOverrides = VmResourceOv
     boot_image_minimal_size_gibibytes: Some(ImageSizeGiB::new(192)),
     ..VmResourceOverrides::const_default()
 };
-/// Request to be deployed in `zh1` by default to be physically closer to the backup pod.
+/// Request to be deployed in `dm1` by default to be physically closer to the backup pod.
 pub fn mainnet_node_required_host_features() -> Vec<HostFeature> {
-    vec![HostFeature::DC("zh1".to_string())]
+    vec![HostFeature::DC("dm1".to_string())]
 }
 
 /// Default path to the mainnet NNS state tarball on the backup pod. Can be overridden through the
 /// NNS_STATE_ON_BACKUP_POD environment variable.
 const NNS_STATE_ON_BACKUP_POD: &str =
-    "dev@zh1-pyr07.zh1.dfinity.network:/home/dev/nns_state.tar.zst";
+    "dev@dm1-spm51.dm1.dfinity.network:/home/dev/nns_state.tar.zst";
 
 // Constants for paths used in the test environment
 const PATH_STATE_TARBALL: &str = "nns_state.tar.zst";
@@ -81,10 +81,8 @@ const MAINNET_NNS_DAPP_CANISTER_ID: &str = "qoctq-giaaa-aaaaa-aaaea-cai";
 // After switching to `Head`/`Commit` it is then advised to switch back to `Mainnet` when the
 // changes reach mainnet NNS to avoid compatibility bugs.
 
-// TODO: Turn to `Mainnet` after #11437 reaches mainnet NNS
-const IC_REPLAY_VERSION: BinaryVersion = BinaryVersion::Head;
-// TODO: Turn to `Mainnet` after #11203 reaches mainnet NNS
-const IC_RECOVERY_VERSION: BinaryVersion = BinaryVersion::Head;
+const IC_REPLAY_VERSION: BinaryVersion = BinaryVersion::Mainnet;
+const IC_RECOVERY_VERSION: BinaryVersion = BinaryVersion::Mainnet;
 #[allow(dead_code)]
 enum BinaryVersion {
     Mainnet,
@@ -491,7 +489,7 @@ fn patch_subnet_list(env: &TestEnv) {
 }
 
 fn setup_test_neuron(env: &TestEnv) -> (NeuronId, String) {
-    let neuron_identity = Ed25519KeyPair::generate(&mut rand::thread_rng());
+    let neuron_identity = Ed25519KeyPair::generate(&mut rand::rng());
     let neuron_principal = Sender::SigKeys(SigKeys::Ed25519(neuron_identity)).get_principal_id();
     let neuron_id = with_neuron_for_tests(env, neuron_principal);
     with_trusted_neurons_following_neuron_for_tests(env, neuron_id, neuron_principal);

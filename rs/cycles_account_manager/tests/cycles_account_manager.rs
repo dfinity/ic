@@ -1,7 +1,8 @@
 use ic_base_types::NumSeconds;
 use ic_config::subnet_config::{CyclesAccountManagerConfig, DEFAULT_REFERENCE_SUBNET_SIZE};
 use ic_cycles_account_manager::{
-    CyclesAccountManagerSubnetConfig, IngressInductionCost, ResourceSaturation,
+    CyclesAccountManager, CyclesAccountManagerSubnetConfig, IngressInductionCost,
+    ResourceSaturation,
 };
 use ic_interfaces::execution_environment::{CanisterOutOfCyclesError, MessageMemoryUsage};
 use ic_limits::SMALL_APP_SUBNET_MAX_SIZE;
@@ -24,15 +25,18 @@ use ic_test_utilities_types::{
 };
 use ic_types::{
     ComputeAllocation, MemoryAllocation, NumBytes, NumInstructions,
-    messages::{SignedIngress, extract_effective_canister_id},
+    messages::{
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, Payload as ResponsePayload, SignedIngress,
+        extract_effective_canister_id,
+    },
     time::{CoarseTime, UNIX_EPOCH},
 };
 use ic_types_cycles::{
-    CanisterCyclesCostSchedule, CompoundCycles, Cycles, Instructions, Memory, NominalCycles,
-    NominalCyclesTesting, Uninstall,
+    CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, Instructions, Memory,
+    NominalCycles, NominalCyclesTesting, Uninstall,
 };
 use prometheus::IntCounter;
-use std::{convert::TryFrom, time::Duration};
+use std::{cmp::Ordering, convert::TryFrom, time::Duration};
 
 const WASM_EXECUTION_MODE: WasmExecutionMode = WasmExecutionMode::Wasm32;
 
@@ -381,6 +385,407 @@ fn verify_no_cycles_charged_for_message_execution_on_free_schedule() {
         &no_op_logger(),
     );
     assert_eq!(system_state.balance(), initial_balance);
+}
+
+/// The instruction limit used by the response execution tests below. The
+/// prepayment for a response execution covers exactly this many instructions.
+const RESPONSE_EXECUTION_INSTRUCTION_LIMIT: NumInstructions = NumInstructions::new(1_000_000_000);
+
+/// A cost schedule and a Wasm execution mode, as in effect at one point in time.
+#[derive(Copy, Clone, Debug)]
+struct ResponseExecutionSetting {
+    cost_schedule: CanisterCyclesCostSchedule,
+    wasm_execution_mode: WasmExecutionMode,
+}
+
+const NORMAL_WASM32: ResponseExecutionSetting = ResponseExecutionSetting {
+    cost_schedule: CanisterCyclesCostSchedule::Normal,
+    wasm_execution_mode: WasmExecutionMode::Wasm32,
+};
+const NORMAL_WASM64: ResponseExecutionSetting = ResponseExecutionSetting {
+    cost_schedule: CanisterCyclesCostSchedule::Normal,
+    wasm_execution_mode: WasmExecutionMode::Wasm64,
+};
+const FREE_WASM32: ResponseExecutionSetting = ResponseExecutionSetting {
+    cost_schedule: CanisterCyclesCostSchedule::Free,
+    wasm_execution_mode: WasmExecutionMode::Wasm32,
+};
+const FREE_WASM64: ResponseExecutionSetting = ResponseExecutionSetting {
+    cost_schedule: CanisterCyclesCostSchedule::Free,
+    wasm_execution_mode: WasmExecutionMode::Wasm64,
+};
+
+/// All the settings a canister can be in.
+const RESPONSE_EXECUTION_SETTINGS: [ResponseExecutionSetting; 4] =
+    [NORMAL_WASM32, NORMAL_WASM64, FREE_WASM32, FREE_WASM64];
+
+/// Every combination of the cost schedule and the Wasm execution mode a canister
+/// had when it performed a call (and hence prepaid for the response execution)
+/// with the ones in effect when the response arrives.
+///
+/// The Wasm execution modes differ whenever the canister is upgraded across the
+/// call. The cost schedules differ only if the cost schedule of the canister's
+/// subnet changed across the call, which no proposal does today, though the
+/// registry does not enforce that a canister migration keeps it either. The
+/// accounting must not depend on it: it settles the prepayment recorded in the
+/// callback, which carries the cost schedule in effect at the call, against a
+/// requirement derived from the cost schedule in effect at the response.
+fn response_execution_settings() -> Vec<(ResponseExecutionSetting, ResponseExecutionSetting)> {
+    RESPONSE_EXECUTION_SETTINGS
+        .into_iter()
+        .flat_map(|at_call| {
+            RESPONSE_EXECUTION_SETTINGS
+                .into_iter()
+                .map(move |at_response| (at_call, at_response))
+        })
+        .collect()
+}
+
+fn cycles_account_manager() -> CyclesAccountManager {
+    CyclesAccountManagerBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .with_max_num_instructions(RESPONSE_EXECUTION_INSTRUCTION_LIMIT)
+        .build()
+}
+
+fn subnet_cycles_config(
+    cost_schedule: CanisterCyclesCostSchedule,
+) -> CyclesAccountManagerSubnetConfig {
+    CyclesAccountManagerSubnetConfig::new(
+        SMALL_APP_SUBNET_MAX_SIZE,
+        cost_schedule,
+        DEFAULT_REFERENCE_SUBNET_SIZE,
+    )
+}
+
+/// The consumed cycles of the given use case.
+fn consumed_cycles(system_state: &SystemState, use_case: CyclesUseCase) -> NominalCycles {
+    system_state
+        .canister_metrics()
+        .consumed_cycles_by_use_cases_monotonic()
+        .get(&use_case)
+        .copied()
+        .unwrap_or_else(NominalCycles::zero)
+}
+
+fn consumed_cycles_for_instructions(system_state: &SystemState) -> NominalCycles {
+    consumed_cycles(system_state, CyclesUseCase::Instructions)
+}
+
+/// A canister whose cost schedule or Wasm execution mode changed across a call
+/// pays for its response execution, and has that execution reported in the
+/// consumed cycles metrics, exactly as if it had performed the call under the cost
+/// schedule and in the Wasm execution mode in which the response is executed.
+///
+/// Checked at the two points of the prepay, adjust and refund sequence at which
+/// the cycles the canister has paid are determined: right after the adjustment,
+/// where it must have paid the prepayment required at response time in both its
+/// real and its nominal part, and after the cycles for the instructions the
+/// callback did not execute are refunded, where it must have paid for the
+/// instructions it did execute.
+///
+/// The canister starts out with just enough cycles to cover the larger of the
+/// prepayment and the requirement, so that it has none to spare once it prepaid
+/// and the adjustment withdrew the cycles missing from the prepayment, if any.
+/// The adjustment withdraws `required - prepaid`, which saturates part by part,
+/// without comparing the two first; any other withdrawal, in particular one
+/// attempted where the prepayment covers the requirement in the real part, fails
+/// here for lack of cycles instead of going unnoticed.
+#[test]
+fn response_execution_cycles_match_response_execution_setting() {
+    const EXECUTED_INSTRUCTIONS: NumInstructions = NumInstructions::new(1_000_000);
+
+    for (at_call, at_response) in response_execution_settings() {
+        let cycles_account_manager = cycles_account_manager();
+        let config_at_call = subnet_cycles_config(at_call.cost_schedule);
+        let config_at_response = subnet_cycles_config(at_response.cost_schedule);
+        let context = format!("{at_call:?} at call, {at_response:?} at response");
+
+        // When the call was performed, the canister prepaid for executing the
+        // response under the cost schedule and in the Wasm execution mode in
+        // effect at that time. Now that the response has arrived, the prepayment
+        // is adjusted to the cost schedule and the Wasm execution mode in effect
+        // by now.
+        let prepaid = cycles_account_manager
+            .prepayment_for_response_execution(config_at_call, at_call.wasm_execution_mode);
+        let required = cycles_account_manager
+            .prepayment_for_response_execution(config_at_response, at_response.wasm_execution_mode);
+
+        // Once the canister has paid the prepayment, its balance covers exactly the
+        // cycles missing from it, if any, so that any withdrawal beyond those fails.
+        let mut system_state = SystemStateBuilder::new()
+            .initial_cycles(prepaid.real().max(required.real()))
+            .build();
+        let initial_balance = system_state.balance();
+        system_state.consume_cycles(prepaid);
+
+        let adjusted = cycles_account_manager
+            .adjust_prepayment_for_response_execution(
+                &mut system_state,
+                prepaid,
+                config_at_response,
+                at_response.wasm_execution_mode,
+                false,
+            )
+            .unwrap();
+
+        assert_eq!(adjusted, required, "unexpected prepayment for {context}");
+        // Whichever prepayment the canister made, it has now paid the adjusted one:
+        // the missing cycles were withdrawn or the excess ones were refunded.
+        assert_eq!(
+            system_state.balance() + required.real(),
+            initial_balance,
+            "unexpected balance after the adjustment for {context}"
+        );
+        // The prepayment does not count as consumed until it is refunded, i.e. not
+        // yet.
+        assert_eq!(
+            consumed_cycles_for_instructions(&system_state),
+            NominalCycles::zero(),
+            "unexpected consumed cycles after the adjustment for {context}"
+        );
+
+        // Refund the cycles for the instructions the callback did not execute.
+        let no_op_counter: IntCounter = IntCounter::new("no_op", "no_op").unwrap();
+        cycles_account_manager.refund_unused_execution_cycles(
+            &mut system_state,
+            RESPONSE_EXECUTION_INSTRUCTION_LIMIT - EXECUTED_INSTRUCTIONS,
+            RESPONSE_EXECUTION_INSTRUCTION_LIMIT,
+            adjusted,
+            &no_op_counter,
+            config_at_response,
+            at_response.wasm_execution_mode,
+            &no_op_logger(),
+        );
+
+        // The canister is charged, and reported to have consumed, the fixed
+        // per-message execution fee plus the cost of the instructions it executed
+        // in the Wasm execution mode it executed them in.
+        let expected = cycles_account_manager.execution_cost(
+            EXECUTED_INSTRUCTIONS,
+            config_at_response,
+            at_response.wasm_execution_mode,
+        );
+        assert_eq!(
+            system_state.balance() + expected.real(),
+            initial_balance,
+            "unexpected balance after the refund for {context}"
+        );
+        assert_eq!(
+            consumed_cycles_for_instructions(&system_state),
+            expected.nominal(),
+            "unexpected consumed cycles after the refund for {context}"
+        );
+    }
+}
+
+/// If the canister's balance does not cover the cycles missing from the
+/// prepayment, then the adjustment fails and leaves the canister state unchanged:
+/// neither the balance nor the consumed cycles metrics move. That is a requirement
+/// of `adjust_prepayment_for_response_execution` which its callers rely on.
+///
+/// In the second setting below the prepayment falls short of the requirement in
+/// the real part while exceeding it in the nominal one, i.e. the shortfall is
+/// mixed: the adjustment still fails on the real part and leaves the state
+/// unchanged.
+#[test]
+fn adjust_prepayment_for_response_execution_leaves_state_unchanged_on_failure() {
+    // The third component is the direction of the nominal part of the prepayment
+    // relative to the nominal part of the requirement.
+    const SETTINGS: [(ResponseExecutionSetting, ResponseExecutionSetting, Ordering); 2] = [
+        // Prepaid in the cheaper Wasm execution mode, so that the requirement in
+        // the more expensive one exceeds the prepayment in both parts.
+        (NORMAL_WASM32, NORMAL_WASM64, Ordering::Less),
+        // Prepaid under the free cost schedule, so that the requirement exceeds the
+        // prepayment in the real part; prepaid in the more expensive Wasm execution
+        // mode, so that the prepayment exceeds the requirement in the nominal part.
+        (FREE_WASM64, NORMAL_WASM32, Ordering::Greater),
+    ];
+
+    for (at_call, at_response, nominal_direction) in SETTINGS {
+        let cycles_account_manager = cycles_account_manager();
+        let config_at_call = subnet_cycles_config(at_call.cost_schedule);
+        let config_at_response = subnet_cycles_config(at_response.cost_schedule);
+        let context = format!("{at_call:?} at call, {at_response:?} at response");
+
+        let prepaid = cycles_account_manager
+            .prepayment_for_response_execution(config_at_call, at_call.wasm_execution_mode);
+        let required = cycles_account_manager
+            .prepayment_for_response_execution(config_at_response, at_response.wasm_execution_mode);
+        let missing = required.real() - prepaid.real();
+        assert!(missing > Cycles::zero(), "nothing missing for {context}");
+        assert_eq!(
+            prepaid.nominal().cmp(&required.nominal()),
+            nominal_direction,
+            "unexpected direction of the nominal part for {context}"
+        );
+
+        // Once the canister has paid the prepayment, its balance covers all but one
+        // cycle of the cycles missing from it.
+        let balance = missing - Cycles::new(1);
+        let mut system_state = SystemStateBuilder::new()
+            .initial_cycles(balance + prepaid.real())
+            .build();
+        system_state.consume_cycles(prepaid);
+        assert_eq!(system_state.balance(), balance);
+        let consumed_before = consumed_cycles_for_instructions(&system_state);
+
+        let err = cycles_account_manager
+            .adjust_prepayment_for_response_execution(
+                &mut system_state,
+                prepaid,
+                config_at_response,
+                at_response.wasm_execution_mode,
+                false,
+            )
+            .unwrap_err();
+
+        assert_eq!(err.requested, missing, "unexpected shortfall for {context}");
+        assert_eq!(
+            system_state.balance(),
+            balance,
+            "unexpected balance for {context}"
+        );
+        assert_eq!(
+            consumed_cycles_for_instructions(&system_state),
+            consumed_before,
+            "unexpected consumed cycles for {context}"
+        );
+    }
+}
+
+/// A response whose callback is not executed at all costs the fixed per-message
+/// execution fee only, no matter what the cost schedule and the Wasm execution
+/// mode were when the cycles were prepaid and what they are when the response
+/// arrives.
+///
+/// The prepayment is never topped up here, so the canister is charged at most what
+/// it prepaid: a canister whose subnet switched from the free to the normal cost
+/// schedule across the call prepaid nothing real and hence pays nothing real.
+#[test]
+fn settle_prepayment_for_unexecuted_response_charges_only_the_base_fee() {
+    for (at_call, at_response) in response_execution_settings() {
+        let cycles_account_manager = cycles_account_manager();
+        let config_at_call = subnet_cycles_config(at_call.cost_schedule);
+        let config_at_response = subnet_cycles_config(at_response.cost_schedule);
+        let context = format!("{at_call:?} at call, {at_response:?} at response");
+        let mut system_state = SystemStateBuilder::new().build();
+        let balance_before = system_state.balance();
+
+        let prepaid = cycles_account_manager
+            .prepayment_for_response_execution(config_at_call, at_call.wasm_execution_mode);
+        system_state.consume_cycles(prepaid);
+
+        cycles_account_manager.settle_prepayment_for_unexecuted_response(
+            &mut system_state,
+            prepaid,
+            config_at_response,
+            at_response.wasm_execution_mode,
+        );
+
+        // No instructions were executed, hence only the fixed per-message
+        // execution fee is due; the rest of the prepayment is refunded. The
+        // canister is charged at most what it prepaid, in each of the two parts.
+        let base_fee = cycles_account_manager.execution_cost(
+            NumInstructions::from(0),
+            config_at_response,
+            at_response.wasm_execution_mode,
+        );
+        let charged = prepaid.component_wise_min(base_fee);
+        assert_eq!(
+            system_state.balance() + charged.real(),
+            balance_before,
+            "unexpected balance for {context}"
+        );
+        assert_eq!(
+            consumed_cycles_for_instructions(&system_state),
+            charged.nominal(),
+            "unexpected consumed cycles for {context}"
+        );
+    }
+}
+
+/// The cycles prepaid for transmitting a response are settled by refunding the part
+/// of the prepayment that the transmission did not cost. That path never tops up the
+/// prepayment either: the refund is `prepaid - cost`, which saturates part by part,
+/// so the refund never exceeds the prepayment, as `refund_cycles` requires, and the
+/// canister is charged at most what it prepaid in each of the two parts.
+///
+/// Checked for every combination of the cost schedule at the call with the one at the
+/// response: the canister pays the real transmission cost capped at what it prepaid,
+/// i.e. nothing at all if either of the two schedules is the free one, while the
+/// consumed cycles metrics report the nominal transmission cost, which does not
+/// depend on the cost schedule. The Wasm execution mode plays no role here, since the
+/// transmission fees do not depend on it.
+#[test]
+fn response_transmission_refund_never_exceeds_the_prepayment() {
+    const COST_SCHEDULES: [CanisterCyclesCostSchedule; 2] = [
+        CanisterCyclesCostSchedule::Normal,
+        CanisterCyclesCostSchedule::Free,
+    ];
+    let response_sizes = [
+        NumBytes::new(0),
+        NumBytes::new(1_024),
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES,
+    ];
+
+    for at_call in COST_SCHEDULES {
+        for at_response in COST_SCHEDULES {
+            for response_size in response_sizes {
+                let cycles_account_manager = cycles_account_manager();
+                let config_at_call = subnet_cycles_config(at_call);
+                let config_at_response = subnet_cycles_config(at_response);
+                let context = format!(
+                    "{at_call:?} at call, {at_response:?} at response, {response_size} bytes"
+                );
+
+                // The canister prepaid for transmitting a response of the maximum
+                // size under the cost schedule in effect when it performed the call.
+                let prepaid =
+                    cycles_account_manager.prepayment_for_response_transmission(config_at_call);
+                let mut system_state = SystemStateBuilder::new()
+                    .initial_cycles(prepaid.real())
+                    .build();
+                let initial_balance = system_state.balance();
+                system_state.consume_cycles(prepaid);
+
+                let response = ResponsePayload::Data(vec![0; response_size.get() as usize]);
+                let no_op_counter: IntCounter = IntCounter::new("no_op", "no_op").unwrap();
+                let refund = cycles_account_manager.refund_for_response_transmission(
+                    &no_op_logger(),
+                    &no_op_counter,
+                    &response,
+                    prepaid,
+                    config_at_response,
+                );
+                // Fails the debug assertions of `refund_cycles` were the refund to
+                // exceed the prepayment in either of the two parts.
+                system_state.refund_cycles(prepaid, refund);
+
+                let cost = cycles_account_manager
+                    .xnet_call_bytes_transmitted_fee(response_size, config_at_response);
+                let charged = prepaid.component_wise_min(cost);
+                assert_eq!(
+                    system_state.balance() + charged.real(),
+                    initial_balance,
+                    "unexpected balance for {context}"
+                );
+                assert_eq!(
+                    consumed_cycles(&system_state, CyclesUseCase::RequestAndResponseTransmission),
+                    charged.nominal(),
+                    "unexpected consumed cycles for {context}"
+                );
+                // The nominal parts do not depend on the cost schedule, so the
+                // reported amount is the nominal transmission cost whatever the cost
+                // schedules at the call and at the response are.
+                assert_eq!(
+                    charged.nominal(),
+                    cost.nominal(),
+                    "unexpected nominal charge for {context}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1067,15 +1472,18 @@ fn do_not_withdraw_cycles_for_execution_free_schedule() {
     );
 }
 
+/// Prepaying for execution takes the cycles out of the balance, but they only count
+/// as consumed once the refund is known.
 #[test]
-fn withdraw_execution_cycles_consumes_cycles() {
+fn prepay_execution_cycles_does_not_consume_cycles_yet() {
     let cost_schedule = CanisterCyclesCostSchedule::Normal;
     let mut system_state = SystemStateBuilder::new().build();
     let cycles_account_manager = CyclesAccountManagerBuilder::new()
         .with_subnet_type(SubnetType::Application)
         .build();
 
-    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles();
+    let balance_before = system_state.balance();
+    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles_monotonic();
     cycles_account_manager
         .prepay_execution_cycles(
             &mut system_state,
@@ -1092,8 +1500,9 @@ fn withdraw_execution_cycles_consumes_cycles() {
             WASM_EXECUTION_MODE,
         )
         .unwrap();
-    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles();
-    assert!(consumed_cycles_before < consumed_cycles_after);
+    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles_monotonic();
+    assert!(system_state.balance() < balance_before);
+    assert_eq!(consumed_cycles_before, consumed_cycles_after);
 }
 
 #[test]
@@ -1104,7 +1513,7 @@ fn withdraw_for_transfer_does_not_consume_cycles() {
         .with_subnet_type(SubnetType::Application)
         .build();
     let mut balance = Cycles::new(5_000_000_000_000);
-    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles();
+    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles_monotonic();
     cycles_account_manager
         .withdraw_cycles_for_transfer(
             system_state.canister_id(),
@@ -1124,7 +1533,7 @@ fn withdraw_for_transfer_does_not_consume_cycles() {
             false,
         )
         .unwrap();
-    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles();
+    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles_monotonic();
 
     // Cycles are not consumed
     assert_eq!(consumed_cycles_before, consumed_cycles_after);
@@ -1138,7 +1547,7 @@ fn consume_cycles_updates_consumed_cycles() {
         .with_subnet_type(SubnetType::Application)
         .build();
 
-    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles();
+    let consumed_cycles_before = system_state.canister_metrics().consumed_cycles_monotonic();
     cycles_account_manager
         .consume_cycles(
             &mut system_state,
@@ -1153,7 +1562,7 @@ fn consume_cycles_updates_consumed_cycles() {
             false,
         )
         .unwrap();
-    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles();
+    let consumed_cycles_after = system_state.canister_metrics().consumed_cycles_monotonic();
 
     assert_eq!(
         consumed_cycles_after - consumed_cycles_before,

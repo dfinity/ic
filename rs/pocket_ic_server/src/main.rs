@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Write;
 use std::io::{self, Error};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,7 +66,7 @@ static MAINNET_ROUTING_TABLE: &[u8] = include_bytes!(env!("MAINNET_ROUTING_TABLE
 
 #[derive(Parser)]
 #[clap(name = "pocket-ic-server")]
-#[clap(version = "16.0.0")]
+#[clap(version = "16.1.0")]
 struct Args {
     /// The IP address to which the PocketIC server should bind (defaults to 127.0.0.1)
     #[clap(long, short)]
@@ -379,6 +380,7 @@ async fn start(runtime: Arc<Runtime>) {
 
     let main_task = tokio::spawn(async move {
         axum_server::from_tcp(listener)
+            .unwrap()
             .handle(axum_handle)
             .serve(router)
             .await
@@ -400,7 +402,7 @@ async fn start(runtime: Arc<Runtime>) {
 
 async fn terminate(
     app_state: AppState,
-    shutdown_handle: axum_server::Handle,
+    shutdown_handle: axum_server::Handle<SocketAddr>,
     port_file_path: Option<PathBuf>,
 ) {
     debug!("The PocketIC server will terminate");
@@ -510,7 +512,7 @@ impl Drop for PendingGuard {
             .unwrap()
             .as_nanos() as u64;
         self.min_alive_until
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |min_alive_until| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |min_alive_until| {
                 Some(max(min_alive_until, alive_until))
             })
             .unwrap();

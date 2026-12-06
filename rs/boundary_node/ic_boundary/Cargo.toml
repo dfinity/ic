@@ -19,7 +19,7 @@ axum-extra = { workspace = true }
 bytes = { workspace = true }
 candid = { workspace = true }
 clap = { workspace = true }
-dashmap = "6.1.0"
+dashmap = "6.2.1"
 derive-new = { workspace = true }
 ethnum = { workspace = true }
 futures-util = { workspace = true }
@@ -33,7 +33,6 @@ ic-certification-test-utils = { path = "../../certification/test-utils" }
 ic-config = { path = "../../config" }
 ic-crypto = { path = "../../crypto" }
 ic-crypto-tree-hash = { path = "../../crypto/tree_hash" }
-ic-crypto-utils-basic-sig = { path = "../../crypto/utils/basic_sig" }
 ic-crypto-utils-threshold-sig-der = { path = "../../crypto/utils/threshold_sig_der" }
 ic-crypto-utils-tls = { path = "../../crypto/utils/tls" }
 ic-ed25519 = { path = "../../../packages/ic-ed25519" }
@@ -53,13 +52,13 @@ ic-registry-subnet-type = { path = "../../registry/subnet_type" }
 ic-types = { path = "../../types/types" }
 ipnet = { workspace = true }
 lazy_static = { workspace = true }
-maxminddb = "0.29"
+maxminddb = "0.32"
 mockall = { workspace = true }
 moka = { version = "0.12.15", features = ["sync"] }
 nftables = { workspace = true }
 nix = { workspace = true }
-rand = { workspace = true }
-ratelimit = "0.9.1"
+rand = { workspace = true, features = ["thread_rng"] }
+ratelimit = "0.10.1"
 rate-limits-api = { path = "../rate_limits/api" }
 salt-sharing-api = { path = "../salt_sharing/api" }
 regex = { workspace = true }
@@ -90,4 +89,4 @@ x509-parser = { workspace = true }
 ic-test-utilities-types = { path = "../../test_utilities/types" }
 indoc = { workspace = true }
 tempfile = { workspace = true }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"

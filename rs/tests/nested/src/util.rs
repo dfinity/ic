@@ -125,7 +125,7 @@ pub fn get_elected_guestos_versions(topology: &TopologySnapshot) -> Vec<String> 
         .replica_version_records()
         .unwrap()
         .into_iter()
-        .map(|(k, _)| k)
+        .map(|v| v.replica_version_id)
         .collect()
 }
 
@@ -326,7 +326,7 @@ pub fn try_logging_guestos_diagnostics(host: &NestedVm, logger: &Logger) {
     info!(logger, "GuestOS console logs...");
     execute_and_log(
         host,
-        "sudo tail -n 200 /var/log/libvirt/qemu/guestos-serial.log",
+        "sudo tail -n 200 /var/log/libvirt/qemu/guestos-serial*.log",
     );
 
     match host.get_guest_ssh() {

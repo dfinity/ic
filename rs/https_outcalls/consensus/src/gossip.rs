@@ -108,10 +108,10 @@ mod tests {
 
     fn request_context() -> CanisterHttpRequestContext {
         CanisterHttpRequestContext {
-            request: RequestBuilder::new().build(),
+            request: RequestBuilder::new().build_arc(),
             url: String::new(),
             max_response_bytes: None,
-            headers: vec![],
+            headers: Arc::new(vec![]),
             body: None,
             http_method: CanisterHttpMethod::GET,
             transform: None,
@@ -130,7 +130,7 @@ mod tests {
             content: CanisterHttpResponseReceipt {
                 metadata: CanisterHttpResponseMetadata {
                     id: callback_id,
-                    content_hash: CryptoHashOf::new(CryptoHash(vec![])),
+                    content_hash: CryptoHashOf::new(CryptoHash::for_test()),
                     content_size: 0,
                     is_reject: false,
                     replica_version: test_replica_version(),

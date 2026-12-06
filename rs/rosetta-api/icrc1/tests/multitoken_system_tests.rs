@@ -10,7 +10,7 @@ use ic_agent::Identity;
 use ic_agent::identity::BasicIdentity;
 use ic_base_types::CanisterId;
 use ic_base_types::PrincipalId;
-use ic_icrc_rosetta::common::constants::STATUS_COMPLETED;
+use ic_icrc_rosetta::common::constants::{API_VERSION, NODE_VERSION, STATUS_COMPLETED};
 use ic_icrc_rosetta::common::types::Error;
 use ic_icrc_rosetta::common::types::OperationType;
 use ic_icrc_rosetta::common::utils::utils::icrc1_rosetta_block_to_rosetta_core_transaction;
@@ -835,7 +835,7 @@ fn test_blocks() {
                             });
 
                             assert_eq!(
-                                hex::encode(block.clone().get_block_hash().clone()),
+                                hex::encode(block.clone().get_block_hash()),
                                 expected_block_response
                                     .clone()
                                     .block
@@ -848,9 +848,7 @@ fn test_blocks() {
                                 .block(
                                     icrc1_ledgers[0].network_identifier().clone(),
                                     PartialBlockIdentifier {
-                                        hash: Some(hex::encode(
-                                            block.clone().get_block_hash().clone(),
-                                        )),
+                                        hash: Some(hex::encode(block.clone().get_block_hash())),
                                         index: Some(block.index),
                                     },
                                 )
@@ -999,7 +997,7 @@ fn test_block_transaction() {
                                 });
 
                             assert_eq!(
-                                hex::encode(block.clone().get_transaction_hash().clone()),
+                                hex::encode(block.clone().get_transaction_hash()),
                                 expected_block_transaction_response
                                     .clone()
                                     .transaction
@@ -1020,12 +1018,10 @@ fn test_block_transaction() {
                                     icrc1_ledgers[0].network_identifier(),
                                     BlockIdentifier {
                                         index: block.index,
-                                        hash: hex::encode(block.clone().get_block_hash().clone()),
+                                        hash: hex::encode(block.clone().get_block_hash()),
                                     },
                                     TransactionIdentifier {
-                                        hash: hex::encode(
-                                            block.clone().get_transaction_hash().clone(),
-                                        ),
+                                        hash: hex::encode(block.clone().get_transaction_hash()),
                                     },
                                 )
                                 .await
@@ -1041,14 +1037,10 @@ fn test_block_transaction() {
                                         icrc1_ledgers[0].network_identifier(),
                                         BlockIdentifier {
                                             index: u64::MAX,
-                                            hash: hex::encode(
-                                                block.clone().get_block_hash().clone()
-                                            ),
+                                            hash: hex::encode(block.clone().get_block_hash()),
                                         },
                                         TransactionIdentifier {
-                                            hash: hex::encode(
-                                                block.clone().get_transaction_hash().clone()
-                                            )
+                                            hash: hex::encode(block.clone().get_transaction_hash())
                                         }
                                     )
                                     .await
@@ -1157,6 +1149,8 @@ fn test_network_options() {
             .await
             .expect("Unable to call network_options");
 
+        assert_eq!(network_options.version.rosetta_version, API_VERSION);
+        assert_eq!(network_options.version.node_version, NODE_VERSION);
         assert_eq!(
             network_options.allow.operation_statuses,
             vec![OperationStatus::new("COMPLETED".to_string(), true)]
@@ -1167,7 +1161,7 @@ fn test_network_options() {
                 .map(|op| op.to_string())
                 .collect::<Vec<String>>()
         );
-        assert_eq!(network_options.allow.errors.len(), 13);
+        assert_eq!(network_options.allow.errors.len(), 14);
         assert!(network_options.allow.historical_balance_lookup);
     });
 }
@@ -1262,38 +1256,17 @@ fn test_network_status() {
                         );
 
                         assert_eq!(
-                            hex::encode(
-                                rosetta_blocks
-                                    .first()
-                                    .unwrap()
-                                    .clone()
-                                    .get_block_hash()
-                                    .clone()
-                            ),
+                            hex::encode(rosetta_blocks.first().unwrap().clone().get_block_hash()),
                             rosetta_response.genesis_block_identifier.hash,
                             "Genesis block hashes do not match"
                         );
                         assert_eq!(
-                            hex::encode(
-                                rosetta_blocks
-                                    .last()
-                                    .unwrap()
-                                    .clone()
-                                    .get_block_hash()
-                                    .clone()
-                            ),
+                            hex::encode(rosetta_blocks.last().unwrap().clone().get_block_hash()),
                             rosetta_response.current_block_identifier.hash,
                             "Current block hashes do not match"
                         );
                         assert_eq!(
-                            hex::encode(
-                                rosetta_blocks
-                                    .first()
-                                    .unwrap()
-                                    .clone()
-                                    .get_block_hash()
-                                    .clone()
-                            ),
+                            hex::encode(rosetta_blocks.first().unwrap().clone().get_block_hash()),
                             rosetta_response.oldest_block_identifier.unwrap().hash,
                             "Genesis block hashes do not match"
                         );
@@ -2102,6 +2075,148 @@ fn test_rosetta_client_construction_api_flow() {
         assert_eq!(
             current_balance,
             balance_before_approve - Nat::from(DEFAULT_TRANSFER_FEE)
+        );
+    });
+}
+
+/// A transaction built for one ledger is refused under the network of another, so that it can be
+/// neither reviewed nor submitted as a transaction in the other ledger's token.
+#[test]
+fn test_construction_api_rejects_transaction_for_another_ledger() {
+    let sender_keypair = Secp256k1KeyPair::generate(0);
+    let sender = sender_keypair.generate_principal_id().unwrap().0;
+    let spender = Secp256k1KeyPair::generate(1)
+        .generate_principal_id()
+        .unwrap()
+        .0;
+    let rt = Runtime::new().unwrap();
+    let decoy_ledger_builder = Icrc1LedgerBuilder::new(*TEST_LEDGER_CANISTER_ID)
+        .with_symbol("DECOY")
+        .with_initial_balance(sender, 1_000_000_000_000_u64);
+    let valuable_ledger_builder = Icrc1LedgerBuilder::new(*TEST_LEDGER_CANISTER_ID_OTHER)
+        .with_symbol("VALUABLE")
+        .with_initial_balance(sender, 1_000_000_000_000_u64);
+    let setup = Setup::builder()
+        .add_icrc1_ledger_builder(decoy_ledger_builder)
+        .add_icrc1_ledger_builder(valuable_ledger_builder)
+        .build(&rt);
+
+    let decoy_rosetta_builder =
+        RosettaLedgerTestingEnvironmentBuilder::new(&setup.icrc1_ledgers[0], setup.port)
+            .with_icrc1_symbol("DECOY".to_string());
+    let valuable_rosetta_builder =
+        RosettaLedgerTestingEnvironmentBuilder::new(&setup.icrc1_ledgers[1], setup.port)
+            .with_icrc1_symbol("VALUABLE".to_string());
+
+    rt.block_on(async {
+        let env = RosettaTestingEnvironmentBuilder::new(false, setup.port)
+            .add_rosetta_ledger_testing_env_builder(decoy_rosetta_builder)
+            .add_rosetta_ledger_testing_env_builder(valuable_rosetta_builder)
+            .build()
+            .await;
+        let client = &env.rosetta_client;
+        let decoy_network = env.rosetta_ledger_testing_envs[0]
+            .network_identifier
+            .clone();
+        let valuable_network = env.rosetta_ledger_testing_envs[1]
+            .network_identifier
+            .clone();
+        wait_for_rosetta_block(client, decoy_network.clone(), 0).await;
+        wait_for_rosetta_block(client, valuable_network.clone(), 0).await;
+
+        fn assert_other_ledger_error<T: std::fmt::Debug>(result: Result<T, Error>) {
+            let err = result.unwrap_err();
+            assert!(
+                format!("{err:?}").contains("not the ledger"),
+                "unexpected error: {err:?}"
+            );
+        }
+
+        // An unlimited approval on the valuable ledger.
+        let operations = client
+            .build_approve_operations(
+                &sender_keypair,
+                None,
+                spender.into(),
+                Nat::from(u64::MAX),
+                None,
+                valuable_network.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        let payloads = client
+            .construction_payloads(
+                valuable_network.clone(),
+                operations,
+                Some(vec![(&sender_keypair).into()]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Under its own network the transaction is described in the valuable ledger's token.
+        let parsed = client
+            .construction_parse(
+                valuable_network.clone(),
+                payloads.unsigned_transaction.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(parsed.operations.iter().all(|operation| {
+            operation
+                .amount
+                .as_ref()
+                .is_none_or(|amount| amount.currency.symbol == "VALUABLE")
+        }));
+
+        // Under the decoy's network it is refused rather than described in the decoy's token.
+        assert_other_ledger_error(
+            client
+                .construction_parse(
+                    decoy_network.clone(),
+                    payloads.unsigned_transaction.clone(),
+                    false,
+                )
+                .await,
+        );
+
+        let signatures =
+            RosettaClient::sign_transaction(&sender_keypair, payloads.clone()).unwrap();
+        assert_other_ledger_error(
+            client
+                .construction_combine(
+                    decoy_network.clone(),
+                    payloads.unsigned_transaction.clone(),
+                    signatures.clone(),
+                )
+                .await,
+        );
+        let signed_transaction = client
+            .construction_combine(
+                valuable_network.clone(),
+                payloads.unsigned_transaction,
+                signatures,
+            )
+            .await
+            .unwrap()
+            .signed_transaction;
+
+        assert_other_ledger_error(
+            client
+                .construction_parse(decoy_network.clone(), signed_transaction.clone(), true)
+                .await,
+        );
+        assert_other_ledger_error(
+            client
+                .construction_hash(decoy_network.clone(), signed_transaction.clone())
+                .await,
+        );
+        assert_other_ledger_error(
+            client
+                .construction_submit(decoy_network, signed_transaction)
+                .await,
         );
     });
 }

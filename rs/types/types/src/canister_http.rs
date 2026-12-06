@@ -46,7 +46,7 @@ use crate::{
     artifact::{CanisterHttpResponseId, IdentifiableArtifact, PbArtifact},
     consensus::get_faults_tolerated,
     crypto::{BasicSigOf, CryptoHashOf},
-    messages::{CallbackId, RejectContext, Request},
+    messages::{CallbackId, NO_DEADLINE, RejectContext, Request},
     node_id_into_protobuf, node_id_try_from_protobuf,
     signature::*,
 };
@@ -66,13 +66,13 @@ use ic_protobuf::{
     state::system_metadata::v1 as pb_metadata,
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
-use rand::RngCore;
 use rand::seq::IteratorRandom;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::{TryFrom, TryInto},
     mem::size_of,
+    sync::Arc,
     time::Duration,
 };
 use strum::FromRepr;
@@ -84,7 +84,8 @@ pub const CANISTER_HTTP_TIMEOUT_INTERVAL: Duration = Duration::from_secs(60);
 /// Number of CanisterHttpResponses to be included in a block.
 ///
 /// Limiting the number of responses can improve performance, as otherwise validation times
-/// could become too large.
+/// could become too large. Timeouts, which are cheap to validate, do not count towards this
+/// limit. Neither do asynchronous receipts, as the response they belong to already did.
 pub const CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK: usize = 500;
 
 /// Maximum number of request bytes for a canister http request.
@@ -144,16 +145,15 @@ impl From<TransformContext> for Transform {
     }
 }
 
-#[derive(Clone, Eq, PartialEq, Hash, Debug, Deserialize, Serialize)]
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
 pub struct CanisterHttpRequestContext {
-    pub request: Request,
+    pub request: Arc<Request>,
     pub url: String,
     pub max_response_bytes: Option<NumBytes>,
-    pub headers: Vec<CanisterHttpHeader>,
-    #[serde(with = "serde_bytes", skip_serializing_if = "Option::is_none", default)]
-    pub body: Option<Vec<u8>>,
+    pub headers: Arc<Vec<CanisterHttpHeader>>,
+    pub body: Option<Arc<Vec<u8>>>,
     pub http_method: CanisterHttpMethod,
-    pub transform: Option<Transform>,
+    pub transform: Option<Arc<Transform>>,
     pub time: Time,
     /// The replication strategy for this request.
     pub replication: Replication,
@@ -391,21 +391,20 @@ impl From<&CanisterHttpRequestContext> for pb_metadata::CanisterHttpRequestConte
         };
 
         pb_metadata::CanisterHttpRequestContext {
-            request: Some((&context.request).into()),
+            request: Some(context.request.as_ref().into()),
             url: context.url.clone(),
             max_response_bytes: context
                 .max_response_bytes
                 .map(|max_response_bytes| max_response_bytes.get()),
             headers: context
                 .headers
-                .clone()
-                .into_iter()
+                .iter()
                 .map(|h| pb_metadata::HttpHeader {
-                    name: h.name,
-                    value: h.value,
+                    name: h.name.clone(),
+                    value: h.value.clone(),
                 })
                 .collect(),
-            body: context.body.clone(),
+            body: context.body.as_ref().map(|body| body.as_ref().clone()),
             transform_method_name: context
                 .transform
                 .as_ref()
@@ -523,18 +522,20 @@ impl TryFrom<pb_metadata::CanisterHttpRequestContext> for CanisterHttpRequestCon
         };
 
         Ok(CanisterHttpRequestContext {
-            request,
+            request: Arc::new(request),
             url: context.url,
             max_response_bytes: context.max_response_bytes.map(NumBytes::from),
-            headers: context
-                .headers
-                .into_iter()
-                .map(|h| CanisterHttpHeader {
-                    name: h.name,
-                    value: h.value,
-                })
-                .collect(),
-            body: context.body,
+            headers: Arc::new(
+                context
+                    .headers
+                    .into_iter()
+                    .map(|h| CanisterHttpHeader {
+                        name: h.name,
+                        value: h.value,
+                    })
+                    .collect(),
+            ),
+            body: context.body.map(Arc::new),
             http_method: pb_metadata::HttpMethod::try_from(context.http_method)
                 .map_err(|_| ProxyDecodeError::ValueOutOfRange {
                     typ: "ic_protobuf::state::system_metadata::v1::HttpMethod",
@@ -544,7 +545,7 @@ impl TryFrom<pb_metadata::CanisterHttpRequestContext> for CanisterHttpRequestCon
                     ),
                 })?
                 .try_into()?,
-            transform,
+            transform: transform.map(Arc::new),
             time: Time::from_nanos_since_unix_epoch(context.time),
             replication,
             pricing_version,
@@ -684,6 +685,18 @@ impl CanisterHttpRequestContext {
         NumBytes::from(request_size as u64)
     }
 
+    /// The time after which consensus times the request out: the protocol timeout or,
+    /// for a bounded-wait call, a second past its deadline if that comes first. The
+    /// extra second lets the caller's callback expire first, with `SYS_UNKNOWN`.
+    pub fn effective_deadline(&self) -> Time {
+        let protocol_timeout = self.time + CANISTER_HTTP_TIMEOUT_INTERVAL;
+        if self.request.deadline == NO_DEADLINE {
+            protocol_timeout
+        } else {
+            protocol_timeout.min(Time::from(self.request.deadline) + Duration::from_secs(1))
+        }
+    }
+
     pub fn generate_from_args(
         time: Time,
         request: &Request,
@@ -691,7 +704,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn rand::Rng,
         pay_as_you_go_enabled: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -734,13 +747,13 @@ impl CanisterHttpRequestContext {
         };
 
         Ok(CanisterHttpRequestContext {
-            request: request.clone(),
+            request: Arc::new(request.clone()),
             url: args.url,
             max_response_bytes,
-            headers: args.headers.get().iter().cloned().map(From::from).collect(),
-            body: args.body,
+            headers: Arc::new(args.headers.get().iter().cloned().map(From::from).collect()),
+            body: args.body.map(Arc::new),
             http_method: args.method.into(),
-            transform: args.transform.map(From::from),
+            transform: args.transform.map(|transform| Arc::new(transform.into())),
             time,
             replication,
             pricing_version: {
@@ -771,7 +784,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn rand::Rng,
         pricing_version: PricingVersion,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -849,18 +862,18 @@ impl CanisterHttpRequestContext {
         let committee: BTreeSet<_> = node_ids
             .iter()
             .copied()
-            .choose_multiple(rng, total_requests as usize)
+            .sample(rng, total_requests as usize)
             .into_iter()
             .collect();
 
         Ok(CanisterHttpRequestContext {
-            request: request.clone(),
+            request: Arc::new(request.clone()),
             url: args.url,
             max_response_bytes,
-            headers: args.headers.get().iter().cloned().map(Into::into).collect(),
-            body: args.body,
+            headers: Arc::new(args.headers.get().iter().cloned().map(Into::into).collect()),
+            body: args.body.map(Arc::new),
             http_method: args.method.into(),
-            transform: args.transform.map(From::from),
+            transform: args.transform.map(|transform| Arc::new(transform.into())),
             time,
             replication: Replication::Flexible {
                 committee,
@@ -993,6 +1006,8 @@ pub struct CanisterHttpRequest {
     /// The addresses should be sent in the following format: `socks5://[<ip>]:<port>`, for example:
     /// `socks5://[2602:fb2b:110:10:506f:cff:feff:fe69]:1080`
     pub socks_proxy_addrs: Vec<String>,
+    /// The time of the replicated state the request was dispatched from.
+    pub dispatch_time: Time,
 }
 
 /// The content of a response after the transformation
@@ -1318,7 +1333,7 @@ impl CountBytes for CanisterHttpResponseMetadata {
             replica_version,
         } = self;
         size_of_val(id)
-            + content_hash.get_ref().0.len()
+            + content_hash.get_ref().as_ref().len()
             + size_of_val(content_size)
             + size_of_val(is_reject)
             + replica_version.as_ref().len()
@@ -1452,6 +1467,11 @@ impl PbArtifact for CanisterHttpResponseArtifact {
     type PbIdError = ProxyDecodeError;
     type PbMessage = ic_protobuf::types::v1::CanisterHttpArtifact;
     type PbMessageError = ProxyDecodeError;
+
+    // Nodes only announce their own shares.
+    fn sole_sender(id: &Self::Id) -> Option<NodeId> {
+        Some(id.signature.signer)
+    }
 }
 
 #[cfg(test)]
@@ -1460,7 +1480,7 @@ mod tests {
         CanisterId,
         crypto::{CryptoHash, SignedBytesWithoutDomainSeparator},
         messages::NO_DEADLINE,
-        time::UNIX_EPOCH,
+        time::{CoarseTime, UNIX_EPOCH},
     };
 
     use super::*;
@@ -1469,13 +1489,23 @@ mod tests {
     use candid::Principal;
     use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
     use ic_management_canister_types_private::{
-        BoundedHttpHeaders, CanisterHttpRequestArgs, FlexibleCanisterHttpRequestArgs, HttpHeader,
-        HttpMethod, ReplicationCounts, TransformFunc,
+        BoundedHttpHeaders, CanisterHttpRequestArgs, FlexibleCanisterHttpRequestArgs,
+        HTTP_BODY_MAX_SIZE, HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod, ReplicationCounts,
+        TransformFunc,
     };
     use ic_types_test_utils::ids::node_test_id;
     use rstest::rstest;
     use std::str::FromStr;
     use strum::IntoEnumIterator;
+
+    /// A request exceeding these bounds is rejected when decoding it, i.e.
+    /// before the limits are validated, so that a bound lower than its limit
+    /// would reject valid requests.
+    #[test]
+    fn decoding_bounds_match_limits() {
+        assert_eq!(HTTP_URL_MAX_SIZE, MAX_CANISTER_HTTP_URL_SIZE);
+        assert_eq!(HTTP_BODY_MAX_SIZE as u64, MAX_CANISTER_HTTP_REQUEST_BYTES);
+    }
 
     #[test]
     fn replication_kind_all_as_str_is_stable_and_distinct() {
@@ -1527,7 +1557,7 @@ mod tests {
             CanisterHttpResponseReceipt {
                 metadata: CanisterHttpResponseMetadata {
                     id: CallbackId::new(1),
-                    content_hash: CryptoHashOf::new(CryptoHash(vec![0; 32])),
+                    content_hash: CryptoHashOf::new(CryptoHash::from([0; 32])),
                     content_size: 0,
                     is_reject: false,
                     replica_version: ReplicaVersion::from_str("foobar_version").unwrap(),
@@ -1604,18 +1634,18 @@ mod tests {
     fn test_request_arg_variable_size() {
         let context = CanisterHttpRequestContext {
             url: "https://example.com".to_string(),
-            headers: vec![CanisterHttpHeader {
+            headers: Arc::new(vec![CanisterHttpHeader {
                 name: "hi".to_string(),
                 value: "bye".to_string(),
-            }],
-            body: Some(vec![0; 1024]),
+            }]),
+            body: Some(Arc::new(vec![0; 1024])),
             max_response_bytes: None,
             http_method: CanisterHttpMethod::GET,
-            transform: Some(Transform {
+            transform: Some(Arc::new(Transform {
                 method_name: "willchange".to_string(),
                 context: vec![],
-            }),
-            request: Request {
+            })),
+            request: Arc::new(Request {
                 receiver: CanisterId::ic_00(),
                 sender: CanisterId::ic_00(),
                 sender_reply_callback: CallbackId::from(3),
@@ -1624,7 +1654,8 @@ mod tests {
                 method_payload: Vec::new(),
                 metadata: Default::default(),
                 deadline: NO_DEADLINE,
-            },
+                effective_canister_id: None,
+            }),
             time: UNIX_EPOCH,
             replication: Replication::FullyReplicated,
             pricing_version: PricingVersion::Legacy,
@@ -1652,18 +1683,62 @@ mod tests {
     }
 
     #[test]
-    fn test_request_arg_variable_size_some_empty() {
-        let context = CanisterHttpRequestContext {
+    fn effective_deadline_is_the_earlier_of_protocol_timeout_and_a_second_past_deadline() {
+        let time = UNIX_EPOCH + Duration::from_secs(100);
+        let with_deadline = |deadline| CanisterHttpRequestContext {
             url: "https://example.com".to_string(),
-            headers: vec![],
+            headers: Arc::new(vec![]),
             body: None,
             max_response_bytes: None,
             http_method: CanisterHttpMethod::GET,
-            transform: Some(Transform {
+            transform: None,
+            request: Arc::new(Request {
+                receiver: CanisterId::ic_00(),
+                sender: CanisterId::ic_00(),
+                sender_reply_callback: CallbackId::from(3),
+                payment: Cycles::new(10),
+                method_name: "http_request".to_string(),
+                method_payload: Vec::new(),
+                metadata: Default::default(),
+                deadline,
+                effective_canister_id: None,
+            }),
+            time,
+            replication: Replication::FullyReplicated,
+            pricing_version: PricingVersion::Legacy,
+            refund_status: RefundStatus::default(),
+            registry_version: RegistryVersion::from(1),
+            subnet_size: NumberOfNodes::from(13),
+            cost_schedule: CanisterCyclesCostSchedule::Normal,
+        };
+        let protocol_timeout = time + CANISTER_HTTP_TIMEOUT_INTERVAL;
+
+        assert_eq!(
+            with_deadline(NO_DEADLINE).effective_deadline(),
+            protocol_timeout
+        );
+        let early = CoarseTime::from_secs_since_unix_epoch(105);
+        assert_eq!(
+            with_deadline(early).effective_deadline(),
+            Time::from(early) + Duration::from_secs(1)
+        );
+        let late = CoarseTime::from_secs_since_unix_epoch(1_000);
+        assert_eq!(with_deadline(late).effective_deadline(), protocol_timeout);
+    }
+
+    #[test]
+    fn test_request_arg_variable_size_some_empty() {
+        let context = CanisterHttpRequestContext {
+            url: "https://example.com".to_string(),
+            headers: Arc::new(vec![]),
+            body: None,
+            max_response_bytes: None,
+            http_method: CanisterHttpMethod::GET,
+            transform: Some(Arc::new(Transform {
                 method_name: "willchange".to_string(),
                 context: vec![],
-            }),
-            request: Request {
+            })),
+            request: Arc::new(Request {
                 receiver: CanisterId::ic_00(),
                 sender: CanisterId::ic_00(),
                 sender_reply_callback: CallbackId::from(3),
@@ -1672,7 +1747,8 @@ mod tests {
                 method_payload: Vec::new(),
                 metadata: Default::default(),
                 deadline: NO_DEADLINE,
-            },
+                effective_canister_id: None,
+            }),
             time: UNIX_EPOCH,
             replication: Replication::FullyReplicated,
             pricing_version: PricingVersion::Legacy,
@@ -1730,18 +1806,18 @@ mod tests {
             for pricing_version in [PricingVersion::Legacy, PricingVersion::PayAsYouGo] {
                 let initial = CanisterHttpRequestContext {
                     url: "https://example.com".to_string(),
-                    headers: vec![CanisterHttpHeader {
+                    headers: Arc::new(vec![CanisterHttpHeader {
                         name: "Content-Type".to_string(),
                         value: "application/json".to_string(),
-                    }],
-                    body: Some(b"{\"hello\":\"world\"}".to_vec()),
+                    }]),
+                    body: Some(Arc::new(b"{\"hello\":\"world\"}".to_vec())),
                     max_response_bytes: Some(NumBytes::from(1234)),
                     http_method: CanisterHttpMethod::POST,
-                    transform: Some(Transform {
+                    transform: Some(Arc::new(Transform {
                         method_name: "transform_response".to_string(),
                         context: vec![1, 2, 3],
-                    }),
-                    request: Request {
+                    })),
+                    request: Arc::new(Request {
                         receiver: CanisterId::ic_00(),
                         sender: CanisterId::ic_00(),
                         sender_reply_callback: CallbackId::from(3),
@@ -1750,7 +1826,8 @@ mod tests {
                         method_payload: Vec::new(),
                         metadata: Default::default(),
                         deadline: NO_DEADLINE,
-                    },
+                        effective_canister_id: None,
+                    }),
                     time: UNIX_EPOCH,
                     replication: replication.clone(),
                     pricing_version,
@@ -1775,7 +1852,7 @@ mod tests {
     #[test]
     fn canister_http_request_context_cost_schedule_proto_round_trip() {
         let base = CanisterHttpRequestContext {
-            request: Request {
+            request: Arc::new(Request {
                 receiver: CanisterId::ic_00(),
                 sender: CanisterId::ic_00(),
                 sender_reply_callback: CallbackId::from(3),
@@ -1784,10 +1861,11 @@ mod tests {
                 method_payload: Vec::new(),
                 metadata: Default::default(),
                 deadline: NO_DEADLINE,
-            },
+                effective_canister_id: None,
+            }),
             url: "https://example.com".to_string(),
             max_response_bytes: None,
-            headers: vec![],
+            headers: Arc::new(vec![]),
             body: None,
             http_method: CanisterHttpMethod::GET,
             transform: None,
@@ -2286,6 +2364,7 @@ mod tests {
             method_payload: Vec::new(),
             metadata: Default::default(),
             deadline: NO_DEADLINE,
+            effective_canister_id: None,
         }
     }
 

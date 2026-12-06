@@ -10,7 +10,7 @@ use ic_recovery::{
 };
 use ic_registry_client_helpers::{node::NodeRegistry, subnet::SubnetRegistry};
 use ic_types::{ReplicaVersion, SubnetId};
-use rand::{seq::SliceRandom, thread_rng};
+use rand::seq::SliceRandom;
 use slog::{Logger, debug, error, info, warn};
 use std::{
     collections::BTreeMap,
@@ -246,7 +246,7 @@ impl BackupHelper {
             match self.rsync_remote_cmd(
                 remote_dir.clone(),
                 &self.spool_dir().into_os_string(),
-                &["-qam", "--ignore-existing", "--exclude='*.tmp'"],
+                &["-qam", "--ignore-existing", "--exclude=*.tmp"],
             ) {
                 Ok(_) => return true,
                 Err(e) => warn!(
@@ -345,7 +345,7 @@ impl BackupHelper {
 
     pub(crate) fn collect_nodes(&self, num_nodes: usize) -> Result<Vec<IpAddr>, String> {
         let mut shuf_nodes = self.collect_all_subnet_nodes()?;
-        shuf_nodes.shuffle(&mut thread_rng());
+        shuf_nodes.shuffle(&mut rand::rng());
         Ok(shuf_nodes
             .iter()
             .filter(|ip| !self.blacklisted_nodes.contains(ip))
@@ -724,12 +724,15 @@ impl BackupHelper {
                 DiskStats::Space,
                 notify_if_exceeds_threshold,
             )?;
-            let inodes = self.get_disk_stats(
-                dir,
-                threshold,
-                DiskStats::Inodes,
-                notify_if_exceeds_threshold,
-            )?;
+            // Some filesystems (e.g. btrfs) don't report inode usage.
+            let inodes = self
+                .get_disk_stats(
+                    dir,
+                    threshold,
+                    DiskStats::Inodes,
+                    notify_if_exceeds_threshold,
+                )
+                .ok();
             stats.push((dir.as_path(), space, inodes, storage_type));
         }
         self.notification_client

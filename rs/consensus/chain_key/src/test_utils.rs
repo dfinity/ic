@@ -74,7 +74,7 @@ pub(super) fn as_past_payload(payload: &[u8]) -> PastPayload<'_> {
     PastPayload {
         height: Height::from(0),
         time: UNIX_EPOCH,
-        block_hash: CryptoHashOf::from(CryptoHash(vec![])),
+        block_hash: CryptoHashOf::from(CryptoHash::for_test()),
         payload,
     }
 }
@@ -130,7 +130,7 @@ pub(super) fn fake_signature_request_context(
     nonce: Option<[u8; 32]>,
 ) -> SignWithThresholdContext {
     SignWithThresholdContext {
-        request: RequestBuilder::new().build(),
+        request: RequestBuilder::new().build_arc(),
         args: fake_signature_request_args(
             key_id,
             Height::from(100),

@@ -57,6 +57,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     sync::atomic::AtomicU64,
@@ -147,11 +148,11 @@ struct Instance {
 
 struct HttpGateway {
     details: HttpGatewayDetails,
-    shutdown_handle: Handle,
+    shutdown_handle: Handle<SocketAddr>,
 }
 
 impl HttpGateway {
-    fn new(details: HttpGatewayDetails, shutdown_handle: Handle) -> Self {
+    fn new(details: HttpGatewayDetails, shutdown_handle: Handle<SocketAddr>) -> Self {
         Self {
             details,
             shutdown_handle,
@@ -853,9 +854,14 @@ impl ApiState {
                 args.push("--domain-custom-provider-poll-interval".to_string());
                 args.push("1s".to_string());
                 args.push("--ic-unsafe-root-key-fetch".to_string());
+                // hickory >= 0.26.2 fails lookups on (false) DNSSEC-bogus
+                // answers, see hickory-dns#3963.
+                // TODO: remove this once we upgrade to a hickory-dns that includes
+                // https://github.com/hickory-dns/hickory-dns/pull/4062.
+                args.push("--dns-dnssec-disabled".to_string());
                 let cli = Cli::parse_from(args);
 
-                let resolver = Resolver::default();
+                let resolver = Resolver::new((&cli.dns).into()).unwrap();
 
                 let http_client_opts: ClientOptions = (&cli.http_client).into();
                 let http_client = Arc::new(
@@ -930,6 +936,7 @@ impl ApiState {
             match https_config {
                 Some(config) => {
                     axum_server::from_tcp_rustls(listener, config)
+                        .unwrap()
                         .handle(axum_handle)
                         .serve(router)
                         .await
@@ -937,6 +944,7 @@ impl ApiState {
                 }
                 None => {
                     axum_server::from_tcp(listener)
+                        .unwrap()
                         .handle(axum_handle)
                         .serve(router)
                         .await
