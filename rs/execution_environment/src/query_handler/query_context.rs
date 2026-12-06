@@ -91,7 +91,8 @@ fn wasm_query_method(
 
 /// Executes a single user query along with its outgoing query calls.
 pub(super) struct QueryContext {
-    log: ReplicaLogger,
+    // Shared so that we don't need to clone and reset its `every_n_seconds` rate limits.
+    log: Arc<ReplicaLogger>,
     hypervisor: Arc<Hypervisor>,
     canister_manager: Arc<CanisterManager>,
     own_subnet_type: SubnetType,
@@ -130,7 +131,7 @@ pub(super) struct QueryContext {
 impl QueryContext {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        log: ReplicaLogger,
+        log: Arc<ReplicaLogger>,
         hypervisor: Arc<Hypervisor>,
         canister_manager: Arc<CanisterManager>,
         own_subnet_type: SubnetType,
@@ -278,7 +279,6 @@ impl QueryContext {
                         canister,
                         call_origin,
                         requests,
-                        self.max_query_call_graph_depth,
                         &measurement_scope,
                     ),
                 };
@@ -826,6 +826,21 @@ impl QueryContext {
 
         let canister_id = request.receiver;
 
+        info!(
+            every_n_seconds => 5,
+            self.log,
+            "Composite query: canister {} calls method {} of canister {}{}",
+            request.sender,
+            request.method_name,
+            canister_id,
+            // Also log effective canister ID if calling the management canister.
+            (canister_id == CanisterId::ic_00())
+                .then(|| request.extract_effective_canister_id())
+                .flatten()
+                .map(|id| format!(" (effective canister ID {id})"))
+                .unwrap_or_default()
+        );
+
         // Requests to the management canister made by a composite query are not
         // routed to a destination subnet, i.e. they reach the query handler with
         // `IC_00` as the receiver. A request providing a subnet ID directly in the
@@ -874,7 +889,8 @@ impl QueryContext {
             measurement_scope,
         );
 
-        self.round_limits.instructions -= self.instruction_overhead_per_query_call;
+        self.round_limits
+            .deduct_instructions(self.instruction_overhead_per_query_call);
 
         match result {
             // Execution of the message failed. We do not need to bother with
@@ -940,7 +956,8 @@ impl QueryContext {
         // Charge the base overhead of a query call. This happens after rejecting
         // calls to methods that are not management canister query methods, in the
         // same way as calls to non-existing methods of a canister are not charged.
-        self.round_limits.instructions -= self.instruction_overhead_per_query_call;
+        self.round_limits
+            .deduct_instructions(self.instruction_overhead_per_query_call);
 
         let since = Instant::now(); // Start logging execution time.
         let (result, instructions) = match execute_subnet_query(
@@ -958,7 +975,8 @@ impl QueryContext {
 
         // Account for the instructions consumed while producing the reply
         // in the same way as for the instructions executed by a canister.
-        self.round_limits.instructions -= as_round_instructions(instructions);
+        self.round_limits
+            .deduct_instructions(as_round_instructions(instructions));
 
         match result {
             Ok(reply) => ExecutionResult::Response(to_query_result(Payload::Data(reply))),
@@ -1199,6 +1217,11 @@ impl QueryContext {
     /// made in this query context.
     pub fn ic00_calls(&self) -> usize {
         self.ic00_calls
+    }
+
+    /// Returns the maximum number of nested query calls.
+    pub(super) fn max_query_call_graph_depth(&self) -> usize {
+        self.max_query_call_graph_depth
     }
 
     fn get_own_subnet_cycles_config(&self) -> CyclesAccountManagerSubnetConfig {

@@ -13,8 +13,11 @@ name = "nss_icos"
 crate-type = ["cdylib"]
 
 [dependencies]
-lazy_static = { workspace = true }
+config_types = { path = "../../config/types" }
+deterministic_ips = { path = "../deterministic_ips" }
 libc = { workspace = true }
 libnss = { workspace = true }
-local-ip-address = { workspace = true }
-paste = { workspace = true }
+nix = { workspace = true }
+macaddr = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

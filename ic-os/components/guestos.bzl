@@ -73,6 +73,7 @@ def component_files(mode):
         # misc
         Label("misc/config/config-guestos.sh"): "/opt/ic/bin/config.sh",
         Label("misc/logging.sh"): "/opt/ic/bin/logging.sh",
+        Label("misc/key-dir.sh"): "/opt/ic/bin/key-dir.sh",
         Label("misc/chrony/chrony.conf"): "/etc/chrony/chrony.conf",
         Label("misc/chrony/chrony-var.service"): "/etc/systemd/system/chrony-var.service",
         Label("misc/vsock/10-vhost-vsock.rules"): "/etc/udev/rules.d/10-vhost-vsock.rules",
@@ -82,8 +83,10 @@ def component_files(mode):
         Label("guestos/misc/sudoers"): "/etc/sudoers",
         Label("guestos/misc/crypttab"): "/etc/crypttab",
         Label("guestos/misc/sysctl.d/dfn-max-map-count.conf"): "/etc/sysctl.d/dfn-max-map-count.conf",
+        Label("guestos/misc/sysctl.d/dfn-swappiness.conf"): "/etc/sysctl.d/dfn-swappiness.conf",
         Label("guestos/misc/sysctl.d/privileged-ports.conf"): "/etc/sysctl.d/privileged-ports.conf",
         Label("guestos/misc/sysfs.d/hugepage.conf"): "/etc/sysfs.d/hugepage.conf",
+        Label("guestos/misc/sysfs.d/lru_gen.conf"): "/etc/sysfs.d/lru_gen.conf",
         Label("guestos/misc/sysfs.d/read_ahead.conf"): "/etc/sysfs.d/read_ahead.conf",
         Label("guestos/misc/hsm/pcscd"): "/etc/default/pcscd",
         Label("misc/log-config/log-config-guestos.service"): "/etc/systemd/system/log-config.service",
@@ -116,8 +119,8 @@ def component_files(mode):
         Label("monitoring/node_exporter/node_exporter.key"): "/etc/node_exporter/node_exporter.key",
         Label("monitoring/node_exporter/web.yml"): "/etc/node_exporter/web.yml",
         Label("monitoring/node_exporter/node_exporter.service"): "/etc/systemd/system/node_exporter.service",
-        Label("monitoring/node_exporter/node_exporter"): "/etc/default/node_exporter",
-        Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys.sh"): "/opt/ic/bin/setup-node_exporter-keys.sh",
+        Label("monitoring/node_exporter/guestos/node_exporter"): "/etc/default/node_exporter",
+        Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys-guestos.sh"): "/opt/ic/bin/setup-node_exporter-keys.sh",
         Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys.service"): "/etc/systemd/system/setup-node_exporter-keys.service",
         Label("monitoring/metrics-proxy/guestos/metrics-proxy.yaml"): "/etc/metrics-proxy.yaml",
         Label("monitoring/metrics-proxy/metrics-proxy.service"): "/etc/systemd/system/metrics-proxy.service",
@@ -166,7 +169,7 @@ def component_files(mode):
 
         # ssh
         Label("ssh/provision-ssh-keys.sh"): "/opt/ic/bin/provision-ssh-keys.sh",
-        Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys.sh"): "/opt/ic/bin/generate-host-ssh-keys.sh",
+        Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys-guestos.sh"): "/opt/ic/bin/generate-host-ssh-keys.sh",
         Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys.service"): "/etc/systemd/system/generate-host-ssh-keys.service",
         Label("ssh/setup-ssh-user-keys/setup-ssh-user-keys-guestos.sh"): "/opt/ic/bin/setup-ssh-user-keys.sh",
         Label("ssh/setup-ssh-user-keys/setup-ssh-user-keys.service"): "/etc/systemd/system/setup-ssh-user-keys.service",

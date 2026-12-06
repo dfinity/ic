@@ -161,6 +161,12 @@ mod wycheproof {
     use crate::verify;
     use std::convert::TryInto;
 
+    /// Wycheproof Ed25519 test cases that are invalid under RFC 8032 but valid
+    /// under ZIP215, which ic-ed25519 (and so `verify`) follows. Test case 151
+    /// encodes R as y = 1 with the sign bit of x set, a non-canonical encoding
+    /// of the point (0, 1) that ZIP215 accepts.
+    const WYCHEPROOF_ED25519_VALID_UNDER_ZIP215: [usize; 1] = [151];
+
     #[test]
     fn should_pass_wycheproof_test_vectors() {
         let test_set = wycheproof::eddsa::TestSet::load(wycheproof::eddsa::TestName::Ed25519)
@@ -191,10 +197,20 @@ mod wycheproof {
                         .expect("Unexpected signature size"),
                 );
 
-                if test.result == wycheproof::TestResult::Valid {
-                    assert!(verify(&test_sig, &test.msg, &pk).is_ok());
+                if test.result == wycheproof::TestResult::Valid
+                    || WYCHEPROOF_ED25519_VALID_UNDER_ZIP215.contains(&test.tc_id)
+                {
+                    assert!(
+                        verify(&test_sig, &test.msg, &pk).is_ok(),
+                        "test case {} was rejected",
+                        test.tc_id
+                    );
                 } else {
-                    assert!(verify(&test_sig, &test.msg, &pk).is_err());
+                    assert!(
+                        verify(&test_sig, &test.msg, &pk).is_err(),
+                        "test case {} was accepted",
+                        test.tc_id
+                    );
                 }
             }
         }
@@ -382,16 +398,16 @@ mod non_malleability {
 
     #[test]
     fn should_fail_to_verify_malleable_signature() {
-        #[allow(deprecated)]
-        let basepoint = curve25519_dalek::constants::BASEPOINT_ORDER.as_bytes();
+        // The order L of the Ed25519 base point (RFC 8032, section 5.1)
+        let l: BigUint = (BigUint::from(1_u8) << 252_u32)
+            + BigUint::parse_bytes(b"27742317777372353535851937790883648493", 10).unwrap();
 
         for test_vec in Ed25519TestVector::iter() {
             let (_sk, pk, msg, mut sig) = crypto_lib_testvec(test_vec);
 
             // Add curve order (L) to the S-element of the valid signature (R || S)
             let s = BigUint::from_bytes_le(&sig[32..]); // little-endian according to RFC8032
-            let l = BigUint::from_bytes_le(basepoint);
-            sig[32..].copy_from_slice(&(s + l).to_bytes_le());
+            sig[32..].copy_from_slice(&(s + &l).to_bytes_le());
 
             let result = verify(&SignatureBytes(sig), &msg, &PublicKeyBytes(pk));
 

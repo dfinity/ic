@@ -9,10 +9,9 @@ on the process that this file is part of, see
 
 ## Added
 
-* Added a new `NnsFunction` variant `MergeSubnets`, which proposes to merge a
-  subnet into another subnet: in the routing table, reassigns all canister
-  ranges hosted by the source subnet to the destination subnet. The source
-  subnet is not deleted.
+* If neuron C follows neuron B on the NeuronManagement topic, and B follows
+  neuron A, then the controller and hotkeys of A can now read the full neuron C
+  via `get_full_neuron`.
 
 ## Changed
 

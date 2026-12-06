@@ -84,7 +84,6 @@ LIB_DEPENDENCIES = [
     "@crate_index//:ic-cdk-management-canister",
     "@crate_index//:ic-doge-interface",
     "@crate_index//:ic-gateway",
-    "@crate_index//:ic-utils",
     "@crate_index//:itertools",
     "@crate_index//:libc",
     "@crate_index//:reqwest",
@@ -275,7 +274,7 @@ MAINNET_NNS_CANISTER_ENV = {
             "@crate_index//:async-trait",
         ],
         rustc_env = EXTERNAL_CANISTER_ENV | nns_canister_env,
-        version = "16.0.0",
+        version = "16.1.0",
         deps = LIB_DEPENDENCIES + [":build_script"],
     )
     for (name_suffix, nns_canister_data, nns_canister_env) in [

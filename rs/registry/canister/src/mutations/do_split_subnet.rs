@@ -7,13 +7,13 @@ use dfn_core::call;
 use ic_base_types::SubnetId;
 use ic_management_canister_types_private::{SetupInitialDKGArgs, SetupInitialDKGResponse};
 use ic_protobuf::registry::subnet::v1::{
-    self as pb, CanisterCyclesCostSchedule, CatchUpPackageContents, SubnetRecord,
+    CanisterCyclesCostSchedule, CatchUpPackageContents, SubnetRecord, SubnetSplittingArgs,
+    catch_up_package_contents::CupType,
 };
 use ic_registry_keys::{
     make_canister_migrations_record_key, make_catch_up_package_contents_key,
-    make_crypto_threshold_signing_pubkey_key, make_routing_table_record_key,
-    make_standard_engine_replica_version_record_key, make_subnet_list_record_key,
-    make_subnet_record_key,
+    make_crypto_threshold_signing_pubkey_key, make_standard_engine_replica_version_record_key,
+    make_subnet_list_record_key, make_subnet_record_key,
 };
 use ic_registry_routing_table::{CanisterIdRange, CanisterIdRanges, WellFormedError, is_subset_of};
 use ic_registry_subnet_type::SubnetType;
@@ -75,7 +75,7 @@ impl Registry {
             .map_err(|err| format!("Failed to validate the payload: {err}"))?;
 
         // Remove the migrated nodes from the source subnet
-        let source_nodes: Vec<NodeId> = source_subnet_record
+        let post_split_source_nodes: Vec<NodeId> = source_subnet_record
             .membership
             .iter()
             .map(|bytes| {
@@ -83,8 +83,10 @@ impl Registry {
             })
             .filter(|node_id| !payload.destination_node_ids.contains(node_id))
             .collect();
-        source_subnet_record.membership =
-            source_nodes.iter().map(|id| id.get().into_vec()).collect();
+        source_subnet_record.membership = post_split_source_nodes
+            .iter()
+            .map(|id| id.get().into_vec())
+            .collect();
         let destination_subnet_record = SubnetRecord {
             membership: payload
                 .destination_node_ids
@@ -119,7 +121,7 @@ impl Registry {
             chain_key_config: None,
         };
 
-        let create_cup_contents = |nodes| async {
+        let setup_initial_dkg = |nodes| async {
             let request = SetupInitialDKGArgs::new(
                 nodes,
                 RegistryVersion::new(pre_call_registry_version),
@@ -134,28 +136,34 @@ impl Registry {
             .await
             .unwrap();
 
-            let dkg_response = SetupInitialDKGResponse::decode(&raw_response).unwrap();
-
-            let cup_contents = CatchUpPackageContents {
-                initial_ni_dkg_transcript_low_threshold: Some(
-                    dkg_response.low_threshold_transcript_record.clone(),
-                ),
-                initial_ni_dkg_transcript_high_threshold: Some(
-                    dkg_response.high_threshold_transcript_record.clone(),
-                ),
-                ..CatchUpPackageContents::default()
-            };
-
-            (cup_contents, dkg_response)
+            SetupInitialDKGResponse::decode(&raw_response).unwrap()
         };
 
-        let (
-            (destination_cup_contents, destination_dkg_response),
-            (mut source_cup_contents, source_dkg_response),
-        ) = futures::join!(
-            create_cup_contents(payload.destination_node_ids.clone()),
-            create_cup_contents(source_nodes)
+        let (source_dkg_response, destination_dkg_response) = futures::join!(
+            setup_initial_dkg(post_split_source_nodes),
+            setup_initial_dkg(payload.destination_node_ids),
         );
+        let destination_subnet_id = destination_dkg_response.fresh_subnet_id;
+
+        let get_cup_contents = |dkg_response: &SetupInitialDKGResponse| CatchUpPackageContents {
+            initial_ni_dkg_transcript_low_threshold: Some(
+                dkg_response.low_threshold_transcript_record.clone(),
+            ),
+            initial_ni_dkg_transcript_high_threshold: Some(
+                dkg_response.high_threshold_transcript_record.clone(),
+            ),
+            cup_type: Some(CupType::SubnetSplitting(SubnetSplittingArgs {
+                destination_subnet_id: Some(subnet_id_into_protobuf(destination_subnet_id)),
+            })),
+
+            registry_store_uri: None,
+            ecdsa_initializations: vec![],
+            chain_key_initializations: vec![],
+        };
+
+        let source_cup_contents = get_cup_contents(&source_dkg_response);
+        let destination_cup_contents = get_cup_contents(&destination_dkg_response);
+
         let post_call_registry_version = self.latest_version();
 
         self.check_if_registry_changed_across_versions(
@@ -166,13 +174,6 @@ impl Registry {
         .map_err(|err| {
             format!("The registry was updated during the `setup_initial_dkg` calls: {err}")
         })?;
-
-        let destination_subnet_id = destination_dkg_response.fresh_subnet_id;
-        source_cup_contents.cup_type = Some(
-            pb::catch_up_package_contents::CupType::SubnetSplitting(pb::SubnetSplittingArgs {
-                destination_subnet_id: Some(subnet_id_into_protobuf(destination_subnet_id)),
-            }),
-        );
 
         let mut subnet_list_record = self.get_subnet_list_record();
 
@@ -428,7 +429,9 @@ impl Registry {
             return Err("Canister migrations changed");
         }
 
-        if record_changed_across_versions(make_routing_table_record_key()) {
+        if self.get_routing_table_or_panic(initial_registry_version)
+            != self.get_routing_table_or_panic(current_registry_version)
+        {
             return Err("Routing table changed");
         }
 
@@ -859,7 +862,6 @@ mod tests {
         make_canister_migrations_record_key(),
         "Canister migrations changed"
     )]
-    #[case::routing_table_record(make_routing_table_record_key(), "Routing table changed")]
     fn check_if_registry_changed_across_versions_should_fail_when_a_guarded_record_changed(
         #[case] changed_record_key: String,
         #[case] expected_error: &str,
@@ -905,6 +907,41 @@ mod tests {
 
         // Step 3: Verify result(s).
         assert_eq!(check_result, Err(expected_error));
+    }
+
+    #[rstest]
+    fn check_if_registry_changed_across_versions_should_fail_when_the_routing_table_changed() {
+        // Step 1: Prepare the world.
+
+        let _guard = temporarily_enable_subnet_splitting();
+        let source_subnet_id = invariants_compliant_payload().source_subnet_id;
+        let (mut registry, _node_infos) = set_up_registry(invariants_compliant_subnet_info());
+
+        let pre_call_registry_version = registry.latest_version();
+
+        // Simulate another proposal rerouting a canister of the source subnet while the
+        // `setup_initial_dkg` calls are in flight. We skip the invariant checks, since `SUBNET_2`
+        // is not in the registry.
+        let rerouted_canister = CanisterIdRanges::try_from(vec![CanisterIdRange {
+            start: canister_test_id(4),
+            end: canister_test_id(4),
+        }])
+        .unwrap();
+        registry.apply_mutations_for_test(registry.reroute_canister_ranges_mutation(
+            pre_call_registry_version,
+            rerouted_canister,
+            SUBNET_2,
+        ));
+
+        // Step 2: Run the code under test.
+        let check_result = registry.check_if_registry_changed_across_versions(
+            source_subnet_id,
+            pre_call_registry_version,
+            registry.latest_version(),
+        );
+
+        // Step 3: Verify result(s).
+        assert_eq!(check_result, Err("Routing table changed"));
     }
 
     #[derive(Debug)]

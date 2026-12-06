@@ -13,7 +13,8 @@ pub use self::{
     canister_http::{
         CanisterHttpOutOfCycles, CanisterHttpPayload, FlexibleCanisterHttpError,
         FlexibleCanisterHttpResponseWithProof, FlexibleCanisterHttpResponses,
-        MAX_CANISTER_HTTP_PAYLOAD_SIZE,
+        MAX_CANISTER_HTTP_PAYLOAD_SIZE, MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE,
+        MIN_STRIPPED_CONTENT_BYTES, stripping_savings,
     },
     chain_key::{
         ChainKeyAgreement, ChainKeyErrorCode, ChainKeyPayload, bytes_to_chain_key_payload,
@@ -30,7 +31,10 @@ pub use self::{
 };
 use crate::{
     Height, Randomness, RegistryVersion, ReplicaVersion, SubnetId, Time,
-    consensus::idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature},
+    consensus::{
+        idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature},
+        upgrade::UpgradePermitAction,
+    },
     crypto::{
         canister_threshold_sig::{MasterPublicKey, idkg::IDkgTranscript},
         threshold_sig::ni_dkg::{NiDkgId, NiDkgMasterPublicKeyId},
@@ -216,13 +220,15 @@ pub struct BatchSummary {
     pub current_interval_length: Height,
 }
 
-/// Return ingress messages, xnet messages, and responses from the bitcoin adapter.
+/// The contents of a block that the DSM consumes directly: messages to induct and data to record in the state.
+/// Responses to subnet calls that require consensus' involvement are delivered as `ConsensusResponse`s.
 #[derive(Clone, Eq, PartialEq, Debug, Default)]
 pub struct BatchMessages {
     pub signed_ingress_msgs: Vec<SignedIngress>,
     pub certified_stream_slices: BTreeMap<SubnetId, CertifiedStreamSlice>,
     pub bitcoin_adapter_responses: Vec<BitcoinAdapterResponse>,
     pub query_stats: Option<QueryStatsPayload>,
+    pub upgrade_actions: Vec<UpgradePermitAction>,
 }
 
 /// Error type that can occur during an `BatchPayload::into_messages` call
@@ -230,10 +236,11 @@ pub struct BatchMessages {
 pub enum IntoMessagesError {
     IngressPayloadError(IngressPayloadError),
     QueryStatsPayloadError(ProxyDecodeError),
+    UpgradePayloadError(ProxyDecodeError),
 }
 
 impl BatchPayload {
-    /// Extract and return the set of ingress and xnet messages in a
+    /// Extract and return the set of `BatchMessages` in a
     /// BatchPayload.
     /// Return error if deserialization of ingress payload fails.
     #[allow(clippy::result_large_err)]
@@ -247,6 +254,9 @@ impl BatchPayload {
             bitcoin_adapter_responses: self.self_validating.0,
             query_stats: QueryStatsPayload::deserialize(&self.query_stats)
                 .map_err(IntoMessagesError::QueryStatsPayloadError)?,
+            upgrade_actions: UpgradePayload::deserialize(&self.upgrade)
+                .map_err(IntoMessagesError::UpgradePayloadError)?
+                .actions,
         })
     }
 
@@ -310,18 +320,32 @@ where
 }
 
 /// Parse a slice filled with protobuf encoded [`Message`]s into a vector
-pub fn slice_to_messages<M>(mut data: &[u8]) -> Result<Vec<M>, DecodeError>
+pub fn slice_to_messages<M>(data: &[u8]) -> Result<Vec<M>, DecodeError>
 where
     M: Message + Default,
 {
-    let mut msgs = vec![];
+    slice_to_messages_iter(data).collect()
+}
 
-    while !data.is_empty() {
-        let msg = M::decode_length_delimited(&mut data)?;
-        msgs.push(msg)
-    }
-
-    Ok(msgs)
+/// Lazily parses a slice filled with protobuf encoded [`Message`]s, as
+/// [`slice_to_messages`] does, but decoding one message per step, so that a caller
+/// looking for a particular message decodes no further than that.
+///
+/// Ends after the first message that cannot be decoded, as the messages after it
+/// can no longer be told apart.
+pub fn slice_to_messages_iter<M>(mut data: &[u8]) -> impl Iterator<Item = Result<M, DecodeError>>
+where
+    M: Message + Default,
+{
+    let mut failed = false;
+    std::iter::from_fn(move || {
+        if failed || data.is_empty() {
+            return None;
+        }
+        let msg = M::decode_length_delimited(&mut data);
+        failed = msg.is_err();
+        Some(msg)
+    })
 }
 
 /// Response to a subnet call that requires Consensus' involvement.
@@ -416,6 +440,37 @@ pub struct CanisterHttpAsyncSpent {
 mod tests {
     use super::*;
     use crate::CountBytes;
+
+    #[test]
+    fn slice_to_messages_iter_test() {
+        let bytes = iterator_to_bytes([1_u64, 2, 3].into_iter(), NumBytes::new(1024));
+
+        assert_eq!(
+            slice_to_messages_iter::<u64>(&bytes)
+                .map(Result::ok)
+                .collect::<Vec<_>>(),
+            vec![Some(1), Some(2), Some(3)]
+        );
+        assert_eq!(slice_to_messages::<u64>(&bytes).unwrap(), vec![1, 2, 3]);
+    }
+
+    /// The messages after one that cannot be decoded are never returned, even if
+    /// they happen to decode.
+    #[test]
+    fn slice_to_messages_iter_ends_after_the_first_error_test() {
+        let mut bytes = iterator_to_bytes([1_u64].into_iter(), NumBytes::new(1024));
+        // A message of two bytes that are not a valid varint.
+        bytes.extend_from_slice(&[2, 0xff, 0xff]);
+        bytes.extend(iterator_to_bytes([2_u64].into_iter(), NumBytes::new(1024)));
+
+        assert_eq!(
+            slice_to_messages_iter::<u64>(&bytes)
+                .map(Result::ok)
+                .collect::<Vec<_>>(),
+            vec![Some(1), None]
+        );
+        assert!(slice_to_messages::<u64>(&bytes).is_err());
+    }
 
     /// This is a quick test to check the invariant, that the [`Default`] implementation
     /// of a payload section actually produces the empty payload,

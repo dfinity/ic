@@ -41,7 +41,7 @@ use std::str::FromStr;
 use strum::{Display, EnumString};
 use url::Url;
 
-pub const CONFIG_VERSION: &str = "1.16.0";
+pub const CONFIG_VERSION: &str = "1.17.0";
 
 /// List of field paths that have been removed and should not be reused.
 pub static RESERVED_FIELD_PATHS: &[&str] = &[
@@ -133,7 +133,7 @@ pub struct GuestOSConfig {
 }
 
 #[serde_as]
-#[derive(Serialize, Deserialize, securefmt::Debug, PartialEq, Eq, Clone, Default)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Default)]
 pub struct ICOSSettings {
     /// The node reward type determines node rewards
     pub node_reward_type: Option<String>,
@@ -145,8 +145,7 @@ pub struct ICOSSettings {
     pub deployment_environment: DeploymentEnvironment,
     /// The URL (HTTP) of the NNS node(s).
     pub nns_urls: Vec<Url>,
-    /// PEM-encoded Node Operator private key
-    #[sensitive]
+    /// PEM-encoded Node Operator private key. Redacted by the `Debug` impl below.
     pub node_operator_private_key: Option<String>,
     /// Whether SEV-SNP should be enabled. This is configured when the machine is deployed.
     /// If the value is enabled, we check during deployment that SEV-SNP is supported
@@ -168,6 +167,25 @@ pub struct ICOSSettings {
     /// use_ssh_authorized_keys triggers the use of the ssh keys directory
     pub use_ssh_authorized_keys: bool,
     pub icos_dev_settings: ICOSDevSettings,
+}
+
+/// Hand-written so that the sensitive `node_operator_private_key` is never printed.
+impl std::fmt::Debug for ICOSSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ICOSSettings")
+            .field("node_reward_type", &self.node_reward_type)
+            .field("mgmt_mac", &self.mgmt_mac)
+            .field("deployment_environment", &self.deployment_environment)
+            .field("nns_urls", &self.nns_urls)
+            .field("node_operator_private_key", &format_args!("<redacted>"))
+            .field(
+                "enable_trusted_execution_environment",
+                &self.enable_trusted_execution_environment,
+            )
+            .field("use_ssh_authorized_keys", &self.use_ssh_authorized_keys)
+            .field("icos_dev_settings", &self.icos_dev_settings)
+            .finish()
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Default)]
@@ -218,6 +236,10 @@ pub struct GuestOSUpgradeConfig {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Default, Clone)]
 pub struct GuestOSSettings {
     pub guestos_dev_settings: GuestOSDevSettings,
+    /// Only used for Cloud Engines nodes. If not set, the GuestOS
+    /// config tool falls back to the default when rendering `ic.json5`.
+    #[serde(default)]
+    pub engine_management_canister_id: Option<String>,
 }
 
 /// Pre-generated TLS certificate and key for ic-boundary.
@@ -353,6 +375,26 @@ pub struct FixedIpv6Config {
     pub gateway: Ipv6Addr,
 }
 
+/// Number of GuestOS VMs a node of this reward type runs. Shell components
+/// reach this through `config_tool guest-vm-count`. Note `type4` and `type4.5`
+/// are cloud engine reward types but run a single VM.
+pub fn guest_vm_count(node_reward_type: &str) -> u32 {
+    match node_reward_type {
+        "type4.1" => 60,
+        "type4.2" => 15,
+        "type4.3" => 4,
+        "type4.4" => 2,
+        _ => 1,
+    }
+}
+
+/// Whether the node runs more than one GuestOS VM. Such guests occupy numbered
+/// slots ([`VmSlot::Multi`]) instead of [`VmSlot::Plain`], which changes their
+/// address derivation.
+pub fn is_multi_vm_node(node_reward_type: &str) -> bool {
+    guest_vm_count(node_reward_type) > 1
+}
+
 #[derive(Copy, Clone)]
 pub enum VmSlot {
     Plain,
@@ -380,6 +422,41 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::collections::HashSet;
+
+    #[test]
+    fn guest_vm_counts_by_reward_type() {
+        assert_eq!(guest_vm_count("type4.1"), 60);
+        assert_eq!(guest_vm_count("type4.2"), 15);
+        assert_eq!(guest_vm_count("type4.3"), 4);
+        assert_eq!(guest_vm_count("type4.4"), 2);
+        // `type4` and `type4.5` are cloud engine reward types but run one VM,
+        // as do all non-type4 nodes and anything unrecognised.
+        for single in [
+            "type4", "type4.5", "", "type0", "type3.1", "type40", "TYPE4.1",
+        ] {
+            assert_eq!(guest_vm_count(single), 1, "{single}");
+            assert!(!is_multi_vm_node(single), "{single}");
+        }
+        for multi in ["type4.1", "type4.2", "type4.3", "type4.4"] {
+            assert!(is_multi_vm_node(multi), "{multi}");
+        }
+    }
+
+    #[test]
+    fn icos_settings_debug_redacts_node_operator_private_key() {
+        let settings = ICOSSettings {
+            node_operator_private_key: Some("-----BEGIN PRIVATE KEY-----".to_string()),
+            ..Default::default()
+        };
+        let debug = format!("{settings:?}");
+        assert!(
+            debug.contains("node_operator_private_key: <redacted>"),
+            "{debug}"
+        );
+        assert!(!debug.contains("BEGIN PRIVATE KEY"), "{debug}");
+        // The remaining fields are still printed.
+        assert!(debug.contains("deployment_environment: "), "{debug}");
+    }
 
     #[test]
     fn test_guest_vm_type_forward_compatibility() -> Result<(), Box<dyn std::error::Error>> {

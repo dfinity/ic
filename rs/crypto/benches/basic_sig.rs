@@ -197,7 +197,7 @@ fn crypto_ed25519_basicsig_batch_verify<M: Measurement, R: Rng + CryptoRng>(
     let crypto = TempCryptoComponent::builder()
         .with_registry(Arc::clone(&registry) as Arc<_>)
         .with_node_id(NODE_1)
-        .with_rng(ChaCha20Rng::from_seed(rng.r#gen()))
+        .with_rng(ChaCha20Rng::from_seed(rng.random()))
         .build();
 
     let msg = random_signable_message_of_size(32, rng);
@@ -264,7 +264,7 @@ fn temp_crypto<R: Rng + CryptoRng>(
         .with_registry(Arc::clone(&registry) as Arc<_>)
         .with_node_id(node_id)
         .with_keys(NodeKeysToGenerate::only_node_signing_key())
-        .with_rng(ChaCha20Rng::from_seed(rng.r#gen()));
+        .with_rng(ChaCha20Rng::from_seed(rng.random()));
     if vault_type == VaultType::Remote {
         crypto_builder = crypto_builder.with_remote_vault();
     }
@@ -364,23 +364,21 @@ fn generate_rsa_key_and_sig<R: Rng + CryptoRng>(
     use ic_crypto_internal_basic_sig_rsa_pkcs1 as basic_sig_rsa;
     use ic_crypto_sha2::Sha256;
     use rsa::traits::PublicKeyParts;
-    use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+    use rsa::{Pkcs1v15Sign, PrivateKey};
 
     let bitlength = 2048; // minimum allowed
 
-    let priv_key = RsaPrivateKey::new(rng, bitlength).expect("failed to generate RSA key");
+    let priv_key = PrivateKey::new(rng, bitlength).expect("failed to generate RSA key");
 
-    let pub_key_bytes = basic_sig_rsa::RsaPublicKey::from_components(
-        &priv_key.to_public_key().e().to_bytes_be(),
-        &priv_key.to_public_key().n().to_bytes_be(),
-    )
-    .expect("failed to convert RSA key to internal type for serialization")
-    .as_der()
-    .to_vec();
+    let pub_key_bytes =
+        basic_sig_rsa::RsaPublicKey::from_components(&priv_key.e_bytes(), &priv_key.n_bytes())
+            .expect("failed to convert RSA key to internal type for serialization")
+            .as_der()
+            .to_vec();
 
     let signature = priv_key
         .sign(
-            Pkcs1v15Sign::new::<sha2::Sha256>(),
+            Pkcs1v15Sign::new::<rsa::sha2::Sha256>(),
             &Sha256::hash(bytes_to_sign),
         )
         .expect("failed signing with RSA key");

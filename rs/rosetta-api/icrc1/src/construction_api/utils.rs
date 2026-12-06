@@ -1,11 +1,16 @@
+use super::envelopes::representative_call;
 use super::types::{
     CanisterMethodName, ConstructionPayloadsRequestMetadata, SignedTransaction, UnsignedTransaction,
+};
+use crate::common::constants::{
+    CANISTER_METHOD_ARGS_SKIPPING_QUOTA, MAX_CANISTER_METHOD_ARGS_BYTES,
+    MAX_ENVELOPES_PER_TRANSACTION, MAX_PUBLIC_KEY_BYTES, MAX_SIGNATURE_BYTES,
 };
 use crate::common::utils::utils::{
     icrc1_operation_to_rosetta_core_operations, rosetta_core_operations_to_icrc1_operation,
 };
 use anyhow::{Context, bail};
-use candid::{Decode, Encode, Principal};
+use candid::{CandidType, DecoderConfig, Encode, Principal, decode_one_with_config};
 use ic_agent::agent::{Envelope, EnvelopeContent};
 use ic_rosetta_api::models::ConstructionParseResponse;
 use icrc_ledger_agent::Icrc1Agent;
@@ -19,6 +24,7 @@ use rosetta_core::response_types::{ConstructionCombineResponse, ConstructionPayl
 use rosetta_core::{
     identifiers::TransactionIdentifier, response_types::ConstructionSubmitResponse,
 };
+use serde::de::DeserializeOwned;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -60,6 +66,16 @@ pub async fn handle_construction_submit(
         .as_nanos() as u64;
     let valid_ingress_end: u64 = now.saturating_add(ic_limits::MAX_INGRESS_TTL.as_nanos() as u64);
 
+    // Every envelope carries the same call, addressed to this network's ledger, so the one sent is
+    // the one parse and hash describe.
+    representative_call(
+        signed_transaction
+            .envelopes
+            .iter()
+            .map(|envelope| envelope.content.as_ref()),
+        canister_id,
+    )?;
+
     // We start at the highest ingress expiry and work our way down to the first ingress expiry that is currently valid
     if let Some(envelope) = signed_transaction
         .envelopes
@@ -92,6 +108,18 @@ pub async fn handle_construction_submit(
     bail!("No valid envelopes found in the signed transaction");
 }
 
+/// Decodes ledger method arguments taken from a client-supplied envelope under a skipping quota,
+/// so that the work spent on skipped values is bounded whatever vector lengths they declare. The
+/// decoded values only contain byte vectors, so the size limit already bounds them.
+fn decode_canister_method_args<T>(candid_bytes: &[u8]) -> Result<T, candid::Error>
+where
+    T: CandidType + DeserializeOwned,
+{
+    let mut config = DecoderConfig::new();
+    config.set_skipping_quota(CANISTER_METHOD_ARGS_SKIPPING_QUOTA);
+    decode_one_with_config(candid_bytes, &config)
+}
+
 // Tries to convert a CanisterMethodArg into an icrc1::Transaction
 // Fails if the underlying method is not supported by icrc1 ledgers
 pub fn build_icrc1_transaction_from_canister_method_args(
@@ -99,6 +127,7 @@ pub fn build_icrc1_transaction_from_canister_method_args(
     caller: &Principal,
     candid_bytes: Vec<u8>,
 ) -> anyhow::Result<crate::common::storage::types::IcrcTransaction> {
+    validate_canister_method_args_size(&candid_bytes)?;
     Ok(match canister_method_name {
         CanisterMethodName::Icrc2Approve => {
             let ApproveArgs {
@@ -110,7 +139,7 @@ pub fn build_icrc1_transaction_from_canister_method_args(
                 expires_at,
                 memo,
                 created_at_time,
-            } = Decode!(&candid_bytes, ApproveArgs).with_context(|| {
+            } = decode_canister_method_args::<ApproveArgs>(&candid_bytes).with_context(|| {
                 format!("Could not decode approve args from: {candid_bytes:?} ")
             })?;
 
@@ -140,9 +169,9 @@ pub fn build_icrc1_transaction_from_canister_method_args(
                 fee,
                 memo,
                 created_at_time,
-            } = Decode!(&candid_bytes, TransferFromArgs).with_context(|| {
-                format!("Could not decode transfer from args from: {candid_bytes:?} ")
-            })?;
+            } = decode_canister_method_args::<TransferFromArgs>(&candid_bytes).with_context(
+                || format!("Could not decode transfer from args from: {candid_bytes:?} "),
+            )?;
 
             let operation = crate::common::storage::types::IcrcOperation::Transfer {
                 to,
@@ -168,7 +197,7 @@ pub fn build_icrc1_transaction_from_canister_method_args(
                 fee,
                 memo,
                 created_at_time,
-            } = Decode!(&candid_bytes, TransferArg).with_context(|| {
+            } = decode_canister_method_args::<TransferArg>(&candid_bytes).with_context(|| {
                 format!("Could not decode transfer args from: {candid_bytes:?} ")
             })?;
 
@@ -321,29 +350,20 @@ fn extract_caller_principal_from_icrc1_ledger_operation(
 
 pub fn handle_construction_hash(
     signed_transaction: SignedTransaction,
+    ledger_id: Principal,
 ) -> anyhow::Result<ConstructionHashResponse> {
-    if signed_transaction.envelopes.is_empty() {
-        bail!("No valid envelopes found in the signed transaction");
-    }
-
-    // There are multiple envelopes in the signed transaction, but we only support one icrc1 ledger transaction per signed transaction
-    // If there are multiple different icrc1 ledger transactions in the signed transaction, we return an error
-    let mut tx_hashes = HashSet::new();
-    for envelope in signed_transaction.envelopes {
-        let transaction_hash = build_transaction_hash_from_envelope_content(&envelope.content)?;
-        tx_hashes.insert(transaction_hash);
-    }
-
-    // We expect only one icrc1 ledger transaction in the signed transaction
-    if tx_hashes.len() > 1 {
-        bail!(
-            "Only one icrc1 ledger transaction is supported per signed transaction. Found more than one icrc1 ledger transaction."
-        );
-    }
+    // Every envelope carries the same call, and therefore the same ledger transaction.
+    let envelope_content = representative_call(
+        signed_transaction
+            .envelopes
+            .iter()
+            .map(|envelope| envelope.content.as_ref()),
+        ledger_id,
+    )?;
 
     Ok(ConstructionHashResponse {
         transaction_identifier: TransactionIdentifier {
-            hash: tx_hashes.into_iter().next().unwrap(),
+            hash: build_transaction_hash_from_envelope_content(envelope_content)?,
         },
         metadata: serde_json::map::Map::new(),
     })
@@ -352,13 +372,24 @@ pub fn handle_construction_hash(
 pub fn handle_construction_combine(
     unsigned_transaction: UnsignedTransaction,
     signatures: Vec<Signature>,
+    ledger_id: Principal,
 ) -> anyhow::Result<ConstructionCombineResponse> {
-    if unsigned_transaction.envelope_contents.len() != signatures.len() {
+    let num_envelopes = unsigned_transaction.envelope_contents.len();
+    if num_envelopes > MAX_ENVELOPES_PER_TRANSACTION {
+        bail!(
+            "The number of envelopes must not exceed {MAX_ENVELOPES_PER_TRANSACTION}: got {num_envelopes}"
+        );
+    }
+    if num_envelopes != signatures.len() {
         bail!("Number of signatures does not match number of envelopes");
     }
+    // Refuse to sign envelopes that carry different calls, since the one that gets submitted need
+    // not be the one described, or a call to another canister than this network's ledger.
+    representative_call(&unsigned_transaction.envelope_contents, ledger_id)?;
 
     let mut request_id_to_signature = std::collections::HashMap::new();
     for signature in &signatures {
+        validate_signature_size(signature)?;
         if request_id_to_signature.contains_key(&signature.signing_payload.hex_bytes) {
             bail!("Duplicate request_id found in signatures: {:?}", signature);
         }
@@ -366,31 +397,41 @@ pub fn handle_construction_combine(
         request_id_to_signature.insert(signature.signing_payload.hex_bytes.clone(), signature);
     }
 
+    // The envelopes have distinct request ids, and there are as many envelopes as signatures, so
+    // every signature is used exactly once.
+    let mut request_ids = HashSet::with_capacity(num_envelopes);
     let mut envelopes = vec![];
     for envelope_content in &unsigned_transaction.envelope_contents {
-        if matches!(envelope_content, EnvelopeContent::Call { .. }) {
-            let request_id = build_signable_payload(envelope_content);
-            let signature = request_id_to_signature
-                .get(&request_id)
-                .context("Failed to find signature for request id")?;
-
-            let envelope = build_envelope_from_signature_and_envelope_content(
-                signature,
-                (*envelope_content).clone(),
-            )?;
-
-            envelopes.push(envelope);
-        } else {
-            bail!(
-                "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
-                envelope_content
-            );
+        let request_id = build_signable_payload(envelope_content);
+        if !request_ids.insert(request_id.clone()) {
+            bail!("A transaction must not contain repeated envelopes");
         }
+        let signature = request_id_to_signature
+            .get(&request_id)
+            .context("Failed to find signature for request id")?;
+
+        let envelope = build_envelope_from_signature_and_envelope_content(
+            signature,
+            envelope_content.clone(),
+        )?;
+
+        envelopes.push(envelope);
     }
 
     Ok(ConstructionCombineResponse {
         signed_transaction: hex::encode(serde_cbor::to_vec(&SignedTransaction { envelopes })?),
     })
+}
+
+/// Validates the size of a signature and its public key before they are copied into an envelope.
+fn validate_signature_size(signature: &Signature) -> anyhow::Result<()> {
+    if signature.hex_bytes.len() > 2 * MAX_SIGNATURE_BYTES {
+        bail!("A signature must not be larger than {MAX_SIGNATURE_BYTES} bytes");
+    }
+    if signature.public_key.hex_bytes.len() > 2 * MAX_PUBLIC_KEY_BYTES {
+        bail!("A public key must not be larger than {MAX_PUBLIC_KEY_BYTES} bytes");
+    }
+    Ok(())
 }
 
 fn build_payloads_from_call_envelope_content(
@@ -417,6 +458,17 @@ fn build_payloads_from_call_envelope_content(
     Ok(signing_payload)
 }
 
+/// Validates the size of the canister method arguments before they are copied into every envelope.
+fn validate_canister_method_args_size(canister_method_args: &[u8]) -> anyhow::Result<()> {
+    if canister_method_args.len() > MAX_CANISTER_METHOD_ARGS_BYTES {
+        bail!(
+            "The canister method arguments must not be longer than {MAX_CANISTER_METHOD_ARGS_BYTES} bytes: Length: {}",
+            canister_method_args.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn handle_construction_payloads(
     rosetta_core_operations: Vec<Operation>,
     created_at_time: u64,
@@ -437,6 +489,7 @@ pub fn handle_construction_payloads(
     // We can now build the canister method args used to call the icrc1 ledger
     let canister_method_args =
         build_icrc1_ledger_canister_method_args(icrc1_operation, memo, created_at_time)?;
+    validate_canister_method_args_size(&canister_method_args)?;
 
     let mut signing_payloads = Vec::new();
     let mut envelope_contents = Vec::new();
@@ -470,274 +523,71 @@ pub fn handle_construction_payloads(
 pub fn handle_construction_parse(
     envelope_contents: Vec<EnvelopeContent>,
     currency: Currency,
+    ledger_id: Principal,
     ingress_expiry_start: Option<u64>,
     ingress_expiry_end: Option<u64>,
     transaction_is_signed: bool,
 ) -> anyhow::Result<ConstructionParseResponse> {
-    let mut construction_parse_response = ConstructionParseResponse {
-        operations: vec![],
-        account_identifier_signers: None,
-        metadata: None,
+    // Every envelope carries the same call, addressed to the ledger whose token the operations are
+    // displayed in, so the one described stands for the one submitted.
+    let envelope_content = representative_call(&envelope_contents, ledger_id)?;
+    let EnvelopeContent::Call { arg, .. } = envelope_content else {
+        bail!(
+            "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
+            envelope_content
+        );
     };
 
-    // Iterate over all Call EnvelopeContents as they are the only ones that contain the information we need to construct the rosetta core operations
-    if let Some(envelope_content) = envelope_contents.into_iter().next() {
-        // First we can derive the canister method args and the caller of the function from the https update
-        if let EnvelopeContent::Call { arg, .. } = &envelope_content {
-            let canister_method_name =
-                CanisterMethodName::new_from_envelope_content(&envelope_content)?;
+    // First we can derive the canister method args and the caller of the function from the https update
+    let canister_method_name = CanisterMethodName::new_from_envelope_content(envelope_content)?;
 
-            // Then we can derive the icrc1 transaction from the canister method args and the caller
-            let icrc1_transaction = build_icrc1_transaction_from_canister_method_args(
-                &canister_method_name,
-                envelope_content.sender(),
-                arg.clone(),
-            )?;
+    // Then we can derive the icrc1 transaction from the canister method args and the caller
+    let icrc1_transaction = build_icrc1_transaction_from_canister_method_args(
+        &canister_method_name,
+        envelope_content.sender(),
+        arg.clone(),
+    )?;
 
-            let fee = match &icrc1_transaction.operation {
-                crate::common::storage::types::IcrcOperation::Transfer { fee, .. } => fee.clone(),
-                crate::common::storage::types::IcrcOperation::Approve { fee, .. } => fee.clone(),
-                _ => bail!(
-                    "Operation type not supported: {:?}",
-                    icrc1_transaction.operation
-                ),
-            };
+    let fee = match &icrc1_transaction.operation {
+        crate::common::storage::types::IcrcOperation::Transfer { fee, .. } => fee.clone(),
+        crate::common::storage::types::IcrcOperation::Approve { fee, .. } => fee.clone(),
+        _ => bail!(
+            "Operation type not supported: {:?}",
+            icrc1_transaction.operation
+        ),
+    };
 
-            // For the response object we need to convert the icrc1 transaction to a rosetta core operation
-            let rosetta_core_operations = icrc1_operation_to_rosetta_core_operations(
-                icrc1_transaction.operation,
-                currency.clone(),
-                fee,
-            )?;
+    // For the response object we need to convert the icrc1 transaction to a rosetta core operation
+    let operations =
+        icrc1_operation_to_rosetta_core_operations(icrc1_transaction.operation, currency, fee)?;
 
-            // Metadata stays the same for all transactions requested in the same batch.
-            construction_parse_response.metadata = Some(
-                ConstructionPayloadsRequestMetadata {
-                    memo: icrc1_transaction
-                        .memo
-                        .map(|memo| memo.0.as_slice().to_vec()),
-                    created_at_time: icrc1_transaction.created_at_time,
-                    // The ingress start is the first ingress expiry set minus the ingress interval
-                    ingress_start: ingress_expiry_start.map(|start| {
-                        start
-                            - (ic_limits::MAX_INGRESS_TTL - ic_limits::PERMITTED_DRIFT).as_nanos()
-                                as u64
-                    }),
-                    ingress_end: ingress_expiry_end,
-                }
-                .try_into()?,
-            );
-
-            let caller = Account::from(*envelope_content.sender()).into();
-            construction_parse_response
-                .operations
-                .extend(rosetta_core_operations);
-
-            if transaction_is_signed {
-                construction_parse_response
-                    .account_identifier_signers
-                    .get_or_insert_with(Default::default)
-                    .push(caller);
-            }
-        } else {
-            bail!(
-                "Wrong EnvelopeContent type, expected EnvelopeContent::Call, got {:?}",
-                envelope_content
-            );
+    // Metadata stays the same for all transactions requested in the same batch.
+    let metadata = Some(
+        ConstructionPayloadsRequestMetadata {
+            memo: icrc1_transaction
+                .memo
+                .map(|memo| memo.0.as_slice().to_vec()),
+            created_at_time: icrc1_transaction.created_at_time,
+            // The ingress start is the first ingress expiry set minus the ingress interval
+            ingress_start: ingress_expiry_start.map(|start| {
+                start.saturating_sub(
+                    (ic_limits::MAX_INGRESS_TTL - ic_limits::PERMITTED_DRIFT).as_nanos() as u64,
+                )
+            }),
+            ingress_end: ingress_expiry_end,
         }
-    }
+        .try_into()?,
+    );
 
-    Ok(construction_parse_response)
+    let account_identifier_signers =
+        transaction_is_signed.then(|| vec![Account::from(*envelope_content.sender()).into()]);
+
+    Ok(ConstructionParseResponse {
+        operations,
+        account_identifier_signers,
+        metadata,
+    })
 }
 
 #[cfg(test)]
-mod test {
-    use super::*;
-    use ic_agent::Identity;
-    use ic_icrc1_test_utils::DEFAULT_TRANSFER_FEE;
-    use ic_icrc1_test_utils::LedgerEndpointArg;
-    use ic_icrc1_test_utils::minter_identity;
-    use ic_icrc1_test_utils::valid_transactions_strategy;
-    use proptest::strategy::Strategy;
-    use proptest::test_runner::Config as TestRunnerConfig;
-    use proptest::test_runner::TestRunner;
-    use std::time::SystemTime;
-
-    const NUM_TEST_CASES: u32 = 10;
-    const NUM_BLOCKS: usize = 10;
-
-    #[test]
-    fn test_transfer_arg_conversion() {
-        let mut runner = TestRunner::new(TestRunnerConfig {
-            max_shrink_iters: 0,
-            cases: NUM_TEST_CASES,
-            ..Default::default()
-        });
-
-        runner
-            .run(
-                &(valid_transactions_strategy(
-                    Arc::new(minter_identity()),
-                    DEFAULT_TRANSFER_FEE,
-                    NUM_BLOCKS,
-                    SystemTime::now(),
-                )
-                .no_shrink()),
-                |args_with_caller| {
-                    for arg_with_caller in args_with_caller.into_iter() {
-                        let (canister_method_name, candid_bytes) = match &arg_with_caller.arg {
-                            LedgerEndpointArg::TransferArg(args) => {
-                                (CanisterMethodName::Icrc1Transfer, Encode!(&args).unwrap())
-                            }
-                            LedgerEndpointArg::ApproveArg(args) => {
-                                (CanisterMethodName::Icrc2Approve, Encode!(&args).unwrap())
-                            }
-                            LedgerEndpointArg::TransferFromArg(args) => (
-                                CanisterMethodName::Icrc2TransferFrom,
-                                Encode!(&args).unwrap(),
-                            ),
-                        };
-
-                        let icrc1_transaction = build_icrc1_transaction_from_canister_method_args(
-                            &canister_method_name,
-                            &arg_with_caller.caller.sender().unwrap(),
-                            candid_bytes,
-                        )
-                        .unwrap();
-
-                        match arg_with_caller.arg {
-                            LedgerEndpointArg::TransferArg(args) => {
-                                // ICRC Rosetta only supports transfer and approve operations, no burn or mint
-                                match icrc1_transaction.operation {
-                                    crate::common::storage::types::IcrcOperation::Transfer {
-                                        to,
-                                        amount,
-                                        from,
-                                        fee,
-                                        ..
-                                    } => {
-                                        assert_eq!(to, args.to);
-                                        assert_eq!(args.amount, amount);
-                                        assert_eq!(
-                                            from,
-                                            Account {
-                                                owner: arg_with_caller.caller.sender().unwrap(),
-                                                subaccount: args.from_subaccount
-                                            }
-                                        );
-                                        assert_eq!(fee, args.fee);
-                                        assert_eq!(args.memo, icrc1_transaction.memo);
-                                        assert_eq!(
-                                            args.created_at_time,
-                                            icrc1_transaction.created_at_time
-                                        );
-                                    }
-                                    _ => panic!("Operation type mismatch"),
-                                }
-                            }
-                            LedgerEndpointArg::ApproveArg(args) => {
-                                // ICRC Rosetta only supports transfer and approve operations, no burn or mint
-                                match icrc1_transaction.operation {
-                                    crate::common::storage::types::IcrcOperation::Approve {
-                                        spender,
-                                        amount,
-                                        from,
-                                        fee,
-                                        expected_allowance,
-                                        expires_at,
-                                    } => {
-                                        assert_eq!(spender, args.spender);
-                                        assert_eq!(amount, args.amount);
-                                        assert_eq!(
-                                            from,
-                                            Account {
-                                                owner: arg_with_caller.caller.sender().unwrap(),
-                                                subaccount: args.from_subaccount
-                                            }
-                                        );
-                                        assert_eq!(fee, args.fee);
-                                        assert_eq!(expected_allowance, args.expected_allowance);
-                                        assert_eq!(expires_at, args.expires_at);
-                                        assert_eq!(icrc1_transaction.memo, args.memo);
-                                        assert_eq!(
-                                            icrc1_transaction.created_at_time,
-                                            args.created_at_time
-                                        );
-                                    }
-                                    _ => panic!("Operation type mismatch"),
-                                }
-                            }
-                            LedgerEndpointArg::TransferFromArg(args) => {
-                                match icrc1_transaction.operation {
-                                    crate::common::storage::types::IcrcOperation::Transfer {
-                                        to,
-                                        amount,
-                                        from,
-                                        fee,
-                                        ..
-                                    } => {
-                                        assert_eq!(to, args.to);
-                                        assert_eq!(args.amount, amount);
-                                        assert_eq!(from, args.from);
-                                        assert_eq!(fee, args.fee);
-                                        assert_eq!(args.memo, icrc1_transaction.memo);
-                                        assert_eq!(
-                                            args.created_at_time,
-                                            icrc1_transaction.created_at_time
-                                        );
-                                    }
-                                    _ => panic!("Operation type mismatch"),
-                                }
-                            }
-                        }
-                    }
-                    Ok(())
-                },
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn test_authorized_mint_rejected_by_construction_api() {
-        let authorized_mint_op = crate::common::storage::types::IcrcOperation::AuthorizedMint {
-            to: Account {
-                owner: candid::Principal::management_canister(),
-                subaccount: None,
-            },
-            amount: candid::Nat::from(1_000_000_u64),
-            caller: Some(candid::Principal::anonymous()),
-            mthd: Some("152mint".to_string()),
-            reason: None,
-        };
-        let result = build_icrc1_ledger_canister_method_args(authorized_mint_op, None, 0);
-        assert!(result.is_err());
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("AuthorizedMint operation not supported"),
-        );
-    }
-
-    #[test]
-    fn test_authorized_burn_rejected_by_construction_api() {
-        let authorized_burn_op = crate::common::storage::types::IcrcOperation::AuthorizedBurn {
-            from: Account {
-                owner: candid::Principal::management_canister(),
-                subaccount: None,
-            },
-            amount: candid::Nat::from(1_000_000_u64),
-            caller: Some(candid::Principal::anonymous()),
-            mthd: Some("152burn".to_string()),
-            reason: None,
-        };
-        let result = build_icrc1_ledger_canister_method_args(authorized_burn_op, None, 0);
-        assert!(result.is_err());
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("AuthorizedBurn operation not supported"),
-        );
-    }
-}
+mod tests;

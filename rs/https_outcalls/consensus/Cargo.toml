@@ -9,7 +9,9 @@ documentation.workspace = true
 [dependencies]
 candid = { workspace = true }
 hex = { workspace = true }
+ic-consensus-features = { path = "../../consensus/features" }
 ic-consensus-utils = { path = "../../consensus/utils" }
+ic-crypto-sha2 = { path = "../../crypto/sha2" }
 ic-error-types = { path = "../../../packages/ic-error-types" }
 ic-https-outcalls-pricing = { path = "../pricing" }
 ic-https-outcalls-socks-proxy = { path = "../socks_proxy" }
@@ -27,9 +29,8 @@ ic-replicated-state = { path = "../../replicated_state" }
 ic-types = { path = "../../types/types" }
 ic-types-cycles = { path = "../../types/cycles" }
 prometheus = { workspace = true }
-rand = { workspace = true }
+prost = { workspace = true }
 rayon = { workspace = true }
-slog = { workspace = true }
 
 [dev-dependencies]
 ic-artifact-pool = { path = "../../artifact_pool" }
@@ -45,13 +46,13 @@ ic-test-utilities-logger = { path = "../../test_utilities/logger" }
 ic-test-utilities-metrics = { path = "../../test_utilities/metrics" }
 ic-test-utilities-registry = { path = "../../test_utilities/registry" }
 ic-test-utilities-state = { path = "../../test_utilities/state" }
-ic-test-utilities-time = { path = "../../test_utilities/time" }
 ic-test-utilities-types = { path = "../../test_utilities/types" }
 ic-types-cycles = { path = "../../types/cycles" }
 assert_matches = { workspace = true }
 criterion = { workspace = true }
 mockall = { workspace = true }
 proptest = { workspace = true }
+rand = { workspace = true }
 rand_chacha = { workspace = true }
 
 [features]

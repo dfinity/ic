@@ -11,6 +11,7 @@ use crate::{
             create_transcript_error::DkgCreateTranscriptError,
             verify_dealing_error::DkgVerifyDealingError,
         },
+        id::{NiDkgIdFromProtoError, ni_dkg_target_id},
     },
     messages::CallbackId,
     registry::RegistryClientError,
@@ -51,7 +52,7 @@ impl DkgMessageId {
         Self {
             height,
             // The lexicographically-smallest possible hash is an empty vector
-            hash: CryptoHashOf::from(CryptoHash(vec![])),
+            hash: CryptoHashOf::from(CryptoHash::from(vec![])),
         }
     }
 }
@@ -69,7 +70,7 @@ impl From<DkgMessageId> for pb::DkgMessageId {
     fn from(id: DkgMessageId) -> Self {
         Self {
             height: id.height.get(),
-            hash: id.hash.clone().get().0,
+            hash: id.hash.clone().get().into_vec(),
         }
     }
 }
@@ -80,7 +81,7 @@ impl TryFrom<pb::DkgMessageId> for DkgMessageId {
     fn try_from(id: pb::DkgMessageId) -> Result<Self, Self::Error> {
         Ok(Self {
             height: Height::from(id.height),
-            hash: CryptoHash(id.hash.clone()).into(),
+            hash: CryptoHash::from(id.hash.clone()).into(),
         })
     }
 }
@@ -458,12 +459,6 @@ impl From<&DkgSummary> for pb::Summary {
             interval_length: summary.interval_length.get(),
             next_interval_length: summary.next_interval_length.get(),
             height: summary.height.get(),
-            // The marker must keep being set even though this replica version no longer reads it:
-            // replica versions that still carry the field derive it from this marker, and would
-            // otherwise decode the empty repeated field above into `Some(vec![])` and hash its
-            // length prefix, where this version hashes nothing. It may only stop being set once no
-            // replica version that reads it is deployed any more.
-            transcripts_for_remote_subnets_removed: true,
             remote_dkg_attempts: build_remote_dkg_attempts_vec(&summary.remote_dkg_attempts),
             subnet_splitting_status: Some(pb::summary::SubnetSplittingStatus::from(
                 summary.subnet_splitting_status,
@@ -475,13 +470,10 @@ impl From<&DkgSummary> for pb::Summary {
 fn build_tagged_transcripts_map(
     transcripts: &[pb::NiDkgTranscript],
 ) -> Result<BTreeMap<NiDkgTag, NiDkgTranscript>, ProxyDecodeError> {
-    transcripts
-        .iter()
-        .map(|transcript_pb| {
-            let transcript = NiDkgTranscript::try_from(transcript_pb)?;
-            Ok((transcript.dkg_id.dkg_tag.clone(), transcript))
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()
+    crate::decode_map(transcripts, |transcript_pb| {
+        let transcript = NiDkgTranscript::try_from(transcript_pb)?;
+        Ok((transcript.dkg_id.dkg_tag.clone(), transcript))
+    })
 }
 
 fn build_transcripts_vec_from_pb(
@@ -511,22 +503,12 @@ fn build_transcripts_vec_from_pb(
 
 fn build_remote_dkg_attempts_map(
     vec: &[pb::RemoteDkgAttemptCount],
-) -> BTreeMap<NiDkgTargetId, RemoteDkgAttempts> {
-    vec.iter()
-        .map(|item| {
-            let mut id = [0_u8; NiDkgTargetId::SIZE];
-            // Safely convert the received slice to a fixed-size slice.
-            let mut v = Vec::<u8>::new();
-            v.extend_from_slice(&item.target_id);
-            v.resize(NiDkgTargetId::SIZE, 0_u8);
-            id.copy_from_slice(&v);
-            // Return the key-value pair.
-            (
-                NiDkgTargetId::new(id),
-                RemoteDkgAttempts::from(item.attempt_no),
-            )
-        })
-        .collect()
+) -> Result<BTreeMap<NiDkgTargetId, RemoteDkgAttempts>, ProxyDecodeError> {
+    crate::decode_map(vec, |item| {
+        let target_id = ni_dkg_target_id(&item.target_id)
+            .map_err(NiDkgIdFromProtoError::InvalidRemoteTargetIdSize)?;
+        Ok((target_id, RemoteDkgAttempts::from(item.attempt_no)))
+    })
 }
 
 fn build_transcript_result(
@@ -611,17 +593,15 @@ impl TryFrom<pb::Summary> for DkgSummary {
     fn try_from(summary: pb::Summary) -> Result<Self, Self::Error> {
         Ok(Self {
             registry_version: RegistryVersion::from(summary.registry_version),
-            configs: summary
-                .configs
-                .into_iter()
-                .map(|config| NiDkgConfig::try_from(config).map(|c| (c.dkg_id.clone(), c)))
-                .collect::<Result<BTreeMap<_, _>, _>>()?,
+            configs: crate::decode_map(summary.configs, |config| {
+                NiDkgConfig::try_from(config).map(|c| (c.dkg_id.clone(), c))
+            })?,
             current_transcripts: build_tagged_transcripts_map(&summary.current_transcripts)?,
             next_transcripts: build_tagged_transcripts_map(&summary.next_transcripts)?,
             interval_length: Height::from(summary.interval_length),
             next_interval_length: Height::from(summary.next_interval_length),
             height: Height::from(summary.height),
-            remote_dkg_attempts: build_remote_dkg_attempts_map(&summary.remote_dkg_attempts),
+            remote_dkg_attempts: build_remote_dkg_attempts_map(&summary.remote_dkg_attempts)?,
             subnet_splitting_status: try_from_option_field(
                 summary.subnet_splitting_status,
                 "Summary::subnet_splitting_status",
@@ -679,39 +659,20 @@ impl TryFrom<pb::DkgDataPayload> for DkgDataPayload {
 impl DkgDataPayload {
     /// Return an empty [`DkgDataPayload`] using the given start_height.
     pub fn new_empty(start_height: Height) -> Self {
-        Self::new(start_height, vec![])
+        Self::new(start_height, vec![], vec![])
     }
 
     /// Return a new [`DkgDataPayload`].
-    pub fn new(start_height: Height, messages: DealingMessages) -> Self {
-        Self {
-            start_height,
-            messages,
-            transcripts_for_remote_subnets: vec![],
-        }
-    }
-
-    /// Return a new [`DkgDataPayload`] with the given remote DKG transcripts.
-    pub fn new_with_remote_dkg_transcripts(
+    pub fn new(
         start_height: Height,
         messages: DealingMessages,
-        remote_dkg_transcripts: Vec<RemoteTranscriptResult>,
+        transcripts_for_remote_subnets: Vec<RemoteTranscriptResult>,
     ) -> Self {
         Self {
             start_height,
             messages,
-            transcripts_for_remote_subnets: remote_dkg_transcripts,
-        }
-    }
-
-    /// Returns true if the payload is empty
-    pub fn is_empty(&self) -> bool {
-        let DkgDataPayload {
-            start_height: _,
-            messages,
             transcripts_for_remote_subnets,
-        } = self;
-        messages.is_empty() && transcripts_for_remote_subnets.is_empty()
+        }
     }
 }
 
@@ -854,6 +815,85 @@ mod tests {
     use strum::IntoEnumIterator;
 
     #[test]
+    fn dkg_summary_entries_are_distinct() {
+        use crate::exhaustive::ExhaustiveSet;
+        use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
+
+        let rng = &mut ReproducibleRng::new();
+        let proto = DkgSummary::exhaustive_set(rng)
+            .iter()
+            .map(pb::Summary::from)
+            .find(|proto| {
+                proto.configs.first().is_some_and(|config| {
+                    !config.dealers.is_empty() && !config.receivers.is_empty()
+                }) && proto
+                    .current_transcripts
+                    .first()
+                    .is_some_and(|transcript| !transcript.committee.is_empty())
+                    && !proto.next_transcripts.is_empty()
+                    && !proto.remote_dkg_attempts.is_empty()
+            })
+            .unwrap();
+        crate::tests::assert_repeated_entries_fail_to_decode(
+            &proto,
+            DkgSummary::try_from,
+            &[
+                |proto| proto.configs.push(proto.configs[0].clone()),
+                |proto| {
+                    let dealer = proto.configs[0].dealers[0].clone();
+                    proto.configs[0].dealers.push(dealer);
+                },
+                |proto| {
+                    let receiver = proto.configs[0].receivers[0].clone();
+                    proto.configs[0].receivers.push(receiver);
+                },
+                |proto| {
+                    proto
+                        .current_transcripts
+                        .push(proto.current_transcripts[0].clone())
+                },
+                |proto| {
+                    let member = proto.current_transcripts[0].committee[0].clone();
+                    proto.current_transcripts[0].committee.push(member);
+                },
+                |proto| {
+                    proto
+                        .next_transcripts
+                        .push(proto.next_transcripts[0].clone())
+                },
+                |proto| {
+                    proto
+                        .remote_dkg_attempts
+                        .push(proto.remote_dkg_attempts[0].clone())
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn dkg_summary_target_ids_have_the_right_size() {
+        use crate::exhaustive::ExhaustiveSet;
+        use assert_matches::assert_matches;
+        use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
+
+        let rng = &mut ReproducibleRng::new();
+        let proto = DkgSummary::exhaustive_set(rng)
+            .iter()
+            .map(pb::Summary::from)
+            .find(|proto| !proto.remote_dkg_attempts.is_empty())
+            .unwrap();
+        DkgSummary::try_from(proto.clone()).expect("Failed to decode the original proto");
+        for size in [0, NiDkgTargetId::SIZE - 1, NiDkgTargetId::SIZE + 1] {
+            let mut resized = proto.clone();
+            resized.remote_dkg_attempts[0].target_id.resize(size, 0);
+            assert_matches!(
+                DkgSummary::try_from(resized),
+                Err(ProxyDecodeError::Other(message)) if message.contains("target Id size")
+            );
+        }
+    }
+
+    #[test]
     fn should_correctly_calculate_threshold_for_ni_dkg_tag_low_threshold() {
         let low_threshold_tag = NiDkgTag::LowThreshold;
         assert_eq!(low_threshold_tag.threshold_for_subnet_of_size(0), 1);
@@ -926,7 +966,7 @@ mod tests {
         fn message_id(height: u64, hash: &[u8]) -> DkgMessageId {
             DkgMessageId {
                 height: Height::from(height),
-                hash: CryptoHashOf::from(CryptoHash(hash.to_vec())),
+                hash: CryptoHashOf::from(CryptoHash::from(hash.to_vec())),
             }
         }
 

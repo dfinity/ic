@@ -16,7 +16,7 @@ use crate::tx::{
 };
 use crate::withdraw::estimate_gas_limit;
 use ic_ethereum_types::Address;
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 const DEFAULT_WITHDRAWAL_AMOUNT: u128 = 1_100_000_000_000_000;
 const DEFAULT_PRINCIPAL: &str = "k2t6j-2nvnp-4zjm3-25dtz-6xhaa-c7boj-5gayf-oj3xs-i43lp-teztq-6ae";
@@ -141,7 +141,7 @@ mod withdrawal_transactions {
         };
         use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
         use proptest::{prop_assert_eq, proptest};
-        use rand::Rng;
+        use rand::RngExt;
 
         #[test]
         fn should_be_empty_when_no_withdrawal_requests() {
@@ -193,7 +193,7 @@ mod withdrawal_transactions {
                     create_and_record_pending_transaction(
                         &mut transactions,
                         withdrawal_request.clone(),
-                        rng.r#gen(),
+                        rng.random(),
                     )
                 });
 
@@ -205,7 +205,7 @@ mod withdrawal_transactions {
             create_and_record_pending_transaction(
                 &mut transactions,
                 withdrawal_requests[997].clone(),
-                rng.r#gen(),
+                rng.random(),
             );
             assert_eq!(
                 transactions.requests_batch(3).as_slice(),
@@ -215,7 +215,7 @@ mod withdrawal_transactions {
             create_and_record_pending_transaction(
                 &mut transactions,
                 withdrawal_requests[998].clone(),
-                rng.r#gen(),
+                rng.random(),
             );
             assert_eq!(
                 transactions.requests_batch(3).as_slice(),
@@ -225,7 +225,7 @@ mod withdrawal_transactions {
             create_and_record_pending_transaction(
                 &mut transactions,
                 withdrawal_requests[999].clone(),
-                rng.r#gen(),
+                rng.random(),
             );
             assert_eq!(transactions.requests_batch(3), vec![]);
         }
@@ -2496,6 +2496,88 @@ mod oldest_incomplete_request_timestamp {
     }
 }
 
+mod unfinalized_request_counts {
+    use super::*;
+    use crate::numeric::TransactionCount;
+    use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
+
+    #[test]
+    fn should_count_the_withdrawals_at_each_stage_of_the_pipeline() {
+        /// The counts the backlog metrics read, in the order `(queued, unsent, sent, transactions)`.
+        fn counts(transactions: &WithdrawalTransactions) -> (usize, usize, usize, usize) {
+            (
+                transactions.requests_len(),
+                transactions.created_tx_excluding_resubmissions_len(),
+                transactions.sent_tx_nonces_len(),
+                transactions.sent_tx_transactions_len(),
+            )
+        }
+
+        let mut transactions = WithdrawalTransactions::new(TransactionNonce::ZERO);
+        assert_eq!(counts(&transactions), (0, 0, 0, 0));
+
+        let mut rng = reproducible_rng();
+        let [first_withdrawal, second_withdrawal] =
+            create_and_record_ck_withdrawal_requests(&mut transactions, &mut rng);
+        let first_id = first_withdrawal.cketh_ledger_burn_index();
+        let second_id = second_withdrawal.cketh_ledger_burn_index();
+        assert_eq!(counts(&transactions), (2, 0, 0, 0));
+
+        let first_tx =
+            create_and_record_transaction(&mut transactions, first_withdrawal, gas_fee_estimate());
+        assert_eq!(counts(&transactions), (1, 1, 0, 0));
+
+        create_and_record_signed_transaction(&mut transactions, first_tx);
+        assert_eq!(counts(&transactions), (1, 0, 1, 1));
+
+        let estimate = gas_fee_estimate();
+        let resubmitted = transactions.create_resubmit_transactions(
+            TransactionCount::ZERO,
+            GasFeeEstimate {
+                base_fee_per_gas: estimate.base_fee_per_gas.checked_mul(2_u8).unwrap(),
+                max_priority_fee_per_gas: estimate
+                    .max_priority_fee_per_gas
+                    .checked_mul(2_u8)
+                    .unwrap(),
+            },
+        );
+        let [Ok((_id, bumped_tx))] = resubmitted.as_slice() else {
+            panic!("BUG: expected exactly one transaction to resubmit, got {resubmitted:?}");
+        };
+        transactions.record_resubmit_transaction(bumped_tx.clone());
+        assert_eq!(
+            counts(&transactions),
+            (1, 0, 1, 1),
+            "the withdrawal holds a created transaction again, but its first attempt is already out"
+        );
+
+        let bumped_sent_tx =
+            create_and_record_signed_transaction(&mut transactions, bumped_tx.clone());
+        assert_eq!(
+            counts(&transactions),
+            (1, 0, 1, 2),
+            "the fee bump is a second transaction for the one withdrawal, not a second withdrawal"
+        );
+
+        let second_tx =
+            create_and_record_transaction(&mut transactions, second_withdrawal, gas_fee_estimate());
+        let second_sent_tx = create_and_record_signed_transaction(&mut transactions, second_tx);
+        assert_eq!(counts(&transactions), (0, 0, 2, 3));
+
+        transactions.record_finalized_transaction(
+            first_id,
+            transaction_receipt(&bumped_sent_tx, TransactionStatus::Success),
+        );
+        assert_eq!(counts(&transactions), (0, 0, 1, 1));
+
+        transactions.record_finalized_transaction(
+            second_id,
+            transaction_receipt(&second_sent_tx, TransactionStatus::Success),
+        );
+        assert_eq!(counts(&transactions), (0, 0, 0, 0));
+    }
+}
+
 mod eth_withdrawal_request {
     use crate::numeric::LedgerBurnIndex;
     use crate::state::transactions::tests::cketh_withdrawal_request_with_index;
@@ -3612,8 +3694,7 @@ fn create_and_record_ckerc20_withdrawal_requests<const N: usize>(
 /// Create a mix of ckETH and ckERC20 withdrawal requests.
 fn create_ck_withdrawal_requests<const N: usize, R: Rng>(rng: &mut R) -> [WithdrawalRequest; N] {
     let mut requests = Vec::with_capacity(N);
-    let mut is_cketh_withdrawals: [bool; N] = [false; N];
-    rng.fill(&mut is_cketh_withdrawals[..]);
+    let is_cketh_withdrawals: [bool; N] = rng.random();
     for (i, is_cketh_withdrawal) in is_cketh_withdrawals.into_iter().enumerate() {
         let cketh_ledger_burn_index = LedgerBurnIndex::from(3 * (i as u64));
         let request: WithdrawalRequest = if is_cketh_withdrawal {
@@ -3884,6 +3965,7 @@ impl WithdrawalTransactionsBuilder {
                 sent_tx: self.sent_tx,
                 finalized_tx: self.finalized_tx,
                 next_nonce: self.next_nonce,
+                receipt_fetch: Default::default(),
             },
             maybe_reimburse: self.maybe_reimburse,
             reimbursement_requests: self.reimbursement_requests,

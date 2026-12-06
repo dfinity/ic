@@ -220,7 +220,7 @@ impl IDkgPayload {
     /// results yet.
     pub fn iter_transcript_configs_in_creation(
         &self,
-    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> + '_ {
+    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> {
         let xnet_reshares_transcripts = self.ongoing_xnet_reshares.values().map(AsRef::as_ref);
         let key_transcripts = self
             .key_transcripts
@@ -238,7 +238,7 @@ impl IDkgPayload {
     /// results yet.
     pub fn iter_pre_sig_transcript_configs_in_creation(
         &self,
-    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> + '_ {
+    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> {
         self.pre_signatures_in_creation
             .values()
             .flat_map(|pre_sig| pre_sig.iter_transcript_configs_in_creation())
@@ -247,30 +247,15 @@ impl IDkgPayload {
     /// Return an iterator of the ongoing xnet reshare transcripts on the source side.
     pub fn iter_xnet_transcripts_source_subnet(
         &self,
-    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> + '_ {
+    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> {
         self.ongoing_xnet_reshares.values().map(AsRef::as_ref)
     }
 
-    /// Return an iterator of the ongoing xnet reshare transcripts on the target side.
-    pub fn iter_xnet_transcripts_target_subnet(
-        &self,
-    ) -> impl Iterator<Item = &IDkgTranscriptParamsRef> + '_ {
-        self.key_transcripts.values().filter_map(|key_transcript| {
-            if let KeyTranscriptCreation::XnetReshareOfUnmaskedParams((_, params)) =
-                &key_transcript.next_in_creation
-            {
-                Some(params.as_ref())
-            } else {
-                None
-            }
-        })
-    }
-
     /// Return an iterator of all ids of pre-signatures for the given key in the payload.
-    pub fn iter_pre_signature_ids<'a>(
-        &'a self,
-        key_id: &'a IDkgMasterPublicKeyId,
-    ) -> impl Iterator<Item = PreSigId> + 'a {
+    pub fn iter_pre_signature_ids(
+        &self,
+        key_id: &IDkgMasterPublicKeyId,
+    ) -> impl Iterator<Item = PreSigId> {
         let available_pre_signature_ids = self
             .available_pre_signatures
             .iter()
@@ -380,7 +365,7 @@ impl IDkgPayload {
 
     /// Returns the initial DKG dealings being used to bootstrap the target subnet,
     /// if we are in the process of initial key creation.
-    pub fn initial_dkg_dealings(&self) -> impl Iterator<Item = &InitialIDkgDealings> + '_ {
+    pub fn initial_dkg_dealings(&self) -> impl Iterator<Item = &InitialIDkgDealings> {
         self.key_transcripts.values().filter_map(|key_transcript| {
             if let KeyTranscriptCreation::XnetReshareOfUnmaskedParams((initial_dealings, _)) =
                 &key_transcript.next_in_creation
@@ -1141,7 +1126,7 @@ impl From<IDkgArtifactIdData> for pb::IDkgArtifactIdData {
     fn from(value: IDkgArtifactIdData) -> Self {
         Self {
             height: value.height.get(),
-            hash: value.hash.0,
+            hash: value.hash.into_vec(),
             subnet_id: Some(subnet_id_into_protobuf(value.subnet_id)),
         }
     }
@@ -1153,7 +1138,7 @@ impl TryFrom<pb::IDkgArtifactIdData> for IDkgArtifactIdData {
         Ok(Self {
             height: Height::from(value.height),
             subnet_id: subnet_id_try_from_option(value.subnet_id, "IDkgArtifactIdData::subnet_id")?,
-            hash: CryptoHash(value.hash),
+            hash: CryptoHash::from(value.hash),
         })
     }
 }
@@ -1172,7 +1157,7 @@ impl From<SigShareIdData> for pb::SigShareIdData {
     fn from(value: SigShareIdData) -> Self {
         Self {
             height: value.height.get(),
-            hash: value.hash.0,
+            hash: value.hash.into_vec(),
         }
     }
 }
@@ -1182,7 +1167,7 @@ impl TryFrom<pb::SigShareIdData> for SigShareIdData {
     fn try_from(value: pb::SigShareIdData) -> Result<Self, Self::Error> {
         Ok(Self {
             height: Height::from(value.height),
-            hash: CryptoHash(value.hash),
+            hash: CryptoHash::from(value.hash),
         })
     }
 }
@@ -1907,35 +1892,40 @@ impl From<&IDkgPayload> for pb::IDkgPayload {
 impl TryFrom<pb::IDkgPayload> for IDkgPayload {
     type Error = ProxyDecodeError;
     fn try_from(payload: pb::IDkgPayload) -> Result<Self, Self::Error> {
-        let mut key_transcripts = BTreeMap::new();
-
-        for key_transcript_proto in payload.key_transcripts {
-            let key_transcript = MasterKeyTranscript::try_from(key_transcript_proto)?;
-
-            key_transcripts.insert(key_transcript.key_id(), key_transcript);
-        }
+        let key_transcripts = crate::decode_map(payload.key_transcripts, |proto| {
+            let key_transcript = MasterKeyTranscript::try_from(proto)?;
+            Ok((key_transcript.key_id(), key_transcript))
+        })?;
 
         // available_pre_signatures
-        let mut available_pre_signatures = BTreeMap::new();
-        for available_pre_signature in payload.available_pre_signatures {
-            let pre_signature_id = PreSigId(available_pre_signature.pre_signature_id);
-            let pre_signature: PreSignatureRef = try_from_option_field(
-                available_pre_signature.pre_signature,
-                "IDkgPayload::available_pre_signature::pre_signature",
-            )?;
-            available_pre_signatures.insert(pre_signature_id, pre_signature);
-        }
+        let available_pre_signatures = crate::decode_map(
+            payload.available_pre_signatures,
+            |available_pre_signature| {
+                let pre_signature: PreSignatureRef = try_from_option_field(
+                    available_pre_signature.pre_signature,
+                    "IDkgPayload::available_pre_signature::pre_signature",
+                )?;
+                Ok((
+                    PreSigId(available_pre_signature.pre_signature_id),
+                    pre_signature,
+                ))
+            },
+        )?;
 
         // pre_signatures_in_creation
-        let mut pre_signatures_in_creation = BTreeMap::new();
-        for pre_signature_in_creation in payload.pre_signatures_in_creation {
-            let pre_signature_id = PreSigId(pre_signature_in_creation.pre_signature_id);
-            let pre_signature: PreSignatureInCreation = try_from_option_field(
-                pre_signature_in_creation.pre_signature,
-                "IDkgPayload::pre_signature_in_creation::pre_signature",
-            )?;
-            pre_signatures_in_creation.insert(pre_signature_id, pre_signature);
-        }
+        let pre_signatures_in_creation = crate::decode_map(
+            payload.pre_signatures_in_creation,
+            |pre_signature_in_creation| {
+                let pre_signature: PreSignatureInCreation = try_from_option_field(
+                    pre_signature_in_creation.pre_signature,
+                    "IDkgPayload::pre_signature_in_creation::pre_signature",
+                )?;
+                Ok((
+                    PreSigId(pre_signature_in_creation.pre_signature_id),
+                    pre_signature,
+                ))
+            },
+        )?;
 
         let next_unused_transcript_id: IDkgTranscriptId = try_from_option_field(
             payload.next_unused_transcript_id,
@@ -1948,47 +1938,43 @@ impl TryFrom<pb::IDkgPayload> for IDkgPayload {
         };
 
         // idkg_transcripts
-        let mut idkg_transcripts = BTreeMap::new();
-        for proto in payload.idkg_transcripts {
+        let idkg_transcripts = crate::decode_map(payload.idkg_transcripts, |proto| {
             let transcript: IDkgTranscript = proto.try_into().map_err(|err| {
                 ProxyDecodeError::Other(format!(
                     "IDkgPayload:: Failed to convert transcript: {err:?}"
                 ))
             })?;
-            let transcript_id = transcript.transcript_id;
-            idkg_transcripts.insert(transcript_id, transcript);
-        }
+            Ok((transcript.transcript_id, transcript))
+        })?;
 
         // ongoing_xnet_reshares
-        let mut ongoing_xnet_reshares = BTreeMap::new();
-        for reshare in payload.ongoing_xnet_reshares {
+        let ongoing_xnet_reshares = crate::decode_map(payload.ongoing_xnet_reshares, |reshare| {
             let request: IDkgReshareRequest =
                 try_from_option_field(reshare.request, "IDkgPayload::reshare::request")?;
-
             let transcript: ReshareOfUnmaskedParams =
                 try_from_option_field(reshare.transcript, "IDkgPayload::reshare::transcript")?;
-            ongoing_xnet_reshares.insert(request, transcript);
-        }
+            Ok((request, transcript))
+        })?;
 
         // xnet_reshare_agreements
-        let mut xnet_reshare_agreements = BTreeMap::new();
-        for agreement in payload.xnet_reshare_agreements {
-            let request: IDkgReshareRequest =
-                try_from_option_field(agreement.request, "IDkgPayload::agreement::request")?;
+        let xnet_reshare_agreements =
+            crate::decode_map(payload.xnet_reshare_agreements, |agreement| {
+                let request: IDkgReshareRequest =
+                    try_from_option_field(agreement.request, "IDkgPayload::agreement::request")?;
 
-            let completed = match agreement.initial_dealings {
-                Some(response) => {
-                    let unreported = response.try_into().map_err(|err| {
-                        ProxyDecodeError::Other(format!(
-                            "IDkgPayload:: failed to convert initial dealing: {err:?}"
-                        ))
-                    })?;
-                    CompletedReshareRequest::Unreported(unreported)
-                }
-                None => CompletedReshareRequest::ReportedToExecution,
-            };
-            xnet_reshare_agreements.insert(request, completed);
-        }
+                let completed = match agreement.initial_dealings {
+                    Some(response) => {
+                        let unreported = response.try_into().map_err(|err| {
+                            ProxyDecodeError::Other(format!(
+                                "IDkgPayload:: failed to convert initial dealing: {err:?}"
+                            ))
+                        })?;
+                        CompletedReshareRequest::Unreported(unreported)
+                    }
+                    None => CompletedReshareRequest::ReportedToExecution,
+                };
+                Ok((request, completed))
+            })?;
 
         Ok(Self {
             available_pre_signatures,
@@ -2269,5 +2255,99 @@ mod tests {
         assert_eq!(pre_sig_id_0.id(), 0);
         assert_eq!(pre_sig_id_1.id(), 1);
         assert_eq!(pre_sig_id_2.id(), 2);
+    }
+
+    #[test]
+    fn idkg_payload_entries_are_distinct() {
+        use crate::exhaustive::ExhaustiveSet;
+        use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
+        use ic_types_test_utils::ids::SUBNET_0;
+
+        let rng = &mut ReproducibleRng::new();
+        let mut payload = IDkgPayload::empty(
+            Height::new(100),
+            SUBNET_0,
+            MasterKeyTranscript::exhaustive_set(rng)
+                .into_iter()
+                .take(1)
+                .collect(),
+        );
+        payload
+            .available_pre_signatures
+            .insert(PreSigId(0), PreSignatureRef::exhaustive_set(rng).remove(0));
+        payload.pre_signatures_in_creation.insert(
+            PreSigId(1),
+            PreSignatureInCreation::exhaustive_set(rng).remove(0),
+        );
+        payload.ongoing_xnet_reshares.insert(
+            IDkgReshareRequest::exhaustive_set(rng).remove(0),
+            ReshareOfUnmaskedParams::exhaustive_set(rng).remove(0),
+        );
+        payload.xnet_reshare_agreements.insert(
+            IDkgReshareRequest::exhaustive_set(rng).remove(0),
+            CompletedReshareRequest::exhaustive_set(rng).remove(0),
+        );
+        crate::tests::assert_repeated_entries_fail_to_decode(
+            &pb::IDkgPayload::from(&payload),
+            IDkgPayload::try_from,
+            &[
+                |proto| proto.key_transcripts.push(proto.key_transcripts[0].clone()),
+                |proto| {
+                    proto
+                        .available_pre_signatures
+                        .push(proto.available_pre_signatures[0].clone())
+                },
+                |proto| {
+                    proto
+                        .pre_signatures_in_creation
+                        .push(proto.pre_signatures_in_creation[0].clone())
+                },
+                |proto| {
+                    proto
+                        .ongoing_xnet_reshares
+                        .push(proto.ongoing_xnet_reshares[0].clone())
+                },
+                |proto| {
+                    proto
+                        .xnet_reshare_agreements
+                        .push(proto.xnet_reshare_agreements[0].clone())
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn idkg_payload_with_a_repeated_transcript_id_fails_to_decode_test() {
+        use crate::crypto::canister_threshold_sig::idkg::{
+            IDkgReceivers, IDkgTranscriptType, IDkgUnmaskedTranscriptOrigin,
+        };
+        use assert_matches::assert_matches;
+        use ic_types_test_utils::ids::{NODE_1, SUBNET_0};
+        use std::sync::Arc;
+
+        let transcript_id = IDkgTranscriptId::new(SUBNET_0, 1, Height::new(42));
+        let mut payload = IDkgPayload::empty(Height::new(100), SUBNET_0, vec![]);
+        payload.idkg_transcripts.insert(
+            transcript_id,
+            IDkgTranscript {
+                transcript_id,
+                receivers: IDkgReceivers::new(BTreeSet::from([NODE_1])).unwrap(),
+                registry_version: RegistryVersion::from(1),
+                verified_dealings: Arc::new(BTreeMap::new()),
+                transcript_type: IDkgTranscriptType::Unmasked(IDkgUnmaskedTranscriptOrigin::Random),
+                algorithm_id: AlgorithmId::ThresholdEcdsaSecp256k1,
+                internal_transcript_raw: vec![],
+            },
+        );
+        let mut proto = pb::IDkgPayload::from(&payload);
+        assert_eq!(IDkgPayload::try_from(proto.clone()).unwrap(), payload);
+        let mut other_transcript = proto.idkg_transcripts[0].clone();
+        other_transcript.registry_version += 1;
+        proto.idkg_transcripts.push(other_transcript);
+
+        assert_matches!(
+            IDkgPayload::try_from(proto),
+            Err(ProxyDecodeError::DuplicateEntry { key, .. }) if key == format!("{transcript_id:?}")
+        );
     }
 }

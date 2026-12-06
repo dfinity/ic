@@ -9,11 +9,13 @@ use self::subnet_schedule::SubnetSchedule;
 use crate::CanisterQueues;
 use crate::CanisterState;
 use crate::CheckpointLoadingMetrics;
+use crate::UpgradePermitMetrics;
 use ic_base_types::{CanisterId, SnapshotId};
 use ic_btc_replica_types::BlockBlob;
 use ic_certification_version::{CURRENT_CERTIFICATION_VERSION, CertificationVersion};
 use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_limits::MAX_INGRESS_TTL;
+use ic_logger::{ReplicaLogger, error, info};
 use ic_management_canister_types_private::{
     IC_00, MasterPublicKeyId, NodeMetrics, NodeMetricsHistoryResponse,
 };
@@ -24,8 +26,9 @@ use ic_registry_routing_table::{
 };
 use ic_registry_subnet_features::SubnetFeatures;
 use ic_registry_subnet_type::SubnetType;
+use ic_types::consensus::upgrade::UpgradePermitAction;
 use ic_types::{
-    CountBytes, CryptoHashOfPartialState, NodeId, NumBytes, PrincipalId, SubnetId,
+    CountBytes, CryptoHashOfPartialState, Height, NodeId, NumBytes, PrincipalId, SubnetId,
     batch::BlockmakerMetrics,
     crypto::CryptoHash,
     ingress::{IngressState, IngressStatus},
@@ -194,6 +197,10 @@ pub struct SystemMetadata {
     /// Transient: reset to `None` on checkpoint load.
     #[validate_eq(Ignore)]
     pub subnet_ids_at_last_reject_generation: Option<Vec<SubnetId>>,
+
+    /// Phase-2 upgrade state accumulator: tracks outstanding reboot requests
+    /// and authorized nodes for the rolling GuestOS reboot.
+    pub upgrade_state: UpgradeState,
 }
 
 /// Full description of the IC network topology.
@@ -389,17 +396,14 @@ pub struct SubnetTopology {
     ///  * it executes no canister messages and no canister tasks (`Heartbeat`,
     ///    `GlobalTimer` or the on-low-wasm-memory hook), only draining its subnet
     ///    queues;
-    ///  * (on all subnets) no messages are routed to a cooling down subnet --
-    ///    including into the cooling down subnet's own loopback stream -- but
-    ///    retained in their respective output queues, so that streams to the
-    ///    cooling down subnet can be emptied;
-    ///  * it routes no messages from its canisters' output queues into streams
-    ///    -- including its own loopback stream -- but retains them in output
-    ///    queues, so streams from the cooling down subnet can be emptied;
-    ///  * (on all subnets) no refunds are routed to or from a cooling down
-    ///    subnet -- including into the cooling down subnet's own loopback
-    ///    stream -- but retained in the refund pool, so that their cycles are
-    ///    not lost.
+    ///  * no messages from canister output queues are routed to or from it, not
+    ///    even into its own loopback stream; they are retained in their output
+    ///    queues, so that streams to and from it can be emptied;
+    ///  * responses from subnet output queues and refunds are still routed,
+    ///    except from subnets that are not cooling down to it (these retain
+    ///    them in their subnet output queues and refund pool, respectively),
+    ///    so that it still responds to the calls it has accepted and hands back
+    ///    its cycles.
     pub cooling_down: bool,
 }
 
@@ -450,10 +454,12 @@ pub struct SubnetMetrics {
     /// strictly larger than the sum of the entries above: deletions from before
     /// use-case tracking are recorded in it alone.
     consumed_cycles_by_deleted_canisters: NominalCycles,
-    consumed_cycles_http_outcalls: NominalCycles,
-    consumed_cycles_ecdsa_outcalls: NominalCycles,
+    /// The cycles consumed on this subnet, per use case. The entries only ever
+    /// grow: subnet-level use cases are never refunded, and canister-level ones
+    /// only enter the map when a canister is deleted. So besides the gauge, this
+    /// map also feeds the monotonic
+    /// `replicated_state_consumed_cycles_from_replica_start_as_counters` metric.
     consumed_cycles_by_use_case: BTreeMap<CyclesUseCase, NominalCycles>,
-    consumed_cycles_by_use_case_monotonic: BTreeMap<CyclesUseCase, NominalCycles>,
     pub threshold_signature_agreements: BTreeMap<MasterPublicKeyId, u64>,
     /// The number of canisters that exist on this subnet.
     pub num_canisters: u64,
@@ -470,10 +476,11 @@ pub struct SubnetMetrics {
     /// (compilation, chunk assembly, snapshots), so it is not a Wasm meter.
     pub round_instructions_total: u64,
 
-    /// Backing store of [`Self::consumed_cycles_total_including_canisters()`]; zero
-    /// until [`Self::refresh_consumed_cycles`] derives it.
+    /// Backing store of
+    /// [`Self::consumed_cycles_total_including_canisters_monotonic()`]; zero until
+    /// [`Self::refresh_consumed_cycles`] derives it.
     #[validate_eq(Ignore)]
-    consumed_cycles_total_including_canisters: NominalCycles,
+    consumed_cycles_total_including_canisters_monotonic: NominalCycles,
 }
 
 impl SubnetMetrics {
@@ -489,10 +496,6 @@ impl SubnetMetrics {
             .consumed_cycles_by_use_case
             .entry(use_case)
             .or_insert_with(NominalCycles::zero) += cycles;
-        *self
-            .consumed_cycles_by_use_case_monotonic
-            .entry(use_case)
-            .or_insert_with(NominalCycles::zero) += cycles;
     }
 
     pub fn observe_consumed_cycles_by_deleted_canisters(&mut self, cycles: NominalCycles) {
@@ -503,77 +506,14 @@ impl SubnetMetrics {
         self.consumed_cycles_by_deleted_canisters
     }
 
-    pub fn observe_consumed_cycles_http_outcalls(&mut self, cycles: NominalCycles) {
-        self.consumed_cycles_http_outcalls += cycles;
-    }
-
     /// Cycles consumed by HTTP outcalls (`CyclesUseCase::HTTPOutcalls`).
     pub fn get_consumed_cycles_http_outcalls(&self) -> NominalCycles {
         self.get_consumed_cycles_subnet_use_case(CyclesUseCase::HTTPOutcalls)
     }
 
-    pub fn observe_consumed_cycles_ecdsa_outcalls(&mut self, cycles: NominalCycles) {
-        self.consumed_cycles_ecdsa_outcalls += cycles;
-    }
-
     /// Cycles consumed by ECDSA outcalls (`CyclesUseCase::ECDSAOutcalls`).
     pub fn get_consumed_cycles_ecdsa_outcalls(&self) -> NominalCycles {
         self.get_consumed_cycles_subnet_use_case(CyclesUseCase::ECDSAOutcalls)
-    }
-
-    /// Migrates the cycles consumed by HTTP and ECDSA outcalls that are tracked
-    /// in the legacy scalar fields (`consumed_cycles_http_outcalls` /
-    /// `consumed_cycles_ecdsa_outcalls`) into the corresponding entries of
-    /// `consumed_cycles_by_use_case`.
-    ///
-    /// The scalar fields predate use-case tracking, so they are a superset of
-    /// the corresponding use-case entries. We therefore bring the use-case
-    /// entries up to the scalar value (via `max`), which backfills the history
-    /// that predates use-case tracking while avoiding double counting the
-    /// overlapping period.
-    ///
-    /// This is called unconditionally once per round (from the scheduler's
-    /// `finish_round`), i.e. independently of any subnet activity. Hooking it to
-    /// an observation instead would leave the entries stale indefinitely on
-    /// subnets that observe no subnet-level use case at all: the subnet-level use
-    /// cases are only observed on HTTP outcalls, threshold signature outcalls,
-    /// canister deletion and cycles lost to dropped messages, so a subnet that
-    /// does none of these (e.g. one that has stopped performing outcalls) would
-    /// never catch up.
-    ///
-    /// Running once per round rather than per observation is equivalent, because
-    /// the call sites bump the scalar field and the matching use-case entry by
-    /// the same amount: `max(entry, scalar) + delta == max(entry + delta, scalar
-    /// + delta)`. It is also idempotent, so extra invocations are harmless.
-    ///
-    /// Only the `consumed_cycles_by_use_case` map is migrated; the monotonic
-    /// `consumed_cycles_by_use_case_monotonic` map is intentionally left
-    /// untouched (backfilling it would introduce a spurious counter jump).
-    ///
-    /// The scalar fields are intentionally kept (and kept up to date) rather
-    /// than zeroed, even though nothing reads their value anymore (all readers
-    /// go through `consumed_cycles_by_use_case`), so that downgrading to an
-    /// earlier replica version observes the correct totals.
-    pub fn migrate_outcalls_cycles_to_use_cases(&mut self) {
-        for (scalar, use_case) in [
-            (
-                self.consumed_cycles_http_outcalls,
-                CyclesUseCase::HTTPOutcalls,
-            ),
-            (
-                self.consumed_cycles_ecdsa_outcalls,
-                CyclesUseCase::ECDSAOutcalls,
-            ),
-        ] {
-            if scalar.get() == 0 {
-                continue;
-            }
-            let entry = self
-                .consumed_cycles_by_use_case
-                .entry(use_case)
-                .or_insert_with(NominalCycles::zero);
-            *entry = (*entry).max(scalar);
-        }
     }
 
     /// Cycles consumed by Schnorr threshold-signature outcalls
@@ -606,20 +546,11 @@ impl SubnetMetrics {
         &self.consumed_cycles_by_use_case
     }
 
-    pub fn get_consumed_cycles_by_use_case_monotonic(
-        &self,
-    ) -> &BTreeMap<CyclesUseCase, NominalCycles> {
-        &self.consumed_cycles_by_use_case_monotonic
-    }
-
     /// Computes the subnet-level aggregate of the consumed cycles, i.e. the part
     /// of the total that is not held by the canisters that still exist.
     ///
-    /// This is the current computation, which avoids double counting the cycles
-    /// consumed by deleted canisters, as the legacy
-    /// [`Self::consumed_cycles_total_v28`] does. It is one of the two summands of
-    /// [`Self::consumed_cycles_total_including_canisters`], which is what the
-    /// canonical state consumer reports from certification version `V29` on.
+    /// It is one of the two summands of
+    /// [`Self::consumed_cycles_total_including_canisters_monotonic`].
     pub fn consumed_cycles_total(&self) -> NominalCycles {
         let mut total = NominalCycles::zero();
 
@@ -656,70 +587,30 @@ impl SubnetMetrics {
 
     /// All cycles removed from circulation on this subnet, by both deleted and
     /// still-existing canisters: [`Self::consumed_cycles_total`] plus the sum of
-    /// `CanisterMetrics::consumed_cycles()` over the canisters that currently
-    /// exist, as of the end of the last committed round.
+    /// `CanisterMetrics::consumed_cycles_monotonic()` over the canisters that
+    /// currently exist, as of the end of the last committed round.
     ///
-    /// Every consumer of the full total reads it here -- the certified state tree at
-    /// `/subnet/<subnet_id>/metrics` (from certification version `V29`) and the
-    /// `replicated_state_consumed_cycles_since_replica_started` gauge -- so they
-    /// cannot drift apart.
-    pub fn consumed_cycles_total_including_canisters(&self) -> NominalCycles {
-        self.consumed_cycles_total_including_canisters
+    /// This is what the certified state tree at `/subnet/<subnet_id>/metrics`
+    /// reports, what the `subnet_metrics`
+    /// management canister endpoint reports, and what the
+    /// `replicated_state_consumed_cycles_since_replica_started` gauge reports, so
+    /// they cannot drift apart.
+    pub fn consumed_cycles_total_including_canisters_monotonic(&self) -> NominalCycles {
+        self.consumed_cycles_total_including_canisters_monotonic
     }
 
-    /// Recomputes [`Self::consumed_cycles_total_including_canisters`] from the
-    /// subnet-level aggregate and `consumed_by_canisters`, the sum of
-    /// `CanisterMetrics::consumed_cycles()` over the canisters that currently exist.
+    /// Recomputes [`Self::consumed_cycles_total_including_canisters_monotonic`] from
+    /// the subnet-level aggregate and `consumed_by_canisters_monotonic`, the sum of
+    /// `CanisterMetrics::consumed_cycles_monotonic()` over the canisters that
+    /// currently exist.
     ///
     /// Callers pass the canisters' part only; adding the subnet-level part happens
     /// here, so no caller can get it wrong. The total is derived, not
     /// persisted: `ReplicatedState::refresh_consumed_cycles` calls this whenever a
     /// state is committed and `ReplicatedState::new_from_checkpoint` on load.
-    pub fn refresh_consumed_cycles(&mut self, consumed_by_canisters: NominalCycles) {
-        self.consumed_cycles_total_including_canisters =
-            self.consumed_cycles_total() + consumed_by_canisters;
-    }
-
-    /// Legacy computation of the total consumed cycles, used by the canonical
-    /// state consumer for certification versions up to and including `V28`.
-    ///
-    /// This version double counts the cycles consumed by deleted canisters: at
-    /// deletion, a canister's per-use-case consumption is added both to
-    /// `consumed_cycles_by_deleted_canisters` and to the
-    /// `consumed_cycles_by_use_case` map, and both are summed here. It is kept
-    /// unchanged to preserve the certified state for certification versions up
-    /// to and including `V28`; from `V29` on the consumer reports
-    /// [`Self::consumed_cycles_total_including_canisters`], which does not
-    /// double count.
-    pub fn consumed_cycles_total_v28(&self) -> NominalCycles {
-        let mut total = NominalCycles::zero();
-
-        total += self.consumed_cycles_by_deleted_canisters;
-
-        for (use_case, cycles) in self.consumed_cycles_by_use_case.iter() {
-            match use_case {
-                // For deleted canisters, skip updating the total using the use
-                // case specific metric as the update above should be sufficient
-                // (the old metric is a superset).
-                CyclesUseCase::DeletedCanisters => {}
-                // For the remaining use cases simply add the values to the total.
-                CyclesUseCase::ECDSAOutcalls
-                | CyclesUseCase::HTTPOutcalls
-                | CyclesUseCase::Memory
-                | CyclesUseCase::ComputeAllocation
-                | CyclesUseCase::IngressInduction
-                | CyclesUseCase::Instructions
-                | CyclesUseCase::RequestAndResponseTransmission
-                | CyclesUseCase::Uninstall
-                | CyclesUseCase::CanisterCreation
-                | CyclesUseCase::SchnorrOutcalls
-                | CyclesUseCase::VetKd
-                | CyclesUseCase::DroppedMessages
-                | CyclesUseCase::BurnedCycles => total += *cycles,
-            }
-        }
-
-        total
+    pub fn refresh_consumed_cycles(&mut self, consumed_by_canisters_monotonic: NominalCycles) {
+        self.consumed_cycles_total_including_canisters_monotonic =
+            self.consumed_cycles_total() + consumed_by_canisters_monotonic;
     }
 }
 
@@ -788,6 +679,7 @@ impl SystemMetadata {
             blockmaker_metrics_time_series: BlockmakerMetricsTimeSeries::default(),
             unflushed_checkpoint_ops: Default::default(),
             subnet_ids_at_last_reject_generation: None,
+            upgrade_state: Default::default(),
         }
     }
 
@@ -1137,6 +1029,7 @@ impl SystemMetadata {
             blockmaker_metrics_time_series: _,
             unflushed_checkpoint_ops: _,
             subnet_ids_at_last_reject_generation: _,
+            upgrade_state: _,
         } = self;
 
         let split_from_subnet = split_from.expect("Not a state resulting from a subnet split");
@@ -1242,6 +1135,7 @@ impl SystemMetadata {
             blockmaker_metrics_time_series,
             unflushed_checkpoint_ops,
             subnet_ids_at_last_reject_generation: _,
+            upgrade_state: _,
         } = self;
 
         assert_eq!(None, split_from);
@@ -1354,6 +1248,8 @@ impl SystemMetadata {
             // Transient field; reset so that `generate_reject_responses_for_deleted_subnets()`
             // runs unconditionally on the first post-split round.
             subnet_ids_at_last_reject_generation: None,
+            // TODO: Still need to decide what will happen with upgrade_state during subnet splitting.
+            upgrade_state: Default::default(),
         })
     }
 
@@ -1743,6 +1639,12 @@ impl Stream {
         self.reject_signals
             .get(next_reject_signal_pos)
             .map(|reject_signal| reject_signal.index)
+    }
+
+    /// Whether the stream holds a reject signal in `[from, to)`.
+    pub fn has_reject_signal_between(&self, from: StreamIndex, to: StreamIndex) -> bool {
+        self.next_reject_signal_index(from)
+            .is_some_and(|index| index < to)
     }
 
     /// Returns the index just beyond the last sent signal.
@@ -2444,6 +2346,71 @@ impl UnflushedCheckpointOps {
     }
 }
 
+/// The Phase 2 state during fast GuestOS upgrades, stored in `SystemMetadata`.
+#[derive(Clone, Eq, PartialEq, Debug, Default)]
+pub struct UpgradeState {
+    /// Nodes that have requested a reboot permit but not yet been authorized,
+    /// mapped to the height at which they requested.
+    pub unauthorized_upgrade_requests: BTreeMap<NodeId, Height>,
+    /// Nodes that have been authorized to reboot.
+    pub rebooting_nodes: BTreeSet<NodeId>,
+}
+
+impl UpgradeState {
+    /// Apply a block's upgrade actions at `height`, pruning  permits of
+    /// departed members.
+    pub fn apply(
+        &mut self,
+        actions: &[UpgradePermitAction],
+        height: Height,
+        logger: &ReplicaLogger,
+        metrics: &impl UpgradePermitMetrics,
+    ) {
+        for action in actions {
+            match action {
+                UpgradePermitAction::RequestPermit(request) => {
+                    self.unauthorized_upgrade_requests
+                        .insert(request.requestor, height);
+                }
+                UpgradePermitAction::AuthorizePermit(authorization) => {
+                    let node = authorization.content.requestor;
+                    self.unauthorized_upgrade_requests.remove(&node);
+                    self.rebooting_nodes.insert(node);
+                }
+                UpgradePermitAction::ReturnPermit { node } => {
+                    let warn = self.unauthorized_upgrade_requests.contains_key(node);
+
+                    // Perform all the actions upfront, so we can check values
+                    // after the debug assertion panic.
+                    self.unauthorized_upgrade_requests.remove(node);
+                    self.rebooting_nodes.remove(node);
+
+                    if warn {
+                        metrics.observe_unexpected_permit_return();
+                        debug_assert!(
+                            false,
+                            "Node '{node}' is rebooting while its upgrade request is still open."
+                        );
+                        error!(
+                            logger,
+                            "Node '{node}' is rebooting while its upgrade request is still open."
+                        );
+                    }
+                }
+                UpgradePermitAction::ExpirePermit { node } => {
+                    metrics.observe_expired_permit();
+                    info!(
+                        logger,
+                        "Upgrade permit request from '{}' expired at height '{}'", node, height,
+                    );
+                    self.unauthorized_upgrade_requests.remove(node);
+                    self.rebooting_nodes.remove(node);
+                }
+            }
+        }
+    }
+}
+
 pub mod testing {
     use super::*;
 
@@ -2586,6 +2553,7 @@ pub mod testing {
             blockmaker_metrics_time_series: BlockmakerMetricsTimeSeries::default(),
             unflushed_checkpoint_ops: Default::default(),
             subnet_ids_at_last_reject_generation: None,
+            upgrade_state: Default::default(),
         };
     }
 }

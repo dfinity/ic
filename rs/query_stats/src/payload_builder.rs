@@ -122,7 +122,7 @@ impl BatchPayloadBuilder for QueryStatsPayloadBuilderImpl {
         proposal_context: &ProposalContext,
         payload: &[u8],
         past_payloads: &[PastPayload],
-    ) -> Result<(), PayloadValidationError> {
+    ) -> Result<NumBytes, PayloadValidationError> {
         let _time = self
             .metrics
             .query_stats_payload_builder_duration
@@ -131,7 +131,7 @@ impl BatchPayloadBuilder for QueryStatsPayloadBuilderImpl {
 
         // Empty payloads are always valid
         if payload.is_empty() {
-            return Ok(());
+            return Ok(NumBytes::new(0));
         }
 
         // Check whether feature is enabled and reject if it isn't.
@@ -142,7 +142,8 @@ impl BatchPayloadBuilder for QueryStatsPayloadBuilderImpl {
             ));
         }
 
-        self.validate_payload_impl(height, proposal_context, payload, past_payloads)
+        self.validate_payload_impl(height, proposal_context, payload, past_payloads)?;
+        Ok(NumBytes::new(payload.len() as u64))
     }
 }
 
@@ -182,16 +183,21 @@ impl QueryStatsPayloadBuilderImpl {
             return vec![];
         }
 
+        let Ok(state) = self.get_certified_state(context) else {
+            return vec![];
+        };
+
         let Ok((previous_ids, has_submitted)) =
-            self.get_previous_ids(self.node_id, current_stats.epoch, past_payloads, context)
+            self.get_previous_ids(self.node_id, current_stats.epoch, past_payloads, &state)
         else {
             return vec![];
         };
 
-        // Pick all stats that have not been sent before
+        // Pick all stats of canisters in the certified state that have not been sent before
         let messages: Vec<_> = current_stats
             .stats
             .iter()
+            .filter(|stats| state.canister_state(&stats.canister_id).is_some())
             .filter(|stats| !previous_ids.contains(&stats.canister_id))
             .cloned()
             .collect::<Vec<_>>();
@@ -262,6 +268,20 @@ impl QueryStatsPayloadBuilderImpl {
             ));
         }
 
+        let state = self.get_certified_state(proposal_context.validation_context)?;
+
+        // Check that all canisters are in the certified state
+        if let Some(canister_id) = payload
+            .stats
+            .iter()
+            .map(|stat| stat.canister_id)
+            .find(|canister_id| state.canister_state(canister_id).is_none())
+        {
+            return Err(invalid_artifact(
+                InvalidQueryStatsPayloadReason::CanisterNotFound(canister_id),
+            ));
+        }
+
         // Check that there are no duplicates within an individual payload
         let mut seen_ids = BTreeSet::new();
         for id in payload.stats.iter().map(|stat| stat.canister_id) {
@@ -276,12 +296,8 @@ impl QueryStatsPayloadBuilderImpl {
 
         // Get the previous ids, that have been already reported by this node in the epoch
         // NOTE: This also checks that the epoch that is being reported has not been aggregated yet
-        let (previous_ids, _) = self.get_previous_ids(
-            payload.proposer,
-            payload.epoch,
-            past_payloads,
-            proposal_context.validation_context,
-        )?;
+        let (previous_ids, _) =
+            self.get_previous_ids(payload.proposer, payload.epoch, past_payloads, &state)?;
 
         // Check that payload does not contain previous ids
         if let Some(canister_id) = payload
@@ -302,6 +318,28 @@ impl QueryStatsPayloadBuilderImpl {
         Ok(())
     }
 
+    /// Returns the state at the certified height of the given [`ValidationContext`].
+    fn get_certified_state(
+        &self,
+        context: &ValidationContext,
+    ) -> Result<Arc<ReplicatedState>, PayloadValidationError> {
+        let certified_height = context.certified_height;
+        match self.state_reader.get_state_at(certified_height) {
+            Ok(state) => Ok(state.take()),
+            Err(err) => {
+                warn!(
+                    every_n_seconds => 5,
+                    self.log,
+                    "StateManager doesn't have state for height {}: {:?}", certified_height, err
+                );
+
+                Err(validation_failed(
+                    QueryStatsPayloadValidationFailure::StateUnavailable(err),
+                ))
+            }
+        }
+    }
+
     /// Returns all previous [`CanisterId`]s, that the node of the specified [`NodeId`] has already
     /// reported in the given [`QueryStatsEpoch`].
     ///
@@ -315,26 +353,10 @@ impl QueryStatsPayloadBuilderImpl {
         node_id: NodeId,
         epoch: QueryStatsEpoch,
         past_payloads: &[PastPayload],
-        context: &ValidationContext,
+        state: &ReplicatedState,
     ) -> Result<(BTreeSet<CanisterId>, bool), PayloadValidationError> {
         // Get unaggregated stats from certified state
-        let certified_height = context.certified_height;
-        let state_stats = &match self.state_reader.get_state_at(certified_height) {
-            Ok(state) => state,
-            Err(err) => {
-                warn!(
-                    every_n_seconds => 5,
-                    self.log,
-                    "StateManager doesn't have state for height {}: {:?}", certified_height, err
-                );
-
-                return Err(validation_failed(
-                    QueryStatsPayloadValidationFailure::StateUnavailable(err),
-                ));
-            }
-        }
-        .take()
-        .epoch_query_stats;
+        let state_stats = &state.epoch_query_stats;
 
         // The query stats can be sent over multiple payloads
         // To not resend the same stats twice, we need to filter out the canister ids
@@ -435,7 +457,7 @@ mod tests {
     use ic_interfaces::consensus::InvalidPayloadReason;
     use ic_interfaces_state_manager_mocks::MockStateManager;
     use ic_logger::replica_logger::no_op_logger;
-    use ic_test_utilities_state::ReplicatedStateBuilder;
+    use ic_test_utilities_state::{CanisterStateBuilder, ReplicatedStateBuilder};
     use ic_types::{
         RegistryVersion,
         batch::{CanisterQueryStats, QueryStats, RawQueryStats},
@@ -446,6 +468,7 @@ mod tests {
     use std::{ops::Range, time::Duration};
 
     const MAX_PAYLOAD_SIZE: NumBytes = NumBytes::new(1024 * 1024);
+    const NUM_TEST_CANISTERS: u64 = 1000;
 
     /// Test simple inclusion of a stat
     ///
@@ -745,9 +768,9 @@ mod tests {
             stats: test_stats.stats[2..3].to_vec(),
         };
 
-        for id in 0..3 {
+        for (id, canister_stats) in test_stats.stats.iter().enumerate().take(3) {
             let mut payload = template_payload.clone();
-            payload.stats.push(test_stats.stats[id].clone());
+            payload.stats.push(canister_stats.clone());
             let payload = payload.serialize_with_limit(MAX_PAYLOAD_SIZE);
 
             let validation_result = payload_builder.validate_payload_impl(
@@ -770,6 +793,129 @@ mod tests {
                 Ok(_) => panic!("QueryStatsPayload test {id} had duplicates, yet got validated"),
             }
         }
+    }
+
+    /// Test that stats for a canister that is not in the certified state don't validate
+    #[test]
+    fn canister_not_found_test() {
+        let test_stats = test_epoch_stats(0, 0);
+        let state = test_state(RawQueryStats::default());
+        let payload_builder = setup_payload_builder_impl(state, test_stats);
+        let validation_context = test_validation_context();
+        let proposal_context = test_proposal_context(&validation_context);
+        let unknown = NUM_TEST_CANISTERS;
+
+        for (ids, valid) in [
+            (vec![0, 1, NUM_TEST_CANISTERS - 1], true),
+            (vec![unknown, 0, 1], false),
+            (vec![0, unknown, 1], false),
+            (vec![0, 1, unknown], false),
+        ] {
+            let payload = QueryStatsPayload {
+                epoch: QueryStatsEpoch::new(0),
+                proposer: node_test_id(1),
+                stats: ids
+                    .iter()
+                    .map(|id| CanisterQueryStats {
+                        canister_id: canister_test_id(*id),
+                        stats: QueryStats::default(),
+                    })
+                    .collect(),
+            }
+            .serialize_with_limit(MAX_PAYLOAD_SIZE);
+
+            let validation_result = payload_builder.validate_payload_impl(
+                Height::new(1),
+                &proposal_context,
+                &payload,
+                &[],
+            );
+
+            match validation_result {
+                Ok(_) if valid => (),
+                Err(ValidationError::InvalidArtifact(
+                    InvalidPayloadReason::InvalidQueryStatsPayload(
+                        InvalidQueryStatsPayloadReason::CanisterNotFound(canister_id),
+                    ),
+                )) if !valid && canister_id == canister_test_id(unknown) => (),
+                result => panic!("Unexpected validation result for canisters {ids:?}: {result:?}"),
+            }
+        }
+    }
+
+    /// Test that the payload builder leaves out stats of canisters that are not in the certified
+    /// state
+    #[test]
+    fn canister_not_in_state_is_not_included_test() {
+        let test_stats = test_epoch_stats(0, NUM_TEST_CANISTERS + 10);
+        let state = test_state(RawQueryStats::default());
+        let payload_builder = setup_payload_builder_impl(state, test_stats.clone());
+        let validation_context = test_validation_context();
+        let proposal_context = test_proposal_context(&validation_context);
+
+        let (payload, _) = build_and_validate(
+            &payload_builder,
+            &proposal_context,
+            Height::new(1),
+            MAX_PAYLOAD_SIZE,
+            &[],
+        );
+
+        assert_eq!(
+            payload.stats,
+            test_stats.stats[..NUM_TEST_CANISTERS as usize].to_vec()
+        );
+    }
+
+    /// Test that the stats of a canister that is not yet in the certified state of one block
+    /// are included in a later block whose certified state has the canister
+    #[test]
+    fn canister_created_after_certified_height_test() {
+        let test_stats = test_epoch_stats(0, NUM_TEST_CANISTERS + 1);
+        // The canister `canister_test_id(NUM_TEST_CANISTERS)` is created at height 1
+        let mut state_manager = MockStateManager::new();
+        state_manager.expect_get_state_at().returning(|height| {
+            let num_canisters = NUM_TEST_CANISTERS + height.get().min(1);
+            Ok(ic_interfaces_state_manager::Labeled::new(
+                height,
+                Arc::new(test_replicated_state(
+                    num_canisters,
+                    RawQueryStats::default(),
+                )),
+            ))
+        });
+        let payload_builder = setup_payload_builder_impl(state_manager, test_stats.clone());
+
+        // A block with certified height 0 leaves the canister out
+        let validation_context = test_validation_context();
+        let (payload, serialized_payload) = build_and_validate(
+            &payload_builder,
+            &test_proposal_context(&validation_context),
+            Height::new(1),
+            MAX_PAYLOAD_SIZE,
+            &[],
+        );
+        assert_eq!(
+            payload.stats,
+            test_stats.stats[..NUM_TEST_CANISTERS as usize].to_vec()
+        );
+
+        // The next block with certified height 1 includes it
+        let validation_context = ValidationContext {
+            certified_height: Height::new(1),
+            ..test_validation_context()
+        };
+        let (payload, _) = build_and_validate(
+            &payload_builder,
+            &test_proposal_context(&validation_context),
+            Height::new(2),
+            MAX_PAYLOAD_SIZE,
+            &[as_past_payload(&serialized_payload, 1)],
+        );
+        assert_eq!(
+            payload.stats,
+            test_stats.stats[NUM_TEST_CANISTERS as usize..].to_vec()
+        );
     }
 
     /// When current stats are empty and the node has not yet submitted for the epoch,
@@ -983,22 +1129,33 @@ mod tests {
         PastPayload {
             height: Height::from(height),
             time: UNIX_EPOCH + Duration::from_nanos(10 * height),
-            block_hash: CryptoHashOf::from(CryptoHash(vec![])),
+            block_hash: CryptoHashOf::from(CryptoHash::for_test()),
             payload,
         }
     }
 
+    /// Generate a state with canisters `canister_test_id(0..num_canisters)` and the given
+    /// statistics
+    fn test_replicated_state(num_canisters: u64, query_stats: RawQueryStats) -> ReplicatedState {
+        let mut state_builder = ReplicatedStateBuilder::new().with_query_stats(query_stats);
+        for id in 0..num_canisters {
+            state_builder = state_builder.with_canister(
+                CanisterStateBuilder::new()
+                    .with_canister_id(canister_test_id(id))
+                    .build(),
+            );
+        }
+        state_builder.build()
+    }
+
     /// Generate some test state which has some predetermined statisticss
+    /// and canisters `canister_test_id(0..NUM_TEST_CANISTERS)`
     fn test_state(query_stats: RawQueryStats) -> MockStateManager {
         let mut state_manager = MockStateManager::new();
         state_manager.expect_get_state_at().return_const(Ok(
             ic_interfaces_state_manager::Labeled::new(
                 Height::new(0),
-                Arc::new(
-                    ReplicatedStateBuilder::new()
-                        .with_query_stats(query_stats)
-                        .build(),
-                ),
+                Arc::new(test_replicated_state(NUM_TEST_CANISTERS, query_stats)),
             ),
         ));
         state_manager

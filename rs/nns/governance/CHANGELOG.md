@@ -11,6 +11,55 @@ here were moved from the adjacent `unreleased_changelog.md` file.
 INSERT NEW RELEASES HERE
 
 
+# 2026-11-27: Proposal 145078
+
+http://dashboard.internetcomputer.org/proposal/145078
+
+## Added
+
+* Enabled `SplitSubnet` proposals (topic: Subnet Management). They were previously
+  rejected at submission time.
+
+
+# 2026-11-24: Proposal 144972
+
+http://dashboard.internetcomputer.org/proposal/144972
+
+## Added
+
+* A ManageNeuron proposal can now have the `MakeProposal` command again, but
+  only to make another ManageNeuron proposal, whose command is not
+  `MakeProposal`.
+
+* The action of a ManageNeuron proposal can be at most 10,000 bytes (protobuf
+  encoded). With the `MakeProposal` command, this limits the size of the
+  nested proposal.
+
+## Changed
+
+* Limit decoded `payload` of `ExecuteNnsFunction` proposals. If the result is
+  too large, the `self_describing_action.value` field is left blank. This never
+  stops proposal creation.
+
+* In `self_describing_action`, the `type_name` and `type_description` subfields
+  are now ALWAYS populated, even when there is a failure while trying to
+  populate the `value` field (e.g. due to not being able to fetch the callee's
+  Candid interface). Previously, the whole `self_describing_action` field was
+  left empty.
+
+
+# 2026-10-02: Proposal 144200
+
+http://dashboard.internetcomputer.org/proposal/144200
+
+## Added
+
+* Added a new `NnsFunction` variant `MergeSubnets`, which proposes to merge a
+  subnet into another subnet: in the routing table, reassigns all canister
+  ranges hosted by the source subnet to the destination subnet. The source
+  subnet is not deleted.
+
+
 # 2026-09-01: Proposal 143761
 
 http://dashboard.internetcomputer.org/proposal/143761

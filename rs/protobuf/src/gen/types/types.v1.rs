@@ -403,15 +403,6 @@ pub struct Summary {
     pub current_transcripts: ::prost::alloc::vec::Vec<NiDkgTranscript>,
     #[prost(message, repeated, tag = "12")]
     pub next_transcripts: ::prost::alloc::vec::Vec<NiDkgTranscript>,
-    /// Set by replica versions that no longer maintain `transcripts_for_remote_subnets` (field 10).
-    ///
-    /// When set, field 10 must be ignored entirely, including when hashing the summary. This is what
-    /// allows the field to be removed without changing the hash of a summary: replica versions that
-    /// still maintain the field and versions that have dropped it derive the same hash from the same
-    /// wire bytes, because both read this marker. `repeated` fields cannot express the difference
-    /// between "absent" and "empty" on the wire, hence the separate marker.
-    #[prost(bool, tag = "16")]
-    pub transcripts_for_remote_subnets_removed: bool,
     #[prost(oneof = "summary::SubnetSplittingStatus", tags = "13, 14, 15")]
     pub subnet_splitting_status: ::core::option::Option<summary::SubnetSplittingStatus>,
 }
@@ -1674,7 +1665,7 @@ pub struct EquivocationProof {
     #[prost(bytes = "vec", tag = "8")]
     pub signature2: ::prost::alloc::vec::Vec<u8>,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SubnetStreamSlice {
     #[prost(message, optional, tag = "1")]
     pub subnet_id: ::core::option::Option<SubnetId>,
@@ -1782,6 +1773,20 @@ pub struct GetIDkgDealingInBlockResponse {
     pub signed_dealing:
         ::core::option::Option<super::super::registry::subnet::v1::IDkgSignedDealingTuple>,
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetCanisterHttpResponseInBlockRequest {
+    /// The hash of the stripped `CanisterHttpResponse`, i.e. the `content_hash` that
+    /// the block's own metadata for that response carries.
+    #[prost(bytes = "vec", tag = "1")]
+    pub content_hash: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag = "2")]
+    pub block_proposal_id: ::core::option::Option<ConsensusMessageId>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetCanisterHttpResponseInBlockResponse {
+    #[prost(message, optional, tag = "1")]
+    pub response: ::core::option::Option<CanisterHttpResponse>,
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StrippedBlockProposal {
     /// The original block proposal proto but all \[`Strippable`\] data is removed.
@@ -1796,6 +1801,17 @@ pub struct StrippedBlockProposal {
     /// The stripped IDKG dealings, i.e. the IDs of IDKG dealings that were pruned from the block proposal.
     #[prost(message, repeated, tag = "4")]
     pub stripped_idkg_dealings: ::prost::alloc::vec::Vec<StrippedIDkgDealing>,
+    /// The stripped canister HTTP responses, i.e. the response contents that were pruned from the
+    /// canister HTTP payload of the block proposal. Deduplicated: two committee members of a flexible
+    /// outcall that produced the very same response share one entry.
+    #[prost(message, repeated, tag = "5")]
+    pub stripped_canister_http_responses: ::prost::alloc::vec::Vec<StrippedCanisterHttpResponse>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StrippedCanisterHttpResponse {
+    /// The hash of the response content that was pruned from the canister HTTP payload.
+    #[prost(bytes = "vec", tag = "1")]
+    pub content_hash: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StrippedIDkgDealing {
@@ -1832,6 +1848,10 @@ pub mod stripped_consensus_message {
 pub struct StrippedConsensusMessageId {
     #[prost(message, optional, tag = "1")]
     pub unstripped_id: ::core::option::Option<ConsensusMessageId>,
+    /// The hash of the IDs of the messages stripped from the block proposal, or empty if the
+    /// message was not stripped.
+    #[prost(bytes = "vec", tag = "2")]
+    pub stripped_message_ids_hash: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1864,7 +1884,7 @@ impl ChainKeyErrorCode {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct UpgradePermitAction {
-    #[prost(oneof = "upgrade_permit_action::Action", tags = "1, 2, 3")]
+    #[prost(oneof = "upgrade_permit_action::Action", tags = "1, 2, 3, 4")]
     pub action: ::core::option::Option<upgrade_permit_action::Action>,
 }
 /// Nested message and enum types in `UpgradePermitAction`.
@@ -1877,14 +1897,14 @@ pub mod upgrade_permit_action {
         AuthorizePermit(super::AuthorizeUpgradePermit),
         #[prost(message, tag = "3")]
         ReturnPermit(super::ReturnUpgradePermit),
+        #[prost(message, tag = "4")]
+        ExpirePermit(super::ExpireUpgradePermit),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UpgradePermitRequest {
     #[prost(message, optional, tag = "1")]
     pub requestor: ::core::option::Option<NodeId>,
-    #[prost(uint64, tag = "2")]
-    pub request_height: u64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RequestUpgradePermit {
@@ -1894,7 +1914,7 @@ pub struct RequestUpgradePermit {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AuthorizeUpgradePermit {
     #[prost(message, optional, tag = "1")]
-    pub request: ::core::option::Option<UpgradePermitRequest>,
+    pub request: ::core::option::Option<UpgradeAuthorizationContent>,
     #[prost(message, repeated, tag = "2")]
     pub signatures: ::prost::alloc::vec::Vec<BasicSignature>,
 }
@@ -1904,9 +1924,21 @@ pub struct ReturnUpgradePermit {
     pub node: ::core::option::Option<NodeId>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExpireUpgradePermit {
+    #[prost(message, optional, tag = "1")]
+    pub node: ::core::option::Option<NodeId>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UpgradeAuthorizationContent {
+    #[prost(message, optional, tag = "1")]
+    pub requestor: ::core::option::Option<NodeId>,
+    #[prost(uint64, tag = "2")]
+    pub request_height: u64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UpgradeAuthorizationShare {
     #[prost(message, optional, tag = "1")]
-    pub request: ::core::option::Option<UpgradePermitRequest>,
+    pub content: ::core::option::Option<UpgradeAuthorizationContent>,
     #[prost(message, optional, tag = "2")]
     pub signature: ::core::option::Option<BasicSignature>,
 }

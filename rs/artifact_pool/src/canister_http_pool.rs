@@ -9,8 +9,8 @@ use ic_interfaces::{
         CanisterHttpChangeAction, CanisterHttpChangeSet, CanisterHttpPool, ResponseVisibility,
     },
     p2p::consensus::{
-        ArtifactTransmit, ArtifactTransmits, ArtifactWithOpt, MutablePool, UnvalidatedArtifact,
-        ValidatedPoolReader,
+        ArtifactTransmit, ArtifactTransmits, ArtifactWithOpt, InitialBroadcastSource, MutablePool,
+        UnvalidatedArtifact, ValidatedPoolReader,
     },
 };
 use ic_logger::{ReplicaLogger, info, warn};
@@ -218,7 +218,9 @@ impl ValidatedPoolReader<CanisterHttpResponseArtifact> for CanisterHttpPoolImpl 
             response,
         })
     }
+}
 
+impl InitialBroadcastSource<CanisterHttpResponseArtifact> for CanisterHttpPoolImpl {
     fn get_all_for_initial_broadcast(
         &self,
     ) -> Box<dyn Iterator<Item = CanisterHttpResponseArtifact> + '_> {
@@ -277,7 +279,7 @@ mod tests {
             content: CanisterHttpResponseReceipt {
                 metadata: CanisterHttpResponseMetadata {
                     id: CallbackId::from(id),
-                    content_hash: CryptoHashOf::from(CryptoHash(vec![1, 2, 3])),
+                    content_hash: CryptoHashOf::from(CryptoHash::for_test()),
                     content_size: 42,
                     is_reject: false,
                     replica_version: ic_test_utilities_types::ids::test_replica_version(),

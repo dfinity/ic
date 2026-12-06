@@ -11,19 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::execution_environment::SUBNET_HEAP_DELTA_CAPACITY;
 use crate::flag_status::FlagStatus;
 
-// Defining 100000 globals in a module can result in significant overhead in
-// each message's execution time (about 40x), so set a limit 3 orders of
-// magnitude lower which should still allow for reasonable canisters to be
-// written (current max number of globals on the Alpha network is 7).
-// NOTE. The following constant is contained in the public Interface Specification.
-// Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
-// if you change its value.
-pub const MAX_GLOBALS: usize = 1000;
 // The maximum number of functions allowed in a Wasm module.
 // NOTE. The following constant is contained in the public Interface Specification.
 // Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
 // if you change its value.
-pub(crate) const MAX_FUNCTIONS: usize = 50000;
+pub const MAX_FUNCTIONS: usize = 50000;
 // The maximum number of custom sections allowed in a Wasm module.
 // NOTE. The following constant is contained in the public Interface Specification.
 // Please update the corresponding section (https://internetcomputer.org/docs/references/ic-interface-spec#system-api-module)
@@ -113,6 +105,10 @@ const STABLE_MEMORY_ACCESSED_PAGE_LIMIT_MESSAGE: NumOsPages =
 const STABLE_MEMORY_ACCESSED_PAGE_LIMIT_QUERY: NumOsPages =
     NumOsPages::new(GIB / (PAGE_SIZE as u64));
 
+// Maximum number of Wasm heap OS pages (4KiB) that a single message execution
+// is allowed to access. The default equals the old maximum heap size.
+const WASM_MEMORY_ACCESSED_PAGE_LIMIT: NumOsPages = NumOsPages::new(6 * GIB / (PAGE_SIZE as u64));
+
 /// The maximum size in bytes for an uncompressed Wasm module. This value is
 /// also used as the maximum size for the Wasm chunk store of each canister.
 pub const WASM_MAX_SIZE: NumBytes = NumBytes::new(100 * 1024 * 1024); // 100 MiB
@@ -122,12 +118,19 @@ pub struct FeatureFlags {
     /// If this flag is enabled, then the output of the `debug_print` system-api
     /// call will be skipped based on heuristics.
     pub rate_limiting_of_debug_prints: FlagStatus,
+    /// If this flag is enabled, the limit on the number of Wasm heap pages a
+    /// single message execution may access is enforced: an execution that
+    /// would access one more page fails with `MemoryAccessLimitExceeded`.
+    /// If it is disabled, accesses beyond the limit are only counted in the
+    /// metrics and no checks are injected into the canister code.
+    pub wasm_memory_accessed_page_limit: FlagStatus,
 }
 
 impl FeatureFlags {
     const fn const_default() -> Self {
         Self {
             rate_limiting_of_debug_prints: FlagStatus::Enabled,
+            wasm_memory_accessed_page_limit: FlagStatus::Enabled,
         }
     }
 }
@@ -146,7 +149,7 @@ pub enum MeteringType {
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Deserialize, Serialize)]
-pub struct StableMemoryPageLimit {
+pub struct MemoryPageLimit {
     // Regular message (e.g., update) execution dirty/accessed page limit.
     pub message: NumOsPages,
     // Longer message (e.g., upgrade) execution dirty/accessed page limit.
@@ -159,9 +162,6 @@ pub struct StableMemoryPageLimit {
 pub struct Config {
     /// The number of threads to use for query execution per canister.
     pub query_execution_threads_per_canister: usize,
-
-    /// Maximum number of globals allowed in a Wasm module.
-    pub max_globals: usize,
 
     /// Maximum number of functions allowed in a Wasm module.
     pub max_functions: usize,
@@ -202,11 +202,16 @@ pub struct Config {
 
     // Maximum number of stable memory pages that a single message execution
     // can access.
-    pub stable_memory_accessed_page_limit: StableMemoryPageLimit,
+    pub stable_memory_accessed_page_limit: MemoryPageLimit,
 
     /// Maximum number of stable memory dirty pages that a single message
     /// execution is allowed to produce.
-    pub stable_memory_dirty_page_limit: StableMemoryPageLimit,
+    pub stable_memory_dirty_page_limit: MemoryPageLimit,
+
+    /// Maximum number of Wasm heap pages (in OS pages) that a single message
+    /// execution is allowed to access. Accessing one more page fails the
+    /// execution with `MemoryAccessLimitExceeded`.
+    pub wasm_memory_accessed_page_limit: MemoryPageLimit,
 
     /// Sandbox process eviction ensures that the number of sandbox processes is
     /// always below this threshold.
@@ -257,7 +262,6 @@ impl Config {
     pub const fn new() -> Self {
         Config {
             query_execution_threads_per_canister: QUERY_EXECUTION_THREADS_PER_CANISTER,
-            max_globals: MAX_GLOBALS,
             max_functions: MAX_FUNCTIONS,
             max_custom_sections: MAX_CUSTOM_SECTIONS,
             max_custom_sections_size: MAX_CUSTOM_SECTIONS_SIZE,
@@ -269,15 +273,20 @@ impl Config {
             num_rayon_page_allocator_threads: DEFAULT_PAGE_ALLOCATOR_THREADS,
             feature_flags: FeatureFlags::const_default(),
             metering_type: MeteringType::New,
-            stable_memory_dirty_page_limit: StableMemoryPageLimit {
+            stable_memory_dirty_page_limit: MemoryPageLimit {
                 message: STABLE_MEMORY_DIRTY_PAGE_LIMIT_MESSAGE,
                 upgrade: STABLE_MEMORY_DIRTY_PAGE_LIMIT_UPGRADE,
                 query: STABLE_MEMORY_DIRTY_PAGE_LIMIT_QUERY,
             },
-            stable_memory_accessed_page_limit: StableMemoryPageLimit {
+            stable_memory_accessed_page_limit: MemoryPageLimit {
                 message: STABLE_MEMORY_ACCESSED_PAGE_LIMIT_MESSAGE,
                 upgrade: STABLE_MEMORY_ACCESSED_PAGE_LIMIT_UPGRADE,
                 query: STABLE_MEMORY_ACCESSED_PAGE_LIMIT_QUERY,
+            },
+            wasm_memory_accessed_page_limit: MemoryPageLimit {
+                message: WASM_MEMORY_ACCESSED_PAGE_LIMIT,
+                upgrade: WASM_MEMORY_ACCESSED_PAGE_LIMIT,
+                query: WASM_MEMORY_ACCESSED_PAGE_LIMIT,
             },
             max_sandbox_count: DEFAULT_MAX_SANDBOX_COUNT,
             max_sandbox_idle_time: DEFAULT_MAX_SANDBOX_IDLE_TIME,

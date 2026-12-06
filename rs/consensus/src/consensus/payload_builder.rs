@@ -220,7 +220,6 @@ pub(crate) mod test {
         BitcoinAdapterResponse, BitcoinAdapterResponseWrapper, GetSuccessorsResponseComplete,
     };
     use ic_consensus_mocks::{Dependencies, DependenciesBuilder};
-    use ic_crypto_tree_hash::{Digest, Witness};
     use ic_https_outcalls_consensus::test_utils::FakeCanisterHttpPayloadBuilder;
     use ic_interfaces::consensus::PayloadWithSizeEstimate;
     use ic_interfaces_mocks::messaging::MockXNetPayloadBuilder;
@@ -244,9 +243,7 @@ pub(crate) mod test {
         batch::{IngressPayload, SelfValidatingPayload, XNetPayload},
         canister_http::CanisterHttpResponseWithConsensus,
         consensus::{
-            BlockPayload, DataPayload,
-            certification::{Certification, CertificationContent},
-            dkg::DkgDataPayload,
+            BlockPayload, DataPayload, certification::CertificationContent, dkg::DkgDataPayload,
         },
         crypto::{CryptoHash, Signed, crypto_hash},
         ingress::IngressSets,
@@ -313,22 +310,17 @@ pub(crate) mod test {
     /// Builds a `CertifiedStreamSlice` from the supplied `payload` and
     /// `merkle_proof` bytes, without a valid certification.
     fn make_certified_stream_slice(
-        height: u64,
         payload: Vec<u8>,
         merkle_proof: Vec<u8>,
     ) -> CertifiedStreamSlice {
         CertifiedStreamSlice {
             payload,
             merkle_proof,
-            certification: Certification {
-                height: Height::from(height),
-                height_witness: Some(Witness::new_for_testing(Digest([0; 32]))),
-                signed: Signed {
-                    signature: ThresholdSignature::fake(),
-                    content: CertificationContent::new(CryptoHashOfPartialState::from(CryptoHash(
-                        vec![],
-                    ))),
-                },
+            certification: Signed {
+                signature: ThresholdSignature::fake(),
+                content: CertificationContent::new(CryptoHashOfPartialState::from(
+                    CryptoHash::for_test(),
+                )),
             },
         }
     }
@@ -392,7 +384,7 @@ pub(crate) mod test {
             .map(|x| {
                 (
                     subnet_test_id(x),
-                    make_certified_stream_slice(1, vec![], vec![]),
+                    make_certified_stream_slice(vec![], vec![]),
                 )
             })
             .collect();
@@ -466,10 +458,9 @@ pub(crate) mod test {
                     expected_bitcoin_payload_size_limit: bitcoin_budget,
                     xnet_payload_size_to_return: XNET_PAYLOAD_SIZE,
                     expected_xnet_payload_size_limit: NumBytes::new(95 * xnet_budget.get() / 100),
-                    http_outcalls_payload_to_return: vec![
-                        0;
-                        CANISTER_HTTP_PAYLOAD_SIZE.get() as usize
-                    ],
+                    // The canister HTTP payload counts for half of its length.
+                    http_outcalls_payload_to_return: vec![0; 512 * KB as usize],
+                    http_outcalls_size_to_return: CANISTER_HTTP_PAYLOAD_SIZE,
                     expected_http_outcalls_size_limit: http_budget,
                     query_stats_payload_to_return: vec![0; QUERY_STATS_PAYLOAD_SIZE.get() as usize],
                     expected_query_stats_size_limit: query_stats_budget,
@@ -500,7 +491,7 @@ pub(crate) mod test {
     #[case(3 * MB, true, false)]
     #[case(6 * MB, true, false)]
     #[case(7 * MB, true, true)]
-    // Note: payloads other than the ingress payload sum to a little below 2 MB.
+    // Note: payloads other than the ingress payload count for a little below 2 MB in total.
     fn test_validate_payload_respect_limits(
         #[case] ingress_payload_size: u64,
         #[case] expects_soft_error: bool,
@@ -515,7 +506,9 @@ pub(crate) mod test {
                 ingress_payload_size_to_return: NumBytes::from(ingress_payload_size),
                 query_stats_payload_to_return: vec![0; MB as usize],
                 chain_key_payload_to_return: vec![0; 512 * KB as usize],
-                http_outcalls_payload_to_return: vec![0; 256 * KB as usize],
+                // The canister HTTP payload counts for half of its length.
+                http_outcalls_payload_to_return: vec![0; 512 * KB as usize],
+                http_outcalls_size_to_return: NumBytes::new(256 * KB),
                 upgrade_payload_to_return: vec![0; 32 * KB as usize],
                 bitcoin_payload_size_to_return: NumBytes::new(128 * KB),
                 xnet_payload_size_to_return: NumBytes::new(64 * KB),
@@ -585,6 +578,8 @@ pub(crate) mod test {
         xnet_payload_size_to_return: NumBytes,
         expected_xnet_payload_size_limit: NumBytes,
         http_outcalls_payload_to_return: Vec<u8>,
+        /// The size that validating the canister HTTP payload returns.
+        http_outcalls_size_to_return: NumBytes,
         expected_http_outcalls_size_limit: NumBytes,
         query_stats_payload_to_return: Vec<u8>,
         expected_query_stats_size_limit: NumBytes,
@@ -653,11 +648,19 @@ pub(crate) mod test {
             .expect_validate_xnet_payload()
             .return_once(move |_, _, _| Ok(settings.xnet_payload_size_to_return));
 
-        let canister_http_payload_builder = MockBatchPayloadBuilder::new()
-            .with_response_and_max_size(
-                settings.http_outcalls_payload_to_return,
-                settings.expected_http_outcalls_size_limit,
-            );
+        let mut canister_http_payload_builder = MockBatchPayloadBuilder::new();
+        canister_http_payload_builder
+            .expect_build_payload()
+            .with(
+                predicate::always(),
+                predicate::eq(settings.expected_http_outcalls_size_limit),
+                predicate::always(),
+                predicate::always(),
+            )
+            .return_const(settings.http_outcalls_payload_to_return);
+        canister_http_payload_builder
+            .expect_validate_payload()
+            .returning(move |_, _, _, _| Ok(settings.http_outcalls_size_to_return));
 
         let query_stats_payload_builder = MockBatchPayloadBuilder::new()
             .with_response_and_max_size(
