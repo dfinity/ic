@@ -2621,6 +2621,8 @@ fn recomputes_metadata_on_restart_if_missing() {
     state_manager_restart_test(|state_manager, restart_fn| {
         let (_height, state) = state_manager.take_tip();
         state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        // The metadata is persisted once the checkpoint's manifest is published.
+        state_manager.wait_for_latest_checkpoint();
         std::fs::remove_file(state_manager.state_layout().states_metadata())
             .expect("Failed to remove states metadata");
         let cert_hashes = state_manager.list_state_hashes_to_certify();
@@ -10503,4 +10505,67 @@ fn remove_states_below_protects_tip_height_with_optimization() {
         // protection kept the certification metadata at height 2 around.
         sm.commit_and_certify(state, CertificationScope::Metadata, None);
     })
+}
+
+#[test]
+fn recreated_checkpoint_does_not_get_the_archived_checkpoints_manifest() {
+    state_manager_restart_test(|state_manager, restart_fn| {
+        let (_, state) = state_manager.take_tip();
+        state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        wait_for_checkpoint(&state_manager, Height(1));
+
+        let (_, mut state) = state_manager.take_tip();
+        insert_dummy_canister(&mut state, canister_test_id(1));
+        state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        let original_hash = wait_for_checkpoint(&state_manager, Height(2));
+        state_manager.wait_for_latest_checkpoint();
+
+        // Restarting from @1 archives @2.
+        let state_manager = restart_fn(state_manager, Some(Height(1)));
+        assert_eq!(
+            state_manager.state_layout().backup_heights().unwrap(),
+            vec![Height(2)]
+        );
+        let path = state_manager.state_layout().states_metadata();
+        let file_after_restart = std::fs::read(&path).unwrap();
+
+        // Re-create @2 with different content.
+        let (height, mut state) = state_manager.take_tip();
+        assert_eq!(height, Height(1));
+        insert_dummy_canister(&mut state, canister_test_id(2));
+        state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        let recreated_hash = wait_for_checkpoint(&state_manager, Height(2));
+        assert_ne!(original_hash, recreated_hash);
+        state_manager.flush_tip_channel();
+
+        // A crash before the new manifest is persisted leaves the file as it was after the
+        // restart.
+        std::fs::write(&path, &file_after_restart).unwrap();
+        let state_manager = restart_fn(state_manager, None);
+        assert_eq!(
+            wait_for_checkpoint(&state_manager, Height(2)),
+            recreated_hash
+        );
+    });
+}
+
+#[test]
+fn restart_ignores_metadata_of_removed_checkpoints() {
+    state_manager_restart_test(|state_manager, restart_fn| {
+        for i in 1..=3 {
+            let (_, mut state) = state_manager.take_tip();
+            insert_dummy_canister(&mut state, canister_test_id(i));
+            state_manager.commit_and_certify(state, CertificationScope::Full, None);
+            wait_for_checkpoint(&state_manager, Height(i));
+        }
+        state_manager.flush_tip_channel();
+        state_manager.remove_states_below(Height(3));
+        state_manager.flush_all();
+        let hash = state_manager.get_state_hash_at(Height(3)).unwrap();
+
+        let state_manager = restart_fn(state_manager, Some(Height(3)));
+        assert_eq!(state_manager.checkpoint_heights(), vec![Height(3)]);
+        assert_eq!(state_manager.get_state_hash_at(Height(3)), Ok(hash));
+        assert!(state_manager.get_state_hash_at(Height(2)).is_err());
+    });
 }
