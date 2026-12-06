@@ -1,28 +1,46 @@
 use crate::InternalHttpQueryHandler;
+use crate::query_handler::get_latest_certified_state_and_data_certificate;
+use assert_matches::assert_matches;
 use candid::{Decode, Encode};
-use ic_base_types::{CanisterId, NumSeconds, PrincipalId};
+use ic_base_types::{CanisterId, NumSeconds, PrincipalId, SubnetId};
 use ic_config::execution_environment::INSTRUCTION_OVERHEAD_PER_QUERY_CALL;
+use ic_crypto_tree_hash::{LabeledTree, MixedHashTree, lookup_path};
 use ic_error_types::{ErrorCode, UserError};
+use ic_interfaces::execution_environment::{
+    DelegationVerificationError, NNSDelegationSnapshot, QueryExecutionError,
+};
+use ic_interfaces_state_manager::StateReader;
+use ic_interfaces_state_manager_mocks::MockStateManager;
+use ic_logger::no_op_logger;
 use ic_management_canister_types_private::{
     CanisterIdRange, CanisterIdRecord, CanisterInfoRequest, CanisterInfoResponse,
     CanisterMetricsArgs, CanisterMetricsResult, CanisterSettingsArgsBuilder,
     CanisterStatusResultV2, CanisterStatusType, FetchCanisterLogsRequest,
     FetchCanisterLogsResponse, ListCanistersResponse, LogVisibilityV2, Payload,
 };
+use ic_nns_delegation_reader::{CanisterRangesCheck, NNSDelegationBuilder, NNSDelegationReader};
+use ic_nns_delegation_reader_test_utils::create_fake_certificate_delegation;
 use ic_registry_resource_limits::ResourceLimits;
+use ic_replicated_state::ReplicatedState;
 use ic_test_utilities::universal_canister::{call_args, wasm};
+use ic_test_utilities_consensus::fake::Fake;
 use ic_test_utilities_execution_environment::{ExecutionTest, ExecutionTestBuilder};
 use ic_test_utilities_metrics::fetch_histogram_stats;
-use ic_test_utilities_state::CanisterStateBuilder;
+use ic_test_utilities_state::{CanisterStateBuilder, ReplicatedStateBuilder};
 use ic_test_utilities_types::ids::{canister_test_id, subnet_test_id, user_test_id};
+use ic_types::consensus::certification::Certification;
 use ic_types::{
     NumInstructions,
     ingress::WasmResult,
-    messages::{Query, QuerySource},
+    messages::{
+        Certificate, CertificateDelegation, CertificateDelegationFormat,
+        CertificateDelegationMetadata, Query, QuerySource,
+    },
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
 use more_asserts::{assert_gt, assert_lt};
 use std::sync::Arc;
+use tokio::sync::watch;
 
 const CYCLES_BALANCE: Cycles = Cycles::new(100_000_000_000_000);
 
@@ -2032,4 +2050,146 @@ fn composite_query_call_to_management_canister_charges_instructions() {
         )
         .unwrap();
     assert_eq!(reply, WasmResult::Reply(b"done".to_vec()));
+}
+
+// ---------------------------------------------------------------------------
+// NNS delegation vs. certified state:
+// `get_latest_certified_state_and_data_certificate` must only embed the NNS
+// delegation into the data certificate after verifying it against the certified
+// state the certificate is built from, and must return an error when the two do
+// not match (e.g. around subnet splits and canister migrations). What the
+// verification compares is tested in `ic_nns_delegation_reader`; these tests cover
+// how its outcome ends up in the data certificate.
+// ---------------------------------------------------------------------------
+
+/// Creates a fake NNS delegation for `subnet_id` certifying `canister_id_ranges`, and
+/// returns a reader holding it together with the threshold public key it certifies
+/// for `subnet_id`, i.e. the key a certified state must assign to the subnet for the
+/// delegation to be consistent with it.
+fn fake_nns_delegation(
+    subnet_id: SubnetId,
+    canister_id_ranges: &Vec<(CanisterId, CanisterId)>,
+) -> (NNSDelegationReader, Vec<u8>) {
+    let (delegation, _nns_root_public_key) =
+        create_fake_certificate_delegation(canister_id_ranges, subnet_id);
+
+    let certificate: Certificate = serde_cbor::from_slice(&delegation.certificate).unwrap();
+    let tree = LabeledTree::try_from(certificate.tree).unwrap();
+    let certified_public_key =
+        match lookup_path(&tree, &[b"subnet", subnet_id.get().as_ref(), b"public_key"]) {
+            Some(LabeledTree::Leaf(public_key)) => public_key.clone(),
+            other => panic!("The fake delegation should certify a public key, got: {other:?}"),
+        };
+
+    let builder = NNSDelegationBuilder::try_new(delegation.certificate, subnet_id, no_op_logger())
+        .expect("The fake delegation should parse");
+    let (_, receiver) = watch::channel(Some(Arc::new(builder)));
+
+    (NNSDelegationReader::new(receiver), certified_public_key)
+}
+
+/// A state reader whose latest certified state is `state`. The certified tree and the
+/// certification are dummies: only the state matters for the NNS delegation
+/// verification.
+fn certified_state_reader(state: ReplicatedState) -> Arc<dyn StateReader<State = ReplicatedState>> {
+    let mut state_reader = MockStateManager::new();
+    state_reader
+        .expect_read_certified_state()
+        .return_once(move |_| Some((Arc::new(state), MixedHashTree::Empty, Certification::fake())));
+    Arc::new(state_reader)
+}
+
+/// The NNS delegation embedded into the given CBOR-encoded data certificate, if any.
+fn embedded_delegation(data_certificate: &[u8]) -> Option<CertificateDelegation> {
+    let certificate: Certificate = serde_cbor::from_slice(data_certificate).unwrap();
+    certificate.delegation
+}
+
+#[test]
+fn data_certificate_embeds_the_nns_delegation_verified_against_the_certified_state() {
+    let subnet_id = subnet_test_id(1);
+    let canister_id = canister_test_id(0);
+    let (nns_delegation_reader, certified_public_key) = fake_nns_delegation(
+        subnet_id,
+        &vec![(canister_test_id(0), canister_test_id(10))],
+    );
+    // The state assigns the subnet the public key certified by the delegation, and the
+    // whole canister ID space, which covers `canister_id` like the delegation does.
+    let state = ReplicatedStateBuilder::new()
+        .with_subnet_id(subnet_id)
+        .with_subnet_public_key(certified_public_key)
+        .build();
+    let nns_delegation =
+        nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id));
+    let expected_delegation = nns_delegation
+        .get_delegation(&state)
+        .expect("The delegation is consistent with the certified state")
+        .expect("The snapshot holds a delegation");
+
+    let certified = get_latest_certified_state_and_data_certificate(
+        certified_state_reader(state),
+        nns_delegation,
+        canister_id,
+    )
+    .expect("The delegation is consistent with the certified state");
+
+    let data_certificate = certified.data_certificate_with_delegation_metadata;
+    assert_eq!(
+        embedded_delegation(&data_certificate.data_certificate),
+        Some(expected_delegation)
+    );
+    assert_eq!(
+        data_certificate.certificate_delegation_metadata,
+        Some(CertificateDelegationMetadata {
+            format: CertificateDelegationFormat::Tree
+        })
+    );
+}
+
+#[test]
+fn data_certificate_is_not_built_with_an_nns_delegation_inconsistent_with_the_certified_state() {
+    let subnet_id = subnet_test_id(1);
+    let canister_id = canister_test_id(0);
+    let (nns_delegation_reader, _certified_public_key) = fake_nns_delegation(
+        subnet_id,
+        &vec![(canister_test_id(0), canister_test_id(10))],
+    );
+    // The state assigns the subnet a different public key than the one certified by
+    // the delegation.
+    let state = ReplicatedStateBuilder::new()
+        .with_subnet_id(subnet_id)
+        .with_subnet_public_key(vec![0xFF; 10])
+        .build();
+
+    let result = get_latest_certified_state_and_data_certificate(
+        certified_state_reader(state),
+        nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id)),
+        canister_id,
+    );
+
+    assert_matches!(
+        result.map(|_| ()),
+        Err(QueryExecutionError::DelegationInconsistentWithState(
+            DelegationVerificationError::Inconsistent
+        ))
+    );
+}
+
+#[test]
+fn data_certificate_embeds_no_nns_delegation_without_one() {
+    // On the NNS subnet, there is no delegation: there is nothing to verify and nothing
+    // to embed.
+    let certified = get_latest_certified_state_and_data_certificate(
+        certified_state_reader(ReplicatedStateBuilder::new().build()),
+        NNSDelegationSnapshot::none(),
+        canister_test_id(0),
+    )
+    .expect("Without a delegation, there is nothing to verify");
+
+    let data_certificate = certified.data_certificate_with_delegation_metadata;
+    assert_eq!(
+        embedded_delegation(&data_certificate.data_certificate),
+        None
+    );
+    assert_eq!(data_certificate.certificate_delegation_metadata, None);
 }
