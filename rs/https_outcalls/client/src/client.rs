@@ -47,6 +47,10 @@ use tonic::{Code, transport::Channel};
 use tower::util::Oneshot;
 use tracing::instrument;
 
+/// How much longer than the timeout it passes to the adapter the client waits for
+/// the adapter's response.
+const ADAPTER_RESPONSE_GRACE: Duration = Duration::from_secs(1);
+
 /// This client is returned if we fail to make connection to canister http adapter.
 pub struct BrokenCanisterHttpClient {}
 
@@ -399,6 +403,11 @@ async fn execute_http_request(
         max_response_time,
     } = budget.get_adapter_limits();
     let response_time_limit = time_left.min(max_response_time);
+    // The adapter reads a timeout of 0 ms as none, so a limit below 1 ms ends the request here.
+    let timeout_ms = u64::try_from(response_time_limit.as_millis()).unwrap_or(u64::MAX);
+    if timeout_ms == 0 {
+        return Err(deadline_reject(response_time_limit, max_response_time));
+    }
 
     let proto_req = HttpsOutcallRequest {
         url,
@@ -420,11 +429,17 @@ async fn execute_http_request(
             .collect(),
         body: body.unwrap_or_default().to_vec(),
         socks_proxy_addrs,
+        timeout_ms,
     };
 
-    let (grpc_result, elapsed) =
-        timeout_with_capped_metric(response_time_limit, adapter_client.https_outcall(proto_req))
-            .await;
+    // The adapter ends the request at `response_time_limit` and still reports what it
+    // downloaded; the grace only matters if the adapter does not respond.
+    let (grpc_result, elapsed) = timeout_with_capped_metric(
+        response_time_limit,
+        ADAPTER_RESPONSE_GRACE,
+        adapter_client.https_outcall(proto_req),
+    )
+    .await;
 
     let adapter_result = match grpc_result {
         Ok(Ok(adapter_response)) => Ok(adapter_response.into_inner()),
@@ -432,19 +447,7 @@ async fn execute_http_request(
             reject_code: grpc_status_code_to_reject(grpc_status.code()),
             message: grpc_status.message().to_string(),
         }),
-        // A deadline below the protocol maximum that the request's timeout didn't set
-        // is one the request's allowance imposed, so exceeding it means the request ran
-        // out of cycles to pay for more time rather than that the server was slow.
-        Err(_deadline)
-            if response_time_limit == max_response_time
-                && max_response_time < MAX_RESPONSE_TIME =>
-        {
-            Err(CanisterHttpReject {
-                reject_code: RejectCode::CanisterReject,
-                message: "Insufficient cycles".to_string(),
-            })
-        }
-        Err(_deadline) => Err(deadline_exceeded()),
+        Err(_deadline) => Err(deadline_reject(response_time_limit, max_response_time)),
     };
 
     // Every attempt occupied the adapter for `elapsed`, whether or not it got as
@@ -479,6 +482,9 @@ async fn execute_http_request(
                 CanisterHttpErrorKind::LimitExceeded => RejectCode::SysFatal,
                 CanisterHttpErrorKind::Internal => RejectCode::SysTransient,
                 CanisterHttpErrorKind::Timeout => RejectCode::SysFatal,
+                CanisterHttpErrorKind::DeadlineExceeded => {
+                    return Err(deadline_reject(response_time_limit, max_response_time));
+                }
                 CanisterHttpErrorKind::Unspecified => RejectCode::SysFatal,
             };
             Err(CanisterHttpReject {
@@ -641,6 +647,24 @@ fn deadline_exceeded() -> CanisterHttpReject {
     }
 }
 
+/// The reject for a request that ran out of its `response_time_limit`.
+fn deadline_reject(
+    response_time_limit: Duration,
+    max_response_time: Duration,
+) -> CanisterHttpReject {
+    // A deadline below the protocol maximum that the request's timeout didn't set
+    // is one the request's allowance imposed, so exceeding it means the request ran
+    // out of cycles to pay for more time rather than that the server was slow.
+    if response_time_limit == max_response_time && max_response_time < MAX_RESPONSE_TIME {
+        CanisterHttpReject {
+            reject_code: RejectCode::CanisterReject,
+            message: "Insufficient cycles".to_string(),
+        }
+    } else {
+        deadline_exceeded()
+    }
+}
+
 pub fn grpc_status_code_to_reject(code: Code) -> RejectCode {
     match code {
         // TODO: Is unavailable really transient
@@ -650,17 +674,18 @@ pub fn grpc_status_code_to_reject(code: Code) -> RejectCode {
     }
 }
 
-/// Wraps a future in a timeout and caps the elapsed time to the limit.
-/// The returned duration is always less than or equal to the limit.
+/// Wraps a future in a timeout of `limit` plus `grace` and caps the elapsed time to
+/// `limit`. The returned duration is always less than or equal to `limit`.
 async fn timeout_with_capped_metric<F>(
     limit: Duration,
+    grace: Duration,
     future: F,
 ) -> (Result<F::Output, tokio::time::error::Elapsed>, Duration)
 where
     F: std::future::Future,
 {
     let start = Instant::now();
-    let result = timeout(limit, future).await;
+    let result = timeout(limit + grace, future).await;
     (result, std::cmp::min(start.elapsed(), limit))
 }
 
@@ -730,6 +755,31 @@ mod tests {
         }
     }
 
+    /// Ends every request at the timeout it carries, the way the adapter does,
+    /// reporting `downloaded_bytes`.
+    struct DeadlineAdapter {
+        downloaded_bytes: u64,
+    }
+
+    #[tonic::async_trait]
+    impl HttpsOutcallsService for DeadlineAdapter {
+        async fn https_outcall(
+            &self,
+            request: Request<HttpsOutcallRequest>,
+        ) -> Result<Response<HttpsOutcallResult>, Status> {
+            tokio::time::sleep(Duration::from_millis(request.get_ref().timeout_ms)).await;
+            Ok(Response::new(HttpsOutcallResult {
+                metrics: Some(CanisterHttpAdapterMetrics {
+                    downloaded_bytes: self.downloaded_bytes,
+                }),
+                result: Some(https_outcall_result::Result::Error(CanisterHttpError {
+                    kind: CanisterHttpErrorKind::DeadlineExceeded as i32,
+                    message: "Deadline Exceeded".to_string(),
+                })),
+            }))
+        }
+    }
+
     async fn setup_adapter_mock(
         adapter_response: Result<HttpsOutcallResult, (Code, String)>,
     ) -> Channel {
@@ -742,7 +792,7 @@ mod tests {
 
     /// Serves `mock_adapter` over a fresh in-memory gRPC connection and returns the
     /// client end of it.
-    async fn serve_mock_adapter(mock_adapter: SingleResponseAdapter) -> Channel {
+    async fn serve_mock_adapter(mock_adapter: impl HttpsOutcallsService) -> Channel {
         let (client, server) = tokio::io::duplex(1024);
         tokio::spawn(async move {
             Server::builder()
@@ -930,6 +980,77 @@ mod tests {
         assert_eq!(reject.reject_code, RejectCode::SysTransient);
         assert_eq!(reject.message, "Deadline Exceeded");
         assert!(budget.network_usage.is_empty());
+    }
+
+    /// A request whose time limit is below one millisecond is not sent, so nothing is
+    /// charged, and it gets the reject that the source of the limit calls for.
+    #[tokio::test]
+    async fn test_request_with_a_time_limit_below_one_millisecond_is_not_sent() {
+        // The allowance imposed the limit.
+        let grpc_channel = setup_hanging_adapter_mock().await;
+        let mut budget = RecordingTracker::with_deadline(Duration::ZERO);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, CANISTER_HTTP_TIMEOUT_INTERVAL)
+                .await
+                .expect_err("the limit is below one millisecond");
+        assert_eq!(reject.reject_code, RejectCode::CanisterReject);
+        assert_eq!(reject.message, "Insufficient cycles");
+        assert!(budget.network_usage.is_empty());
+
+        // The request's timeout imposed the limit.
+        let grpc_channel = setup_hanging_adapter_mock().await;
+        let mut budget = RecordingTracker::with_deadline(MAX_RESPONSE_TIME);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, Duration::from_micros(500))
+                .await
+                .expect_err("the limit is below one millisecond");
+        assert_eq!(reject.reject_code, RejectCode::SysTransient);
+        assert_eq!(reject.message, "Deadline Exceeded");
+        assert!(budget.network_usage.is_empty());
+    }
+
+    /// The adapter ends the request at the request's timeout, which the client passes
+    /// on, and the bytes it downloaded until then are accounted for.
+    #[tokio::test]
+    async fn test_adapter_enforced_request_timeout_is_charged_and_reported_as_deadline_exceeded() {
+        let downloaded_bytes = 1024;
+        let grpc_channel = serve_mock_adapter(DeadlineAdapter { downloaded_bytes }).await;
+        let timeout = Duration::from_millis(50);
+        let mut budget = RecordingTracker::with_deadline(MAX_RESPONSE_TIME / 2);
+
+        let reject = execute_mock_http_request(grpc_channel, &mut budget, timeout)
+            .await
+            .expect_err("the adapter ends the request at its timeout");
+        assert_eq!(reject.reject_code, RejectCode::SysTransient);
+        assert_eq!(reject.message, "Deadline Exceeded");
+        assert_eq!(
+            budget.network_usage,
+            vec![(NumBytes::from(downloaded_bytes), timeout)]
+        );
+    }
+
+    /// The adapter ends the request at the deadline the allowance imposed, which the
+    /// client passes on, and the bytes it downloaded until then are accounted for.
+    #[tokio::test]
+    async fn test_adapter_enforced_budget_deadline_is_charged_and_reported_as_insufficient_cycles()
+    {
+        let downloaded_bytes = 1024;
+        let grpc_channel = serve_mock_adapter(DeadlineAdapter { downloaded_bytes }).await;
+        let deadline = Duration::from_millis(50);
+        let mut budget = RecordingTracker::with_deadline(deadline);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, CANISTER_HTTP_TIMEOUT_INTERVAL)
+                .await
+                .expect_err("the adapter ends the request at the deadline");
+        assert_eq!(reject.reject_code, RejectCode::CanisterReject);
+        assert_eq!(reject.message, "Insufficient cycles");
+        assert_eq!(
+            budget.network_usage,
+            vec![(NumBytes::from(downloaded_bytes), deadline)]
+        );
     }
 
     fn build_mock_canister_http_request(
