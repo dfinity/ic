@@ -11,6 +11,7 @@ use crate::{
 use ic_base_types::{RegistryVersion, SubnetId};
 use ic_cup_explorer::get_cup;
 use ic_interfaces_registry::RegistryClient;
+use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT};
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
     IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
@@ -44,6 +45,7 @@ use std::{
     net::{IpAddr, Ipv6Addr},
     path::{Path, PathBuf},
     process::Command,
+    thread::sleep,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -809,8 +811,31 @@ fn check_time_is_past_halting_times(
     Ok(())
 }
 
+/// How long after the time of the CUP the source subnet halted at the recovery
+/// CUP of the destination subnet is stamped at the earliest.
+///
+/// The source subnet accepted ingress messages expiring up to `MAX_INGRESS_TTL`
+/// (plus a permitted drift) past that time, and the merged state does not
+/// remember which of them it executed. The blocks of the destination subnet
+/// following its recovery CUP are no older than that CUP, so stamping it this
+/// late makes every such message expired by the time the destination subnet,
+/// which hosts the canisters of the source subnet after the merge, could
+/// execute it again.
+const MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING: Duration =
+    Duration::from_secs(MAX_INGRESS_TTL.as_secs() + PERMITTED_DRIFT.as_secs());
+
+/// The earliest time the recovery CUP of the destination subnet may be stamped
+/// with, given the time of the CUP the source subnet halted at.
+fn earliest_recovery_cup_time(source_halting_time: Time) -> SystemTime {
+    UNIX_EPOCH
+        + Duration::from_nanos(source_halting_time.as_nanos_since_unix_epoch())
+        + MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING
+}
+
 /// Proposes the recovery CUP of the destination subnet at the merged state
-/// assembled by [MergeStatesStep].
+/// assembled by [MergeStatesStep], once
+/// [MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING] has passed since the time of
+/// the CUP the source subnet halted at.
 ///
 /// Its height and state hash are read when the step is described or executed
 /// rather than when it is created: a step that fails to be created is skipped,
@@ -863,6 +888,30 @@ impl ProposeRecoveryCupStep {
             .collect::<RecoveryResult<Vec<_>>>()?;
         check_time_is_past_halting_times(time, &halting_times)
     }
+
+    /// Sleeps until the clock of this machine reaches the time returned by
+    /// [earliest_recovery_cup_time] for the CUP the source subnet halted at.
+    fn wait_for_earliest_recovery_cup_time(&self) -> RecoveryResult<()> {
+        let source_halting_time =
+            get_batch_time_from_cup(&self.layout.halting_cup_file(self.source_subnet_id))?;
+        let earliest_time = earliest_recovery_cup_time(source_halting_time);
+        // Loops in case the clock of this machine is adjusted while sleeping.
+        while let Ok(remaining) = earliest_time.duration_since(SystemTime::now())
+            && !remaining.is_zero()
+        {
+            info!(
+                self.logger,
+                "Waiting {:?} until {:?} past the time {} of the CUP subnet {} halted at, so that \
+                 every ingress message it accepted has expired",
+                remaining,
+                MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING,
+                source_halting_time,
+                self.source_subnet_id,
+            );
+            sleep(remaining);
+        }
+        Ok(())
+    }
 }
 
 impl Step for ProposeRecoveryCupStep {
@@ -870,9 +919,13 @@ impl Step for ProposeRecoveryCupStep {
         let summary = format!(
             "Propose a recovery CUP for subnet {} at the height and state hash of the merged \
              state, whose manifest is {}, with its DKG run by the default initial DKG subnet (or the \
-             NNS subnet if none is set), which must be neither subnet of the merge.",
+             NNS subnet if none is set), which must be neither subnet of the merge. First wait until \
+             {:?} have passed since the time of the CUP subnet {} halted at, so that every ingress \
+             message it accepted has expired.",
             self.destination_subnet_id,
             self.layout.merged_state_manifest_file().display(),
+            MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING,
+            self.source_subnet_id,
         );
         // Like the description of any other proposal, this shows the command
         // that is about to run, except for its timestamp, which is taken anew
@@ -895,6 +948,7 @@ impl Step for ProposeRecoveryCupStep {
             self.source_subnet_id,
             self.destination_subnet_id,
         )?;
+        self.wait_for_earliest_recovery_cup_time()?;
         let time = SystemTime::now();
         self.check_time_is_past_halting_cups(time)?;
         let step = self.admin_step(time)?;
