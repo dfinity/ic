@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "23739c65259609679c05de7fcb51a6361b354bd294a75d3a0918f316a3eb0aa2",
+  "checksum": "0c7789cbbac3dfab40f67817c9a7987043756bacaeb26146d8854527cba1ab52",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -47154,6 +47154,7 @@
           "brotli",
           "log",
           "logging",
+          "prefer-post-quantum",
           "std",
           "tls12"
         ],
