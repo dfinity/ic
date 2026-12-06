@@ -31,6 +31,9 @@ jobs:
           script: |
             const pullRequestNumber = context.payload.number;
 
+            // Hidden (HTML comment) marker used to find our own earlier comment.
+            const dedupMarker = "<!-- EXTERNAL_PR_CI_KICKOFF_REMINDER_DEDUP -->";
+
             const commentText = `
               👋 Thanks for this pull request from a fork!
 
@@ -62,7 +65,7 @@ jobs:
               For more detail, see [_"Running CI on your code changes"_ in
               CONTRIBUTING.md](https://github.com/dfinity/ic/blob/master/CONTRIBUTING.md#running-ci-on-your-code-changes).
 
-              EXTERNAL_PR_CI_KICKOFF_REMINDER_DEDUP
+              ${dedupMarker}
             `
             .replace(/^ {14}/gm, '')
             .trim();
@@ -76,7 +79,7 @@ jobs:
             });
             const existingComment = comments.find(comment =>
               comment.user?.type === "Bot" &&
-              comment.body.includes("EXTERNAL_PR_CI_KICKOFF_REMINDER_DEDUP")
+              comment.body.includes(dedupMarker)
             );
 
             if (existingComment) {
