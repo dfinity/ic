@@ -9,8 +9,9 @@ use ic_protobuf::registry::crypto::v1::X509PublicKeyCert;
 use ic_types::NodeId;
 use rand::{CryptoRng, Rng};
 use rustls::{
-    ClientConfig, DigitallySignedStruct, SignatureScheme,
+    ClientConfig, DigitallySignedStruct, NamedGroup, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified},
+    crypto::SupportedKxGroup,
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use std::sync::Arc;
@@ -29,9 +30,23 @@ pub struct CustomClientBuilder {
     expected_error: Option<String>,
     client_auth_data: Option<CertWithPrivateKey>,
     extra_chain_certs: Option<Vec<TlsPublicKeyCert>>,
+    kx_groups: Option<Vec<&'static dyn SupportedKxGroup>>,
+    expected_kx_group: Option<NamedGroup>,
 }
 
 impl CustomClientBuilder {
+    /// Sets the supported key exchange groups, in order of preference. If not
+    /// set, rustls' default groups for the aws-lc-rs provider are used.
+    pub fn with_kx_groups(mut self, kx_groups: Vec<&'static dyn SupportedKxGroup>) -> Self {
+        self.kx_groups = Some(kx_groups);
+        self
+    }
+
+    pub fn expect_kx_group(mut self, group: NamedGroup) -> Self {
+        self.expected_kx_group = Some(group);
+        self
+    }
+
     pub fn with_protocol_versions(mut self, protocol_versions: Vec<TlsVersion>) -> Self {
         self.protocol_versions = Some(protocol_versions);
         self
@@ -90,6 +105,8 @@ impl CustomClientBuilder {
             protocol_versions,
             allowed_cipher_suites,
             expected_error: self.expected_error,
+            kx_groups: self.kx_groups,
+            expected_kx_group: self.expected_kx_group,
         }
     }
 }
@@ -103,6 +120,8 @@ pub struct CustomClient {
     protocol_versions: Vec<TlsVersion>,
     allowed_cipher_suites: Vec<CipherSuite>,
     expected_error: Option<String>,
+    kx_groups: Option<Vec<&'static dyn SupportedKxGroup>>,
+    expected_kx_group: Option<NamedGroup>,
 }
 
 impl CustomClient {
@@ -113,6 +132,8 @@ impl CustomClient {
             expected_error: None,
             client_auth_data: None,
             extra_chain_certs: None,
+            kx_groups: None,
+            expected_kx_group: None,
         }
     }
 
@@ -139,6 +160,9 @@ impl CustomClient {
 
         let mut crypto_provider = rustls::crypto::aws_lc_rs::default_provider();
         crypto_provider.cipher_suites = cipher_suites;
+        if let Some(kx_groups) = &self.kx_groups {
+            crypto_provider.kx_groups = kx_groups.clone();
+        }
 
         let config_builder = ClientConfig::builder_with_provider(Arc::new(crypto_provider))
             .with_protocol_versions(&protocol_versions)
@@ -192,7 +216,16 @@ impl CustomClient {
         } else {
             match result {
                 Err(error) => panic!("expected the client result to be ok but got error: {error}"),
-                Ok(_tls_stream) => (),
+                Ok(tls_stream) => {
+                    if let Some(expected_kx_group) = self.expected_kx_group {
+                        let negotiated_kx_group = tls_stream
+                            .get_ref()
+                            .1
+                            .negotiated_key_exchange_group()
+                            .map(|group| group.name());
+                        assert_eq!(negotiated_kx_group, Some(expected_kx_group));
+                    }
+                }
             }
         }
     }
