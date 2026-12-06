@@ -10,22 +10,25 @@ downloads their states (the one of its own node locally), merges them on the
 node, reroutes the canister ID ranges, proposes the recovery CUP of the
 destination subnet at the merged state, replaces the state of its own node
 with the merged state, from which the replica on the node then starts, waits
-until its own node reports the recovery CUP, unhalts the destination subnet,
-and deletes the subnet that is merged away.
+until its own node reports the recovery CUP, backs up its recovery directory
+to a backup pod, unhalts the destination subnet, and deletes the subnet that
+is merged away.
 
 The subnet that is merged away is called `S`, and the Application subnet it is
 merged into is called `D`.
 
 Runbook::
 0. Set up an IC with a System subnet and two Application subnets `S` and `D`,
-   and install the NNS canisters.
+   and a universal VM that stands in for a backup pod, and install the NNS
+   canisters.
 1. Install a universal canister on each of `S` and `D`.
 2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
    with all its steps but `Cleanup`, which would empty the recovery directory
    the checks below inspect: it downloads the state of `S` from a node of `S`
    over SSH and the state of `D` locally, merges them on the node, replaces the
    state of its own node with the merged state, waits until its own node
-   reports the recovery CUP, unhalts `D`, waits until every subnet other than
+   reports the recovery CUP, backs up its recovery directory over SSH to a
+   directory on the universal VM, unhalts `D`, waits until every subnet other than
    `S` routes the canisters of `S` to `D`, deletes `S`, and waits until the
    registry no longer holds `S`. It starts the services on the source download
    node. Check that the driver's registry observes deletion and that the node
@@ -37,10 +40,16 @@ Runbook::
    that all files of the state of the node are owned by the replica, and that
    the replica runs at or above the height of the merged checkpoint. `D` is
    unhalted by then, so the replica may have created newer checkpoints.
+5. Check that the backup on the universal VM holds every file of the
+   downloaded and the merged states in the recovery directory on the node of
+   `D`, keeping the hard links between them, and otherwise only files that are
+   in that recovery directory too: the steps after the backup only add files
+   to it, and rewrite the recovery state file of the tool.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
 deleting `S`, the recovery CUP of `D` is at the merged state it assembled
-there, and the replica on that node runs on the merged state.
+there, the replica on that node runs on the merged state, and the recovery
+directory of the tool is backed up to the universal VM.
 
 end::catalog[] */
 
@@ -61,13 +70,14 @@ use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsInstallationBuilder,
     SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_send_to,
 };
+use ic_system_test_driver::driver::universal_vm::{UniversalVm, UniversalVms};
 use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{UniversalCanister, assert_create_agent};
 use ic_types::{Height, SubnetId};
 use slog::info;
 use std::{
     collections::BTreeSet,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
@@ -86,6 +96,9 @@ const NODE_DATA_DIR: &str = "/var/lib/ic/data";
 /// The state directory of the replica on a node.
 const NODE_STATE_DIR: &str = "/var/lib/ic/data/ic_state";
 
+/// The recovery directory of the tool on the node.
+const NODE_RECOVERY_DIR: &str = "/var/lib/ic/data/recovery";
+
 /// The checkpoints directory of the merged state the tool assembles on the node.
 const MERGED_CHECKPOINTS_DIR: &str =
     "/var/lib/ic/data/recovery/merged_working_dir/data/ic_state/checkpoints";
@@ -97,9 +110,16 @@ const TOOL_PATH: &str = "/opt/ic/bin/subnet-merging-tool";
 /// the node.
 const IC_ADMIN_REMOTE_PATH: &str = "/var/lib/admin/ic-admin";
 
-/// Where the admin key, which the tool accesses the node of `S` with, is copied
-/// to on the node.
+/// Where the admin key, which the tool accesses the node of `S` and the backup
+/// universal VM with, is copied to on the node.
 const ADMIN_KEY_REMOTE_PATH: &str = "/var/lib/admin/admin_key";
+
+/// The universal VM that stands in for a backup pod.
+const BACKUP_UVM_NAME: &str = "backup_pod";
+
+/// The directory on `BACKUP_UVM_NAME` the tool backs up its recovery directory
+/// to, relative to the home directory of `SSH_USERNAME`.
+const BACKUP_DIR_ON_UVM: &str = "subnet_merging_backup";
 
 /// Timeout for `S` to become "merge ready". The ingress history of `S` only
 /// becomes free of terminal statuses once the entries of the ingress messages
@@ -174,6 +194,9 @@ pub fn setup(env: TestEnv) {
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
         .setup_and_start(&env)
         .expect("failed to setup IC under test");
+    UniversalVm::new(BACKUP_UVM_NAME.to_string())
+        .start(&env)
+        .expect("failed to set up the universal VM standing in for a backup pod");
     env.topology_snapshot().subnets().for_each(|subnet| {
         subnet
             .nodes()
@@ -270,6 +293,8 @@ pub fn test(env: TestEnv) {
         "Step 4 done: the replica on {} owns its state and runs on the merged state of checkpoint {merged_checkpoint}",
         d_node.get_ip_addr()
     );
+
+    check_recovery_dir_backed_up(&env, &d_node, s_subnet.subnet_id, d_subnet.subnet_id);
 }
 
 /// Step 2: run the subnet merging tool on `d_node`, with `s_node` as the node
@@ -314,6 +339,17 @@ fn run_tool_on_node(
         .next()
         .unwrap()
         .get_public_url();
+    // `rsync` creates the subdirectory the backup goes to, but not its parent.
+    let backup_uvm = env
+        .get_deployed_universal_vm(BACKUP_UVM_NAME)
+        .expect("failed to get the backup universal VM");
+    backup_uvm
+        .block_on_bash_script(&format!("mkdir -p {BACKUP_DIR_ON_UVM}"))
+        .expect("failed to create the backup directory on the universal VM");
+    let backup_uvm_ip = backup_uvm
+        .get_vm()
+        .expect("failed to get the backup universal VM")
+        .ipv6;
     // The tool logs to stderr. It is redirected to stdout because the output is
     // read stdout first, stderr only after stdout's end: a full stderr would
     // block the tool, which would then never close stdout.
@@ -329,6 +365,8 @@ fn run_tool_on_node(
          --destination-subnet-id {d_subnet_id} \
          --source-node {s_node_ip} \
          --destination-node local \
+         --backup-destination '{SSH_USERNAME}@[{backup_uvm_ip}]:{BACKUP_DIR_ON_UVM}' \
+         --backup-key-file {ADMIN_KEY_REMOTE_PATH} \
          --merge-ready-timeout-secs {merge_ready_timeout} \
          --halt-timeout-secs {halt_timeout} \
          --registry-timeout-secs {registry_timeout} \
@@ -460,5 +498,112 @@ fn check_state_ownership(d_node: &IcNodeSnapshot) {
     assert!(
         not_owned.trim().is_empty(),
         "files of the state on node {node_ip} are not owned by ic-replica:\n{not_owned}",
+    );
+}
+
+/// Step 5: check that the backup of the recovery directory of the tool on the
+/// universal VM, in the subdirectory of `BACKUP_DIR_ON_UVM` named after the
+/// merge, holds every file of the downloaded and the merged states in the
+/// recovery directory on `d_node`, with the same size, and keeps the hard links
+/// between them. Every other file of the backup must be in that recovery
+/// directory too, except the recovery state file, which the tool rewrites
+/// after every step: the steps after the backup only add files, e.g. to the
+/// local registry store.
+fn check_recovery_dir_backed_up(
+    env: &TestEnv,
+    d_node: &IcNodeSnapshot,
+    s_subnet_id: SubnetId,
+    d_subnet_id: SubnetId,
+) {
+    /// The relative path, size and whether it is hard-linked of every file
+    /// (i.e. everything but directories) under `root`, as listed by
+    /// `LIST_FILES` run in `root`, but the recovery state file.
+    fn parse_stat_output(output: &str) -> BTreeSet<(PathBuf, u64, bool)> {
+        output
+            .lines()
+            .map(|line| {
+                let mut fields = line.splitn(3, ' ');
+                let mut field = || {
+                    fields
+                        .next()
+                        .unwrap_or_else(|| panic!("unexpected stat output: {line}"))
+                };
+                let links: u64 = field().parse().unwrap();
+                let size: u64 = field().parse().unwrap();
+                let path = field()
+                    .strip_prefix("./")
+                    .unwrap_or_else(|| panic!("unexpected stat output: {line}"));
+                (PathBuf::from(path), size, links > 1)
+            })
+            .filter(|(path, _, _)| path != Path::new("recovery_state.json"))
+            .collect()
+    }
+    const LIST_FILES: &str = r"find . ! -type d -exec stat -c '%h %s %n' {} +";
+    /// Whether `path` is a file of a downloaded or the merged state, i.e. under
+    /// the `data/ic_state` directory of a working directory of the tool.
+    fn is_state_file(path: &Path) -> bool {
+        path.to_str()
+            .is_some_and(|path| path.contains("_working_dir/data/ic_state/"))
+    }
+
+    let logger = env.logger();
+    info!(
+        logger,
+        "Step 5: Checking the backup of the recovery directory on the universal VM"
+    );
+    let node_ip = d_node.get_ip_addr();
+    let recovered = parse_stat_output(
+        &d_node
+            .block_on_bash_script(&format!("cd {NODE_RECOVERY_DIR} && sudo {LIST_FILES}"))
+            .unwrap_or_else(|e| {
+                panic!("failed to list the files of {NODE_RECOVERY_DIR} on node {node_ip}: {e}")
+            }),
+    );
+    let backup_dir = format!("{BACKUP_DIR_ON_UVM}/merge_{s_subnet_id}_into_{d_subnet_id}");
+    let backed_up = parse_stat_output(
+        &env.get_deployed_universal_vm(BACKUP_UVM_NAME)
+            .expect("failed to get the backup universal VM")
+            .block_on_bash_script(&format!("cd {backup_dir} && {LIST_FILES}"))
+            .unwrap_or_else(|e| panic!("failed to list the files of {backup_dir}: {e}")),
+    );
+
+    assert!(
+        backed_up
+            .iter()
+            .any(|(path, _, _)| path == Path::new("merged.manifest")),
+        "{backup_dir} on the backup universal VM holds no merged.manifest",
+    );
+    assert!(
+        backed_up
+            .iter()
+            .any(|(path, _, hard_linked)| is_state_file(path) && *hard_linked),
+        "{backup_dir} on the backup universal VM holds no hard-linked state file",
+    );
+    let missing: Vec<_> = recovered
+        .iter()
+        .filter(|(path, _, _)| is_state_file(path))
+        .filter(|file| !backed_up.contains(file))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{backup_dir} on the backup universal VM misses these files of the states in \
+         {NODE_RECOVERY_DIR} on node {node_ip}, or holds them with a different size or \
+         without their hard links: {missing:?}",
+    );
+    let unknown: Vec<_> = backed_up.difference(&recovered).collect();
+    assert!(
+        unknown.is_empty(),
+        "{backup_dir} on the backup universal VM holds these files that are not in \
+         {NODE_RECOVERY_DIR} on node {node_ip}, or not with the same size and hard links: \
+         {unknown:?}",
+    );
+    info!(
+        logger,
+        "Step 5 done: {backup_dir} on the backup universal VM holds the {} files of the \
+         states in {NODE_RECOVERY_DIR} on node {node_ip}",
+        recovered
+            .iter()
+            .filter(|(path, _, _)| is_state_file(path))
+            .count()
     );
 }

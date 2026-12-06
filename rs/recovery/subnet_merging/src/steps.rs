@@ -1164,3 +1164,86 @@ impl Step for StartSourceNodeStep {
         Ok(())
     }
 }
+
+/// Copies the recovery directory of the tool, the downloaded and the merged
+/// states included, to a backup location with `rsync`, so that it outlives the
+/// `Cleanup` step. Runs while the destination subnet is still halted at the
+/// merged state, so the backup is taken before that subnet makes progress.
+///
+/// The copy goes to a subdirectory of `destination` named after the two
+/// subnets, which `rsync` creates if missing: `rsync --delete` then only
+/// removes files of an earlier backup of the same merge, never anything else
+/// that `destination` holds.
+///
+/// The backup pod is accessed with the operator's own SSH keys, so the
+/// connection verifies the pod's host key and does not forward the operator's
+/// SSH agent, unlike the connections to the nodes.
+pub(crate) struct BackupWorkingDirectoryStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) recovery_dir: PathBuf,
+    /// A directory in `rsync` syntax, i.e. `[user@]host:path` on a backup pod,
+    /// or a local path.
+    pub(crate) destination: String,
+    /// The private key for the SSH connection to `destination`, if not one of
+    /// the keys SSH picks by default. Its path contains no whitespace, quotes or
+    /// backslashes, which `rsync` would interpret in the SSH command.
+    pub(crate) key_file: Option<PathBuf>,
+    pub(crate) require_confirmation: bool,
+    pub(crate) logger: Logger,
+}
+
+impl BackupWorkingDirectoryStep {
+    fn target(&self) -> String {
+        format!(
+            "{}/merge_{}_into_{}/",
+            self.destination.trim_end_matches('/'),
+            self.source_subnet_id,
+            self.destination_subnet_id,
+        )
+    }
+
+    fn command(&self) -> Command {
+        let mut ssh = "ssh -o ForwardAgent=no -o StrictHostKeyChecking=accept-new \
+                       -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15"
+            .to_string();
+        if let Some(key_file) = &self.key_file {
+            ssh.push_str(&format!(" -i {}", key_file.display()));
+        }
+        let mut rsync = Command::new("rsync");
+        rsync
+            .arg("--archive")
+            // The merged checkpoint hard-links the files it shares with the
+            // downloaded checkpoints, which are then copied only once.
+            .arg("--hard-links")
+            .arg("--checksum")
+            .arg("--delete")
+            .arg("--partial")
+            .arg("--no-g")
+            .arg("-e")
+            .arg(ssh)
+            // The trailing slash copies the contents of the recovery directory
+            // rather than the directory itself.
+            .arg(format!("{}/", self.recovery_dir.display()))
+            .arg(self.target());
+        rsync
+    }
+}
+
+impl Step for BackupWorkingDirectoryStep {
+    fn descr(&self) -> String {
+        format!(
+            "Copy the recovery directory {} to {} with rsync.",
+            self.recovery_dir.display(),
+            self.target(),
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        confirm_exec_cmd(
+            &mut self.command(),
+            self.require_confirmation.then_some(&self.logger),
+        )?;
+        Ok(())
+    }
+}

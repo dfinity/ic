@@ -82,7 +82,8 @@ Runbook::
    contexts (the `install_code` calls that are executing). The remaining three
    terms are expected to hold and are only logged; `VIOLATED_CONDITIONS` says
    why.
-8. Hand over to the subnet merging tool, which runs all of its steps one at a
+8. Hand over to the subnet merging tool, which runs all of its steps but
+   `BackupWorkingDirectory` (covered by `subnet_merging_on_node_test`) one at a
    time, in the order in which `StepType` declares them; the checks below are
    made in between its steps, right after the step each of them names. The
    following steps of the tool are executed:
@@ -747,12 +748,15 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         destination_subnet_id: context.d_subnet.subnet_id,
         source_node: Some(DataLocation::Remote(merge_node(&context.s_subnet))),
         destination_node: Some(DataLocation::Remote(merge_node(&context.d_subnet))),
+        backup_destination: None,
+        backup_key_file: None,
         merge_ready_timeout_secs: MERGE_READY_TIMEOUT.as_secs(),
         halt_timeout_secs: HALT_TIMEOUT.as_secs(),
         registry_timeout_secs: REGISTRY_TIMEOUT.as_secs(),
         poll_interval_secs: POLL_INTERVAL.as_secs(),
         next_step: None,
-        skip: None,
+        // Covered by `subnet_merging_on_node_test`.
+        skip: Some(vec![StepType::BackupWorkingDirectory]),
     };
 
     info!(
@@ -851,6 +855,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
             }
             StepType::WaitForCupOnDestinationSubnet => {}
+            StepType::BackupWorkingDirectory => unreachable!("the step is skipped"),
             StepType::UnhaltDestinationSubnet => {
                 info!(
                     logger,
@@ -892,8 +897,10 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     }
     assert_eq!(
         executed_steps,
-        StepType::iter().collect::<Vec<_>>(),
-        "the subnet merging tool did not execute all of its steps in order"
+        StepType::iter()
+            .filter(|step_type| *step_type != StepType::BackupWorkingDirectory)
+            .collect::<Vec<_>>(),
+        "the subnet merging tool did not execute all of its steps but the skipped one in order"
     );
 
     info!(
