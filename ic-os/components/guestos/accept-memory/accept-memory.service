@@ -1,0 +1,25 @@
+[Unit]
+Description=Accept all of a TEE guest's memory in the background
+# Only SEV-SNP guests have memory to accept.
+ConditionKernelCommandLine=dfinity.tee
+
+[Service]
+# In the background (`simple`), as it takes minutes, and at the lowest normal priority.
+Type=simple
+ExecStart=/opt/ic/bin/accept_memory
+Nice=19
+IOSchedulingClass=idle
+# Lets it lock all the memory it claims, without CAP_IPC_LOCK.
+LimitMEMLOCK=infinity
+# Makes it the OOM killer's first choice, which frees all the memory it claimed.
+OOMScoreAdjust=1000
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
