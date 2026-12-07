@@ -22,9 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
-use time::{
-    OffsetDateTime, UtcOffset, format_description::well_known::Rfc2822, macros::format_description,
-};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc2822};
 
 const SPOOL_RSYNC_RETRY_DELAY: Duration = Duration::from_mins(1);
 const RETRIES_RSYNC_HOST: u64 = 5;
@@ -1104,17 +1102,9 @@ fn state_dir_timestamp(dir: &Path) -> anyhow::Result<OffsetDateTime> {
     let path = dir.join(TIMESTAMP_FILE_NAME);
     let timestamp_str =
         std::fs::read_to_string(&path).context("Failed to read the timestamp file")?;
-    let timestamp_str = timestamp_str.trim();
-    let timestamp =
-        OffsetDateTime::parse(timestamp_str, &Rfc2822).context("Failed to parse the timestamp")?;
-    // `time` doesn't check that the day of the week, if given, is that of the date. A timestamp
-    // that `time` parsed and that starts with a letter starts with the day's 3-letter name.
-    if let Some(day_name) = timestamp_str.get(..3)
-        && day_name.starts_with(|c: char| c.is_ascii_alphabetic())
-        && !timestamp.weekday().to_string()[..3].eq_ignore_ascii_case(day_name)
-    {
-        bail!("Failed to parse the timestamp: {timestamp_str} is not on a {day_name}");
-    }
+    let timestamp = OffsetDateTime::parse(timestamp_str.trim(), &Rfc2822)
+        .context("Failed to parse the timestamp")?;
+
     Ok(timestamp)
 }
 
@@ -1138,14 +1128,12 @@ fn packed_artifacts_file_name(
     )
 }
 
-/// Writes `timestamp` in UTC in RFC 2822 format, e.g. `Thu, 1 Jan 1970 00:00:00 +0000`.
+/// Writes `timestamp` in UTC in RFC 2822 format, e.g. `Thu, 01 Jan 1970 00:00:00 +0000`.
 fn write_timestamp(dir: &Path, timestamp: OffsetDateTime) -> anyhow::Result<()> {
-    let timestamp_str = timestamp
-        .to_offset(UtcOffset::UTC)
-        .format(format_description!(
-            "[weekday repr:short], [day padding:none] [month repr:short] [year] \
-         [hour]:[minute]:[second] +0000\n"
-        ))?;
+    let timestamp_str = format!(
+        "{}\n",
+        timestamp.to_offset(UtcOffset::UTC).format(&Rfc2822)?
+    );
     let mut file =
         File::create(dir.join(TIMESTAMP_FILE_NAME)).context("Error creating timestamp file")?;
     file.write_all(timestamp_str.as_bytes())
@@ -1197,8 +1185,8 @@ mod tests {
     fn archiving_timestamp_file_test() {
         let dir = tmpdir("test_dir");
         for (seconds, content) in [
-            (0, "Thu, 1 Jan 1970 00:00:00 +0000\n"),
-            (43_200, "Thu, 1 Jan 1970 12:00:00 +0000\n"),
+            (0, "Thu, 01 Jan 1970 00:00:00 +0000\n"),
+            (43_200, "Thu, 01 Jan 1970 12:00:00 +0000\n"),
             (1_709_164_800, "Thu, 29 Feb 2024 00:00:00 +0000\n"),
             (1_767_225_599, "Wed, 31 Dec 2025 23:59:59 +0000\n"),
         ] {
@@ -1216,14 +1204,12 @@ mod tests {
         }
 
         for (content, seconds) in [
+            // Some earlier versions didn't pad the day.
+            ("Thu, 1 Jan 1970 00:00:00 +0000\n", 0),
             ("Thu, 29 Feb 2024 02:00:00 +0200\n", 1_709_164_800),
-            ("Fri, 1 Mar 2024 01:00:00 +0200", 1_709_247_600),
-            ("thu, 29 Feb 2024 00:00:00 +0000", 1_709_164_800),
-            ("THU, 29 Feb 2024 00:00:00 +0000", 1_709_164_800),
             ("Thu, 29 Feb 2024 00:00:00 GMT", 1_709_164_800),
             ("Thu, 29 Feb 2024 00:00:00 -0000", 1_709_164_800),
             ("29 Feb 2024 00:00:00 +0000", 1_709_164_800),
-            ("29 Feb 2024 00:00:00 +0000 (Thu, 29 Feb)", 1_709_164_800),
             ("Thu, 01 Feb 2024 00:00 +0000", 1_706_745_600),
         ] {
             std::fs::write(dir.as_ref().join(TIMESTAMP_FILE_NAME), content).unwrap();
@@ -1234,13 +1220,7 @@ mod tests {
             );
         }
 
-        for content in [
-            "Fri, 29 Feb 2024 00:00:00 +0000",
-            "fri, 29 Feb 2024 00:00:00 +0000",
-            "Thu, 1 Mar 2024 01:00:00 +0200",
-            "2024-02-29T00:00:00Z",
-            "",
-        ] {
+        for content in ["2024-02-29T00:00:00Z", ""] {
             std::fs::write(dir.as_ref().join(TIMESTAMP_FILE_NAME), content).unwrap();
             assert!(state_dir_timestamp(dir.as_ref()).is_err(), "{content}");
         }

@@ -24,7 +24,7 @@ serde_json = { workspace = true }
 slog = { workspace = true }
 slog-async = { workspace = true }
 slog-term = { workspace = true }
-time = { workspace = true, features = ["macros", "parsing"] }
+time = { workspace = true, features = ["parsing"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }

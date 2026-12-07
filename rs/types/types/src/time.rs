@@ -42,6 +42,8 @@ pub const UNIX_EPOCH: Time = Time(0);
 /// Corresponds to 2021-05-06T19:17:10 UTC
 pub const GENESIS: Time = Time::from_nanos_since_unix_epoch(1_620_328_630_000_000_000);
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+const NANOS_PER_MICRO: u64 = 1_000;
 const NANOS_PER_MILLI: u64 = 1_000_000;
 const NANOS_PER_SEC: u64 = 1_000_000_000;
 
@@ -284,7 +286,9 @@ impl fmt::Display for Time {
             nanos if nanos % NANOS_PER_MILLI == 0 => {
                 write!(f, "{seconds}.{:03} UTC", nanos / NANOS_PER_MILLI)
             }
-            nanos if nanos % 1_000 == 0 => write!(f, "{seconds}.{:06} UTC", nanos / 1_000),
+            nanos if nanos % NANOS_PER_MICRO == 0 => {
+                write!(f, "{seconds}.{:06} UTC", nanos / NANOS_PER_MICRO)
+            }
             nanos => write!(f, "{seconds}.{nanos:09} UTC"),
         }
     }
