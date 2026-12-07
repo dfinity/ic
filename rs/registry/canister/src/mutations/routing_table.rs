@@ -3,6 +3,7 @@ use crate::{
         LOG_PREFIX,
         key_family::{get_key_family_iter_at_version, get_key_family_raw_iter_at_version},
     },
+    mutations::canister_id_allocation::make_canister_id_allocation_mutation,
     pb::v1::SubnetForCanister,
     registry::Registry,
     storage::with_chunks,
@@ -325,19 +326,37 @@ impl Registry {
     }
 
     /// Handle adding a subnet to the routing table.
+    ///
+    /// The new subnet is assigned canister IDs that have never been allocated to any subnet
+    /// before (see `canister_id_allocation`), and the returned mutations also record that these
+    /// canister IDs are now allocated.
     pub fn add_subnet_to_routing_table(
         &self,
         version: u64,
         subnet_id_to_add: SubnetId,
     ) -> Vec<RegistryMutation> {
-        self.modify_routing_table(version, |routing_table| {
-            routing_table_insert_subnet(routing_table, subnet_id_to_add).unwrap();
-        })
+        let mut next_unallocated_canister_index = self.get_next_unallocated_canister_index(version);
+        let mut mutations = self.modify_routing_table(version, |routing_table| {
+            next_unallocated_canister_index = routing_table_insert_subnet(
+                routing_table,
+                subnet_id_to_add,
+                next_unallocated_canister_index,
+            )
+            .unwrap();
+        });
+        mutations.push(make_canister_id_allocation_mutation(
+            next_unallocated_canister_index,
+        ));
+        mutations
     }
 
-    /// Makes a registry mutation that splits `source_subnet_id` in the routing table: it reroutes
-    /// `migrated_canister_id_ranges` to the newly created `destination_subnet_id` and assigns a
-    /// fresh canister ID range to each of the two subnets.
+    /// Makes the registry mutations that split `source_subnet_id` in the routing table: they
+    /// reroute `migrated_canister_id_ranges` to the newly created `destination_subnet_id` and
+    /// assign a fresh canister ID range to each of the two subnets.
+    ///
+    /// As in `add_subnet_to_routing_table`, the fresh ranges consist of canister IDs that have
+    /// never been allocated to any subnet before, and the returned mutations also record that
+    /// these canister IDs are now allocated.
     pub fn split_subnet_in_routing_table(
         &self,
         version: u64,
@@ -345,14 +364,20 @@ impl Registry {
         destination_subnet_id: SubnetId,
         migrated_canister_id_ranges: CanisterIdRanges,
     ) -> Vec<RegistryMutation> {
-        self.modify_routing_table(version, |routing_table| {
-            routing_table_split_subnet_or_panic(
+        let mut next_unallocated_canister_index = self.get_next_unallocated_canister_index(version);
+        let mut mutations = self.modify_routing_table(version, |routing_table| {
+            next_unallocated_canister_index = routing_table_split_subnet_or_panic(
                 routing_table,
                 source_subnet_id,
                 destination_subnet_id,
                 migrated_canister_id_ranges,
-            )
-        })
+                next_unallocated_canister_index,
+            );
+        });
+        mutations.push(make_canister_id_allocation_mutation(
+            next_unallocated_canister_index,
+        ));
+        mutations
     }
 
     /// Handle removing a subnet from the routing table.

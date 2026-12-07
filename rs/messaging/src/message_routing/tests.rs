@@ -246,7 +246,7 @@ fn message_routing_does_not_block() {
 }
 
 /// Readable version of `SubnetRecordProto` holding only the relevant entries for
-/// `BatchProcessorImpl::try_to_read_registry()`.
+/// `RegistryReaderImpl::try_to_read_registry()`.
 #[derive(Clone, Debug, Default)]
 struct SubnetRecord<'a> {
     membership: &'a [NodeId],
@@ -557,7 +557,7 @@ impl RegistryFixture {
     }
 
     /// Writes the relevant records into the registry for testing
-    /// `BatchProcessorImpl::try_to_read_registry()`.
+    /// `RegistryReaderImpl::try_to_read_registry()`.
     /// `subnet_ids` is used to write
     /// - the list subnet ids.
     /// - as the subnet id for each provided subnet record.
@@ -593,31 +593,13 @@ impl RegistryFixture {
     }
 }
 
-/// Fake state machine implementation used to instantiate a batch processor.
-/// This enables direct testing of `BatchProcessorImpl::try_to_read_registry()`
-/// and `BatchProcessorImpl::process_batch()`.
-/// The implementation of the trait `StateMachine` below maps the `network_topology`
-/// and the `subnet_record` into the state (just like the real one does); this allows
-/// checking that these quantities are passed on to the state machine correctly.
-///
-/// Additionally the state machine itself holds an `Arc` for the execution registry
-/// settings, which allows to check those are passed correctly as well.
-/// `Arc<Mutex<_>>` is because `execute_round(&self, ..)` does not take a mutable
-/// reference and because `BatchProcessorImpl` insists on the fake state machine in a
-/// `Box` (rather than an `Arc` which we need to check the contents from the outside).
-struct FakeStateMachine(Arc<Mutex<RegistryExecutionSettings>>);
+/// Fake state machine implementation used to instantiate a batch processor, for
+/// direct testing of `BatchProcessorImpl::process_batch()`. It adds two canisters
+/// to the state.
+struct FakeStateMachine;
 
 impl StateMachine for FakeStateMachine {
-    fn execute_round(
-        &self,
-        mut state: ReplicatedState,
-        _batch: Batch,
-        network_topology: Arc<NetworkTopology>,
-        own_subnet_info: Arc<OwnSubnetInfo>,
-        registry_settings: &RegistryExecutionSettings,
-    ) -> ReplicatedState {
-        state.metadata.network_topology = network_topology;
-        state.metadata.own_subnet_info = own_subnet_info;
+    fn execute_round(&self, mut state: ReplicatedState, _batch: Batch) -> ReplicatedState {
         state.put_canister_state(
             CanisterStateBuilder::new()
                 .with_canister_id(canister_test_id(1))
@@ -630,75 +612,56 @@ impl StateMachine for FakeStateMachine {
                 .with_wasm(vec![5; 10 * 1024]) // 10 KiB wasm
                 .build(),
         );
-        *self.0.lock().unwrap() = registry_settings.clone();
         state
     }
 }
 
-/// Generates an instance of `BatchProcessorImpl` along with an `Arc` to its metrics;
-/// an `Arc` to the underlying state manager; and an `Arc` to the registry settings
-/// which are stored by the fake state machine.
-fn make_batch_processor<RegistryClient_: RegistryClient + 'static>(
-    registry: Arc<RegistryClient_>,
-    log: ReplicaLogger,
-) -> (
-    BatchProcessorImpl<RegistryClient_>,
-    MessageRoutingMetrics,
-    Arc<FakeStateManager>,
-    Arc<Mutex<RegistryExecutionSettings>>,
-) {
-    let metrics = MessageRoutingMetrics::new(&MetricsRegistry::default());
+/// Generates an instance of `BatchProcessorImpl` wrapping a `FakeStateMachine`,
+/// along with an `Arc` to the underlying state manager.
+fn make_batch_processor(log: ReplicaLogger) -> (BatchProcessorImpl, Arc<FakeStateManager>) {
     let state_manager = Arc::new(FakeStateManager::default());
-    let registry_settings = Arc::new(Mutex::new(RegistryExecutionSettings {
-        max_number_of_canisters: 0,
-        provisional_whitelist: ProvisionalWhitelist::All,
-        chain_key_settings: BTreeMap::new(),
-        subnet_size: 0,
-        node_ids: BTreeSet::new(),
-        registry_version: RegistryVersion::default(),
-    }));
     let batch_processor = BatchProcessorImpl {
         state_manager: state_manager.clone(),
-        state_machine: Box::new(FakeStateMachine(registry_settings.clone())),
-        registry_reader: RegistryReader::new(
-            registry,
-            BitcoinConfig::default(),
-            metrics.clone(),
-            log.clone(),
-        ),
-        metrics: metrics.clone(),
+        state_machine: Box::new(FakeStateMachine),
+        metrics: MessageRoutingMetrics::new(&MetricsRegistry::default()),
         log,
         ingress_history_memory_capacity: HypervisorConfig::default()
             .ingress_history_memory_capacity,
         malicious_flags: MaliciousFlags::default(),
     };
-    (batch_processor, metrics, state_manager, registry_settings)
+    (batch_processor, state_manager)
 }
 
-/// Convenience wrapper for `BatchProcessorImpl::try_to_read_registry()`.
+/// Generates an instance of `RegistryReaderImpl` reading from `registry`, along
+/// with its metrics.
+fn make_registry_reader<RegistryClient_: RegistryClient>(
+    registry: Arc<RegistryClient_>,
+    log: ReplicaLogger,
+) -> (RegistryReaderImpl<RegistryClient_>, MessageRoutingMetrics) {
+    let metrics = MessageRoutingMetrics::new(&MetricsRegistry::default());
+    let registry_reader =
+        RegistryReaderImpl::new(registry, BitcoinConfig::default(), metrics.clone(), log);
+    (registry_reader, metrics)
+}
+
+/// Convenience wrapper for `RegistryReaderImpl::try_to_read_registry()`.
 #[allow(clippy::type_complexity)]
 fn try_to_read_registry(
     registry: Arc<FakeRegistryClient>,
     log: ReplicaLogger,
     own_subnet_id: SubnetId,
 ) -> Result<(NetworkTopology, OwnSubnetInfo, RegistryExecutionSettings), ReadRegistryError> {
-    let (batch_processor, _, _, _) = make_batch_processor(registry.clone(), log);
-    batch_processor
-        .registry_reader
-        .try_to_read_registry(registry.get_latest_version(), own_subnet_id)
+    let (registry_reader, _) = make_registry_reader(registry.clone(), log);
+    registry_reader.try_to_read_registry(registry.get_latest_version(), own_subnet_id)
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` returns `Ok(_)`; and checks that the
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` returns `Ok(_)`; and checks that the
 /// records entered into the registry are read from the registry correctly.
 ///
 /// Two subnets are used for this, one considered the 'own subnet'.
 /// The subnet records are fully specified for 'own subnet' only, whereas the other subnet uses
 /// default values wherever possible. This setup ensures records are parsed correctly and also
 /// that different records are returned for different subnets.
-///
-/// Finally `BatchProcessorImpl::process_batch()` is called directly to check the
-/// `network_topology`, the `subnet_record` and the `registry_execution_settings` sare handed
-/// over to the state machine as intended.
 #[test]
 fn try_read_registry_succeeds_with_fully_specified_registry_records() {
     with_test_replica_logger(|log| {
@@ -784,8 +747,18 @@ fn try_read_registry_succeeds_with_fully_specified_registry_records() {
             => Valid(vec![other_subnet_id]),
         };
         let mut routing_table = RoutingTable::new();
-        routing_table_insert_subnet(&mut routing_table, own_subnet_id).unwrap();
-        routing_table_insert_subnet(&mut routing_table, other_subnet_id).unwrap();
+        let next_unallocated_canister_index = routing_table_insert_subnet(
+            &mut routing_table,
+            own_subnet_id,
+            /* next_unallocated_canister_index = */ 0,
+        )
+        .unwrap();
+        routing_table_insert_subnet(
+            &mut routing_table,
+            other_subnet_id,
+            next_unallocated_canister_index,
+        )
+        .unwrap();
         let mut canister_migrations = CanisterMigrations::new();
         canister_migrations
             .insert_ranges(
@@ -874,10 +847,8 @@ fn try_read_registry_succeeds_with_fully_specified_registry_records() {
             .unwrap();
 
         // Reading from the registry must succeed for fully specified records.
-        let (batch_processor, metrics, state_manager, registry_settings) =
-            make_batch_processor(fixture.registry.clone(), log);
-        let (network_topology, own_subnet_info, registry_execution_settings) = batch_processor
-            .registry_reader
+        let (registry_reader, metrics) = make_registry_reader(fixture.registry.clone(), log);
+        let (network_topology, own_subnet_info, registry_execution_settings) = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id)
             .unwrap();
         let OwnSubnetInfo {
@@ -962,6 +933,10 @@ fn try_read_registry_succeeds_with_fully_specified_registry_records() {
             }
         );
 
+        // Check own subnet features and resource limits.
+        assert_eq!(own_subnet_record.features, own_subnet_features);
+        assert_eq!(own_subnet_record.resource_limits, own_resource_limits);
+
         // Check registry execution settings.
         assert_eq!(
             own_subnet_record.max_number_of_canisters,
@@ -1000,80 +975,10 @@ fn try_read_registry_succeeds_with_fully_specified_registry_records() {
                 *node_public_keys.get(&node_id).unwrap(),
             );
         }
-
-        // Commit a state with `own_subnet_id` in its metadata to ensure the latest
-        // state corresponds to the registry records written above.
-        let (height, mut state) = state_manager.take_tip();
-        state.metadata.own_subnet_id = own_subnet_id;
-        state_manager.commit_and_certify(state, CertificationScope::Metadata, None);
-
-        // Check `network_topology` and `subnet_features` are mapped into the new state correctly
-        // by calling `BatchProcessorImpl::process_batch()` which will pass the `network_topology` and
-        // the `subnet_features` on to `execute_round()` (in this case `FakeStateMachine::execute_round()`
-        // defined above). Additionally check the `registry_execution_settings` are also passed
-        // correctly (they are stored in the internal `Arc` of the fake state machine itself).
-        let latest_state = state_manager.get_latest_state().take();
-        assert_ne!(
-            &network_topology,
-            latest_state.metadata.network_topology.as_ref()
-        );
-        assert_ne!(
-            own_subnet_features,
-            latest_state.metadata.own_subnet_info.subnet_features
-        );
-        assert_ne!(
-            *registry_settings.lock().unwrap(),
-            registry_execution_settings,
-        );
-        batch_processor.process_batch(Batch {
-            batch_number: height.increment().increment(),
-            batch_summary: None,
-            content: BatchContent::Data {
-                batch_messages: BatchMessages::default(),
-                consensus_responses: Vec::new(),
-                canister_http_spent: Default::default(),
-                chain_key_data: Default::default(),
-                requires_full_state_hash: false,
-            },
-            randomness: Randomness::new([123; 32]),
-            registry_version: fixture.registry.get_latest_version(),
-            time: Time::from_nanos_since_unix_epoch(0),
-            blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
-            replica_version: test_replica_version(),
-        });
-        let latest_state = state_manager.get_latest_state().take();
-        assert_eq!(
-            &network_topology,
-            latest_state.metadata.network_topology.as_ref()
-        );
-        assert_eq!(own_subnet_features, latest_state.subnet_features());
-        assert_eq!(own_resource_limits, latest_state.resource_limits());
-        assert_eq!(
-            latest_state.resource_limits().maximum_state_size,
-            Some(own_maximum_state_size)
-        );
-        assert_eq!(
-            latest_state.resource_limits().maximum_state_delta,
-            Some(own_maximum_state_delta)
-        );
-        assert_eq!(
-            latest_state.resource_limits().maximum_query_instructions,
-            Some(own_maximum_query_instructions)
-        );
-        assert_eq!(
-            latest_state
-                .resource_limits()
-                .maximum_query_walltime_seconds,
-            Some(own_maximum_query_walltime_seconds)
-        );
-        assert_eq!(
-            *registry_settings.lock().unwrap(),
-            registry_execution_settings,
-        );
     });
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` returns `Ok(_)` with the minimum amount
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` returns `Ok(_)` with the minimum amount
 /// of records explicitly specified; and checks that the it returns `Err(_)` if any of those
 /// records are missing.
 #[test]
@@ -1108,10 +1013,9 @@ fn try_read_registry_succeeds_with_minimal_registry_records() {
         fixture.write_test_records(&minimal_input).unwrap();
 
         // Check that minimal specification returns `Ok(_)`.
-        let (batch_processor, metrics, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
-        let result = batch_processor
-            .registry_reader
+        let (registry_reader, metrics) =
+            make_registry_reader(fixture.registry.clone(), log.clone());
+        let result = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id);
         assert_matches!(result, Ok(_));
 
@@ -1173,7 +1077,7 @@ fn try_read_registry_succeeds_with_minimal_registry_records() {
     });
 }
 
-/// Tests that `RegistryReader::read_registry()` caches the values read at the most
+/// Tests that `RegistryReaderImpl::read_registry()` caches the values read at the most
 /// recent registry version: a second read at the same version returns `Arc` clones
 /// of the cached values, while a read at a different version reads the registry anew.
 #[test]
@@ -1207,17 +1111,12 @@ fn read_registry_caches_values_by_registry_version() {
         fixture.write_test_records(&input).unwrap();
         let version_1 = fixture.registry.get_latest_version();
 
-        let (batch_processor, _, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
+        let (registry_reader, _) = make_registry_reader(fixture.registry.clone(), log.clone());
 
         // Two reads at the same registry version return `Arc` clones of the same
         // (cached) values.
-        let (nt_1, osi_1, res_1) = batch_processor
-            .registry_reader
-            .read_registry(version_1, own_subnet_id);
-        let (nt_2, osi_2, res_2) = batch_processor
-            .registry_reader
-            .read_registry(version_1, own_subnet_id);
+        let (nt_1, osi_1, res_1) = registry_reader.read_registry(version_1, own_subnet_id);
+        let (nt_2, osi_2, res_2) = registry_reader.read_registry(version_1, own_subnet_id);
         assert!(Arc::ptr_eq(&nt_1, &nt_2));
         assert!(Arc::ptr_eq(&osi_1, &osi_2));
         assert!(Arc::ptr_eq(&res_1, &res_2));
@@ -1229,9 +1128,7 @@ fn read_registry_caches_values_by_registry_version() {
 
         // A read at a different version bypasses the cache and returns freshly read
         // values: distinct `Arc` instances, but equal in content.
-        let (nt_3, osi_3, res_3) = batch_processor
-            .registry_reader
-            .read_registry(version_2, own_subnet_id);
+        let (nt_3, osi_3, res_3) = registry_reader.read_registry(version_2, own_subnet_id);
         assert!(!Arc::ptr_eq(&nt_1, &nt_3));
         assert!(!Arc::ptr_eq(&osi_1, &osi_3));
         assert!(!Arc::ptr_eq(&res_1, &res_3));
@@ -1239,16 +1136,14 @@ fn read_registry_caches_values_by_registry_version() {
         assert_eq!(osi_1, osi_3);
 
         // The freshly read values are now the cached ones.
-        let (nt_4, osi_4, res_4) = batch_processor
-            .registry_reader
-            .read_registry(version_2, own_subnet_id);
+        let (nt_4, osi_4, res_4) = registry_reader.read_registry(version_2, own_subnet_id);
         assert!(Arc::ptr_eq(&nt_3, &nt_4));
         assert!(Arc::ptr_eq(&osi_3, &osi_4));
         assert!(Arc::ptr_eq(&res_3, &res_4));
     });
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` returns `Err(_)` if records in the
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` returns `Err(_)` if records in the
 /// registry hold corrupted data. Corrupted data is simulated by writing a string of prime numbers
 /// (almost anything would do) rather than an actual struct into registry.
 ///
@@ -1355,7 +1250,7 @@ fn try_to_read_registry_returns_errors_for_corrupted_records() {
         );
 
         // ECDSA signing subnets succeeds with everything. Writing random bytes will therefore not
-        // trigger an error in `BatchProcessorImpl::try_read_registry()`.
+        // trigger an error in `RegistryReaderImpl::try_to_read_registry()`.
 
         // Corrupted provisional whitelist.
         let fixture = RegistryFixture::new();
@@ -1440,7 +1335,7 @@ fn try_to_read_registry_returns_errors_for_corrupted_records() {
     });
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` can skip missing or invalid node public keys.
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` can skip missing or invalid node public keys.
 #[test]
 fn try_read_registry_can_skip_missing_or_invalid_node_public_keys() {
     with_test_replica_logger(|log| {
@@ -1505,10 +1400,9 @@ fn try_read_registry_can_skip_missing_or_invalid_node_public_keys() {
             })
             .unwrap();
 
-        let (batch_processor, metrics, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
-        let res = batch_processor
-            .registry_reader
+        let (registry_reader, metrics) =
+            make_registry_reader(fixture.registry.clone(), log.clone());
+        let res = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id);
         assert_matches!(res, Ok(_));
 
@@ -1652,10 +1546,9 @@ fn try_read_registry_can_skip_missing_or_invalid_fields_of_api_boundary_nodes() 
             })
             .unwrap();
 
-        let (batch_processor, metrics, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
-        let res = batch_processor
-            .registry_reader
+        let (registry_reader, metrics) =
+            make_registry_reader(fixture.registry.clone(), log.clone());
+        let res = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id);
         assert_matches!(res, Ok(_));
 
@@ -1675,7 +1568,7 @@ fn try_read_registry_can_skip_missing_or_invalid_fields_of_api_boundary_nodes() 
     });
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` returns `Ok(_)`
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` returns `Ok(_)`
 /// and populates subnet admins in `NetworkTopology`.
 #[test]
 fn try_read_registry_succeeds_and_populates_subnet_admins() {
@@ -1730,10 +1623,8 @@ fn try_read_registry_succeeds_and_populates_subnet_admins() {
         fixture.write_test_records(&minimal_input).unwrap();
 
         // Check that reading the registry returns `Ok(_)`.
-        let (batch_processor, _, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
-        let network_topology = batch_processor
-            .registry_reader
+        let (registry_reader, _) = make_registry_reader(fixture.registry.clone(), log.clone());
+        let network_topology = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id)
             .unwrap()
             .0;
@@ -1752,7 +1643,7 @@ fn try_read_registry_succeeds_and_populates_subnet_admins() {
     });
 }
 
-/// Tests that `BatchProcessorImpl::try_to_read_registry()` returns `Ok(_)`,
+/// Tests that `RegistryReaderImpl::try_to_read_registry()` returns `Ok(_)`,
 /// but sets an empty list of subnet admins in `NetworkTopology`
 /// and raises a critical error if subnet admins are listed
 /// for a subnet that is neither rented nor engine.
@@ -1810,10 +1701,9 @@ fn try_read_registry_succeeds_and_resets_subnet_admins() {
         fixture.write_test_records(&minimal_input).unwrap();
 
         // Check that reading the registry returns `Ok(_)`.
-        let (batch_processor, metrics, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
-        let network_topology = batch_processor
-            .registry_reader
+        let (registry_reader, metrics) =
+            make_registry_reader(fixture.registry.clone(), log.clone());
+        let network_topology = registry_reader
             .try_to_read_registry(fixture.registry.get_latest_version(), own_subnet_id)
             .unwrap()
             .0;
@@ -1859,10 +1749,20 @@ fn setup_three_subnet_registry() -> (Arc<FakeRegistryClient>, SubnetId, SubnetId
     };
 
     let mut routing_table = RoutingTable::new();
-    routing_table_insert_subnet(&mut routing_table, app_subnet_id).unwrap();
-    routing_table_insert_subnet(&mut routing_table, engine_subnet_id).unwrap();
-    routing_table_insert_subnet(&mut routing_table, nns_subnet_id).unwrap();
-    routing_table_insert_subnet(&mut routing_table, engine_subnet_id).unwrap();
+    let mut next_unallocated_canister_index = 0;
+    for subnet_id in [
+        app_subnet_id,
+        engine_subnet_id,
+        nns_subnet_id,
+        engine_subnet_id,
+    ] {
+        next_unallocated_canister_index = routing_table_insert_subnet(
+            &mut routing_table,
+            subnet_id,
+            next_unallocated_canister_index,
+        )
+        .unwrap();
+    }
 
     let fixture = RegistryFixture::new();
     fixture
@@ -1952,9 +1852,15 @@ fn setup_three_subnet_registry_with_chain_keys()
     };
 
     let mut routing_table = RoutingTable::new();
-    routing_table_insert_subnet(&mut routing_table, app_subnet_id).unwrap();
-    routing_table_insert_subnet(&mut routing_table, engine_subnet_id).unwrap();
-    routing_table_insert_subnet(&mut routing_table, nns_subnet_id).unwrap();
+    let mut next_unallocated_canister_index = 0;
+    for subnet_id in [app_subnet_id, engine_subnet_id, nns_subnet_id] {
+        next_unallocated_canister_index = routing_table_insert_subnet(
+            &mut routing_table,
+            subnet_id,
+            next_unallocated_canister_index,
+        )
+        .unwrap();
+    }
 
     let chain_key_enabled_subnets = btreemap! {
         shared_chain_key() => Valid(vec![app_subnet_id, engine_subnet_id]),
@@ -2059,7 +1965,7 @@ fn chain_key_enabled_subnets_keep_only_loopback_on_engine_subnet() {
 }
 
 /// Checks the critical error counter for 'read from the registry failed' is not incremented in
-/// `BatchProcessorImpl::try_registry()` due to a transient error underneath.
+/// `RegistryReaderImpl::read_registry()` due to a transient error underneath.
 ///
 /// This is done by spawning a thread that attempts to read from an empty registry using the next
 /// current registry version (after an update). This will fail and thus get stuck and retry every
@@ -2097,35 +2003,28 @@ fn check_critical_error_counter_is_not_incremented_for_transient_error() {
 
         let fixture = RegistryFixture::new();
         let next_registry_version = fixture.registry.get_latest_version().increment();
-        let (batch_processor, _, _, _) =
-            make_batch_processor(fixture.registry.clone(), log.clone());
+        let (registry_reader, _) = make_registry_reader(fixture.registry.clone(), log.clone());
 
         // Try reading the registry at the next version; should return `Err(_)`.
         assert_matches!(
-            batch_processor
-                .registry_reader
-                .try_to_read_registry(next_registry_version, own_subnet_id),
+            registry_reader.try_to_read_registry(next_registry_version, own_subnet_id),
             Err(ReadRegistryError::Transient(_))
         );
         // Write minimal records to the registry, reading the registry should now work.
         fixture.write_test_records(&minimal_input).unwrap();
         assert_matches!(
-            batch_processor
-                .registry_reader
-                .try_to_read_registry(next_registry_version, own_subnet_id),
+            registry_reader.try_to_read_registry(next_registry_version, own_subnet_id),
             Ok(_)
         );
 
         let fixture = RegistryFixture::new();
         let next_registry_version = fixture.registry.get_latest_version().increment();
-        let (batch_processor, metrics, _, _) = make_batch_processor(fixture.registry.clone(), log);
+        let (registry_reader, metrics) = make_registry_reader(fixture.registry.clone(), log);
 
         // Spawn a thread trying to read from the registry at the next version; this will fail
         // until we update the registry.
         let handle = std::thread::spawn(move || {
-            batch_processor
-                .registry_reader
-                .read_registry(next_registry_version, own_subnet_id)
+            registry_reader.read_registry(next_registry_version, own_subnet_id)
         });
         // Wait 150ms, then update the registry and join the thread above.
         std::thread::sleep(Duration::from_millis(150));
@@ -2150,7 +2049,7 @@ pub fn mainnet_app_subnet() -> SubnetId {
     )
 }
 
-/// Tests `BatchProcessorImpl::try_to_read_registry()` successfully reads a snapshot of the mainnet
+/// Tests `RegistryReaderImpl::try_to_read_registry()` successfully reads a snapshot of the mainnet
 /// registry.
 #[test]
 fn reading_mainnet_registry_succeeds() {
@@ -2161,178 +2060,54 @@ fn reading_mainnet_registry_succeeds() {
 
         let registry_version = registry.get_latest_version();
 
-        let (batch_processor, _, _, _) = make_batch_processor(registry, log);
+        let (registry_reader, _) = make_registry_reader(registry, log);
         assert_matches!(
-            batch_processor
-                .registry_reader
-                .try_to_read_registry(registry_version, mainnet_nns_subnet()),
+            registry_reader.try_to_read_registry(registry_version, mainnet_nns_subnet()),
             Ok(_)
         );
         assert_matches!(
-            batch_processor
-                .registry_reader
-                .try_to_read_registry(registry_version, mainnet_app_subnet()),
+            registry_reader.try_to_read_registry(registry_version, mainnet_app_subnet()),
             Ok(_)
         );
     });
 }
 
+/// Returns a batch with the given number and no messages.
+fn empty_data_batch(batch_number: Height) -> Batch {
+    Batch {
+        batch_number,
+        batch_summary: None,
+        content: BatchContent::Data {
+            batch_messages: BatchMessages::default(),
+            consensus_responses: Vec::new(),
+            canister_http_spent: Default::default(),
+            chain_key_data: Default::default(),
+            requires_full_state_hash: false,
+        },
+        randomness: Randomness::new([123; 32]),
+        registry_version: RegistryVersion::from(1),
+        time: Time::from_nanos_since_unix_epoch(1),
+        blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
+        replica_version: test_replica_version(),
+    }
+}
+
 #[test]
 fn process_batch_updates_subnet_metrics() {
     with_test_replica_logger(|log| {
-        use Integrity::*;
-
-        // Own subnet characteristics.
-        let own_subnet_id = subnet_test_id(13);
-        let own_subnet_record = SubnetRecord {
-            membership: &[node_test_id(1), node_test_id(2)],
-            subnet_type: SubnetType::Application,
-            features: SubnetFeatures {
-                canister_sandboxing: true,
-                http_requests: true,
-                ..Default::default()
-            },
-            max_number_of_canisters: 387,
-            chain_key_config: ChainKeyConfig {
-                key_configs: vec![
-                    KeyConfig {
-                        key_id: MasterPublicKeyId::Ecdsa(EcdsaKeyId {
-                            curve: EcdsaCurve::Secp256k1,
-                            name: "ecdsa key 1".to_string(),
-                        }),
-                        max_queue_size: 891,
-                        pre_signatures_to_create_in_advance: Some(891),
-                    },
-                    KeyConfig {
-                        key_id: MasterPublicKeyId::Ecdsa(EcdsaKeyId {
-                            curve: EcdsaCurve::Secp256k1,
-                            name: "ecdsa key 2".to_string(),
-                        }),
-                        max_queue_size: 891,
-                        pre_signatures_to_create_in_advance: Some(891),
-                    },
-                ],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let own_transcript = dummy_transcript_for_tests_with_params(
-            vec![node_test_id(123)], // committee
-            NiDkgTag::HighThreshold, // dkg_tag
-            2,                       // threshold
-            3,                       // registry_version
-        );
-
-        // Other subnet characteristics.
-        let other_subnet_id = subnet_test_id(17);
-        let other_subnet_record = SubnetRecord::default();
-        let other_transcript = dummy_transcript_for_tests();
-
-        // General parameters.
-        let nns_subnet_id = subnet_test_id(42);
-        let provisional_whitelist = ProvisionalWhitelist::Set(btreeset! {
-            PrincipalId::new_user_test_id(101),
-            PrincipalId::new_node_test_id(103),
-            PrincipalId::new_subnet_test_id(107)
-        });
-        let chain_key_enabled_subnets = btreemap! {
-            MasterPublicKeyId::Ecdsa(EcdsaKeyId {
-                curve: EcdsaCurve::Secp256k1,
-                name: "key 1".to_string(),
-            })
-            => Valid(vec![own_subnet_id, other_subnet_id]),
-            MasterPublicKeyId::Ecdsa(EcdsaKeyId {
-                curve: EcdsaCurve::Secp256k1,
-                name: "key 2".to_string(),
-            })
-            => Valid(vec![other_subnet_id]),
-        };
-        let mut routing_table = RoutingTable::new();
-        routing_table_insert_subnet(&mut routing_table, own_subnet_id).unwrap();
-        routing_table_insert_subnet(&mut routing_table, other_subnet_id).unwrap();
-        let mut canister_migrations = CanisterMigrations::new();
-        canister_migrations
-            .insert_ranges(
-                routing_table.ranges(own_subnet_id),
-                own_subnet_id,
-                other_subnet_id,
-            )
-            .unwrap();
-
-        let dummy_node_key_1 = PublicKeyProto {
-            version: 0,
-            algorithm: AlgorithmId::Ed25519 as i32,
-            key_value: vec![
-                14, 52, 33, 2, 5, 208, 188, 227, 25, 91, 30, 79, 70, 187, 95, 199, 50, 5, 99, 11,
-                66, 19, 2, 94, 30, 40, 3, 51, 32, 79, 197, 9,
-            ],
-            proof_data: None,
-            timestamp: None,
-        };
-        let dummy_node_key_2 = PublicKeyProto {
-            version: 0,
-            algorithm: AlgorithmId::Ed25519 as i32,
-            key_value: vec![
-                5, 33, 1, 58, 103, 6, 147, 39, 52, 223, 50, 129, 91, 4, 116, 88, 204, 9, 15, 8, 0,
-                86, 1, 18, 53, 51, 73, 136, 89, 73, 171, 53,
-            ],
-            proof_data: None,
-            timestamp: None,
-        };
-        let node_public_keys = btreemap! {
-            node_test_id(1) => Valid(dummy_node_key_1.clone()),
-            node_test_id(2) => Valid(dummy_node_key_2.clone()),
-        };
-
-        let fixture = RegistryFixture::new();
-        fixture
-            .write_test_records(&TestRecords {
-                subnet_ids: Valid([own_subnet_id, other_subnet_id]),
-                subnet_records: [Valid(&own_subnet_record), Valid(&other_subnet_record)],
-                ni_dkg_transcripts: [Valid(Some(&own_transcript)), Valid(Some(&other_transcript))],
-                nns_subnet_id: Valid(nns_subnet_id),
-                chain_key_enabled_subnets: &chain_key_enabled_subnets,
-                provisional_whitelist: Valid(&provisional_whitelist),
-                routing_table: Valid(&routing_table),
-                canister_migrations: Valid(&canister_migrations),
-                node_public_keys: &node_public_keys,
-                api_boundary_node_records: &BTreeMap::default(),
-                node_records: &BTreeMap::default(),
-            })
-            .unwrap();
-
-        // Reading from the registry must succeed for fully specified records.
-        let (batch_processor, _metrics, state_manager, _registry_settings) =
-            make_batch_processor(fixture.registry.clone(), log);
+        let (batch_processor, state_manager) = make_batch_processor(log);
 
         // Advance to just before the next multiple of 10 height. `canister_state_bytes`
         // is only updated on rounds that are a multiple of 10.
         loop {
-            let (height, mut state) = state_manager.take_tip();
-            state.metadata.own_subnet_id = own_subnet_id;
+            let (height, state) = state_manager.take_tip();
             state_manager.commit_and_certify(state, CertificationScope::Metadata, None);
             if (height.get() + 2).is_multiple_of(10) {
                 break;
             }
         }
 
-        batch_processor.process_batch(Batch {
-            batch_number: state_manager.tip_height().increment(),
-            batch_summary: None,
-            content: BatchContent::Data {
-                batch_messages: BatchMessages::default(),
-                consensus_responses: Vec::new(),
-                canister_http_spent: Default::default(),
-                chain_key_data: Default::default(),
-                requires_full_state_hash: false,
-            },
-            randomness: Randomness::new([123; 32]),
-            registry_version: fixture.registry.get_latest_version(),
-            time: Time::from_nanos_since_unix_epoch(0),
-            blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
-            replica_version: test_replica_version(),
-        });
+        batch_processor.process_batch(empty_data_batch(state_manager.tip_height().increment()));
 
         let latest_state = state_manager.get_latest_state().take();
         let canister_state_bytes = latest_state
@@ -2349,60 +2124,12 @@ fn process_batch_updates_subnet_metrics() {
 #[test]
 fn process_batch_resets_split_marker() {
     with_test_replica_logger(|log| {
-        use Integrity::*;
-
-        let own_subnet_id = subnet_test_id(13);
-        let other_subnet_id = subnet_test_id(17);
-        let nns_subnet_id = subnet_test_id(42);
-
-        let own_transcript = dummy_transcript_for_tests_with_params(
-            vec![node_test_id(123)], // committee
-            NiDkgTag::HighThreshold, // dkg_tag
-            2,                       // threshold
-            3,                       // registry_version
-        );
-
-        let fixture = RegistryFixture::new();
-        fixture
-            .write_test_records(&TestRecords {
-                subnet_ids: Valid([own_subnet_id]),
-                subnet_records: [Valid(&SubnetRecord::default())],
-                ni_dkg_transcripts: [Valid(Some(&own_transcript))],
-                nns_subnet_id: Valid(nns_subnet_id),
-                chain_key_enabled_subnets: &BTreeMap::default(),
-                provisional_whitelist: Valid(&ProvisionalWhitelist::All),
-                routing_table: Valid(&RoutingTable::new()),
-                canister_migrations: Valid(&CanisterMigrations::new()),
-                node_public_keys: &BTreeMap::default(),
-                api_boundary_node_records: &BTreeMap::default(),
-                node_records: &BTreeMap::default(),
-            })
-            .unwrap();
-
-        // Reading from the registry must succeed for fully specified records.
-        let (batch_processor, _metrics, state_manager, _registry_settings) =
-            make_batch_processor(fixture.registry.clone(), log);
+        let (batch_processor, state_manager) = make_batch_processor(log);
         let (_, mut state) = state_manager.take_tip();
-        state.metadata.own_subnet_id = own_subnet_id;
-        state.metadata.subnet_split_from = Some(other_subnet_id);
+        state.metadata.subnet_split_from = Some(subnet_test_id(17));
         state_manager.commit_and_certify(state, CertificationScope::Metadata, None);
 
-        batch_processor.process_batch(Batch {
-            batch_number: state_manager.tip_height().increment(),
-            batch_summary: None,
-            content: BatchContent::Data {
-                batch_messages: BatchMessages::default(),
-                consensus_responses: Vec::new(),
-                canister_http_spent: Default::default(),
-                chain_key_data: Default::default(),
-                requires_full_state_hash: false,
-            },
-            randomness: Randomness::new([123; 32]),
-            registry_version: fixture.registry.get_latest_version(),
-            time: Time::from_nanos_since_unix_epoch(1),
-            blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
-            replica_version: test_replica_version(),
-        });
+        batch_processor.process_batch(empty_data_batch(state_manager.tip_height().increment()));
 
         // The subnet split marker was reset.
         let latest_state = state_manager.get_latest_state().take();
@@ -2413,59 +2140,12 @@ fn process_batch_resets_split_marker() {
 #[test]
 fn process_batch_resets_merge_marker() {
     with_test_replica_logger(|log| {
-        use Integrity::*;
-
-        let own_subnet_id = subnet_test_id(13);
-        let nns_subnet_id = subnet_test_id(42);
-
-        let own_transcript = dummy_transcript_for_tests_with_params(
-            vec![node_test_id(123)], // committee
-            NiDkgTag::HighThreshold, // dkg_tag
-            2,                       // threshold
-            3,                       // registry_version
-        );
-
-        let fixture = RegistryFixture::new();
-        fixture
-            .write_test_records(&TestRecords {
-                subnet_ids: Valid([own_subnet_id]),
-                subnet_records: [Valid(&SubnetRecord::default())],
-                ni_dkg_transcripts: [Valid(Some(&own_transcript))],
-                nns_subnet_id: Valid(nns_subnet_id),
-                chain_key_enabled_subnets: &BTreeMap::default(),
-                provisional_whitelist: Valid(&ProvisionalWhitelist::All),
-                routing_table: Valid(&RoutingTable::new()),
-                canister_migrations: Valid(&CanisterMigrations::new()),
-                node_public_keys: &BTreeMap::default(),
-                api_boundary_node_records: &BTreeMap::default(),
-                node_records: &BTreeMap::default(),
-            })
-            .unwrap();
-
-        // Reading from the registry must succeed for fully specified records.
-        let (batch_processor, _metrics, state_manager, _registry_settings) =
-            make_batch_processor(fixture.registry.clone(), log);
+        let (batch_processor, state_manager) = make_batch_processor(log);
         let (_, mut state) = state_manager.take_tip();
-        state.metadata.own_subnet_id = own_subnet_id;
         state.metadata.subnet_merged = true;
         state_manager.commit_and_certify(state, CertificationScope::Metadata, None);
 
-        batch_processor.process_batch(Batch {
-            batch_number: state_manager.tip_height().increment(),
-            batch_summary: None,
-            content: BatchContent::Data {
-                batch_messages: BatchMessages::default(),
-                consensus_responses: Vec::new(),
-                canister_http_spent: Default::default(),
-                chain_key_data: Default::default(),
-                requires_full_state_hash: false,
-            },
-            randomness: Randomness::new([123; 32]),
-            registry_version: fixture.registry.get_latest_version(),
-            time: Time::from_nanos_since_unix_epoch(1),
-            blockmaker_metrics: Some(BlockmakerMetrics::new_for_test()),
-            replica_version: test_replica_version(),
-        });
+        batch_processor.process_batch(empty_data_batch(state_manager.tip_height().increment()));
 
         // The subnet merge marker was reset. (Which only happens in `after_merge()`,
         // whose behavior is covered by the `ic-replicated-state` unit tests.)

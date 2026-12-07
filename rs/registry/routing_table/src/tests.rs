@@ -382,14 +382,16 @@ fn split_subnet_assigns_fresh_ranges_to_both_subnets() {
     let mut routing_table = new_routing_table(vec![((0, N - 1), SOURCE), ((N, 2 * N - 1), OTHER)]);
 
     // Step 2: Run the code under test.
-    routing_table_split_subnet_or_panic(
+    let next_unallocated_canister_index = routing_table_split_subnet_or_panic(
         &mut routing_table,
         subnet_test_id(SOURCE),
         subnet_test_id(DESTINATION),
         new_canister_id_ranges(vec![(N / 2, N - 1)]),
+        /* next_unallocated_canister_index = */ 0,
     );
 
     // Step 3: Verify result(s).
+    assert_eq!(next_unallocated_canister_index, 4 * N);
     assert_eq!(
         routing_table,
         new_routing_table(vec![
@@ -441,14 +443,20 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
         let mut routing_table = new_routing_table(vec![((0, N - 1), SOURCE)]);
 
         // Step 2: Run the code under test.
-        routing_table_split_subnet_or_panic(
+        let next_unallocated_canister_index = routing_table_split_subnet_or_panic(
             &mut routing_table,
             subnet_test_id(SOURCE),
             subnet_test_id(DESTINATION),
             new_canister_id_ranges(migrated_ranges.clone()),
+            /* next_unallocated_canister_index = */ 0,
         );
 
         // Step 3: Verify result(s).
+        assert_eq!(
+            next_unallocated_canister_index,
+            3 * N,
+            "migrated range: {migrated_ranges:?}"
+        );
         assert_eq!(
             routing_table,
             new_routing_table(expected_routing_table),
@@ -763,5 +771,97 @@ fn canister_migrations_can_remove_ranges() {
     assert_eq!(
         canister_migrations_copy,
         new_canister_migrations(vec![((6, 10), vec![0, 1])])
+    );
+}
+
+#[test]
+fn test_routing_table_insert_subnet_skips_deleted_subnet() {
+    // Step 1: Prepare the world: subnet 2 held the last range and was deleted,
+    // so canister IDs up to 2 * N - 1 have been allocated.
+    const N: u64 = CANISTER_IDS_PER_SUBNET;
+    let mut routing_table = new_routing_table(vec![((0, N - 1), 1), ((N, 2 * N - 1), 2)]);
+    routing_table.remove_subnet(subnet_test_id(2));
+
+    // Step 2: Run the code under test.
+    let result = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_test_id(3),
+        /* next_unallocated_canister_index = */ 2 * N,
+    );
+
+    // Step 3: Verify results: subnet 3 got fresh canister IDs.
+    assert_eq!(result, Ok(3 * N));
+    assert_eq!(
+        routing_table,
+        new_routing_table(vec![((0, N - 1), 1), ((2 * N, 3 * N - 1), 3)])
+    );
+}
+
+#[test]
+fn test_routing_table_insert_subnet_never_overlaps_last_range() {
+    // Step 1: Prepare the world: the passed-in index lags behind the routing table.
+    const N: u64 = CANISTER_IDS_PER_SUBNET;
+    let mut routing_table = new_routing_table(vec![((0, N - 1), 1), ((N, 2 * N - 1), 2)]);
+
+    // Step 2: Run the code under test.
+    let result = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_test_id(3),
+        /* next_unallocated_canister_index = */ N,
+    );
+
+    // Step 3: Verify results: subnet 3 starts after the last range anyway.
+    assert_eq!(result, Ok(3 * N));
+    assert_eq!(
+        routing_table,
+        new_routing_table(vec![
+            ((0, N - 1), 1),
+            ((N, 2 * N - 1), 2),
+            ((2 * N, 3 * N - 1), 3)
+        ])
+    );
+}
+
+#[test]
+fn test_routing_table_insert_subnet_aligns_new_range() {
+    // Step 1: Prepare the world: neither the last range nor the passed-in index is
+    // aligned to `CANISTER_IDS_PER_SUBNET`.
+    const N: u64 = CANISTER_IDS_PER_SUBNET;
+    let mut routing_table = new_routing_table(vec![((0, N + 41), 1)]);
+
+    // Step 2: Run the code under test.
+    let result = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_test_id(2),
+        /* next_unallocated_canister_index = */ N + 7,
+    );
+
+    // Step 3: Verify results: subnet 2 starts at the next multiple of N.
+    assert_eq!(result, Ok(3 * N));
+    assert_eq!(
+        routing_table,
+        new_routing_table(vec![((0, N + 41), 1), ((2 * N, 3 * N - 1), 2)])
+    );
+}
+
+#[test]
+fn test_routing_table_insert_subnet_aligns_unaligned_index() {
+    // Step 1: Prepare the world: the passed-in index is above the routing table,
+    // but not aligned to `CANISTER_IDS_PER_SUBNET`.
+    const N: u64 = CANISTER_IDS_PER_SUBNET;
+    let mut routing_table = new_routing_table(vec![((0, N - 1), 1)]);
+
+    // Step 2: Run the code under test.
+    let result = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_test_id(2),
+        /* next_unallocated_canister_index = */ 2 * N + 1,
+    );
+
+    // Step 3: Verify results: subnet 2 starts at the next multiple of N.
+    assert_eq!(result, Ok(4 * N));
+    assert_eq!(
+        routing_table,
+        new_routing_table(vec![((0, N - 1), 1), ((3 * N, 4 * N - 1), 2)])
     );
 }

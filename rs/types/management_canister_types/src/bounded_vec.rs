@@ -1,3 +1,4 @@
+use crate::BOUND_EXCEEDED_MARKER;
 use crate::DataSize;
 use candid::{CandidType, Deserialize};
 use serde::Deserializer;
@@ -38,6 +39,10 @@ impl<
 
     pub fn get(&self) -> &Vec<T> {
         &self.0
+    }
+
+    pub fn into_vec(self) -> Vec<T> {
+        self.0
     }
 }
 
@@ -108,14 +113,14 @@ impl<
                 while let Some(element) = seq.next_element::<T>()? {
                     if elements.len() >= MAX_ALLOWED_LEN {
                         return Err(serde::de::Error::custom(format!(
-                            "The number of elements exceeds maximum allowed {MAX_ALLOWED_LEN}"
+                            "The number of elements {BOUND_EXCEEDED_MARKER} {MAX_ALLOWED_LEN}"
                         )));
                     }
                     // Check that the new element data size is below the maximum allowed limit.
                     let new_element_data_size = element.data_size();
                     if new_element_data_size > MAX_ALLOWED_ELEMENT_DATA_SIZE {
                         return Err(serde::de::Error::custom(format!(
-                            "The single element data size exceeds maximum allowed {MAX_ALLOWED_ELEMENT_DATA_SIZE}"
+                            "The single element data size {BOUND_EXCEEDED_MARKER} {MAX_ALLOWED_ELEMENT_DATA_SIZE}"
                         )));
                     }
                     // Check that the new total data size (including new element data size)
@@ -123,7 +128,7 @@ impl<
                     let new_total_data_size = total_data_size + new_element_data_size;
                     if new_total_data_size > MAX_ALLOWED_TOTAL_DATA_SIZE {
                         return Err(serde::de::Error::custom(format!(
-                            "The total data size exceeds maximum allowed {MAX_ALLOWED_TOTAL_DATA_SIZE}"
+                            "The total data size {BOUND_EXCEEDED_MARKER} {MAX_ALLOWED_TOTAL_DATA_SIZE}"
                         )));
                     }
                     total_data_size = new_total_data_size;
@@ -173,7 +178,7 @@ fn describe_sequence(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Payload;
+    use crate::{Payload, PayloadCandid};
     use ic_error_types::ErrorCode;
 
     #[test]
@@ -223,7 +228,7 @@ mod tests {
         // throw an error when the number of elements exceeds the maximum allowed.
         type BoundedLen = BoundedVec<MAX_ALLOWED_LEN, UNBOUNDED, UNBOUNDED, u8>;
 
-        impl Payload<'_> for BoundedLen {}
+        impl PayloadCandid<'_> for BoundedLen {}
 
         const MAX_ALLOWED_LEN: usize = 30;
         const TEST_START: usize = 20;
@@ -268,7 +273,7 @@ mod tests {
             // Arrange.
             type BoundedSize =
                 BoundedVec<UNBOUNDED, MAX_ALLOWED_TOTAL_DATA_SIZE, UNBOUNDED, Vec<u8>>;
-            impl Payload<'_> for BoundedSize {}
+            impl PayloadCandid<'_> for BoundedSize {}
             let element = vec![b'a'; ELEMENT_SIZE - std::mem::size_of::<Vec<u8>>()];
             let elements_count = aimed_total_size / element.data_size();
             let data = BoundedSize::new(vec![element; elements_count]);
@@ -307,7 +312,7 @@ mod tests {
             // Arrange.
             type BoundedSize =
                 BoundedVec<UNBOUNDED, UNBOUNDED, MAX_ALLOWED_ELEMENT_DATA_SIZE, Vec<u8>>;
-            impl Payload<'_> for BoundedSize {}
+            impl PayloadCandid<'_> for BoundedSize {}
             let element = vec![b'a'; element_size - std::mem::size_of::<Vec<u8>>()];
             let data = BoundedSize::new(vec![element; 42]);
 

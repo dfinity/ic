@@ -49,7 +49,7 @@ use ic_types::{
     },
     signature::*,
 };
-use rand::{CryptoRng, Rng};
+use rand::CryptoRng;
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::TryFrom,
@@ -106,7 +106,6 @@ pub(crate) struct TestIDkgBlockReader {
     height: Height,
     requested_transcripts: Vec<IDkgTranscriptParamsRef>,
     source_subnet_xnet_transcripts: Vec<IDkgTranscriptParamsRef>,
-    target_subnet_xnet_transcripts: Vec<IDkgTranscriptParamsRef>,
     idkg_transcripts: BTreeMap<TranscriptRef, IDkgTranscript>,
     idkg_payloads: BTreeMap<Height, IDkgPayload>,
     fail_to_resolve: bool,
@@ -158,19 +157,16 @@ impl TestIDkgBlockReader {
         }
     }
 
+    pub(crate) fn with_requested_transcripts(mut self, refs: Vec<IDkgTranscriptParamsRef>) -> Self {
+        self.requested_transcripts = refs;
+        self
+    }
+
     pub(crate) fn with_source_subnet_xnet_transcripts(
         mut self,
         refs: Vec<IDkgTranscriptParamsRef>,
     ) -> Self {
         self.source_subnet_xnet_transcripts = refs;
-        self
-    }
-
-    pub(crate) fn with_target_subnet_xnet_transcripts(
-        mut self,
-        refs: Vec<IDkgTranscriptParamsRef>,
-    ) -> Self {
-        self.target_subnet_xnet_transcripts = refs;
         self
     }
 
@@ -211,12 +207,6 @@ impl IDkgBlockReader for TestIDkgBlockReader {
         &self,
     ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
         Box::new(self.source_subnet_xnet_transcripts.iter())
-    }
-
-    fn target_subnet_xnet_transcripts(
-        &self,
-    ) -> Box<dyn Iterator<Item = &IDkgTranscriptParamsRef> + '_> {
-        Box::new(self.target_subnet_xnet_transcripts.iter())
     }
 
     fn transcript_as_ref(
@@ -375,6 +365,11 @@ pub(crate) fn create_idkg_pool(
     )
 }
 
+/// The subnet of the transcript IDs created by `create_transcript_id_with_height`.
+pub(crate) fn own_subnet_id() -> SubnetId {
+    *create_transcript_id(0).source_subnet()
+}
+
 // Sets up the dependencies and creates the pre signer
 pub(crate) fn create_pre_signer_dependencies_with_crypto(
     pool_config: ArtifactPoolConfig,
@@ -403,6 +398,7 @@ pub(crate) fn create_pre_signer_dependencies_with_crypto_and_threads(
     // need to make sure subnet matches the transcript
     let pre_signer = IDkgPreSignerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         consensus_crypto.unwrap_or(crypto),
         build_thread_pool(threads),
@@ -425,6 +421,7 @@ pub(crate) fn create_pre_signer_dependencies_and_pool(
 
     let pre_signer = IDkgPreSignerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         crypto,
         build_thread_pool(MAX_IDKG_THREADS),
@@ -550,6 +547,7 @@ pub(crate) fn create_complaint_dependencies_with_crypto_and_node_id(
 
     let complaint_handler = IDkgComplaintHandlerImpl::new(
         node_id,
+        own_subnet_id(),
         pool.get_block_cache(),
         consensus_crypto.unwrap_or(crypto),
         state_manager,
@@ -586,6 +584,7 @@ pub(crate) fn create_complaint_dependencies_and_pool(
 
     let complaint_handler = IDkgComplaintHandlerImpl::new(
         NODE_1,
+        own_subnet_id(),
         pool.get_block_cache(),
         crypto,
         state_manager,
@@ -717,7 +716,7 @@ pub(crate) fn create_reshare_unmasked_transcript_param(
 }
 
 /// Return a valid transcript for random sharing created by the first node of the environment
-pub(crate) fn create_valid_transcript<R: Rng + CryptoRng>(
+pub(crate) fn create_valid_transcript<R: CryptoRng>(
     env: &CanisterThresholdSigTestEnvironment,
     rng: &mut R,
     algorithm: AlgorithmId,
@@ -740,7 +739,7 @@ pub(crate) fn create_valid_transcript<R: Rng + CryptoRng>(
 
 /// Return a corrupt transcript for random sharing by changing ciphertexts intended
 /// for the first node of the environment
-pub(crate) fn create_corrupted_transcript<R: CryptoRng + Rng>(
+pub(crate) fn create_corrupted_transcript<R: CryptoRng>(
     env: &CanisterThresholdSigTestEnvironment,
     rng: &mut R,
     algorithm: AlgorithmId,
@@ -752,7 +751,7 @@ pub(crate) fn create_corrupted_transcript<R: CryptoRng + Rng>(
         .unwrap()
         .get_mut(&to_corrupt)
         .unwrap();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let builder = signed_dealing.content.clone().into_builder();
     signed_dealing.content = builder
         .corrupt_internal_dealing_raw_by_changing_ciphertexts(&[complainer_index], &mut rng)
@@ -806,7 +805,7 @@ pub(crate) fn create_dealing(
 }
 
 // Creates a test signed dealing with internal payload
-pub(crate) fn create_dealing_with_payload<R: Rng + CryptoRng>(
+pub(crate) fn create_dealing_with_payload<R: CryptoRng>(
     key_id: &IDkgMasterPublicKeyId,
     transcript_id: IDkgTranscriptId,
     dealer_id: NodeId,

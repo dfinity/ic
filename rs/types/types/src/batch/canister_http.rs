@@ -21,7 +21,7 @@ use ic_protobuf::{
 };
 use ic_types_cycles::Cycles;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, convert::TryFrom};
+use std::convert::TryFrom;
 
 pub const MAX_CANISTER_HTTP_PAYLOAD_SIZE: usize = 2 * 1024 * 1024; // 2 MiB
 
@@ -29,6 +29,18 @@ pub const MAX_CANISTER_HTTP_PAYLOAD_SIZE: usize = 2 * 1024 * 1024; // 2 MiB
 /// responses, so that the whole group still fits into a payload once encoded.
 pub const MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE: usize =
     MAX_CANISTER_HTTP_PAYLOAD_SIZE - 64 * 1024;
+
+/// The smallest response content that P2P strips from block proposals sent to peers.
+pub const MIN_STRIPPED_CONTENT_BYTES: usize = 64;
+
+/// The bytes that stripping saves on a response with the given content, estimated by the
+/// content's [`CountBytes`]: everything above the largest content that is not stripped, so
+/// that a larger content never counts for less on the wire.
+pub fn stripping_savings(content: &CanisterHttpResponseContent) -> usize {
+    content
+        .count_bytes()
+        .saturating_sub(MIN_STRIPPED_CONTENT_BYTES - 1)
+}
 
 /// Payload that contains CanisterHttpPayload messages.
 #[derive(Clone, Eq, PartialEq, Hash, Debug, Default, Deserialize, Serialize)]
@@ -295,30 +307,6 @@ impl CanisterHttpPayload {
             + async_receipts.len()
     }
 
-    /// Returns the number of responses that count towards
-    /// [`CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK`](crate::canister_http::CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK),
-    /// i.e. all of them except timeouts, which are cheap to validate, and asynchronous
-    /// receipts, as the response they belong to already counted towards it.
-    pub fn num_limited_responses(&self) -> usize {
-        let CanisterHttpPayload {
-            responses,
-            timeouts: _,
-            divergence_responses,
-            out_of_cycles,
-            flexible_responses,
-            flexible_errors,
-            async_receipts: _,
-        } = self;
-        responses.len()
-            + divergence_responses.len()
-            + out_of_cycles.len()
-            + flexible_responses.len()
-            + flexible_errors
-                .iter()
-                .filter(|error| !matches!(error, FlexibleCanisterHttpError::Timeout { .. }))
-                .count()
-    }
-
     /// Returns true, if this is an empty payload
     pub fn is_empty(&self) -> bool {
         self.num_responses() == 0
@@ -355,7 +343,7 @@ impl From<CanisterHttpResponseWithConsensus> for pb::CanisterHttpResponseWithCon
                     payload.content.content,
                 )),
             }),
-            hash: metadata.content_hash.get().0,
+            hash: metadata.content_hash.get().into_vec(),
             replica_version: metadata.replica_version.into(),
             signatures: signatures
                 .into_iter()
@@ -389,25 +377,20 @@ impl TryFrom<pb::CanisterHttpResponseWithConsensus> for CanisterHttpResponseWith
             .ok_or(ProxyDecodeError::MissingField("response"))?;
         let id = CanisterHttpRequestId::new(response.id);
 
-        let mut signatures = BTreeMap::new();
-        for signature in payload.signatures {
+        let signatures = crate::decode_map(payload.signatures, |signature| {
             let signer = NodeId::from(PrincipalId::try_from(signature.signer)?);
             let payment_receipt = try_from_option_field(
                 signature.payment_receipt,
                 "CanisterHttpResponseSignature::payment_receipt",
             )?;
-            let signature = CanisterHttpResponseSignature {
-                payment_receipt,
-                signature: BasicSigOf::new(BasicSig(signature.signature)),
-            };
-            if signatures.insert(signer, signature).is_some() {
-                return Err(ProxyDecodeError::DuplicateEntry {
-                    key: format!("{signer:?}"),
-                    v1: String::new(),
-                    v2: String::new(),
-                });
-            }
-        }
+            Ok((
+                signer,
+                CanisterHttpResponseSignature {
+                    payment_receipt,
+                    signature: BasicSigOf::new(BasicSig(signature.signature)),
+                },
+            ))
+        })?;
 
         Ok(CanisterHttpResponseWithConsensus {
             content: CanisterHttpResponse {
@@ -420,7 +403,7 @@ impl TryFrom<pb::CanisterHttpResponseWithConsensus> for CanisterHttpResponseWith
             proof: CanisterHttpResponseProof {
                 metadata: CanisterHttpResponseMetadata {
                     id,
-                    content_hash: CryptoHashOf::<CanisterHttpResponse>::new(CryptoHash(
+                    content_hash: CryptoHashOf::<CanisterHttpResponse>::new(CryptoHash::from(
                         payload.hash,
                     )),
                     content_size: payload.content_size,
@@ -512,7 +495,7 @@ impl From<CanisterHttpResponseShare> for pb::CanisterHttpShare {
         pb::CanisterHttpShare {
             metadata: Some(pb::CanisterHttpResponseMetadata {
                 id: metadata.id.get(),
-                content_hash: metadata.content_hash.get().0,
+                content_hash: metadata.content_hash.get().into_vec(),
                 replica_version: metadata.replica_version.into(),
                 content_size: metadata.content_size,
                 is_reject: metadata.is_reject,
@@ -533,7 +516,7 @@ impl TryFrom<pb::CanisterHttpShare> for CanisterHttpResponseShare {
             .metadata
             .ok_or(ProxyDecodeError::MissingField("share.metadata"))?;
         let id = CanisterHttpRequestId::new(metadata.id);
-        let content_hash = CryptoHashOf::new(CryptoHash(metadata.content_hash));
+        let content_hash = CryptoHashOf::new(CryptoHash::from(metadata.content_hash));
         let replica_version = ReplicaVersion::try_from(metadata.replica_version)
             .map_err(|err| ProxyDecodeError::ReplicaVersionParseError(Box::new(err)))?;
         let signature = share
@@ -845,6 +828,29 @@ mod tests {
     use crate::exhaustive::ExhaustiveSet;
     use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
     use ic_types_cycles::Cycles;
+    use std::collections::BTreeMap;
+
+    /// A larger content never counts for less on the wire, also not across the threshold
+    /// for stripping it.
+    #[test]
+    fn wire_size_of_content_never_shrinks() {
+        let wire_size = |size: usize| {
+            let content = CanisterHttpResponseContent::Success(vec![0; size]);
+            content.count_bytes() - stripping_savings(&content)
+        };
+        for size in 0..2 * MIN_STRIPPED_CONTENT_BYTES {
+            assert!(wire_size(size) <= wire_size(size + 1), "size {size}");
+        }
+        // Stripping still saves bytes on contents above the threshold.
+        assert_eq!(
+            wire_size(MIN_STRIPPED_CONTENT_BYTES),
+            MIN_STRIPPED_CONTENT_BYTES - 1
+        );
+        assert_eq!(
+            wire_size(10 * MIN_STRIPPED_CONTENT_BYTES),
+            MIN_STRIPPED_CONTENT_BYTES - 1
+        );
+    }
 
     /// Tests that a roundtrip of protobuf conversions for `CanisterHttpResponse`
     /// works correctly.
@@ -872,9 +878,7 @@ mod tests {
             content: CanisterHttpResponseReceipt {
                 metadata: CanisterHttpResponseMetadata {
                     id: CanisterHttpRequestId::new(2),
-                    content_hash: CryptoHashOf::<CanisterHttpResponse>::new(CryptoHash(vec![
-                        4, 5, 6, 7,
-                    ])),
+                    content_hash: CryptoHashOf::<CanisterHttpResponse>::new(CryptoHash::for_test()),
                     content_size: 42,
                     is_reject: false,
                     replica_version: ReplicaVersion::try_from("test_replica_version").unwrap(),
@@ -932,7 +936,7 @@ mod tests {
             proof: CanisterHttpResponseProof {
                 metadata: CanisterHttpResponseMetadata {
                     id,
-                    content_hash: CryptoHashOf::new(CryptoHash(vec![0; 32])),
+                    content_hash: CryptoHashOf::new(CryptoHash::from([0; CryptoHash::LEN])),
                     content_size: 3,
                     is_reject: false,
                     replica_version: ReplicaVersion::try_from("test_replica_version").unwrap(),

@@ -79,10 +79,11 @@ component_files = {
     Label("monitoring/node_exporter/web.yml"): "/etc/node_exporter/web.yml",
     Label("monitoring/node_exporter/node_exporter.service"): "/etc/systemd/system/node_exporter.service",
     Label("monitoring/node_exporter/node_exporter"): "/etc/default/node_exporter",
-    Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys.sh"): "/opt/ic/bin/setup-node_exporter-keys.sh",
+    Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys-hostos.sh"): "/opt/ic/bin/setup-node_exporter-keys.sh",
     Label("monitoring/node_exporter/setup-node_exporter-keys/setup-node_exporter-keys.service"): "/etc/systemd/system/setup-node_exporter-keys.service",
-    Label("monitoring/metrics-proxy/hostos/metrics-proxy.yaml"): "/etc/metrics-proxy.yaml",
     Label("monitoring/metrics-proxy/metrics-proxy.service"): "/etc/systemd/system/metrics-proxy.service",
+    Label("monitoring/metrics-proxy/hostos/metrics-proxy.service.d/override.conf"): "/etc/systemd/system/metrics-proxy.service.d/override.conf",
+    Label("monitoring/metrics-proxy/hostos/generate-metrics-proxy-config.service"): "/etc/systemd/system/generate-metrics-proxy-config.service",
     Label("monitoring/journald.conf"): "/etc/systemd/journald.conf",
     Label("misc/log-config/log-config-hostos.service"): "/etc/systemd/system/log-config.service",
     Label("monitoring/grub-version/grub-version.sh"): "/opt/ic/bin/grub-version.sh",
@@ -102,7 +103,7 @@ component_files = {
     Label("networking/dev-certs/canister_http_test_ca.cert"): "/dev-certs/canister_http_test_ca.cert",
 
     # ssh
-    Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys.sh"): "/opt/ic/bin/generate-host-ssh-keys.sh",
+    Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys-hostos.sh"): "/opt/ic/bin/generate-host-ssh-keys.sh",
     Label("ssh/generate-host-ssh-keys/generate-host-ssh-keys.service"): "/etc/systemd/system/generate-host-ssh-keys.service",
     Label("ssh/setup-ssh-user-keys/setup-ssh-user-keys-hostos.sh"): "/opt/ic/bin/setup-ssh-user-keys.sh",
     Label("ssh/setup-ssh-user-keys/setup-ssh-user-keys.service"): "/etc/systemd/system/setup-ssh-user-keys.service",

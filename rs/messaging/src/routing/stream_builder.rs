@@ -385,7 +385,7 @@ impl StreamBuilderImpl {
                         state.metadata.network_topology.route(req.sender.get())
                     }
                     StreamMessage::Response(resp) => {
-                        state.metadata.network_topology.route(resp.originator.get())
+                        state.metadata.network_topology.route(resp.respondent.get())
                     }
                     StreamMessage::Refund(_) => {
                         // Refunds don't have explicit senders. Always assume they are local.
@@ -770,8 +770,14 @@ impl StreamBuilderImpl {
             ));
         }
 
+        // Put the updated CanisterStates (outgoing messages removed) and Streams
+        // (messages added) into the ReplicatedState to be returned.
+        state.put_streams(streams);
+
         // Export the total number of enqueued messages and byte size, per stream.
-        streams
+        state
+            .metadata
+            .streams()
             .iter()
             .map(|(subnet, stream)| {
                 (
@@ -810,9 +816,9 @@ impl StreamBuilderImpl {
         self.observe_misrouted_messages(&state);
 
         {
-            // Record the enqueuing time of any messages newly enqueued into `streams`.
+            // Record the enqueuing time of any messages newly enqueued into the streams.
             let mut time_in_stream_metrics = self.time_in_stream_metrics.lock().unwrap();
-            for (subnet_id, stream) in streams.iter() {
+            for (subnet_id, stream) in state.metadata.streams().iter() {
                 if *subnet_id == self.subnet_id {
                     continue;
                 }
@@ -820,9 +826,6 @@ impl StreamBuilderImpl {
             }
         }
 
-        // Put the updated CanisterStates (outgoing messages removed) and Streams
-        // (messages added) into the ReplicatedState to be returned.
-        state.put_streams(streams);
         state
     }
 
@@ -852,8 +855,8 @@ impl StreamBuilderImpl {
                     // Refunds are routed under the same conditions as subnet output
                     // responses: always, unless this subnet (the source) is not cooling down
                     // while the destination subnet is. This way a cooling down subnet can
-                    // still hand back the cycles it holds (before it is deleted), while a
-                    // subnet that is not cooling down pushes no new cycles onto one that is.
+                    // still hand back the cycles it holds, while a subnet that is not cooling
+                    // down pushes no new cycles onto one that is.
                     //
                     // Retain the skipped refunds in the refund pool until this no longer holds
                     // (the destination subnet stops cooling down, or this subnet starts),

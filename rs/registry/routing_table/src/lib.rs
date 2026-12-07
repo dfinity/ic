@@ -219,22 +219,45 @@ impl CanisterIdRanges {
     }
 }
 
-/// A helper function to help insert a new subnet to the routing table
+/// Allocates `CANISTER_IDS_PER_SUBNET` fresh canister IDs (a contiguous range)
+/// to a new subnet, and records that allocation in `routing_table`.
+///
+/// Since subnets can be deleted, `routing_table` alone does not tell which
+/// canister IDs are fresh: the ranges of deleted subnets are no longer in it,
+/// but their canister IDs must never be allocated again. Hence, the caller must
+/// pass `next_unallocated_canister_index`: no canister index at or above it has
+/// ever been allocated to any subnet (including deleted ones). The new range
+/// starts at that index, or directly after the last range in `routing_table`
+/// if that is higher, rounded up to the next multiple of
+/// `CANISTER_IDS_PER_SUBNET`. Hence, the new range is aligned to (and of size)
+/// `CANISTER_IDS_PER_SUBNET`, even if the existing ranges are not.
+///
+/// When building a routing table from scratch (e.g., in tests or at genesis),
+/// no subnet has been deleted, so passing `0` (or the value returned by the
+/// previous call) is correct.
+///
+/// Returns the new `next_unallocated_canister_index`, i.e., one past the end of
+/// the newly allocated range.
 pub fn routing_table_insert_subnet(
     routing_table: &mut RoutingTable,
     subnet_id: SubnetId,
-) -> Result<(), WellFormedError> {
-    let start = match routing_table.iter().next_back() {
+    next_unallocated_canister_index: u64,
+) -> Result<u64, WellFormedError> {
+    let after_last_range = match routing_table.iter().next_back() {
         Some((last_canister_id_range, _)) => canister_id_into_u64(last_canister_id_range.end) + 1,
         None => 0,
     };
+    let start = after_last_range
+        .max(next_unallocated_canister_index)
+        .next_multiple_of(CANISTER_IDS_PER_SUBNET);
     // The -1 because the ranges are stored as closed intervals.
     let end = start + CANISTER_IDS_PER_SUBNET - 1;
     let canister_id_range = CanisterIdRange {
         start: CanisterId::from(start),
         end: CanisterId::from(end),
     };
-    routing_table.insert(canister_id_range, subnet_id)
+    routing_table.insert(canister_id_range, subnet_id)?;
+    Ok(end + 1)
 }
 
 /// Updates the routing table to reflect `source_subnet_id` being split into itself and the newly
@@ -247,12 +270,17 @@ pub fn routing_table_insert_subnet(
 ///
 /// Replicas only allocate canister IDs from a fresh range, so this function ensures that neither of
 /// them merges with the routing table's last range.
+///
+/// The fresh ranges are allocated as in [routing_table_insert_subnet], so the caller must pass
+/// `next_unallocated_canister_index`, and gets back its new value, i.e., one past the end of the
+/// fresh range allocated last.
 pub fn routing_table_split_subnet_or_panic(
     routing_table: &mut RoutingTable,
     source_subnet_id: SubnetId,
     destination_subnet_id: SubnetId,
     migrated_canister_id_ranges: CanisterIdRanges,
-) {
+    mut next_unallocated_canister_index: u64,
+) -> u64 {
     routing_table
         .assign_ranges(migrated_canister_id_ranges, destination_subnet_id)
         .expect("Failed to reroute canisters in the routing table");
@@ -271,15 +299,18 @@ pub fn routing_table_split_subnet_or_panic(
     };
 
     for subnet_id in subnet_ids_in_fresh_range_order {
-        routing_table_insert_subnet(routing_table, subnet_id).unwrap_or_else(|err| {
-            panic!(
-                "Failed to insert a fresh range of subnet {subnet_id} into the routing table: \
-                {err:?}"
-            )
-        });
+        next_unallocated_canister_index =
+            routing_table_insert_subnet(routing_table, subnet_id, next_unallocated_canister_index)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "Failed to insert a fresh range of subnet {subnet_id} into the routing \
+                        table: {err:?}"
+                    )
+                });
     }
 
     routing_table.optimize();
+    next_unallocated_canister_index
 }
 
 /// Stores an ordered map mapping `CanisterId` ranges to `SubnetIds`. The ranges
