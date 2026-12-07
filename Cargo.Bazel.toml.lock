@@ -3735,7 +3735,6 @@ dependencies = [
  "ripemd",
  "rlp",
  "rocksdb",
- "rolling-file",
  "rsa",
  "rstest",
  "rusb",
@@ -10116,15 +10115,6 @@ checksum = "d8d90add70d1d420ee487bce4a1449880a8d147451c6051b2ee5f8354553dcbf"
 dependencies = [
  "libc",
  "librocksdb-sys",
-]
-
-[[package]]
-name = "rolling-file"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906"
-dependencies = [
- "chrono 0.4.45",
 ]
 
 [[package]]
