@@ -15,4 +15,4 @@ slog-async = { workspace = true }
 slog-json = { version = "2.6.1", features = ["nested-values"] }
 slog-scope = { workspace = true }
 slog-term = { workspace = true }
-time = { workspace = true, features = ["macros"] }
+time = { workspace = true }
