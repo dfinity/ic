@@ -776,6 +776,10 @@ pub(crate) trait RegistryReader: Send {
     /// Reads the network topology (as seen by `own_subnet_id`), the registry
     /// records of `own_subnet_id` and the execution settings at `registry_version`.
     ///
+    /// Returns `Arc` clones of the cached values if they were previously read at
+    /// the same `registry_version`; otherwise reads the registry, caches the
+    /// results and returns them.
+    ///
     /// # Warning
     /// If the registry is unavailable, this method loops until it becomes
     /// available. If registry contents are invalid, the method loops forever.
@@ -831,9 +835,6 @@ impl<RegistryClient_: RegistryClient> RegistryReaderImpl<RegistryClient_> {
 }
 
 impl<RegistryClient_: RegistryClient> RegistryReader for RegistryReaderImpl<RegistryClient_> {
-    /// Returns `Arc` clones of the cached values if they were previously read at
-    /// the same `registry_version`; otherwise reads the registry, caches the
-    /// results and returns them.
     fn read_registry(
         &self,
         registry_version: RegistryVersion,
