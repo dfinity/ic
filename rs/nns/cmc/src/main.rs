@@ -25,7 +25,7 @@ use ic_nervous_system_common::{
 use ic_nervous_system_governance::maturity_modulation::{
     MAX_MATURITY_MODULATION_PERMYRIAD, MIN_MATURITY_MODULATION_PERMYRIAD,
 };
-use ic_nervous_system_time_helpers::now_seconds;
+use ic_nervous_system_time_helpers::{now_nanoseconds, now_seconds};
 use ic_nns_common::types::UpdateIcpXdrConversionRatePayload;
 use ic_nns_constants::{
     GOVERNANCE_CANISTER_ID, ICP_LEDGER_ARCHIVE_1_CANISTER_ID, REGISTRY_CANISTER_ID,
@@ -35,7 +35,7 @@ use ic_types::{CanisterId, PrincipalId, SubnetId};
 use ic_types_cycles::Cycles;
 use icp_ledger::{
     AccountIdentifier, Block, BlockIndex, BlockRes, DEFAULT_TRANSFER_FEE, Memo, Operation,
-    SendArgs, Subaccount, Tokens, Transaction,
+    SendArgs, Subaccount, TimeStamp, Tokens, Transaction, TransferArgs, TransferError,
 };
 use icrc_ledger_types::icrc1::account::Account;
 use lazy_static::lazy_static;
@@ -73,7 +73,7 @@ const ONE_MINUTE_SECONDS: u64 = 60;
 const MAX_NOTIFY_HISTORY: usize = 1_000_000;
 /// The maximum number of old notification statuses we purge in one go.
 const MAX_NOTIFY_PURGE: usize = 100_000;
-/// The maximum number of pending burns to retry on a heartbeat.
+/// The maximum number of stalled ICP burns to retry on a heartbeat.
 const MAX_STALLED_ICP_BURNS_PER_HEARTBEAT: usize = 100;
 /// The maximum memo length.
 const MAX_MEMO_LENGTH: usize = 32;
@@ -94,6 +94,8 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static LIMITER_REJECT_COUNT: Cell<u64> = const { Cell::new(0_u64) };
     static STALLED_ICP_BURNS_IN_PROGRESS: RefCell<Option<()>> = const { RefCell::new(None) };
+    /// Where the next retry_stalled_icp_burns call picks up from.
+    static LAST_RETRIED_STALLED_ICP_BURN: Cell<Option<BlockIndex>> = const { Cell::new(None) };
 }
 
 fn with_state<R>(f: impl FnOnce(&State) -> R) -> R {
@@ -164,11 +166,20 @@ pub struct NotMeaningfulMemo {
 pub struct StalledIcpBurn {
     pub from_subaccount: Subaccount,
     pub amount: Tokens,
+
+    /// Reused on every attempt so the ledger can spot duplicates.
+    pub created_at_time: TimeStamp,
 }
 
 impl StalledIcpBurn {
-    async fn retry(&self) -> Result<(), String> {
-        burn_and_log(self.from_subaccount, self.amount).await
+    async fn retry(&self, source_block_index: BlockIndex) -> Result<(), String> {
+        burn_and_log(
+            source_block_index,
+            self.from_subaccount,
+            self.amount,
+            self.created_at_time,
+        )
+        .await
     }
 }
 
@@ -381,9 +392,9 @@ pub struct StateV3 {
     // heartbeat. When a retry is launched, the entry remains, and is not
     // modified. Therefore, there is no way to tell from this collection
     // whether a stalled burn is currently in flight, or waiting to be
-    // retried. This is keyed on BlockIndex so that earlier operations are
-    // retried first. BlockIndex is just a breadcrumb here; it is not needed
-    // to actually perform the burn.
+    // retried. Retries go in BlockIndex order, picking up where the last
+    // heartbeat stopped. BlockIndex is also the burn's memo, so two burns of
+    // the same amount don't look like duplicates.
     pub block_index_to_stalled_icp_burn: BTreeMap<BlockIndex, StalledIcpBurn>,
 
     /// The current maturity modulation in basis points (permyriad), i.e.,
@@ -2225,6 +2236,7 @@ fn record_stalled_icp_burn(
     source_block_index: BlockIndex,
     from_subaccount: Subaccount,
     amount: Tokens,
+    created_at_time: TimeStamp,
 ) {
     with_state_mut(|state| {
         let clobbered = state.block_index_to_stalled_icp_burn.insert(
@@ -2232,6 +2244,7 @@ fn record_stalled_icp_burn(
             StalledIcpBurn {
                 from_subaccount,
                 amount,
+                created_at_time,
             },
         );
         if let Some(clobbered) = clobbered {
@@ -2256,10 +2269,11 @@ async fn burn_or_record_stalled_icp(
     from_subaccount: Subaccount,
     amount: Tokens,
 ) {
-    match burn_and_log(from_subaccount, amount).await {
+    let created_at_time = TimeStamp::from_nanos_since_unix_epoch(now_nanoseconds());
+    match burn_and_log(source_block_index, from_subaccount, amount, created_at_time).await {
         Ok(()) => remove_stalled_icp_burn(source_block_index),
         Err(err) => {
-            record_stalled_icp_burn(source_block_index, from_subaccount, amount);
+            record_stalled_icp_burn(source_block_index, from_subaccount, amount, created_at_time);
             print(format!(
                 "[cycles] Burn for notification block {source_block_index} will be retried: {err}"
             ));
@@ -2267,28 +2281,58 @@ async fn burn_or_record_stalled_icp(
     }
 }
 
+/// Takes up to max_count entries after last_retried, wrapping around.
+fn select_stalled_icp_burn_batch(
+    block_index_to_stalled_icp_burn: &BTreeMap<BlockIndex, StalledIcpBurn>,
+    last_retried: Option<BlockIndex>,
+    max_count: usize,
+) -> Vec<(BlockIndex, StalledIcpBurn)> {
+    let start = last_retried.map_or(0, |block_index| block_index + 1);
+    block_index_to_stalled_icp_burn
+        .range(start..)
+        .chain(block_index_to_stalled_icp_burn.range(..start))
+        .take(max_count)
+        .map(|(block_index, stalled_icp_burn)| (*block_index, stalled_icp_burn.clone()))
+        .collect::<Vec<(BlockIndex, StalledIcpBurn)>>()
+}
+
+fn refresh_stalled_icp_burn_created_at_time(source_block_index: BlockIndex) {
+    let now = TimeStamp::from_nanos_since_unix_epoch(now_nanoseconds());
+    with_state_mut(|state| {
+        if let Some(stalled_icp_burn) = state
+            .block_index_to_stalled_icp_burn
+            .get_mut(&source_block_index)
+        {
+            stalled_icp_burn.created_at_time = now;
+        }
+    });
+}
+
 /// Returns right away if another call is already in progress. This runs from
 /// heartbeat, so a new call can start while an earlier one is still awaiting
-/// the ledger, and the two could burn the same entry twice.
+/// the ledger, and there is no point in sending the same burns twice.
 async fn retry_stalled_icp_burns() {
     let Ok(_guard) = ic_nervous_system_lock::acquire(&STALLED_ICP_BURNS_IN_PROGRESS, ()) else {
         return;
     };
 
+    let last_retried = LAST_RETRIED_STALLED_ICP_BURN.with(|cell| cell.get());
     let stalled_icp_burn_batch = with_state(|state| {
-        state
-            .block_index_to_stalled_icp_burn
-            .iter()
-            .take(MAX_STALLED_ICP_BURNS_PER_HEARTBEAT)
-            .map(|(block_index, stalled_icp_burn)| (*block_index, stalled_icp_burn.clone()))
-            .collect::<Vec<_>>()
+        select_stalled_icp_burn_batch(
+            &state.block_index_to_stalled_icp_burn,
+            last_retried,
+            MAX_STALLED_ICP_BURNS_PER_HEARTBEAT,
+        )
     });
+    if let Some((last_block_index, _)) = stalled_icp_burn_batch.last() {
+        LAST_RETRIED_STALLED_ICP_BURN.with(|cell| cell.set(Some(*last_block_index)));
+    }
 
     // Burns in the batch are awaited one at a time (not concurrently). Taking
     // only MAX_STALLED_ICP_BURNS_PER_HEARTBEAT of them here is what bounds how
     // long this function can take per heartbeat.
     for (source_block_index, stalled_icp_burn) in stalled_icp_burn_batch {
-        match stalled_icp_burn.retry().await {
+        match stalled_icp_burn.retry(source_block_index).await {
             Ok(()) => {
                 remove_stalled_icp_burn(source_block_index);
                 print(format!(
@@ -2304,7 +2348,14 @@ async fn retry_stalled_icp_burns() {
 
 /// Attempt to burn the funds.
 /// Burning errors are returned so a completed notification can retry only the burn.
-async fn burn_and_log(from_subaccount: Subaccount, amount: Tokens) -> Result<(), String> {
+///
+/// Retries must reuse created_at_time. A duplicate counts as success.
+async fn burn_and_log(
+    source_block_index: BlockIndex,
+    from_subaccount: Subaccount,
+    amount: Tokens,
+    created_at_time: TimeStamp,
+) -> Result<(), String> {
     let msg = format!("Burning of {amount} ICPTs from subaccount {from_subaccount}");
     let minting_account_id = with_state(|state| state.minting_account_id);
     if minting_account_id.is_none() {
@@ -2320,28 +2371,48 @@ async fn burn_and_log(from_subaccount: Subaccount, amount: Tokens) -> Result<(),
         return Ok(());
     }
 
-    let send_args = SendArgs {
-        memo: Memo::default(),
+    let transfer_args = TransferArgs {
+        memo: Memo(source_block_index),
         amount,
         fee: Tokens::ZERO,
         from_subaccount: Some(from_subaccount),
-        to: minting_account_id,
-        created_at_time: None,
+        to: minting_account_id.to_address(),
+        created_at_time: Some(created_at_time),
     };
-    let res: Result<BlockIndex, (i32, String)> =
-        call_protobuf(ledger_canister_id, "send_pb", send_args).await;
+    let result = Call::unbounded_wait(ledger_canister_id.get().0, "transfer")
+        .with_arg(&transfer_args)
+        .await
+        .map_err(IcCdkCallError::from)
+        .and_then(|response| {
+            response
+                .candid::<Result<BlockIndex, TransferError>>()
+                .map_err(IcCdkCallError::from)
+        });
 
-    match res {
-        Ok(block) => {
+    let err = match result {
+        Ok(Ok(block)) => {
             print(format!("{msg} done in block {block}."));
-            Ok(())
+            return Ok(());
         }
-        Err((code, err)) => {
-            let err = format!("{msg} failed with code {code}: {err:?}");
-            print(&err);
-            Err(err)
+        Ok(Err(TransferError::TxDuplicate { duplicate_of })) => {
+            print(format!("{msg} was already done in block {duplicate_of}."));
+            return Ok(());
         }
-    }
+        Ok(Err(err)) => {
+            // Past the ledger's dedup window, so the next retry needs a new
+            // timestamp.
+            if matches!(err, TransferError::TxTooOld { .. }) {
+                refresh_stalled_icp_burn_created_at_time(source_block_index);
+            }
+            format!("{msg} failed: {err}")
+        }
+        Err(err) => {
+            let (code, err) = into_reject_code_and_message(err);
+            format!("{msg} failed with code {code}: {err:?}")
+        }
+    };
+    print(&err);
+    Err(err)
 }
 
 /// Send the funds for canister creation or top up back to the sender,
@@ -2742,7 +2813,7 @@ fn encode_metrics(w: &mut ic_metrics_encoder::MetricsEncoder<Vec<u8>>) -> std::i
         w.encode_gauge(
             "cmc_stalled_icp_burns",
             state.block_index_to_stalled_icp_burn.len() as f64,
-            "Number of pending ICP burns waiting to be retried.",
+            "Number of stalled ICP burns waiting to be retried.",
         )?;
         w.encode_gauge(
             "cmc_icp_xdr_conversion_rate",
@@ -2910,6 +2981,7 @@ mod tests {
             StalledIcpBurn {
                 from_subaccount: Subaccount::from(&PrincipalId::new_user_test_id(5)),
                 amount: Tokens::from_e8s(123_456),
+                created_at_time: TimeStamp::from_nanos_since_unix_epoch(1_700_000_000_000_000_000),
             },
         );
 
@@ -2957,12 +3029,20 @@ mod tests {
         let block_index = 42;
         let from_subaccount = Subaccount([1; 32]);
         let amount = Tokens::from_e8s(123_456);
-        record_stalled_icp_burn(block_index, from_subaccount, amount);
+        let created_at_time = TimeStamp::from_nanos_since_unix_epoch(1_700_000_000_000_000_000);
+        record_stalled_icp_burn(block_index, from_subaccount, amount, created_at_time);
 
         let other_block_index = 43;
         let other_from_subaccount = Subaccount([2; 32]);
         let other_amount = Tokens::from_e8s(789_012);
-        record_stalled_icp_burn(other_block_index, other_from_subaccount, other_amount);
+        let other_created_at_time =
+            TimeStamp::from_nanos_since_unix_epoch(1_700_000_001_000_000_000);
+        record_stalled_icp_burn(
+            other_block_index,
+            other_from_subaccount,
+            other_amount,
+            other_created_at_time,
+        );
 
         assert_eq!(
             with_state(|state| state.block_index_to_stalled_icp_burn.clone()),
@@ -2972,6 +3052,7 @@ mod tests {
                     StalledIcpBurn {
                         from_subaccount,
                         amount,
+                        created_at_time,
                     },
                 ),
                 (
@@ -2979,6 +3060,7 @@ mod tests {
                     StalledIcpBurn {
                         from_subaccount: other_from_subaccount,
                         amount: other_amount,
+                        created_at_time: other_created_at_time,
                     },
                 ),
             ]),
@@ -2993,9 +3075,33 @@ mod tests {
                 StalledIcpBurn {
                     from_subaccount: other_from_subaccount,
                     amount: other_amount,
+                    created_at_time: other_created_at_time,
                 },
             )]),
         );
+    }
+
+    #[test]
+    fn test_select_stalled_icp_burn_batch_starts_after_last_retried() {
+        let stalled_icp_burn = StalledIcpBurn {
+            from_subaccount: Subaccount([1; 32]),
+            amount: Tokens::from_e8s(123_456),
+            created_at_time: TimeStamp::from_nanos_since_unix_epoch(1_700_000_000_000_000_000),
+        };
+        let block_index_to_stalled_icp_burn = (1..=5)
+            .map(|block_index| (block_index, stalled_icp_burn.clone()))
+            .collect::<BTreeMap<BlockIndex, StalledIcpBurn>>();
+        let select_block_indices = |last_retried, max_count| {
+            select_stalled_icp_burn_batch(&block_index_to_stalled_icp_burn, last_retried, max_count)
+                .into_iter()
+                .map(|(block_index, _stalled_icp_burn)| block_index)
+                .collect::<Vec<BlockIndex>>()
+        };
+
+        assert_eq!(select_block_indices(None, 2), vec![1, 2]);
+        assert_eq!(select_block_indices(Some(2), 2), vec![3, 4]);
+        assert_eq!(select_block_indices(Some(4), 2), vec![5, 1]);
+        assert_eq!(select_block_indices(Some(4), 10), vec![5, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -3012,15 +3118,18 @@ mod tests {
             amount,
         ));
 
+        let stalled_icp_burns = with_state(|state| state.block_index_to_stalled_icp_burn.clone());
+        let created_at_time = stalled_icp_burns[&block_index].created_at_time;
         assert_eq!(
-            with_state(|state| state
-                .block_index_to_stalled_icp_burn
-                .get(&block_index)
-                .cloned()),
-            Some(StalledIcpBurn {
-                from_subaccount,
-                amount,
-            }),
+            stalled_icp_burns,
+            BTreeMap::from([(
+                block_index,
+                StalledIcpBurn {
+                    from_subaccount,
+                    amount,
+                    created_at_time,
+                },
+            )]),
         );
     }
 
