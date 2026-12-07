@@ -250,7 +250,7 @@ pub trait ImageUpgrader<V: Clone + Debug + PartialEq + Eq + Send + Sync>: Send +
         if !out.status.success() {
             warn!(
                 self.log(),
-                "upgrade-install has failed. stdout:\n{}\nstderr\n{}",
+                "upgrade-install has failed.\nstdout:\n{}\nstderr\n{}",
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             );
@@ -299,7 +299,12 @@ pub trait ImageUpgrader<V: Clone + Debug + PartialEq + Eq + Send + Sync>: Send +
             .map_err(|e| UpgradeError::manageboot_error(e, &args))?;
 
         if !out.status.success() {
-            warn!(self.log(), "upgrade-commit has failed: {:?}", out.status);
+            warn!(
+                self.log(),
+                "upgrade-commit has failed.\nstdout:\n{}\nstderr\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
             Err(UpgradeError::GenericError(
                 "upgrade-commit failed".to_string(),
             ))
