@@ -188,6 +188,7 @@ go.sum                    @dfinity/infra
 /rs/state_machine_tests/                                @dfinity/core-protocol
 /rs/state_manager/                                      @dfinity/core-protocol
 /rs/state_tool/                                         @dfinity/core-protocol
+/rs/subnet_merging_canister/                            @dfinity/core-protocol
 /rs/sys/                                                @dfinity/core-protocol
 /rs/test_utilities/                                     @dfinity/core-protocol
 /rs/tests/                                              @dfinity/infra

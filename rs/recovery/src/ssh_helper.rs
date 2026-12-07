@@ -23,7 +23,8 @@ const SSH_ARGS: &[&str] = &[
     "ConnectionAttempts=4",
     "-o",
     "ConnectTimeout=15",
-    "-A",
+    "-o",
+    "ForwardAgent=no",
 ];
 
 /// Simplify SSH connections to a certion account@ip address using the given SSH
@@ -67,8 +68,19 @@ impl SshHelper {
         }
     }
 
-    /// Execute the given command string on a remote machine using SSH.
+    /// Execute the given command string on a remote machine using SSH and log
+    /// its output.
     pub fn ssh(&self, commands: String) -> RecoveryResult<Option<String>> {
+        let output = self.ssh_quiet(commands)?;
+        if let Some(res) = &output {
+            info!(self.logger, "{}", res);
+        }
+        Ok(output)
+    }
+
+    /// Execute the given command string on a remote machine using SSH without
+    /// logging its output, e.g., because the caller reports the result itself.
+    pub fn ssh_quiet(&self, commands: String) -> RecoveryResult<Option<String>> {
         let mut ssh = self.get_command(commands);
         info!(self.logger, "");
         info!(self.logger, "About to execute:");
@@ -80,13 +92,7 @@ impl SshHelper {
             self.logger,
             "Remember to touch your Yubikey to confirm the SSH connection."
         );
-        match exec_cmd(&mut ssh) {
-            Ok(Some(res)) => {
-                info!(self.logger, "{}", res);
-                Ok(Some(res))
-            }
-            res => res,
-        }
+        exec_cmd(&mut ssh)
     }
 
     /// Return the [Command] object of an SSH command executing the given command
