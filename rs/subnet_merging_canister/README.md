@@ -85,7 +85,7 @@ the destination subnet at `merged_registry_version`, and checks:
    `ic_state_manifest::merge::merge_consistent_manifests`) is the state hash of
    `M`. `M` is above `S` and `D`, in height and in time.
 5. *No ingress message to the source subnet can be executed again.* The time
-   of `M` is at least 6 minutes after the time of `S`. The source subnet
+   of `M` is more than 6 minutes after the time of `S`. The source subnet
    accepted no ingress message expiring later than 5 minutes and 30 seconds
    (`MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR`) after that, and the
    blocks of the destination subnet following `M` are no older than `M`, so

@@ -6,7 +6,7 @@
 //! It records a merge only if the two subnets halted at their CUPs, the source
 //! subnet was not recovered until it was deleted, and the destination subnet was
 //! recovered from the merge of the states the two subnets halted at, and from
-//! no other CUP after halting, at a time at least 6 minutes after the CUP the
+//! no other CUP after halting, at a time more than 6 minutes after the CUP the
 //! source subnet halted at, so that no ingress message to the source subnet
 //! can be executed again. Everyone can then look up parts of the CUPs of a
 //! recorded merge (see the README).

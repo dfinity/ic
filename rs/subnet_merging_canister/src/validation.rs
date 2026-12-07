@@ -241,8 +241,8 @@ pub(crate) fn merge(
         .map_err(|err| format!("failed to merge the manifests: {err}"))
 }
 
-/// How long after the time of the CUP the source subnet halted at the merged
-/// CUP is at the earliest: 6 minutes.
+/// The merged CUP is more than this long (6 minutes) after the time of the
+/// CUP the source subnet halted at.
 ///
 /// The source subnet accepted ingress messages expiring up to
 /// `MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR` (5 minutes and 30
@@ -252,10 +252,10 @@ pub(crate) fn merge(
 /// some slack) makes every such message expired by the time the destination
 /// subnet, which hosts the canisters of the source subnet after the merge,
 /// could execute it again.
-pub(crate) const MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP: Duration = Duration::from_secs(6 * 60);
+pub(crate) const MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP: Duration = Duration::from_secs(360);
 
 /// Checks that `merged_cup` is above the CUPs of the source and destination
-/// subnets, in height and in time, and at least
+/// subnets, in height and in time, and more than
 /// `MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP` after the CUP of the source subnet.
 pub(crate) fn check_merged_cup_above(
     merged_cup: &Cup,
@@ -279,9 +279,9 @@ pub(crate) fn check_merged_cup_above(
         ));
     }
     let min_delay = MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP;
-    if u128::from(merged_cup.time) < u128::from(source_cup.time) + min_delay.as_nanos() {
+    if u128::from(merged_cup.time) <= u128::from(source_cup.time) + min_delay.as_nanos() {
         return Err(format!(
-            "the merged CUP is at time {}, not at least {min_delay:?} after the time {} of the \
+            "the merged CUP is at time {}, not more than {min_delay:?} after the time {} of the \
              CUP of the source subnet, so ingress messages to the source subnet might not have \
              expired",
             merged_cup.time, source_cup.time

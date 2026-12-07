@@ -107,12 +107,6 @@ const NEW_DESTINATION_KEY_REGISTRY_VERSION: u64 = 105;
 /// which still fit into an ingress message to the NNS subnet (3.5 MB).
 const CHUNKED_CUP_CONTENTS_TRANSCRIPT_SIZE: usize = 2_500_000;
 
-/// How long after the CUP of the source subnet the merged CUP is at the
-/// earliest (6 minutes), so that every ingress message the source subnet
-/// accepted has expired. The merged CUP of `Submission::new` is exactly this
-/// long after the CUP of its source subnet.
-const MIN_MERGED_CUP_DELAY_NANOS: u64 = 6 * 60 * 1_000_000_000;
-
 fn private_key(seed: u8) -> PrivateKey {
     let mut bytes = [0; 32];
     bytes[31] = seed;
@@ -541,7 +535,9 @@ impl Submission {
             merged_cup: CupInfo {
                 subnet_id: destination_subnet_id,
                 height: 2_100,
-                time_nanos: 10 + MIN_MERGED_CUP_DELAY_NANOS,
+                // 1 ns more than 6 minutes after the CUP of the source
+                // subnet, the earliest the merged CUP can be.
+                time_nanos: 360_000_000_011,
                 registry_version: merged_registry_version,
                 state_hash: manifest_hash(&merged_manifest).to_vec(),
             },
@@ -1250,18 +1246,19 @@ fn rejects_invalid_merges() {
             "of the CUP of the source subnet",
         ),
         (
-            "a merged CUP less than 6 minutes after the CUP of the source subnet",
+            "a merged CUP exactly 6 minutes after the CUP of the source subnet",
             valid.clone().with(
                 Artifact::SourceCup,
                 cup(
                     &CupInfo {
-                        time_nanos: merged_cup.time_nanos - MIN_MERGED_CUP_DELAY_NANOS + 1,
+                        // Exactly 6 minutes before the merged CUP.
+                        time_nanos: 11,
                         ..source_cup.clone()
                     },
                     Some(&keys.source),
                 ),
             ),
-            "not at least 360s after the time 11 of the CUP of the source subnet",
+            "not more than 360s after the time 11 of the CUP of the source subnet",
         ),
         (
             "a merged CUP not after the CUP of the destination subnet",
@@ -1275,7 +1272,7 @@ fn rejects_invalid_merges() {
                     Some(&keys.destination),
                 ),
             ),
-            "not after the time 360000000010 of the CUP of the destination subnet",
+            "not after the time 360000000011 of the CUP of the destination subnet",
         ),
         (
             "a deletion registry version before the source subnet was deleted",

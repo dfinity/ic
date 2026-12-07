@@ -1,8 +1,11 @@
 //! Unit tests
 
 use crate::subnet_merging_canister::*;
+use crate::validation::MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP;
 use candid::Principal;
 use candid_parser::utils::{CandidSource, service_equal};
+use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT_AT_VALIDATOR};
+use std::time::Duration;
 
 #[test]
 fn test_implemented_interface_matches_declared_interface_exactly() {
@@ -18,14 +21,17 @@ fn test_implemented_interface_matches_declared_interface_exactly() {
     assert!(result.is_ok(), "{:?}\n\n", result.unwrap_err());
 }
 
-#[test]
-fn merged_cup_delay_exceeds_the_ingress_expiry_bound() {
-    use crate::validation::MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP;
-    use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT_AT_VALIDATOR};
+/// The slack of `MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP` over the latest
+/// expiry of an ingress message a subnet accepts, past the time of a block.
+const MERGED_CUP_DELAY_SLACK: Duration = Duration::from_secs(30);
 
-    // A subnet accepts no ingress message expiring later than this past the
-    // time of a block.
-    assert!(
-        MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP >= MAX_INGRESS_TTL + PERMITTED_DRIFT_AT_VALIDATOR
+#[test]
+fn merged_cup_delay_is_the_ingress_expiry_bound_plus_slack() {
+    // A subnet accepts no ingress message expiring later than
+    // `MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR` past the time of a
+    // block.
+    assert_eq!(
+        MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP,
+        MAX_INGRESS_TTL + PERMITTED_DRIFT_AT_VALIDATOR + MERGED_CUP_DELAY_SLACK
     );
 }
