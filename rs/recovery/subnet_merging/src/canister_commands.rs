@@ -1,0 +1,436 @@
+//! The commands uploading the artifacts of a subnet merge to the subnet merging
+//! canister (`rs/subnet_merging_canister`) and submitting the merge to it, so
+//! that the canister records the merge (see the README of the canister).
+//!
+//! Calls are signed with the key in a PEM file or with an HSM, selected by the
+//! same arguments as for `ic-admin`.
+
+use candid::{Decode, Encode, Principal};
+use clap::{Args, ValueEnum};
+use ic_agent::{
+    Agent, Identity, Signature,
+    agent::EnvelopeContent,
+    identity::{BasicIdentity, Delegation, Prime256v1Identity, Secp256k1Identity},
+};
+use ic_base_types::SubnetId;
+use ic_crypto_utils_threshold_sig_der::{parse_threshold_sig_key_from_pem_file, public_key_to_der};
+use ic_protobuf::types::v1 as pb;
+use ic_recovery::util::{block_on, subnet_id_from_str};
+use ic_state_manifest::{Manifest, encode_manifest};
+use ic_state_tool::commands::verify_manifest::parse_manifest;
+use ic_subnet_merging_canister::{AppendChunkArgs, Artifact, Merge, SubmitMergeArgs};
+use ic_sys::utility_command::UtilityCommand;
+use prost::Message;
+use slog::{Logger, info, warn};
+use url::Url;
+
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
+
+/// The size of the chunks artifacts are uploaded in, below the size limit of
+/// ingress messages.
+const CHUNK_SIZE: usize = 1 << 20;
+
+/// Where the subnet merging canister is, and what calls to it are signed with.
+#[derive(Clone, Debug, Args)]
+pub struct CanisterArgs {
+    /// The URL of an API boundary node, or of a replica on the subnet of the
+    /// subnet merging canister.
+    #[clap(long, default_value = "https://icp-api.io")]
+    pub url: Url,
+
+    /// The ID of the subnet merging canister.
+    #[clap(long)]
+    pub canister_id: Principal,
+
+    /// A PEM file holding the NNS public key that responses are verified
+    /// against. By default, the mainnet NNS public key is used.
+    #[clap(long)]
+    pub nns_public_key_pem_file: Option<PathBuf>,
+
+    /// A PEM file holding the secret key to sign calls with. Exactly one of
+    /// this and `--use-hsm` is required.
+    #[clap(long, required_unless_present = "use_hsm", conflicts_with = "use_hsm")]
+    pub secret_key_pem: Option<PathBuf>,
+
+    /// Sign calls with an HSM, through `pkcs11-tool`.
+    #[clap(long, requires_all = ["hsm_slot", "hsm_key_id", "hsm_pin"])]
+    pub use_hsm: bool,
+
+    /// The slot of the HSM key. Required if `--use-hsm` is set.
+    #[clap(long = "slot", requires = "use_hsm")]
+    pub hsm_slot: Option<String>,
+
+    /// The ID of the key on the HSM. Required if `--use-hsm` is set.
+    #[clap(long = "key-id", requires = "use_hsm")]
+    pub hsm_key_id: Option<String>,
+
+    /// The PIN unlocking the HSM. Required if `--use-hsm` is set.
+    #[clap(long = "pin", requires = "use_hsm")]
+    pub hsm_pin: Option<String>,
+}
+
+/// An artifact of a subnet merge, as named on the command line.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ArtifactArg {
+    SourceCup,
+    SourceManifest,
+    DestinationCup,
+    DestinationManifest,
+}
+
+impl From<ArtifactArg> for Artifact {
+    fn from(artifact: ArtifactArg) -> Self {
+        match artifact {
+            ArtifactArg::SourceCup => Artifact::SourceCup,
+            ArtifactArg::SourceManifest => Artifact::SourceManifest,
+            ArtifactArg::DestinationCup => Artifact::DestinationCup,
+            ArtifactArg::DestinationManifest => Artifact::DestinationManifest,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct UploadArtifactArgs {
+    #[clap(flatten)]
+    pub canister: CanisterArgs,
+
+    /// The artifact to upload.
+    #[clap(long, value_enum)]
+    pub artifact: ArtifactArg,
+
+    /// The file holding the artifact, as the `merge` command leaves it in its
+    /// recovery directory: for a CUP, the protobuf encoded CUP the subnet
+    /// halted at (`halting_cup_<subnet ID>.pb`); for a manifest, the manifest
+    /// of the state the subnet halted at, in the text format of `state-tool
+    /// manifest` (`<subnet ID>.manifest`).
+    #[clap(long)]
+    pub file: PathBuf,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct SubmitMergeCommandArgs {
+    #[clap(flatten)]
+    pub canister: CanisterArgs,
+
+    /// The ID of the subnet that was merged away and deleted.
+    #[clap(long, value_parser = subnet_id_from_str)]
+    pub source_subnet_id: SubnetId,
+
+    /// The ID of the subnet that was recovered from the merged state.
+    #[clap(long, value_parser = subnet_id_from_str)]
+    pub destination_subnet_id: SubnetId,
+
+    /// The registry version at which the destination subnet was recovered from
+    /// the merged state, i.e. at which its `catch_up_package_contents` registry
+    /// record was changed for the recovery.
+    #[clap(long)]
+    pub merged_registry_version: u64,
+
+    /// The registry version at which the source subnet was deleted.
+    #[clap(long)]
+    pub source_deletion_registry_version: u64,
+}
+
+/// Uploads an artifact to the subnet merging canister, in chunks.
+///
+/// If bytes of the artifact are staged already, e.g. by an earlier upload that
+/// failed midway, only the rest of the file is uploaded. If the staged bytes
+/// are not a prefix of the file, the canister rejects the merge on submission
+/// (`clear_staged` discards all staged artifacts).
+pub fn upload_artifact(args: UploadArtifactArgs, logger: &Logger) -> Result<(), String> {
+    let artifact = Artifact::from(args.artifact);
+    let bytes = read_artifact(artifact, &args.file)?;
+    let canister = CanisterClient::new(&args.canister)?;
+    info!(
+        logger,
+        "Uploading {artifact:?} ({} bytes, from {}) to the subnet merging canister {} as {}",
+        bytes.len(),
+        args.file.display(),
+        canister.canister_id,
+        canister.sender()?,
+    );
+
+    block_on(async {
+        let staged = canister.staged_size(artifact).await?;
+        if staged > bytes.len() {
+            return Err(format!(
+                "{staged} bytes of {artifact:?} are staged already, more than the {} bytes of {}",
+                bytes.len(),
+                args.file.display()
+            ));
+        }
+        if staged > 0 {
+            warn!(
+                logger,
+                "{staged} bytes of {artifact:?} are staged already, uploading only the rest of \
+                 the file"
+            );
+        }
+
+        for offset in (staged..bytes.len()).step_by(CHUNK_SIZE) {
+            let end = bytes.len().min(offset + CHUNK_SIZE);
+            let args = AppendChunkArgs {
+                artifact,
+                offset: offset as u64,
+                chunk: bytes[offset..end].to_vec(),
+            };
+            canister.update("append_chunk", encode(&args)?).await?;
+            info!(
+                logger,
+                "Uploaded {end} of {} bytes of {artifact:?}",
+                bytes.len()
+            );
+        }
+
+        let staged = canister.staged_size(artifact).await?;
+        if staged != bytes.len() {
+            return Err(format!(
+                "after the upload, {staged} bytes of {artifact:?} are staged instead of {}",
+                bytes.len()
+            ));
+        }
+        info!(logger, "{artifact:?} is staged");
+        Ok(())
+    })
+}
+
+/// Submits the merge whose artifacts are staged to the subnet merging canister,
+/// and logs the merge that the canister then records.
+pub fn submit_merge(args: SubmitMergeCommandArgs, logger: &Logger) -> Result<(), String> {
+    let canister = CanisterClient::new(&args.canister)?;
+    let submit_args = SubmitMergeArgs {
+        source_subnet_id: args.source_subnet_id.get().0,
+        destination_subnet_id: args.destination_subnet_id.get().0,
+        merged_registry_version: args.merged_registry_version,
+        source_deletion_registry_version: args.source_deletion_registry_version,
+    };
+    info!(
+        logger,
+        "Submitting the merge of subnet {} into subnet {} (merged registry version {}, source \
+         deletion registry version {}) to the subnet merging canister {} as {}",
+        args.source_subnet_id,
+        args.destination_subnet_id,
+        args.merged_registry_version,
+        args.source_deletion_registry_version,
+        canister.canister_id,
+        canister.sender()?,
+    );
+
+    block_on(async {
+        canister
+            .update("submit_merge", encode(&submit_args)?)
+            .await?;
+        let reply = canister
+            .query("get_merge", encode(&submit_args.source_subnet_id)?)
+            .await?;
+        let merge = Decode!(&reply, Option<Merge>)
+            .map_err(|err| format!("failed to decode the reply of get_merge: {err}"))?
+            .ok_or_else(|| {
+                format!(
+                    "the subnet merging canister accepted the merge, but holds no merge of \
+                     subnet {}",
+                    args.source_subnet_id
+                )
+            })?;
+        info!(
+            logger,
+            "The subnet merging canister recorded the merge: {merge:#?}"
+        );
+        Ok(())
+    })
+}
+
+/// Reads the artifact from `file`, encoded as the canister takes it.
+fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
+    match artifact {
+        Artifact::SourceCup | Artifact::DestinationCup => {
+            let bytes = std::fs::read(file)
+                .map_err(|err| format!("failed to read {}: {err}", file.display()))?;
+            pb::CatchUpPackage::decode(bytes.as_slice()).map_err(|err| {
+                format!(
+                    "{} does not hold a protobuf encoded CUP: {err}",
+                    file.display()
+                )
+            })?;
+            Ok(bytes)
+        }
+        Artifact::SourceManifest | Artifact::DestinationManifest => {
+            let reader = File::open(file)
+                .map_err(|err| format!("failed to open {}: {err}", file.display()))?;
+            let (version, file_table, chunk_table, _) = parse_manifest(reader)
+                .map_err(|err| format!("failed to parse the manifest {}: {err}", file.display()))?;
+            Ok(encode_manifest(&Manifest::new(
+                version,
+                file_table,
+                chunk_table,
+            )))
+        }
+    }
+}
+
+fn encode<T: candid::CandidType>(value: &T) -> Result<Vec<u8>, String> {
+    Encode!(value).map_err(|err| format!("failed to encode {}: {err}", std::any::type_name::<T>()))
+}
+
+/// Calls the subnet merging canister.
+struct CanisterClient {
+    agent: Agent,
+    canister_id: Principal,
+}
+
+impl CanisterClient {
+    fn new(args: &CanisterArgs) -> Result<Self, String> {
+        let agent = Agent::builder()
+            .with_url(args.url.as_str())
+            .with_boxed_identity(identity(args)?)
+            .build()
+            .map_err(|err| format!("failed to build an agent: {err}"))?;
+        // Without a root key, the agent verifies responses against the mainnet
+        // NNS public key.
+        if let Some(path) = &args.nns_public_key_pem_file {
+            let key = parse_threshold_sig_key_from_pem_file(path).map_err(|err| {
+                format!(
+                    "failed to read the NNS public key from {}: {err}",
+                    path.display()
+                )
+            })?;
+            agent.set_root_key(public_key_to_der(&key.into_bytes())?);
+        }
+        Ok(Self {
+            agent,
+            canister_id: args.canister_id,
+        })
+    }
+
+    fn sender(&self) -> Result<Principal, String> {
+        self.agent.get_principal()
+    }
+
+    async fn update(&self, method: &str, arg: Vec<u8>) -> Result<Vec<u8>, String> {
+        self.agent
+            .update(&self.canister_id, method)
+            .with_arg(arg)
+            .call_and_wait()
+            .await
+            .map_err(|err| format!("the call of {method} failed: {err}"))
+    }
+
+    async fn query(&self, method: &str, arg: Vec<u8>) -> Result<Vec<u8>, String> {
+        self.agent
+            .query(&self.canister_id, method)
+            .with_arg(arg)
+            .call()
+            .await
+            .map_err(|err| format!("the query of {method} failed: {err}"))
+    }
+
+    /// The number of bytes of `artifact` staged in the canister.
+    async fn staged_size(&self, artifact: Artifact) -> Result<usize, String> {
+        let reply = self.query("get_staged_sizes", encode(&())?).await?;
+        let sizes = Decode!(&reply, Vec<(Artifact, u64)>)
+            .map_err(|err| format!("failed to decode the reply of get_staged_sizes: {err}"))?;
+        Ok(sizes
+            .into_iter()
+            .find(|(staged, _)| *staged == artifact)
+            .map_or(0, |(_, size)| size as usize))
+    }
+}
+
+/// The identity that calls are signed with.
+fn identity(args: &CanisterArgs) -> Result<Box<dyn Identity>, String> {
+    if args.use_hsm {
+        let required = |value: &Option<String>, arg: &str| {
+            value
+                .clone()
+                .ok_or_else(|| format!("{arg} is required if --use-hsm is set"))
+        };
+        return Ok(Box::new(HsmIdentity::new(
+            required(&args.hsm_slot, "--slot")?,
+            required(&args.hsm_key_id, "--key-id")?,
+            required(&args.hsm_pin, "--pin")?,
+        )?));
+    }
+    let path = args
+        .secret_key_pem
+        .as_ref()
+        .ok_or("either --secret-key-pem or --use-hsm is required")?;
+    let pem =
+        std::fs::read(path).map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    if let Ok(identity) = Secp256k1Identity::from_pem(&pem) {
+        return Ok(Box::new(identity));
+    }
+    if let Ok(identity) = Prime256v1Identity::from_pem(&pem) {
+        return Ok(Box::new(identity));
+    }
+    BasicIdentity::from_pem(&pem)
+        .map(|identity| Box::new(identity) as Box<dyn Identity>)
+        .map_err(|err| {
+            format!(
+                "{} holds no secp256k1, prime256v1 or Ed25519 secret key: {err}",
+                path.display()
+            )
+        })
+}
+
+/// An identity whose key is on an HSM, which signs through `pkcs11-tool` like
+/// `ic-admin --use-hsm` does.
+struct HsmIdentity {
+    slot: String,
+    key_id: String,
+    pin: String,
+    /// The DER encoded public key.
+    public_key: Vec<u8>,
+}
+
+impl HsmIdentity {
+    fn new(slot: String, key_id: String, pin: String) -> Result<Self, String> {
+        let public_key = UtilityCommand::read_public_key(Some(&slot), Some(&key_id))
+            .execute()
+            .map_err(|err| format!("failed to read the public key from the HSM: {err}"))?;
+        Ok(Self {
+            slot,
+            key_id,
+            pin,
+            public_key,
+        })
+    }
+}
+
+impl Identity for HsmIdentity {
+    fn sender(&self) -> Result<Principal, String> {
+        Ok(Principal::self_authenticating(&self.public_key))
+    }
+
+    fn public_key(&self) -> Option<Vec<u8>> {
+        Some(self.public_key.clone())
+    }
+
+    fn sign(&self, content: &EnvelopeContent) -> Result<Signature, String> {
+        self.sign_arbitrary(&content.to_request_id().signable())
+    }
+
+    fn sign_delegation(&self, content: &Delegation) -> Result<Signature, String> {
+        self.sign_arbitrary(&content.signable())
+    }
+
+    /// Signs the SHA-256 hash of `content` with ECDSA, yielding the signature
+    /// in the 64 byte encoding that the IC takes.
+    fn sign_arbitrary(&self, content: &[u8]) -> Result<Signature, String> {
+        let signature = UtilityCommand::sign_message(
+            content.to_vec(),
+            Some(&self.slot),
+            Some(&self.pin),
+            Some(&self.key_id),
+        )
+        .execute()
+        .map_err(|err| format!("failed to sign with the HSM: {err}"))?;
+        Ok(Signature {
+            public_key: self.public_key(),
+            signature: Some(signature),
+            delegations: None,
+        })
+    }
+}

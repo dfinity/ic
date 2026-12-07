@@ -1,8 +1,11 @@
 use clap::Parser;
 use ic_recovery::{NeuronArgs, RecoveryArgs, cli, util};
-use ic_subnet_merging::subnet_merging::{SubnetMerging, SubnetMergingArgs};
+use ic_subnet_merging::{
+    canister_commands::{self, SubmitMergeCommandArgs, UploadArtifactArgs},
+    subnet_merging::{SubnetMerging, SubnetMergingArgs},
+};
 use ic_types::ReplicaVersion;
-use slog::{Logger, info, warn};
+use slog::{Logger, error, info, warn};
 use url::Url;
 
 use std::path::PathBuf;
@@ -47,6 +50,14 @@ struct MergeArgs {
 enum Subcommand {
     /// Perform Subnet Merging
     Merge(MergeArgs),
+    /// Upload an artifact of a merge, as the `merge` command leaves it in its
+    /// recovery directory, to the subnet merging canister. Run once per
+    /// artifact.
+    UploadArtifact(UploadArtifactArgs),
+    /// Submit a merge, whose artifacts are uploaded, to the subnet merging
+    /// canister, which records the merge if the artifacts and the registry
+    /// show that the destination subnet was recovered from the merged state.
+    SubmitMerge(SubmitMergeCommandArgs),
 }
 
 #[derive(Parser)]
@@ -120,7 +131,22 @@ fn main() {
 
     let logger = util::make_logger();
 
-    match args.subcommand {
-        Subcommand::Merge(merge_args) => do_merge(merge_args, logger),
+    let result = match args.subcommand {
+        Subcommand::Merge(merge_args) => {
+            do_merge(merge_args, logger.clone());
+            Ok(())
+        }
+        Subcommand::UploadArtifact(upload_args) => {
+            canister_commands::upload_artifact(upload_args, &logger)
+        }
+        Subcommand::SubmitMerge(submit_args) => {
+            canister_commands::submit_merge(submit_args, &logger)
+        }
+    };
+    if let Err(err) = result {
+        error!(logger, "{err}");
+        // Dropping the last handle on the logger flushes its log messages.
+        drop(logger);
+        std::process::exit(1);
     }
 }

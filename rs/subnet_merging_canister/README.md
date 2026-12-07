@@ -49,6 +49,11 @@ cannot append a chunk twice. `get_staged_sizes` returns the number of bytes
 staged per artifact and `clear_staged` discards all staged artifacts. Staged
 artifacts are kept on the heap and discarded by upgrades of the canister.
 
+The subnet merging tool (`rs/recovery/subnet_merging`) uploads the artifacts
+that its `merge` command leaves in its recovery directory, one per invocation of
+its `upload-artifact` command, and submits the merge with its `submit-merge`
+command. Both sign their calls with a key in a PEM file or with an HSM.
+
 Once the NNS has recovered the destination subnet from the merged state and
 deleted the source subnet, a whitelisted principal calls `submit_merge`, which
 takes the staged artifacts with `source_subnet_id`, `destination_subnet_id`, `merged_registry_version` (the
