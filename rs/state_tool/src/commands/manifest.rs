@@ -59,10 +59,14 @@ pub fn persisted_manifest(state_root: &Path, height: Height) -> Result<String, S
 }
 
 /// Whether the state at `state_root` (an `ic_state` directory) holds a
-/// persisted manifest of the checkpoint at `height`: in the checkpoint's own
-/// manifest file (see `StateLayout::manifest_file`) or, as earlier releases
-/// persisted the manifests of all checkpoints, in `states_metadata.pbuf`.
-/// Missing files hold no manifest.
+/// persisted manifest of the checkpoint at `height`: in `states_metadata.pbuf`,
+/// where earlier releases persisted the manifests of all checkpoints, if there
+/// is one; otherwise in the checkpoint's own manifest file (see
+/// `StateLayout::manifest_file`). Missing files hold no manifest.
+///
+/// As at the state manager's startup, `states_metadata.pbuf` takes precedence:
+/// an earlier release ran and may have re-created checkpoints whose manifest
+/// files, left by a later release, then describe the earlier checkpoints.
 ///
 /// The state manager persists the manifest of a checkpoint only some time after
 /// the checkpoint is verified, so a verified checkpoint may have no persisted
@@ -82,15 +86,18 @@ fn find_persisted_manifest(
         state_root.to_path_buf(),
         &MetricsRegistry::new(),
     );
-    if let Some(manifest) = read_proto::<pb::StateMetadata>(&layout.manifest_file(height))?
-        .and_then(|metadata| metadata.manifest)
+    if let Some(mut states_metadata) = read_proto::<pb::StatesMetadata>(&layout.states_metadata())?
     {
-        return Ok(Some(manifest));
+        return Ok(states_metadata
+            .by_height
+            .remove(&height.get())
+            .and_then(|metadata| metadata.manifest));
     }
 
-    Ok(read_proto::<pb::StatesMetadata>(&layout.states_metadata())?
-        .and_then(|mut metadata| metadata.by_height.remove(&height.get()))
-        .and_then(|metadata| metadata.manifest))
+    Ok(
+        read_proto::<pb::StateMetadata>(&layout.manifest_file(height))?
+            .and_then(|metadata| metadata.manifest),
+    )
 }
 
 /// Decodes the protobuf message in the file at `path`, or returns `None` if
@@ -153,41 +160,55 @@ mod tests {
     }
 
     #[test]
-    fn manifest_persisted_by_an_earlier_release_is_read_from_the_states_metadata() {
+    fn states_metadata_of_an_earlier_release_takes_precedence() {
         let env = StateMachineBuilder::new().build();
-        env.checkpointed_tick();
-        env.state_manager.flush_tip_channel();
-        let state_layout = env.state_manager.state_layout();
-        let height = Height::new(1);
-        let manifest = read_proto::<pb::StateMetadata>(&state_layout.manifest_file(height))
-            .unwrap()
-            .unwrap()
-            .manifest
-            .unwrap();
+        let persisted = |height| {
+            env.checkpointed_tick();
+            env.state_manager.flush_tip_channel();
+            let layout = env.state_manager.state_layout();
+            read_proto::<pb::StateMetadata>(&layout.manifest_file(Height::new(height)))
+                .unwrap()
+                .unwrap()
+        };
+        let first = persisted(1);
+        let second = persisted(2);
+        let render = |metadata: &pb::StateMetadata| {
+            format_manifest(&Manifest::try_from(metadata.manifest.clone().unwrap()).unwrap())
+        };
 
+        // The manifest file of the checkpoint at height 1, as this release
+        // leaves it.
         let tmp = tempfile::TempDir::new().unwrap();
-        let earlier =
+        let layout =
             StateLayout::new_no_init(no_op_logger(), tmp.path().into(), &MetricsRegistry::new());
-        // An entry without a manifest, as for a checkpoint whose manifest was
-        // still being computed.
+        std::fs::create_dir_all(layout.manifests()).unwrap();
+        std::fs::write(layout.manifest_file(Height::new(1)), first.encode_to_vec()).unwrap();
+        assert_eq!(
+            persisted_manifest(tmp.path(), Height::new(1)).unwrap(),
+            render(&first)
+        );
+
+        // An earlier release ran, and its states metadata holds no manifest at
+        // that height: neither without an entry, nor with an entry whose
+        // manifest it is still computing.
         let mut states_metadata = pb::StatesMetadata::default();
+        std::fs::write(layout.states_metadata(), states_metadata.encode_to_vec()).unwrap();
+        assert!(!has_persisted_manifest(tmp.path(), Height::new(1)).unwrap());
         states_metadata
             .by_height
-            .insert(height.get(), pb::StateMetadata { manifest: None });
-        std::fs::write(earlier.states_metadata(), states_metadata.encode_to_vec()).unwrap();
-        assert!(!has_persisted_manifest(tmp.path(), height).unwrap());
+            .insert(1, pb::StateMetadata { manifest: None });
+        std::fs::write(layout.states_metadata(), states_metadata.encode_to_vec()).unwrap();
+        assert!(!has_persisted_manifest(tmp.path(), Height::new(1)).unwrap());
 
-        states_metadata.by_height.insert(
-            height.get(),
-            pb::StateMetadata {
-                manifest: Some(manifest),
-            },
-        );
-        std::fs::write(earlier.states_metadata(), states_metadata.encode_to_vec()).unwrap();
-        assert!(has_persisted_manifest(tmp.path(), height).unwrap());
+        // The manifest of the checkpoint it re-created at that height (here,
+        // the one at height 2) is read, not the manifest file.
+        states_metadata.by_height.insert(1, second.clone());
+        std::fs::write(layout.states_metadata(), states_metadata.encode_to_vec()).unwrap();
+        assert!(has_persisted_manifest(tmp.path(), Height::new(1)).unwrap());
         assert_eq!(
-            persisted_manifest(tmp.path(), height).unwrap(),
-            persisted_manifest(state_layout.raw_path(), height).unwrap()
+            persisted_manifest(tmp.path(), Height::new(1)).unwrap(),
+            render(&second)
         );
+        assert_ne!(render(&first), render(&second));
     }
 }
