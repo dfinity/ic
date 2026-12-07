@@ -2236,7 +2236,7 @@ fn record_stalled_icp_burn(
         );
         if let Some(clobbered) = clobbered {
             print(format!(
-                "[cycles] WARNING: overwrote existing pending burn at block index \
+                "[cycles] WARNING: overwrote existing stalled ICP burn at block index \
                  {source_block_index}: {clobbered:?}"
             ));
         }
@@ -2267,7 +2267,9 @@ async fn burn_or_record_stalled_icp(
     }
 }
 
-/// Returns right away if another call is already in progress.
+/// Returns right away if another call is already in progress. This runs from
+/// heartbeat, so a new call can start while an earlier one is still awaiting
+/// the ledger, and the two could burn the same entry twice.
 async fn retry_stalled_icp_burns() {
     let Ok(_guard) = ic_nervous_system_lock::acquire(&STALLED_ICP_BURNS_IN_PROGRESS, ()) else {
         return;
