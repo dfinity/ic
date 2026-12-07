@@ -87,7 +87,7 @@ Runbook::
    contexts (the `install_code` calls that are executing). The remaining three
    terms are expected to hold and are only logged; `VIOLATED_CONDITIONS` says
    why.
-8. Execute an update call on every `U12_i` that burns `BURN_INSTRUCTIONS`
+8. Execute an update call on every `U12_i` that burns `burn_instructions()`
    instructions, i.e. that executes over many rounds, and wait until each of
    these calls has been `processing`, i.e. has started executing (a call `S`
    already finished, with an error for exceeding the instruction limit, has
@@ -236,7 +236,9 @@ use anyhow::{Result, anyhow, bail};
 use candid::Principal;
 use ic_agent::agent::{RejectCode, RejectResponse, RequestStatusResponse};
 use ic_agent::{Agent, AgentError, RequestId};
+use ic_config::subnet_config::SchedulerConfig;
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
+use ic_error_types::ErrorCode;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::{
     CHECKPOINTS, IC_STATE, RECOVERY_DIRECTORY_NAME, RecoveryArgs, get_node_metrics,
@@ -269,7 +271,7 @@ use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
     UniversalCanister, assert_create_agent, create_canister, set_controller,
 };
-use ic_types::{Height, PrincipalId, RegistryVersion, consensus::HasHeight};
+use ic_types::{Height, NumInstructions, PrincipalId, RegistryVersion, consensus::HasHeight};
 use ic_universal_canister::management::InstallMode;
 use ic_universal_canister::{
     CallInterface, PayloadBuilder, call_args, get_universal_canister_wasm, management, wasm,
@@ -295,8 +297,7 @@ const LABEL_INSTALL_CODE: &str = "install_code";
 /// cross-subnet calls by then.
 const MIN_LOOP_ITERATIONS: u64 = 3;
 
-/// One billion, the unit `INIT_INSTRUCTIONS` and `BURN_INSTRUCTIONS` are
-/// expressed in.
+/// One billion, the unit `INIT_INSTRUCTIONS` is expressed in.
 const B: u64 = 1_000_000_000;
 
 /// The names of the canisters `U1` installs code on.
@@ -321,16 +322,6 @@ const INIT_INSTRUCTIONS: u64 = 295 * B;
 /// share the few execution cores of `S`, executing all of them takes well past
 /// the time `S` starts cooling down, which follows right after step 8.
 const BURN_MESSAGES: usize = 100;
-
-/// Instructions each update call on a `U12_i` burns. This is the instruction limit
-/// of an update call on an Application subnet (`MAX_INSTRUCTIONS_PER_MESSAGE` =
-/// 40B in `rs/config/src/subnet_config.rs`), so every call runs for as long as
-/// an update call can, and ends in an error as it runs out of instructions.
-/// That is fine: the test only checks that the call finishes.
-const BURN_INSTRUCTIONS: u64 = 40 * B;
-/// The error code of a message execution exceeding the instruction limit, which
-/// a call burning `BURN_INSTRUCTIONS` fails with.
-const INSTRUCTION_LIMIT_ERROR_CODE: &str = "IC0522";
 
 /// The global data value that would end the endless loops of `U3`, `U5`, `U7`,
 /// `U9` and `U11`. The test never sets it, so those loops never end.
@@ -411,8 +402,8 @@ const LOOPS_RESUMED_TIMEOUT: Duration = Duration::from_secs(180);
 /// (step 25). By the time it is waited for, `D` executes again (the call loops
 /// of `UDS` and `UOS` advance). An aborted execution starts over from the
 /// beginning, and the scheduler keeps one long execution going until it
-/// finishes, i.e. for about 20 rounds (`BURN_INSTRUCTIONS` at 2B instructions
-/// per round); the rest is slack.
+/// finishes, i.e. for about 20 rounds (`burn_instructions()`, 40B, at 2B
+/// instructions per round); the rest is slack.
 const ABORTED_EXECUTION_FINISHED_TIMEOUT: Duration = Duration::from_millis(120 * ROUND_MILLIS);
 
 /// How long the loops of `UDS` and `UOS` are observed to be stalled (step 11).
@@ -1629,8 +1620,7 @@ async fn check_executions_paused(
                 paused.insert(message.message_id);
             }
             RequestStatusResponse::Unknown => match seen_rejects.get(&message.message_id) {
-                Some(reject)
-                    if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) => {}
+                Some(reject) if is_instruction_limit_reject(reject) => {}
                 Some(reject) => panic!(
                     "S rejected {}'s ingress message {} with {reject:?} rather than for \
                      exceeding the instruction limit",
@@ -1705,7 +1695,7 @@ async fn check_aborted_executions_finished(
                 match status {
                     RequestStatusResponse::Processing => {}
                     RequestStatusResponse::Rejected(ref reject)
-                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) =>
+                        if is_instruction_limit_reject(reject) =>
                     {
                         finished.get_or_insert((message.name.as_str(), status));
                     }
@@ -1766,8 +1756,9 @@ async fn start_burn_messages(
     let logger = &context.logger;
     info!(
         logger,
-        "Step 8: Executing an update call burning {BURN_INSTRUCTIONS} instructions on each of \
-         the {BURN_MESSAGES} U12_i"
+        "Step 8: Executing an update call burning {} instructions on each of the \
+         {BURN_MESSAGES} U12_i",
+        burn_instructions()
     );
     // Submitted concurrently, as a submission only returns once the call
     // finishes or the replica stops waiting for it to, after several seconds.
@@ -1834,7 +1825,7 @@ async fn start_burn_messages(
                 match status {
                     RequestStatusResponse::Processing => {}
                     RequestStatusResponse::Rejected(reject)
-                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) =>
+                        if is_instruction_limit_reject(&reject) =>
                     {
                         seen_rejects
                             .lock()
@@ -2111,12 +2102,27 @@ fn endless_loop_call(callee: Principal) -> Vec<u8> {
 }
 
 /// The payload of the update calls on the `U12_i` of step 8: burn
-/// `BURN_INSTRUCTIONS` instructions, then reply.
+/// `burn_instructions()` instructions, then reply.
 fn burn_payload() -> Vec<u8> {
     wasm()
-        .instruction_counter_is_at_least(BURN_INSTRUCTIONS)
+        .instruction_counter_is_at_least(burn_instructions().get())
         .reply()
         .build()
+}
+
+/// Instructions each update call on a `U12_i` burns: the instruction limit of an
+/// update call on an Application subnet, so every call runs for as long as an
+/// update call can, and ends in an error as it runs out of instructions (see
+/// `is_instruction_limit_reject`). That is fine: the test only checks that the
+/// call finishes.
+fn burn_instructions() -> NumInstructions {
+    SchedulerConfig::application_subnet().max_instructions_per_message
+}
+
+/// Whether `reject` is the one of a call that exceeded the instruction limit,
+/// which every call burning `burn_instructions()` is.
+fn is_instruction_limit_reject(reject: &RejectResponse) -> bool {
+    reject.error_code == Some(ErrorCode::CanisterInstructionLimitExceeded.to_string())
 }
 
 /// The payload of the update call on `U1`: one management canister

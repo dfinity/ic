@@ -1720,14 +1720,19 @@ impl ReplicatedState {
                         )
                         | CanisterMessageOrTask::Task(_) => None,
                     },
+                    // In-progress `install_code` calls are subnet call contexts, which
+                    // cooling down rules out (see above).
+                    Some(
+                        ExecutionTask::PausedInstallCode(_)
+                        | ExecutionTask::AbortedInstallCode { .. },
+                    ) => None,
+                    // Never held as a paused or aborted task.
                     Some(
                         ExecutionTask::Heartbeat
                         | ExecutionTask::GlobalTimer
-                        | ExecutionTask::OnLowWasmMemory
-                        | ExecutionTask::PausedInstallCode(_)
-                        | ExecutionTask::AbortedInstallCode { .. },
-                    )
-                    | None => None,
+                        | ExecutionTask::OnLowWasmMemory,
+                    ) => None,
+                    None => None,
                 };
                 open_call_contexts
                     .chain(long_execution)

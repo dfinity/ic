@@ -1713,7 +1713,8 @@ fn after_merge() {
         )
     }
 
-    // Makes an aborted execution of the given input.
+    // Makes an aborted execution of the given input. `after_merge()` does not look
+    // at the prepaid execution cycles, so any amount will do.
     fn aborted_execution(input: CanisterMessage) -> ExecutionTask {
         ExecutionTask::AbortedExecution {
             input: CanisterMessageOrTask::Message(input),
