@@ -61,6 +61,9 @@ impl StateMachineImpl {
     /// Runs a special round during which the state is split (and no messages are
     /// inducted, executed or routed).
     ///
+    /// The network topology and own subnet info are read from the registry a second
+    /// time, according to `new_subnet_id`.
+    ///
     /// Retains the canisters mapped to `new_subnet_id` in the routing table.
     /// Validates that all other canisters are mapped to and will be retained by
     /// `other_subnet_id`.
@@ -68,9 +71,6 @@ impl StateMachineImpl {
     /// Shapshots and ingress messages are split accordingly. Streams, refunds and
     /// subnet queues are preserved on *subnet A* only (i.e., the one retaining the
     /// original `own_subnet_id`).
-    ///
-    /// The network topology and own subnet info are those read from the registry at
-    /// `registry_version` for `new_subnet_id`.
     fn online_split(
         &self,
         mut state: ReplicatedState,
@@ -78,11 +78,8 @@ impl StateMachineImpl {
         other_subnet_id: SubnetId,
         registry_version: RegistryVersion,
     ) -> ReplicatedState {
-        // The split state belongs to `new_subnet_id`, so it must hold the registry
-        // records of that subnet, not those of the subnet being split. E.g. the
-        // certified state tree lists the public keys of the subnet's own nodes, which
-        // clients use to verify the signatures on query responses. (The split itself
-        // only relies on the routing table, which is the same for all subnets.)
+        // The registry was just read with the old subnet ID. Re-read it with the
+        // new subnet ID, and re-apply the network topology and own subnet info.
         let (network_topology, own_subnet_info, _) = self
             .registry_reader
             .read_registry(registry_version, new_subnet_id);
