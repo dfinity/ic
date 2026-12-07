@@ -1,7 +1,9 @@
-mod builder;
-pub mod hash;
-pub mod merge;
 pub mod split;
+
+pub use ic_state_manifest::{
+    ManifestValidationError, build_meta_manifest, hash, manifest_hash, merge, validate_manifest,
+    validate_manifest_internal_consistency, validate_meta_manifest,
+};
 
 #[cfg(test)]
 mod tests {
@@ -14,21 +16,19 @@ use crate::{
     CRITICAL_ERROR_REUSED_CHUNK_HASH, CheckpointError, LABEL_VALUE_HASHED,
     LABEL_VALUE_HASHED_AND_COMPARED, LABEL_VALUE_REUSED, ManifestMetrics,
     NUMBER_OF_CHECKPOINT_THREADS,
-    manifest::hash::{meta_manifest_hasher, sub_manifest_hasher},
     state_sync::types::{
         ChunkInfo, DEFAULT_CHUNK_SIZE, FILE_CHUNK_ID_OFFSET, FILE_GROUP_CHUNK_ID_OFFSET,
-        FileGroupChunks, FileInfo, MAX_SUPPORTED_STATE_SYNC_VERSION, Manifest, MetaManifest,
-        encode_manifest,
+        FileGroupChunks, FileInfo, Manifest, MetaManifest, encode_manifest,
     },
 };
-use hash::{ManifestHash, chunk_hasher, file_hasher, manifest_hasher};
-use ic_crypto_sha2::Sha256;
+use hash::{ManifestHash, chunk_hasher, file_hasher, sub_manifest_hasher};
 use ic_logger::{ReplicaLogger, error, fatal, replica_logger::no_op_logger};
 use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
     BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, QUEUES_FILE, ReadOnly, SNAPSHOT_FILE,
     STATE_SYNC_CHECKPOINT_MARKER, UNVERIFIED_CHECKPOINT_MARKER, WASM_FILE,
 };
+use ic_state_manifest::{manifest_hash_v1, meta_manifest_hash, write_chunk_hash};
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash, state_sync::StateSyncVersion};
 use ic_utils::thread::parallel_map;
 use rand::{RngExt, SeedableRng};
@@ -42,10 +42,15 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// When computing a manifest, we recompute the hash of every
-/// `REHASH_EVERY_NTH_CHUNK` chunk, even if we know it to be unchanged and
-/// have a hash computed earlier by this replica process.
-const REHASH_EVERY_NTH_CHUNK: u64 = 10;
+/// The rehash after each manifest computed from the previous one (see
+/// `rehash_window`) recomputes the hashes of 1 / `REHASH_FRACTION` of the
+/// state's bytes, but at most `MAX_REHASH_BYTES`: below that cap, each byte's
+/// hash is checked at least every `REHASH_FRACTION` checkpoints on average.
+const REHASH_FRACTION: u64 = 10;
+
+/// The most bytes the rehash reads, bounding its time for large states: about
+/// 25 s of reads at the 6 GB/s measured on a node under heavy load.
+const MAX_REHASH_BYTES: u64 = 150_000_000_000;
 
 /// Chunks of a file are hashed in spans of up to this many consecutive chunks
 /// (256 MiB at the default chunk size): the units of work the threads take,
@@ -82,63 +87,6 @@ fn max_file_size_to_group(version: StateSyncVersion) -> u32 {
         StateSyncVersion::V4 => MAX_FILE_SIZE_TO_GROUP_V4,
     }
 }
-
-#[derive(Eq, PartialEq, Debug)]
-pub enum ManifestValidationError {
-    InvalidRootHash {
-        expected_hash: Vec<u8>,
-        actual_hash: Vec<u8>,
-    },
-    InvalidFileHash {
-        relative_path: PathBuf,
-        expected_hash: Vec<u8>,
-        actual_hash: Vec<u8>,
-    },
-    UnsupportedManifestVersion {
-        manifest_version: StateSyncVersion,
-        max_supported_version: StateSyncVersion,
-    },
-    InconsistentManifest {
-        reason: String,
-    },
-}
-
-impl fmt::Display for ManifestValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidRootHash {
-                expected_hash,
-                actual_hash,
-            } => write!(
-                f,
-                "manifest root hash mismatch, expected {}, got {}",
-                hex::encode(&expected_hash[..]),
-                hex::encode(&actual_hash[..])
-            ),
-            Self::InvalidFileHash {
-                relative_path,
-                expected_hash,
-                actual_hash,
-            } => write!(
-                f,
-                "file {} hash mismatch, expected {}, got {}",
-                relative_path.display(),
-                hex::encode(&expected_hash[..]),
-                hex::encode(&actual_hash[..])
-            ),
-            Self::UnsupportedManifestVersion {
-                manifest_version,
-                max_supported_version,
-            } => write!(
-                f,
-                "manifest version {manifest_version} not supported, maximum supported version {max_supported_version}",
-            ),
-            Self::InconsistentManifest { reason } => write!(f, "inconsistent manifest: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for ManifestValidationError {}
 
 #[derive(Eq, PartialEq, Debug)]
 pub enum ChunkValidationError {
@@ -341,16 +289,6 @@ pub(crate) fn build_file_group_chunks(manifest: &Manifest) -> FileGroupChunks {
     FileGroupChunks::new(file_group_chunks)
 }
 
-fn write_chunk_hash(hasher: &mut Sha256, chunk_info: &ChunkInfo, version: StateSyncVersion) {
-    // Starting with `V3`, no longer include file index in chunk/file hash.
-    if version < StateSyncVersion::V3 {
-        chunk_info.file_index.update_hash(hasher);
-    }
-    chunk_info.size_bytes.update_hash(hasher);
-    chunk_info.offset.update_hash(hasher);
-    chunk_info.hash.update_hash(hasher);
-}
-
 /// Returns the number of chunks of size `max_chunk_size` required to cover a
 /// file of size `size_bytes`.
 fn count_chunks(size_bytes: u64, max_chunk_size: u32) -> usize {
@@ -371,7 +309,7 @@ fn uses_chunk_size(manifest: &Manifest, max_chunk_size: u32) -> bool {
 const DIRECT_IO_ALIGN: usize = 4096;
 
 // The chunks of the manifests computed in production can be read with
-// `O_DIRECT` (see `build_chunk_table_parallel`).
+// `O_DIRECT` (see `compute_manifest`).
 const _: () = assert!((DEFAULT_CHUNK_SIZE as usize).is_multiple_of(DIRECT_IO_ALIGN));
 
 /// A `DIRECT_IO_ALIGN`-aligned block of an `AlignedBuffer`.
@@ -415,43 +353,17 @@ impl AlignedBuffer {
 /// Computes file_table and chunk_table of a manifest using a parallel algorithm.
 /// All the parallel work is spawned in the specified thread pool.
 ///
-/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN`: most
-/// chunks are read with `O_DIRECT` (see `read_chunk`).
+/// The chunks' offsets must be multiples of `DIRECT_IO_ALIGN`: most chunks are
+/// read with `O_DIRECT` (see `read_chunk`).
 fn build_chunk_table_parallel(
     thread_pool: &mut scoped_threadpool::Pool,
     metrics: &ManifestMetrics,
     log: &ReplicaLogger,
     root: &Path,
     files: Vec<FileWithSize>,
-    max_chunk_size: u32,
-    chunk_actions: Vec<ChunkAction>,
+    mut chunks: Vec<ChunkToHash>,
     version: StateSyncVersion,
 ) -> (Vec<FileInfo>, Vec<ChunkInfo>) {
-    assert!(
-        (max_chunk_size as usize).is_multiple_of(DIRECT_IO_ALIGN),
-        "chunk size {max_chunk_size} isn't a multiple of {DIRECT_IO_ALIGN}"
-    );
-    // Build a chunk table and file table filled with blank hashes.
-    let mut chunk_table: Vec<ChunkInfo> = {
-        let mut chunks = Vec::with_capacity(chunk_actions.len());
-        for (file_index, FileWithSize(_, size_bytes)) in files.iter().enumerate() {
-            let n = count_chunks(*size_bytes, max_chunk_size);
-            for i in 0..n {
-                let offset = i as u64 * max_chunk_size as u64;
-                let size_bytes = (size_bytes - offset).min(max_chunk_size as u64) as u32;
-                chunks.push(ChunkInfo {
-                    file_index: file_index as u32,
-                    offset,
-                    size_bytes,
-                    hash: [0; 32],
-                });
-            }
-        }
-        chunks
-    };
-
-    assert_eq!(chunk_table.len(), chunk_actions.len());
-
     let mut file_table: Vec<FileInfo> = files
         .into_iter()
         .map(|FileWithSize(relative_path, size_bytes)| FileInfo {
@@ -460,17 +372,12 @@ fn build_chunk_table_parallel(
             hash: [0; 32],
         })
         .collect();
+    let buffer_size = chunks
+        .iter()
+        .map(|chunk| chunk.info.size_bytes as usize)
+        .max()
+        .unwrap_or(0);
 
-    let mut chunks: Vec<ChunkToHash> = chunk_table
-        .iter_mut()
-        .zip(&chunk_actions)
-        .enumerate()
-        .map(|(index, (info, action))| ChunkToHash {
-            index,
-            info,
-            action,
-        })
-        .collect();
     // Spans are queued round-robin across files (every file's first span, then
     // every file's second span, and so on), so that concurrent tasks rarely read
     // the same file. Sorting them by offset does that, as every file's n-th span
@@ -492,7 +399,7 @@ fn build_chunk_table_parallel(
         for _ in 0..tasks {
             let spans = &spans;
             scope.execute(move || {
-                let mut buffer = AlignedBuffer::with_capacity(max_chunk_size as usize);
+                let mut buffer = AlignedBuffer::with_capacity(buffer_size);
                 loop {
                     // Not in a `while let`, which would hold the lock while hashing.
                     let next = spans.lock().unwrap().next();
@@ -504,6 +411,11 @@ fn build_chunk_table_parallel(
             });
         }
     });
+
+    // Not `collect`ed from `chunks.into_iter()`, which would keep the larger
+    // allocation of `chunks` for as long as the manifest is kept.
+    let mut chunk_table = Vec::with_capacity(chunks.len());
+    chunk_table.extend(chunks.into_iter().map(|chunk| chunk.info));
 
     // After we computed all the chunk hashes, we can finally compute file hashes.
     for (file_index, file_info) in file_table.iter_mut().enumerate() {
@@ -519,12 +431,14 @@ fn build_chunk_table_parallel(
     (file_table, chunk_table)
 }
 
-/// A chunk to hash: its index in the chunk table, its entry there, and what to
+/// A chunk of the manifest being computed: its index in the chunk table, its
+/// entry there (with a blank hash until it is computed or reused), and what to
 /// do with it.
-struct ChunkToHash<'a> {
+#[derive(Clone)]
+struct ChunkToHash {
     index: usize,
-    info: &'a mut ChunkInfo,
-    action: &'a ChunkAction,
+    info: ChunkInfo,
+    action: ChunkAction,
 }
 
 /// Sets the hashes of `span`, consecutive chunks of the file at `file_path`, as
@@ -554,7 +468,7 @@ fn hash_span(
             hasher.finish()
         };
 
-        chunk.info.hash = match chunk.action {
+        chunk.info.hash = match &chunk.action {
             ChunkAction::Recompute => {
                 metrics
                     .chunk_bytes
@@ -654,107 +568,89 @@ fn build_chunk_table_sequential(
     log: &ReplicaLogger,
     root: &Path,
     files: Vec<FileWithSize>,
-    max_chunk_size: u32,
-    chunk_actions: Vec<ChunkAction>,
+    chunks: Vec<ChunkToHash>,
     version: StateSyncVersion,
 ) -> (Vec<FileInfo>, Vec<ChunkInfo>) {
-    let mut chunk_table = Vec::new();
-    let mut file_table = Vec::new();
-    let mut chunk_index: usize = 0;
+    let mut chunk_table = Vec::with_capacity(chunks.len());
+    let mut file_table = Vec::with_capacity(files.len());
+    let mut chunks = chunks.into_iter().peekable();
 
     for (file_index, FileWithSize(relative_path, size_bytes)) in files.into_iter().enumerate() {
-        let mut file_hash = file_hasher();
-
-        let mut bytes_left = size_bytes;
-
-        let num_chunks = count_chunks(size_bytes, max_chunk_size);
-
-        (num_chunks as u32).update_hash(&mut file_hash);
-
-        let compute_file_chunk_hashes = |data: &[u8]| {
-            // It's OK to not have any chunks for 0-sized files (though it's unlikely that
-            // we have any).
-            while bytes_left > 0 {
-                let chunk_size = bytes_left.min(max_chunk_size as u64);
-                let offset = size_bytes - bytes_left;
-
-                let recompute_chunk_hash = || {
-                    let mut hasher = chunk_hasher();
-                    hasher.write(&data[offset as usize..(offset + chunk_size) as usize]);
-                    hasher.finish()
-                };
-
-                assert!(chunk_index < chunk_actions.len());
-
-                let chunk_hash = match chunk_actions[chunk_index] {
-                    ChunkAction::RecomputeAndCompare(reused_chunk_hash) => {
-                        metrics
-                            .chunk_bytes
-                            .with_label_values(&[LABEL_VALUE_HASHED_AND_COMPARED])
-                            .inc_by(chunk_size);
-
-                        // We have both a reused and a recomputed hash, so we can compare them to
-                        // monitor for issues
-                        let recomputed_chunk_hash = recompute_chunk_hash();
-                        if recomputed_chunk_hash != reused_chunk_hash {
-                            metrics.reused_chunk_hash_error_count.inc();
-                            error!(
-                                log,
-                                "{}: Hash mismatch in chunk with index {} in file {}, recomputed hash {:?}, reused hash {:?}",
-                                CRITICAL_ERROR_REUSED_CHUNK_HASH,
-                                chunk_index,
-                                relative_path.display(),
-                                recomputed_chunk_hash,
-                                reused_chunk_hash
-                            );
-                        }
-                        recomputed_chunk_hash
-                    }
-                    ChunkAction::UseHash(reused_chunk_hash) => {
-                        metrics
-                            .chunk_bytes
-                            .with_label_values(&[LABEL_VALUE_REUSED])
-                            .inc_by(chunk_size);
-                        reused_chunk_hash
-                    }
-                    ChunkAction::Recompute => {
-                        metrics
-                            .chunk_bytes
-                            .with_label_values(&[LABEL_VALUE_REUSED])
-                            .inc_by(chunk_size);
-                        recompute_chunk_hash()
-                    }
-                };
-
-                let chunk_info = ChunkInfo {
-                    file_index: file_index as u32,
-                    size_bytes: chunk_size as u32,
-                    offset,
-                    hash: chunk_hash,
-                };
-
-                write_chunk_hash(&mut file_hash, &chunk_info, version);
-
-                chunk_table.push(chunk_info);
-
-                bytes_left -= chunk_size;
-                chunk_index += 1;
-            }
-
-            file_table.push(FileInfo {
-                relative_path: relative_path.clone(),
-                size_bytes,
-                hash: file_hash.finish(),
-            });
-        };
-
         let mmap = ic_sys::mmap::ScopedMmap::from_path(root.join(&relative_path))
             .expect("failed to open file");
         let data = mmap.as_slice();
-        compute_file_chunk_hashes(data);
+
+        // It's OK to not have any chunks for 0-sized files (though it's unlikely that
+        // we have any).
+        let first_chunk = chunk_table.len();
+        while let Some(chunk) = chunks.next_if(|chunk| chunk.info.file_index as usize == file_index)
+        {
+            let (offset, chunk_size) = (chunk.info.offset, chunk.info.size_bytes as u64);
+            let recompute_chunk_hash = || {
+                let mut hasher = chunk_hasher();
+                hasher.write(&data[offset as usize..(offset + chunk_size) as usize]);
+                hasher.finish()
+            };
+
+            let chunk_hash = match chunk.action {
+                ChunkAction::RecomputeAndCompare(reused_chunk_hash) => {
+                    metrics
+                        .chunk_bytes
+                        .with_label_values(&[LABEL_VALUE_HASHED_AND_COMPARED])
+                        .inc_by(chunk_size);
+
+                    // We have both a reused and a recomputed hash, so we can compare them to
+                    // monitor for issues
+                    let recomputed_chunk_hash = recompute_chunk_hash();
+                    if recomputed_chunk_hash != reused_chunk_hash {
+                        metrics.reused_chunk_hash_error_count.inc();
+                        error!(
+                            log,
+                            "{}: Hash mismatch in chunk with index {} in file {}, recomputed hash {:?}, reused hash {:?}",
+                            CRITICAL_ERROR_REUSED_CHUNK_HASH,
+                            chunk.index,
+                            relative_path.display(),
+                            recomputed_chunk_hash,
+                            reused_chunk_hash
+                        );
+                    }
+                    recomputed_chunk_hash
+                }
+                ChunkAction::UseHash(reused_chunk_hash) => {
+                    metrics
+                        .chunk_bytes
+                        .with_label_values(&[LABEL_VALUE_REUSED])
+                        .inc_by(chunk_size);
+                    reused_chunk_hash
+                }
+                ChunkAction::Recompute => {
+                    metrics
+                        .chunk_bytes
+                        .with_label_values(&[LABEL_VALUE_HASHED])
+                        .inc_by(chunk_size);
+                    recompute_chunk_hash()
+                }
+            };
+
+            chunk_table.push(ChunkInfo {
+                hash: chunk_hash,
+                ..chunk.info
+            });
+        }
+
+        let mut file_hash = file_hasher();
+        ((chunk_table.len() - first_chunk) as u32).update_hash(&mut file_hash);
+        for chunk_info in &chunk_table[first_chunk..] {
+            write_chunk_hash(&mut file_hash, chunk_info, version);
+        }
+        file_table.push(FileInfo {
+            relative_path,
+            size_bytes,
+            hash: file_hash.finish(),
+        });
     }
 
-    assert_eq!(chunk_table.len(), chunk_actions.len());
+    assert!(chunks.next().is_none());
 
     (file_table, chunk_table)
 }
@@ -874,86 +770,100 @@ fn get_base_index(relative_path: &Path, base_manifest: &Manifest) -> Option<usiz
         .ok()
 }
 
-/// Makes a "hash plan": an instruction how to compute the hash of each chunk of
-/// the new manifest.
+/// Makes a "hash plan": the chunks of the new manifest, those of `files`, each
+/// with an instruction how to compute its hash. With `base`, the chunks of the
+/// files in `files_with_same_inodes` (hard links to files of `base_manifest`)
+/// reuse their hashes there; all other chunks are hashed.
 fn hash_plan(
-    base_manifest: &Manifest,
     files: &[FileWithSize],
-    files_with_same_inodes: BTreeSet<PathBuf>,
     max_chunk_size: u32,
-    seed: u64,
-    rehash_every_nth: u64,
-) -> Vec<ChunkAction> {
-    // Even if we could reuse all chunks, we want to ensure that we sometimes still
-    // recompute them anyway to not propagate errors indefinitely. We choose a
-    // uniformly random offset in [0, rehash_every_nth - 1] and recompute any chunks
-    // with ((chunk_index + offset) % rehash_every_nth) == 0. The sampling is done
-    // using an rng so that it's not always the same chunks but seeded
-    // deterministically. We want to ensure that all replicas have the same hash
-    // plan, as otherwise a replica that detects an error might not be able to
-    // sway consensus. At the same time, we do not require unpredictability
-    // here, as long as we can guarantee that we find faulty chunks within
-    // rehash_every_nth checkpoints in expectation.
-    let mut rng = ChaChaRng::seed_from_u64(seed);
-    let rehash_every_nth = rehash_every_nth.max(1); // 0 will behave like 1
-    let offset = rng.random_range(0..rehash_every_nth);
+    base: Option<(&Manifest, &BTreeSet<PathBuf>)>,
+) -> Vec<ChunkToHash> {
+    if let Some((base_manifest, _)) = base {
+        debug_assert!(uses_chunk_size(base_manifest, max_chunk_size));
+    }
 
-    debug_assert!(uses_chunk_size(base_manifest, max_chunk_size));
-
-    let mut chunk_actions: Vec<ChunkAction> =
-        Vec::with_capacity(chunks_total(files, max_chunk_size));
-
-    for FileWithSize(relative_path, size_bytes) in files.iter() {
-        let num_chunks = count_chunks(*size_bytes, max_chunk_size);
-        if files_with_same_inodes.contains(relative_path)
-            && let Some(base_index) = get_base_index(relative_path, base_manifest)
-        {
-            for i in 0..num_chunks {
-                let action = {
-                    let chunk = &base_manifest.chunk_table[base_index + i];
-
+    let chunk_size = max_chunk_size as u64;
+    let mut chunks = Vec::new();
+    for (file_index, FileWithSize(relative_path, size_bytes)) in files.iter().enumerate() {
+        // The file's chunks in `base_manifest`, if their hashes can be reused.
+        let base_chunks = base.and_then(|(base_manifest, files_with_same_inodes)| {
+            if !files_with_same_inodes.contains(relative_path) {
+                return None;
+            }
+            let base_index = get_base_index(relative_path, base_manifest)?;
+            Some((base_manifest, &base_manifest.chunk_table[base_index..]))
+        });
+        for i in 0..count_chunks(*size_bytes, max_chunk_size) {
+            let offset = i as u64 * chunk_size;
+            let info = ChunkInfo {
+                file_index: file_index as u32,
+                offset,
+                size_bytes: (size_bytes - offset).min(chunk_size) as u32,
+                hash: [0; 32],
+            };
+            let action = match base_chunks {
+                Some((base_manifest, base_chunks)) => {
+                    let base_chunk = &base_chunks[i];
                     debug_assert_eq!(
-                        &base_manifest.file_table[chunk.file_index as usize].relative_path,
+                        &base_manifest.file_table[base_chunk.file_index as usize].relative_path,
                         relative_path
                     );
-                    debug_assert_eq!(chunk.offset, i as u64 * max_chunk_size as u64);
                     debug_assert_eq!(
-                        chunk.size_bytes as u64,
-                        (size_bytes - chunk.offset).min(max_chunk_size as u64)
+                        (base_chunk.offset, base_chunk.size_bytes),
+                        (info.offset, info.size_bytes)
                     );
-
-                    // We are using chunk_actions.len() as shorthand for the chunk_index.
-                    let offset_index = (chunk_actions.len() as u64).wrapping_add(offset);
-
-                    if (offset_index % rehash_every_nth) == 0 {
-                        ChunkAction::RecomputeAndCompare(chunk.hash)
-                    } else {
-                        ChunkAction::UseHash(chunk.hash)
-                    }
-                };
-                chunk_actions.push(action);
-            }
-        } else {
-            for _ in 0..num_chunks {
-                chunk_actions.push(ChunkAction::Recompute);
-            }
+                    ChunkAction::UseHash(base_chunk.hash)
+                }
+                None => ChunkAction::Recompute,
+            };
+            chunks.push(ChunkToHash {
+                index: chunks.len(),
+                info,
+                action,
+            });
         }
     }
-    chunk_actions
+    chunks
 }
 
-/// Returns total amount of chunks necessary to hash given files.
-fn chunks_total(files: &[FileWithSize], max_chunk_size: u32) -> usize {
-    files
+/// Turns the `UseHash` actions of a window of consecutive chunks into
+/// `RecomputeAndCompare`, so that errors in reused hashes don't propagate
+/// indefinitely. The window holds the chunks overlapping a range of 1 /
+/// `REHASH_FRACTION` of the chunks' bytes, but at most `MAX_REHASH_BYTES`, from
+/// a byte offset drawn with `seed`, wrapping around after the last chunk.
+///
+/// The offset is random, so that every byte is equally likely to be in the
+/// range, however the files' sizes change (rounding the range out to whole
+/// chunks only adds checks). And it is seeded deterministically (with the
+/// checkpoint height), so that all replicas check the same chunks: a replica
+/// that finds a deterministic error computes its next manifest from scratch, and
+/// if the others didn't find the same error they would outvote it.
+fn rehash_window(chunks: &mut [ChunkToHash], seed: u64) {
+    let total: u64 = chunks
         .iter()
-        .map(|FileWithSize(_, size_bytes)| count_chunks(*size_bytes, max_chunk_size))
-        .sum()
-}
+        .map(|chunk| chunk.info.size_bytes as u64)
+        .sum();
+    if total == 0 {
+        return;
+    }
+    let budget = total.div_ceil(REHASH_FRACTION).min(MAX_REHASH_BYTES);
+    let range_begin = ChaChaRng::seed_from_u64(seed).random_range(0..total);
+    let range_end = range_begin + budget;
+    // Any part of the range past the last chunk wraps around to the first chunk,
+    // up to `wrapped_end`.
+    let wrapped_end = range_end.saturating_sub(total);
 
-/// Returns the trivial hash plan that instructs the caller to recompute hashes
-/// of all the chunks.
-fn default_hash_plan(files: &[FileWithSize], max_chunk_size: u32) -> Vec<ChunkAction> {
-    vec![ChunkAction::Recompute; chunks_total(files, max_chunk_size)]
+    let mut chunk_begin = 0;
+    for chunk in chunks {
+        let chunk_end = chunk_begin + chunk.info.size_bytes as u64;
+        let in_window =
+            (chunk_begin < range_end && chunk_end > range_begin) || chunk_begin < wrapped_end;
+        if in_window && let ChunkAction::UseHash(hash) = chunk.action {
+            chunk.action = ChunkAction::RecomputeAndCompare(hash);
+        }
+        chunk_begin = chunk_end;
+    }
 }
 
 /// Returns relative paths of files with the same inodes in the `checkpoint` and `base_manifest_info`.
@@ -1026,8 +936,9 @@ pub enum RehashManifest {
 
 /// Computes manifest for the checkpoint located at `checkpoint_root_path`.
 ///
-/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN` (see
-/// `build_chunk_table_parallel`).
+/// Panics if `max_chunk_size` isn't a multiple of `DIRECT_IO_ALIGN`: chunk
+/// offsets are multiples of it, and most chunks are read with `O_DIRECT` (see
+/// `read_chunk`).
 pub fn compute_manifest(
     thread_pool: &mut scoped_threadpool::Pool,
     metrics: &ManifestMetrics,
@@ -1038,6 +949,10 @@ pub fn compute_manifest(
     opt_base_manifest_info: Option<&BaseManifestInfo>,
     rehash: RehashManifest,
 ) -> Result<Manifest, CheckpointError> {
+    assert!(
+        (max_chunk_size as usize).is_multiple_of(DIRECT_IO_ALIGN),
+        "chunk size {max_chunk_size} isn't a multiple of {DIRECT_IO_ALIGN}"
+    );
     let files = {
         let mut files = files_with_sizes(checkpoint.raw_path(), "".into(), thread_pool)?;
         // We sort the table to make sure that the table is the same on all replicas
@@ -1054,7 +969,7 @@ pub fn compute_manifest(
         p.ends_with(UNVERIFIED_CHECKPOINT_MARKER) || p.ends_with(STATE_SYNC_CHECKPOINT_MARKER)
     }));
 
-    let chunk_actions = match opt_base_manifest_info {
+    let chunks = match opt_base_manifest_info {
         Some(base_manifest_info) => {
             // We have to check that the old manifest uses exactly the same chunk size.
             // Otherwise, if someone decides to change the chunk size in future,
@@ -1070,23 +985,20 @@ pub fn compute_manifest(
                     max_chunk_size,
                     thread_pool,
                 );
-                hash_plan(
-                    &base_manifest_info.base_manifest,
+                let mut chunks = hash_plan(
                     &files,
-                    files_with_same_inodes,
                     max_chunk_size,
-                    base_manifest_info.target_height.get(),
-                    if rehash == RehashManifest::Yes {
-                        REHASH_EVERY_NTH_CHUNK
-                    } else {
-                        u64::MAX
-                    },
-                )
+                    Some((&base_manifest_info.base_manifest, &files_with_same_inodes)),
+                );
+                if rehash == RehashManifest::Yes {
+                    rehash_window(&mut chunks, base_manifest_info.target_height.get());
+                }
+                chunks
             } else {
-                default_hash_plan(&files, max_chunk_size)
+                hash_plan(&files, max_chunk_size, None)
             }
         }
-        None => default_hash_plan(&files, max_chunk_size),
+        None => hash_plan(&files, max_chunk_size, None),
     };
 
     #[cfg(debug_assertions)]
@@ -1098,8 +1010,7 @@ pub fn compute_manifest(
             log,
             checkpoint.raw_path(),
             files.clone(),
-            max_chunk_size,
-            chunk_actions.clone(),
+            chunks.clone(),
             version,
         )
     };
@@ -1110,8 +1021,7 @@ pub fn compute_manifest(
         log,
         checkpoint.raw_path(),
         files,
-        max_chunk_size,
-        chunk_actions,
+        chunks,
         version,
     );
     #[cfg(debug_assertions)]
@@ -1148,121 +1058,6 @@ pub fn compute_manifest(
     // Sanity check: ensure that we have produced a valid manifest.
     debug_assert_eq!(Ok(()), validate_manifest_internal_consistency(&manifest));
     Ok(manifest)
-}
-
-/// Validates the internal consistency of the manifest.
-pub fn validate_manifest_internal_consistency(
-    manifest: &Manifest,
-) -> Result<(), ManifestValidationError> {
-    if manifest.version > MAX_SUPPORTED_STATE_SYNC_VERSION {
-        return Err(ManifestValidationError::UnsupportedManifestVersion {
-            manifest_version: manifest.version,
-            max_supported_version: MAX_SUPPORTED_STATE_SYNC_VERSION,
-        });
-    }
-
-    let mut chunk_start: usize = 0;
-    let mut last_path: Option<&Path> = None;
-    for (file_index, f) in manifest.file_table.iter().enumerate() {
-        if f.relative_path.is_absolute() {
-            return Err(ManifestValidationError::InconsistentManifest {
-                reason: format!("absolute file path: {},", f.relative_path.display(),),
-            });
-        }
-        if let Some(last_path) = last_path
-            && f.relative_path <= last_path
-        {
-            return Err(ManifestValidationError::InconsistentManifest {
-                reason: format!(
-                    "file paths are not sorted: {}, {}",
-                    last_path.display(),
-                    f.relative_path.display()
-                ),
-            });
-        }
-
-        let mut hasher = file_hasher();
-
-        let chunk_count: usize = manifest.chunk_table[chunk_start..]
-            .iter()
-            .take_while(|chunk| chunk.file_index as usize == file_index)
-            .count();
-
-        (chunk_count as u32).update_hash(&mut hasher);
-
-        let mut file_offset = 0;
-        for i in chunk_start..chunk_start + chunk_count {
-            let chunk_info = manifest.chunk_table.get(i).unwrap();
-            assert_eq!(chunk_info.file_index, file_index as u32);
-            if chunk_info.offset != file_offset {
-                return Err(ManifestValidationError::InconsistentManifest {
-                    reason: format!(
-                        "unexpected offset for chunk {} of file {}: was {}, expected {}",
-                        i,
-                        f.relative_path.display(),
-                        chunk_info.offset,
-                        file_offset
-                    ),
-                });
-            }
-            file_offset += chunk_info.size_bytes as u64;
-            write_chunk_hash(&mut hasher, chunk_info, manifest.version);
-        }
-        if f.size_bytes != file_offset {
-            return Err(ManifestValidationError::InconsistentManifest {
-                reason: format!(
-                    "mismatching file size and total chunk size for {}: {} vs {}",
-                    f.relative_path.display(),
-                    f.size_bytes,
-                    file_offset
-                ),
-            });
-        }
-
-        let hash = hasher.finish();
-        if hash != f.hash {
-            return Err(ManifestValidationError::InvalidFileHash {
-                relative_path: f.relative_path.clone(),
-                expected_hash: f.hash.to_vec(),
-                actual_hash: hash.to_vec(),
-            });
-        }
-
-        chunk_start += chunk_count;
-        last_path = Some(&f.relative_path);
-    }
-
-    if manifest.chunk_table.len() != chunk_start {
-        return Err(ManifestValidationError::InconsistentManifest {
-            reason: format!(
-                "extra chunks in manifest: actual {}, expected {}",
-                manifest.chunk_table.len(),
-                chunk_start
-            ),
-        });
-    }
-
-    Ok(())
-}
-
-/// Validates manifest contents and checks that the hash of the manifest matches
-/// the expected root hash.
-pub fn validate_manifest(
-    manifest: &Manifest,
-    root_hash: &CryptoHashOfState,
-) -> Result<(), ManifestValidationError> {
-    validate_manifest_internal_consistency(manifest)?;
-
-    let hash = manifest_hash(manifest);
-
-    if root_hash.get_ref().as_ref() != hash {
-        return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().as_ref().to_vec(),
-            actual_hash: hash.to_vec(),
-        });
-    }
-
-    Ok(())
 }
 
 /// Checks that the size and hash of the received chunk match the chunk table of
@@ -1326,100 +1121,6 @@ pub fn validate_sub_manifest(
     Ok(())
 }
 
-/// Computes root hash of the manifest based on its version.
-/// See note [Manifest Hash].
-pub fn manifest_hash(manifest: &Manifest) -> [u8; 32] {
-    assert!(manifest.version <= MAX_SUPPORTED_STATE_SYNC_VERSION);
-    if manifest.version >= StateSyncVersion::V2 {
-        manifest_hash_v2(manifest)
-    } else {
-        manifest_hash_v1(manifest)
-    }
-}
-
-fn manifest_hash_v1(manifest: &Manifest) -> [u8; 32] {
-    assert!(manifest.version <= StateSyncVersion::V1);
-
-    let mut hash = manifest_hasher();
-
-    if manifest.version >= StateSyncVersion::V1 {
-        manifest.version.update_hash(&mut hash);
-    }
-
-    (manifest.file_table.len() as u32).update_hash(&mut hash);
-
-    for f in manifest.file_table.iter() {
-        let path = f
-            .relative_path
-            .to_str()
-            .expect("failed to convert path to a str");
-
-        path.update_hash(&mut hash);
-        f.size_bytes.update_hash(&mut hash);
-        f.hash.update_hash(&mut hash);
-    }
-
-    if manifest.version >= StateSyncVersion::V1 {
-        (manifest.chunk_table.len() as u32).update_hash(&mut hash);
-
-        for c in manifest.chunk_table.iter() {
-            write_chunk_hash(&mut hash, c, manifest.version);
-        }
-    }
-
-    hash.finish()
-}
-
-/// Builds meta-manifest from a manifest by encoding, splitting and hashing.
-pub fn build_meta_manifest(manifest: &Manifest) -> MetaManifest {
-    let mut sub_manifest_hashes = Vec::new();
-
-    let encoded_manifest = encode_manifest(manifest);
-    let size_bytes = encoded_manifest.len();
-    let mut bytes_left = size_bytes;
-    let mut hashed_bytes = 0;
-
-    while bytes_left > 0 {
-        let sub_manifest_size = bytes_left.min(DEFAULT_CHUNK_SIZE as usize);
-        let offset = size_bytes - bytes_left;
-
-        let mut sub_manifest_hasher = sub_manifest_hasher();
-        let sub_manifest = &encoded_manifest[offset..offset + sub_manifest_size];
-        sub_manifest.update_hash(&mut sub_manifest_hasher);
-        let sub_manifest_hash = sub_manifest_hasher.finish();
-
-        sub_manifest_hashes.push(sub_manifest_hash);
-
-        bytes_left -= sub_manifest_size;
-        hashed_bytes += sub_manifest_size;
-    }
-
-    debug_assert_eq!(hashed_bytes, size_bytes);
-
-    MetaManifest {
-        version: manifest.version,
-        sub_manifest_hashes,
-    }
-}
-
-/// Computes the hash of meta-manifest.
-fn meta_manifest_hash(meta_manifest: &MetaManifest) -> [u8; 32] {
-    let mut hash = meta_manifest_hasher();
-    meta_manifest.version.update_hash(&mut hash);
-    (meta_manifest.sub_manifest_hashes.len() as u32).update_hash(&mut hash);
-    for sub_manifest_hash in &meta_manifest.sub_manifest_hashes {
-        sub_manifest_hash.update_hash(&mut hash);
-    }
-    hash.finish()
-}
-
-/// The meta-manifest hash is used as the manifest hash if its version is greater than or equal to `StateSyncVersion::V1`.
-fn manifest_hash_v2(manifest: &Manifest) -> [u8; 32] {
-    assert!(manifest.version >= StateSyncVersion::V2);
-    let meta_manifest = build_meta_manifest(manifest);
-    meta_manifest_hash(&meta_manifest)
-}
-
 /// Computes the bundled metadata from a manifest.
 pub(crate) fn compute_bundled_manifest(manifest: Manifest) -> BundledManifest {
     let meta_manifest = build_meta_manifest(&manifest);
@@ -1434,30 +1135,6 @@ pub(crate) fn compute_bundled_manifest(manifest: Manifest) -> BundledManifest {
         manifest,
         meta_manifest: Arc::new(meta_manifest),
     }
-}
-
-/// Checks that the hash of the meta-manifest matches the expected root hash.
-pub fn validate_meta_manifest(
-    meta_manifest: &MetaManifest,
-    root_hash: &CryptoHashOfState,
-) -> Result<(), ManifestValidationError> {
-    if meta_manifest.version > MAX_SUPPORTED_STATE_SYNC_VERSION {
-        return Err(ManifestValidationError::UnsupportedManifestVersion {
-            manifest_version: meta_manifest.version,
-            max_supported_version: MAX_SUPPORTED_STATE_SYNC_VERSION,
-        });
-    }
-
-    let hash = meta_manifest_hash(meta_manifest);
-
-    if root_hash.get_ref().as_ref() != hash {
-        return Err(ManifestValidationError::InvalidRootHash {
-            expected_hash: root_hash.get_ref().as_ref().to_vec(),
-            actual_hash: hash.to_vec(),
-        });
-    }
-
-    Ok(())
 }
 
 fn zeros_hash() -> [u8; 32] {

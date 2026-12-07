@@ -447,6 +447,7 @@ members = [
     "rs/state_layout",
     "rs/state_machine_tests",
     "rs/state_manager",
+    "rs/state_manager/manifest",
     "rs/state_tool",
     "rs/sys",
     "rs/test_utilities",
@@ -699,7 +700,7 @@ getrandom = { version = "0.2", features = ["custom"] }
 gpt = "4.1"
 hex = { version = "0.4.3", features = ["serde"] }
 hex-literal = "1.1"
-hickory-resolver = "0.26.3"
+hickory-resolver = "0.26.4"
 hkdf = "^0.13"
 hmac = "^0.13"
 http = "1.5.0"
@@ -1022,7 +1023,7 @@ wycheproof = { version = "0.7", default-features = false }
 x509-cert = { version = "0.3.0", features = ["builder"] }
 x509-parser = { version = "0.18.1" }
 zeroize = { version = "1.8.1", features = ["zeroize_derive"] }
-zstd = "0.14.4"
+zstd = "0.14.5"
 
 [workspace.dependencies.ic-wasm]
 default-features = false

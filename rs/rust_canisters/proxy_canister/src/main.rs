@@ -15,7 +15,7 @@ use ic_cdk::call::{Call, CallFailed};
 use ic_cdk::futures::spawn_017_compat;
 use ic_cdk::{query, update};
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, CanisterHttpResponsePayload, HttpHeader, Payload, TransformArgs,
+    BoundedHttpHeaders, CanisterHttpResponsePayload, HttpHeader, TransformArgs,
 };
 use proxy_canister::{
     FlexibleRemoteHttpRequest, FlexibleResponseWithRefundedCycles, RejectionCode,
@@ -156,7 +156,7 @@ async fn send_request_with_refund_callback(
     println!("send_request making IC call.");
 
     let result = match Call::unbounded_wait(Principal::management_canister(), "http_request")
-        .with_raw_args(&request.encode())
+        .with_raw_args(&candid::encode_one(&request).unwrap())
         .with_cycles(u128::from(cycles))
         .await
         .map(|response| response.into_bytes())
@@ -221,7 +221,7 @@ async fn send_bounded_wait_request(
     let RemoteHttpRequest { request, cycles } = request;
     let raw_response = Call::bounded_wait(Principal::management_canister(), "http_request")
         .change_timeout(timeout_seconds)
-        .with_raw_args(&request.encode())
+        .with_raw_args(&candid::encode_one(&request).unwrap())
         .with_cycles(u128::from(cycles))
         .await
         .map_err(map_call_error)?

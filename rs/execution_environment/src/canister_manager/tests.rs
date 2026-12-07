@@ -645,14 +645,17 @@ fn provisional_create_canister_has_no_creation_fee() {
 
     let canister = test.canister_state(canister_id);
     assert_eq!(
-        canister.system_state.canister_metrics().consumed_cycles(),
+        canister
+            .system_state
+            .canister_metrics()
+            .consumed_cycles_monotonic(),
         NominalCycles::default(),
     );
     assert_eq!(
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::CanisterCreation),
         None
     );
@@ -6006,7 +6009,7 @@ fn update_settings_charges_log_resize_instructions_when_the_call_fails() {
         .management_canister_cost(resize_instructions, test.get_own_subnet_cycles_config())
         .nominal();
     assert_ne!(expected_charge, NominalCycles::zero());
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     // Resize the log (`LOG_LIMIT - 1`) and change the controllers. The resize
     // runs and is charged; recording the `controllers_change` history entry then
@@ -6036,9 +6039,8 @@ fn update_settings_charges_log_resize_instructions_when_the_call_fails() {
 
     // The resize instructions are charged despite the failure. Before the fix
     // they were refunded on rollback, leaving these deltas at zero.
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
-    assert_eq!(gauge_after - gauge_before, expected_charge);
-    assert_eq!(counter_after - counter_before, expected_charge);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
+    assert_eq!(consumed_after - consumed_before, expected_charge);
 
     // The round instruction budget is debited too: this is what bounds the
     // number of log resizes a canister can trigger within a single round.
@@ -6167,7 +6169,7 @@ fn update_settings_validates_log_resize_against_the_pre_update_freezing_threshol
     assert!(balance > target_balance);
     test.consume_cycles(canister_id, balance - target_balance);
 
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     // Lower the freezing threshold and grow the log in one call.
     let args = UpdateSettingsArgs {
@@ -6200,9 +6202,8 @@ fn update_settings_validates_log_resize_against_the_pre_update_freezing_threshol
 
     // The resize never ran, so neither the canister nor the round is charged
     // for it, ...
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
-    assert_eq!(gauge_after, gauge_before);
-    assert_eq!(counter_after, counter_before);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
+    assert_eq!(consumed_after, consumed_before);
     assert_eq!(test.subnet_message_instructions(), NumInstructions::new(0));
 
     // ... and no charge was left behind for the rollback to fail to re-apply.
@@ -6386,33 +6387,22 @@ fn upload_chunk_charges_canister_cycles() {
     );
 }
 
-/// Returns the `Instructions` entries of the canister's consumed-cycles gauge
-/// and monotonic counter maps, in that order.
-fn consumed_instruction_cycles(
-    test: &ExecutionTest,
-    canister_id: CanisterId,
-) -> (NominalCycles, NominalCycles) {
-    let canister_metrics = test
-        .canister_state(canister_id)
+/// Returns the cycles the canister has consumed for `Instructions`.
+fn consumed_instruction_cycles(test: &ExecutionTest, canister_id: CanisterId) -> NominalCycles {
+    test.canister_state(canister_id)
         .system_state
-        .canister_metrics();
-    let instructions = |use_cases: &BTreeMap<CyclesUseCase, NominalCycles>| {
-        use_cases
-            .get(&CyclesUseCase::Instructions)
-            .cloned()
-            .unwrap_or_default()
-    };
-    (
-        instructions(canister_metrics.consumed_cycles_by_use_cases()),
-        instructions(canister_metrics.consumed_cycles_by_use_cases_monotonic()),
-    )
+        .canister_metrics()
+        .consumed_cycles_by_use_cases_monotonic()
+        .get(&CyclesUseCase::Instructions)
+        .cloned()
+        .unwrap_or_default()
 }
 
 // The management-canister instruction cost of `upload_chunk` is a direct, final
-// charge: it is consumed without a subsequent refund. Since the monotonic
-// per-use-case counter defers `Instructions` accounting to refund time, such a
-// charge only reaches the counter if the consuming code observes a zero refund
-// for it. Regression test that it does, i.e. that the counter tracks the gauge.
+// charge: it is consumed without a subsequent refund. Since the consumed cycles
+// metrics defer `Instructions` accounting to refund time, such a charge only
+// reaches them if the consuming code observes a zero refund for it. Regression
+// test that it does.
 #[test]
 fn upload_chunk_records_charge_on_consumed_cycles_counter() {
     const CYCLES: Cycles = Cycles::new(1_000_000_000_000_000);
@@ -6427,7 +6417,7 @@ fn upload_chunk_records_charge_on_consumed_cycles_counter() {
         .nominal();
     assert_ne!(expected_charge, NominalCycles::zero());
 
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     let payload = UploadChunkArgs {
         canister_id: canister_id.into(),
@@ -6436,10 +6426,9 @@ fn upload_chunk_records_charge_on_consumed_cycles_counter() {
     .encode();
     let _hash = test.subnet_message("upload_chunk", payload).unwrap();
 
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
 
-    assert_eq!(gauge_after - gauge_before, expected_charge);
-    assert_eq!(counter_after - counter_before, expected_charge);
+    assert_eq!(consumed_after - consumed_before, expected_charge);
 }
 
 #[test]
@@ -8458,7 +8447,7 @@ fn create_canister_updates_consumed_cycles_metric_correctly() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         creation_fee.get()
     );
@@ -8466,17 +8455,9 @@ fn create_canister_updates_consumed_cycles_metric_correctly() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::CanisterCreation)
             .unwrap()
-            .get(),
-        creation_fee.get()
-    );
-    assert_eq!(
-        canister
-            .system_state
-            .canister_metrics()
-            .consumed_cycles()
             .get(),
         creation_fee.get()
     );
@@ -8527,7 +8508,7 @@ fn create_canister_free() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         CANISTER_CREATION_FEE.get()
     );
@@ -8560,7 +8541,7 @@ fn create_canister_as_subnet_admin_succeeds_on_free_cost_schedule() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         CANISTER_CREATION_FEE.get()
     );
@@ -10477,4 +10458,86 @@ fn update_settings_of_frozen_canister_succeeds() {
         test.canister_state(canister_id).system_state.balance(),
         balance_before
     );
+}
+
+#[test]
+fn update_allocations_of_frozen_canister() {
+    let mut test = ExecutionTestBuilder::new()
+        .with_allocatable_compute_capacity_in_percent(51)
+        .build();
+    let canister_id = test
+        .universal_canister_with_cycles(Cycles::new(1_000_000_000_000))
+        .unwrap();
+
+    // Set the freezing threshold high to freeze the canister.
+    let payload = UpdateSettingsArgs {
+        canister_id: canister_id.get(),
+        settings: CanisterSettingsArgsBuilder::new()
+            .with_freezing_threshold(1_000_000_000_000)
+            .build(),
+        sender_canister_version: None,
+    }
+    .encode();
+    test.subnet_message(Method::UpdateSettings, payload)
+        .unwrap();
+    assert_lt!(
+        test.canister_state(canister_id).system_state.balance(),
+        test.freezing_threshold(canister_id)
+    );
+
+    let memory_usage = test.canister_state(canister_id).memory_usage();
+    let balance = test.canister_state(canister_id).system_state.balance();
+    let subnet_available_memory = test.subnet_available_memory().get_execution_memory();
+    assert_eq!(
+        test.canister_state(canister_id).memory_allocation(),
+        MemoryAllocation::default()
+    );
+    assert_eq!(
+        test.canister_state(canister_id).compute_allocation(),
+        ComputeAllocation::zero()
+    );
+
+    let assert_unchanged = |test: &ExecutionTest, memory_allocation: MemoryAllocation| {
+        let canister = test.canister_state(canister_id);
+        assert_eq!(canister.memory_allocation(), memory_allocation);
+        assert_eq!(canister.compute_allocation(), ComputeAllocation::zero());
+        assert_eq!(canister.memory_usage(), memory_usage);
+        assert_eq!(canister.system_state.balance(), balance);
+        assert_eq!(
+            test.subnet_available_memory().get_execution_memory(),
+            subnet_available_memory
+        );
+    };
+
+    // Raising the memory allocation below the memory usage does not increase
+    // the memory allocated bytes (the maximum of memory usage and memory allocation),
+    // so the frozen canister is not charged and the operation succeeds.
+    let below_memory_usage = memory_usage.get() / 2;
+    test.canister_update_allocations_settings(canister_id, None, Some(below_memory_usage))
+        .unwrap();
+    assert_unchanged(
+        &test,
+        MemoryAllocation::from(NumBytes::new(below_memory_usage)),
+    );
+
+    // The same holds for raising the memory allocation up to the memory usage.
+    test.canister_update_allocations_settings(canister_id, None, Some(memory_usage.get()))
+        .unwrap();
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
+
+    // Raising the memory allocation above the memory usage increases the memory
+    // allocated bytes, so the operation fails for the frozen canister and is rolled back.
+    let err = test
+        .canister_update_allocations_settings(canister_id, None, Some(memory_usage.get() + 1))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InsufficientCyclesInMemoryAllocation);
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
+
+    // Raising the compute allocation fails for the frozen canister and is rolled back,
+    // even if the memory allocated bytes do not increase.
+    let err = test
+        .canister_update_allocations_settings(canister_id, Some(1), Some(below_memory_usage))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InsufficientCyclesInComputeAllocation);
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
 }
