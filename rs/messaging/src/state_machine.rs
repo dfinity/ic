@@ -20,6 +20,8 @@ use ic_types::{ExecutionRound, SubnetId};
 mod tests;
 
 const PHASE_READ_REGISTRY: &str = "read_registry";
+const PHASE_UPGRADE_STATE: &str = "upgrade_state";
+const PHASE_QUERY_STATS: &str = "query_stats";
 const PHASE_INDUCTION: &str = "induction";
 const PHASE_EXECUTION: &str = "execution";
 const PHASE_MESSAGE_ROUTING: &str = "message_routing";
@@ -157,14 +159,17 @@ impl StateMachine for StateMachineImpl {
             }
         };
 
+        let upgrade_state_timer = self.metrics.start_phase_timer(PHASE_UPGRADE_STATE);
         state.metadata.upgrade_state.apply(
             &batch_messages.upgrade_actions,
             batch.batch_number,
             &self.log,
             &self.metrics,
         );
+        upgrade_state_timer.observe_duration();
 
         // Get query stats from blocks and add them to the state, so that they can be aggregated later.
+        let query_stats_timer = self.metrics.start_phase_timer(PHASE_QUERY_STATS);
         if let Some(query_stats) = &batch_messages.query_stats {
             deliver_query_stats(
                 query_stats,
@@ -173,6 +178,7 @@ impl StateMachine for StateMachineImpl {
                 &self.metrics.query_stats_metrics,
             );
         }
+        query_stats_timer.observe_duration();
 
         // Time out expired messages.
         let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
