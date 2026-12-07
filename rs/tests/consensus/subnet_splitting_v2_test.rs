@@ -961,8 +961,7 @@ fn check_routing_table(
                     ),
                 });
                 assert_eq!(
-                    CanisterIdRanges::try_from(new_canister_ranges).unwrap(),
-                    CanisterIdRanges::try_from(expected_canister_ranges).unwrap(),
+                    new_canister_ranges, expected_canister_ranges,
                     "The source subnet should have some of the canister ranges removed and a \
                     fresh canister range added"
                 );
