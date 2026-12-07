@@ -31,15 +31,21 @@ calls within the destination subnet, whereas those between `O` and the
 canisters of `S` have to be rerouted to `D` by a subnet that is not itself
 part of the merge.
 
-The tool submits its proposals through `ic-admin`, with the test neuron.
+The tool submits its proposals through `ic-admin`, with the test neuron. Another
+neuron holds most of the voting power, so they stay open until it votes for
+them. Each proposal is adopted at the `VoteFor...` step of the tool for it: the
+test then votes for it with that neuron, as an operator would vote for it then.
+In particular, the four proposals the tool submits first, up to the one
+rerouting the canister ID ranges, are adopted at later points of the merge.
 
 "Executing" an update call below always means submitting it as an ingress
 message without waiting for it to complete: most of the calls of this test are
 never meant to complete.
 
 Runbook::
-0. Set up an IC with an NNS subnet (with the NNS canisters installed) and three
-   Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each.
+0. Set up an IC with an NNS subnet (with the NNS canisters installed, and a
+   neuron that holds most of the voting power) and
+   three Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each.
 1. Install two universal canisters on `S` and one on each of `D` and `O`:
    `USD` and `USO` on `S`, `UDS` on `D` and `UOS` on `O`.
 2. Make an ingress call to each of them with a payload that calls its peer on
@@ -84,11 +90,15 @@ Runbook::
    why.
 8. Hand over to the subnet merging tool, which runs all of its steps one at a
    time, in the order in which `StepType` declares them; the checks below are
-   made in between its steps, right after the step each of them names. The
-   following steps of the tool are executed:
-   `CoolDownSourceSubnet`, which labels `S` as "cooling down", and
-   `CheckRegistryForCoolingDownFlag`, which records the registry version `V`
-   at which it reads the label back.
+   made in between its steps, right after the step each of them names. At
+   each `VoteFor...` step, the test votes for the proposal of that step with
+   the neuron holding most of the voting power. The following steps of the tool are executed:
+   `CoolDownSourceSubnet`, `HaltSourceSubnetAtCupHeight`,
+   `HaltDestinationSubnetAtCupHeight` and `MergeSubnets`, which submit the
+   proposals labeling `S` as "cooling down", setting the `halt_at_cup_height`
+   flag of `S` and `D`, and rerouting the canister ID ranges of `S` to `D`;
+   `VoteForCoolDownSourceSubnet`; and `CheckRegistryForCoolingDownFlag`, which
+   records the registry version `V` at which it reads the label back.
 9. After `CheckRegistryForCoolingDownFlag`: wait until `S` rejects ingress
    messages, and then until it rejects query calls too.
 10. The following step of the tool is executed: `CheckMergeReadiness`, which
@@ -98,9 +108,9 @@ Runbook::
    2 are stalled, i.e. that their iteration counters do not advance, as read
    via queries to `D` and `O`. The counters of `USD` and `USO` cannot be read,
    as `S` rejects query calls.
-12. The following steps of the tool are executed: `HaltSourceSubnetAtCupHeight`
-   and `HaltDestinationSubnetAtCupHeight`, which set the `halt_at_cup_height`
-   flag of `S` and `D`, and `WaitForHaltingCupOnSourceSubnet` and
+12. The following steps of the tool are executed:
+   `VoteForHaltSourceSubnetAtCupHeight`,
+   `VoteForHaltDestinationSubnetAtCupHeight`, `WaitForHaltingCupOnSourceSubnet` and
    `WaitForHaltingCupOnDestinationSubnet`, which wait until the node of each
    subnet that its state would be downloaded from serves the halting CUP.
 13. After `WaitForHaltingCupOnDestinationSubnet`: check that both subnets are
@@ -125,8 +135,7 @@ Runbook::
    Neither subnet nor the registry is touched.
 16. After `MergeStates`: check that the merged state is a single checkpoint that
    holds exactly the canisters of the two downloaded checkpoints of `S` and `D`.
-17. The following steps of the tool are executed: `MergeSubnets`, which submits
-   a proposal rerouting the canister ID ranges of `S` to `D`, and
+17. The following steps of the tool are executed: `VoteForMergeSubnets`, and
    `CheckRegistryForRoutingTableEntry`, which waits until the registry routes
    no canister ID range to `S` anymore and records the registry version at
    which it read this.
@@ -135,12 +144,13 @@ Runbook::
    was labeled "cooling down", and is one at which the registry routes no
    canister ID range to `S` and every canister ID range `S` started out with
    to `D`.
-19. The following step of the tool is executed:
+19. The following steps of the tool are executed:
    `ProposeCupForDestinationSubnet`, which submits a proposal for a recovery CUP
-   of `D` at the merged state. The CUP is stamped with the time it is proposed
-   at, which the tool checks to be past the times of the CUPs both subnets
-   halted at. Executing the proposal runs a fresh DKG for the nodes of `D`.
-20. After `ProposeCupForDestinationSubnet`: wait until the registry holds the
+   of `D` at the merged state, and `VoteForCupForDestinationSubnet`. The CUP is
+   stamped with the time it is proposed at, which the tool checks to be past
+   the times of the CUPs both subnets halted at. Executing the proposal runs a
+   fresh DKG for the nodes of `D`.
+20. After `VoteForCupForDestinationSubnet`: wait until the registry holds the
    recovery CUP contents of `D`, which it only does once the fresh DKG for `D`
    has completed. Check their height, state hash and time:
    * The height is the one of the merged checkpoint, which is above the heights
@@ -151,7 +161,7 @@ Runbook::
 
    Recovering a subnet that was instructed to halt at its next CUP replaces
    that instruction with a plain halt, so also check that `D` is halted: it
-   stays halted until `UnhaltDestinationSubnet`.
+   stays halted until `VoteForUnhaltDestinationSubnet`.
 21. Execute `UploadStateToDestinationSubnet`, which uploads the merged state to `D`'s
    node, replacing the state directory holding the checkpoint it halted at.
 22. Execute `RestartDestinationReplica` to set permissions on the installed
@@ -162,9 +172,10 @@ Runbook::
    again at or above the height of the merged checkpoint.
 24. The following steps of the tool are executed:
    `WaitForCupOnDestinationSubnet`, which waits until `D`'s node reports the
-   recovery CUP, i.e. it came up on the merged state, and
-   `UnhaltDestinationSubnet`, which submits a proposal unhalting `D`.
-25. After `UnhaltDestinationSubnet`: check that the call loops of `UDS` and
+   recovery CUP, i.e. it came up on the merged state,
+   `UnhaltDestinationSubnet`, which submits a proposal unhalting `D`, and
+   `VoteForUnhaltDestinationSubnet`.
+25. After `VoteForUnhaltDestinationSubnet`: check that the call loops of `UDS` and
    `UOS` of step 2, stalled since step 11, advance again. Their peers `USD` and
    `USO` were hosted by `S` and are served by `D` now: `UDS`'s loop only
    advances once `D` executes again, and `UOS`'s loop once the calls from `O`
@@ -174,8 +185,9 @@ Runbook::
    than `S` has reached the registry version recorded by
    `CheckRegistryForRoutingTableEntry` on a quorum of its replicas, i.e. routes
    the canisters of `S` to `D`, `DeleteSourceSubnet`, which submits a proposal
-   deleting `S`, and `CheckRegistryForSourceSubnetDeletion`, which waits until
-   the registry no longer holds `S`.
+   deleting `S`, `VoteForDeleteSourceSubnet`, and
+   `CheckRegistryForSourceSubnetDeletion`, which waits until the registry no
+   longer holds `S`.
 27. After `CheckRegistryForSourceSubnetDeletion`: check that the registry the
    test driver observes no longer holds `S` either. After `StartSourceNode`,
    check that the source download node has wiped its state and local CUP.
@@ -228,13 +240,14 @@ use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
 use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasRegistryVersion, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot,
-    NnsInstallationBuilder, READY_WAIT_TIMEOUT, RETRY_BACKOFF, SubnetSnapshot, TopologySnapshot,
-    get_guestos_img_version,
+    NnsCustomizations, NnsInstallationBuilder, READY_WAIT_TIMEOUT, RETRY_BACKOFF, SubnetSnapshot,
+    TopologySnapshot, get_guestos_img_version,
 };
+use ic_system_test_driver::nns::get_governance_canister;
 use ic_system_test_driver::retry_with_msg_async;
 use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
-    UniversalCanister, assert_create_agent, create_canister, set_controller,
+    UniversalCanister, assert_create_agent, create_canister, runtime_from_url, set_controller,
 };
 use ic_types::{Height, RegistryVersion, consensus::HasHeight};
 use ic_universal_canister::management::InstallMode;
@@ -463,6 +476,10 @@ pub fn setup(env: TestEnv) {
         .next()
         .unwrap();
     NnsInstallationBuilder::new()
+        .with_customizations(NnsCustomizations {
+            neurons: Some(vec![subnet_merging_checks::voter_neuron()]),
+            ..Default::default()
+        })
         .install(&nns_node, &env)
         .expect("failed to install NNS canisters");
     info!(
@@ -725,15 +742,13 @@ async fn prepare<'a>(
 fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     let logger = &context.logger;
     let topology = env.topology_snapshot();
+    let nns_node = topology.root_subnet().nodes().next().unwrap();
+    let nns_runtime = runtime_from_url(nns_node.get_public_url(), nns_node.effective_canister_id());
+    let governance = get_governance_canister(&nns_runtime);
 
     let recovery_args = RecoveryArgs {
         dir: env.get_path(MERGING_DIR),
-        nns_url: topology
-            .root_subnet()
-            .nodes()
-            .next()
-            .unwrap()
-            .get_public_url(),
+        nns_url: nns_node.get_public_url(),
         replica_version: Some(get_guestos_img_version()),
         admin_key_file: Some(
             env.get_path(SSH_AUTHORIZED_PRIV_KEYS_DIR)
@@ -774,8 +789,19 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
             .unwrap_or_else(|e| panic!("Execution of step {step_type:?} failed: {e}"));
         executed_steps.push(step_type);
 
+        if subnet_merging_checks::VOTE_STEPS.contains(&step_type) {
+            runtime.block_on(subnet_merging_checks::vote_for_oldest_open_proposal(
+                logger,
+                &governance,
+            ));
+        }
+
         match step_type {
             StepType::CoolDownSourceSubnet => {}
+            StepType::HaltSourceSubnetAtCupHeight => {}
+            StepType::HaltDestinationSubnetAtCupHeight => {}
+            StepType::MergeSubnets => {}
+            StepType::VoteForCoolDownSourceSubnet => {}
             StepType::CheckRegistryForCoolingDownFlag => {
                 info!(logger, "Step 8 done: subnet S is labeled \"cooling down\"");
                 runtime.block_on(check_ingress_and_queries_rejected(context));
@@ -784,8 +810,8 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 info!(logger, "Step 10 done: subnet S is \"merge ready\"");
                 stalled_iterations = runtime.block_on(check_loops_stalled(context));
             }
-            StepType::HaltSourceSubnetAtCupHeight => {}
-            StepType::HaltDestinationSubnetAtCupHeight => {}
+            StepType::VoteForHaltSourceSubnetAtCupHeight => {}
+            StepType::VoteForHaltDestinationSubnetAtCupHeight => {}
             StepType::WaitForHaltingCupOnSourceSubnet => {}
             StepType::WaitForHaltingCupOnDestinationSubnet => {
                 info!(
@@ -814,7 +840,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
                 check_merged_state(env, context);
             }
-            StepType::MergeSubnets => {}
+            StepType::VoteForMergeSubnets => {}
             StepType::CheckRegistryForRoutingTableEntry => {
                 info!(
                     logger,
@@ -822,7 +848,8 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
                 check_merge_registry_version(env, context);
             }
-            StepType::ProposeCupForDestinationSubnet => {
+            StepType::ProposeCupForDestinationSubnet => {}
+            StepType::VoteForCupForDestinationSubnet => {
                 info!(
                     logger,
                     "Step 19 done: the recovery CUP of subnet D at the merged state is proposed"
@@ -851,7 +878,8 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
             }
             StepType::WaitForCupOnDestinationSubnet => {}
-            StepType::UnhaltDestinationSubnet => {
+            StepType::UnhaltDestinationSubnet => {}
+            StepType::VoteForUnhaltDestinationSubnet => {
                 info!(
                     logger,
                     "Step 24 done: subnet D came up on the merged state and is unhalted"
@@ -866,6 +894,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 );
             }
             StepType::DeleteSourceSubnet => {}
+            StepType::VoteForDeleteSourceSubnet => {}
             StepType::CheckRegistryForSourceSubnetDeletion => {
                 runtime.block_on(subnet_merging_checks::check_source_subnet_deleted(
                     logger,

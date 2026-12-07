@@ -21,11 +21,20 @@ merged into is called `D`.
 
 Runbook::
 0. Set up an IC with two System subnets (the NNS subnet and another one) and
-   two Application subnets `S` and `D`, and install the NNS canisters.
+   two Application subnets `S` and `D`, and install the NNS canisters, with a
+   neuron that holds most of the voting power, so that the proposals of the
+   test neuron stay open until that neuron votes for them.
 1. Install a universal canister on each of `S` and `D`.
-2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
-   with all its steps but `Cleanup`, which would empty the recovery directory
-   the checks below inspect: it downloads the state of `S` from a node of `S`
+2. Run the subnet merging tool on a node of `D`, over SSH, without prompts,
+   submitting its proposals with the test neuron, and with all its steps but
+   `Cleanup`, which would empty the recovery directory the checks below
+   inspect. The tool runs in parts that each end with one of its `VoteFor...`
+   steps, after which the test votes for the proposal of that step with the
+   neuron holding most of the voting power, as an operator would vote for it
+   then. It submits the
+   proposals labeling `S` as "cooling down", halting `S` and `D` and rerouting
+   the canister ID ranges of `S` first, and waits for each to be adopted at its
+   point of the merge. It downloads the state of `S` from a node of `S`
    over SSH and the state of `D` locally, merges them on the node, replaces the
    state of its own node with the merged state, waits until its own node
    reports the recovery CUP, unhalts `D`, waits until every subnet other than
@@ -59,6 +68,7 @@ mod subnet_merging_checks;
 
 use anyhow::Result;
 use candid::{Decode, Encode};
+use clap::ValueEnum;
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::registry_helper::{RegistryHelper, RegistryPollingStrategy};
@@ -66,6 +76,7 @@ use ic_registry_client_helpers::subnet::SubnetRegistry;
 use ic_registry_subnet_type::SubnetType;
 use ic_state_manifest::{Manifest, encode_manifest};
 use ic_state_tool::commands::verify_manifest::parse_manifest;
+use ic_subnet_merging::subnet_merging::StepType;
 use ic_subnet_merging_canister::{
     AppendChunkArgs, Artifact, CupInfo, InitArgs, Merge, SubmitMergeArgs,
 };
@@ -76,12 +87,14 @@ use ic_system_test_driver::driver::group::SystemTestGroup;
 use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
 use ic_system_test_driver::driver::test_env_api::{
-    HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsInstallationBuilder,
-    SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_recv_from, scp_send_to,
+    HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsCustomizations,
+    NnsInstallationBuilder, SshSession, get_dependency_path_from_env, get_guestos_img_version,
+    scp_recv_from, scp_send_to,
 };
+use ic_system_test_driver::nns::get_governance_canister;
 use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
-    UniversalCanister, assert_create_agent, create_canister, install_canister,
+    UniversalCanister, assert_create_agent, create_canister, install_canister, runtime_from_url,
 };
 use ic_types::{Height, RegistryVersion, SubnetId, consensus::HasHeight};
 use slog::info;
@@ -91,6 +104,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use strum::IntoEnumIterator;
 use tokio::runtime::Runtime;
 
 /// The number of nodes of each Application subnet.
@@ -145,9 +159,9 @@ const HALT_TIMEOUT: Duration = Duration::from_secs(300);
 const REGISTRY_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long the tool waits between two evaluations of a condition it waits for.
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
-/// How long the tool may run on the node. The tool retries a failing step
-/// forever when prompts are skipped, so this is what ends a run that fails.
-/// Above the sum of the timeouts of its steps, including the wait of
+/// How long each of the parts the tool runs in may take on the node. The
+/// tool retries a failing step forever when prompts are skipped, so this is
+/// what ends a run that fails. Above the sum of the timeouts of all its steps, including the wait of
 /// `WaitForCupOnDestinationSubnet` for the recovery CUP (35 polls 15s apart,
 /// about 525s) and the waits of `CheckRegistryVersionOnAllSubnets` and
 /// `CheckRegistryForSourceSubnetDeletion` (`REGISTRY_TIMEOUT` each).
@@ -218,6 +232,10 @@ pub fn setup(env: TestEnv) {
         .next()
         .unwrap();
     NnsInstallationBuilder::new()
+        .with_customizations(NnsCustomizations {
+            neurons: Some(vec![subnet_merging_checks::voter_neuron()]),
+            ..Default::default()
+        })
         .install(&nns_node, &env)
         .expect("failed to install NNS canisters");
     info!(
@@ -269,6 +287,7 @@ pub fn test(env: TestEnv) {
 
     run_tool_on_node(
         &env,
+        &runtime,
         &s_node,
         &d_node,
         s_subnet.subnet_id,
@@ -314,11 +333,14 @@ pub fn test(env: TestEnv) {
 }
 
 /// Step 2: run the subnet merging tool on `d_node`, with `s_node` as the node
-/// of `S`, through all its steps but `Cleanup` and without prompts. `Cleanup`
-/// is skipped because it would empty the recovery directory of the tool, which
-/// the later steps inspect.
+/// of `S`, through all its steps but `Cleanup` and without prompts, and vote
+/// for each of its proposals at the `VoteFor...` step for it. The tool runs
+/// in parts that each end with a `VoteFor...` step, so that the test can vote
+/// in between. `Cleanup` is skipped because it would empty the recovery
+/// directory of the tool, which the later steps inspect.
 fn run_tool_on_node(
     env: &TestEnv,
+    runtime: &Runtime,
     s_node: &IcNodeSnapshot,
     d_node: &IcNodeSnapshot,
     s_subnet_id: SubnetId,
@@ -326,6 +348,14 @@ fn run_tool_on_node(
 ) {
     let logger = env.logger();
     let d_node_ip = d_node.get_ip_addr();
+    let nns_node = env
+        .topology_snapshot()
+        .root_subnet()
+        .nodes()
+        .next()
+        .unwrap();
+    let nns_runtime = runtime_from_url(nns_node.get_public_url(), nns_node.effective_canister_id());
+    let governance = get_governance_canister(&nns_runtime);
     info!(
         logger,
         "Step 2: Running the subnet merging tool on node {d_node_ip} of subnet D"
@@ -348,47 +378,86 @@ fn run_tool_on_node(
         0o400,
     );
 
-    let nns_url = env
-        .topology_snapshot()
-        .root_subnet()
-        .nodes()
-        .next()
-        .unwrap()
-        .get_public_url();
-    // The tool logs to stderr. It is redirected to stdout because the output is
-    // read stdout first, stderr only after stdout's end: a full stderr would
-    // block the tool, which would then never close stdout.
-    let command = format!(
-        "IC_ADMIN_PATH={IC_ADMIN_REMOTE_PATH} timeout {tool_timeout} {TOOL_PATH} merge \
-         --nns-url {nns_url} \
-         --replica-version {replica_version} \
-         --dir {NODE_DATA_DIR} \
-         --admin-key-file {ADMIN_KEY_REMOTE_PATH} \
-         --test \
-         --skip-prompts \
-         --source-subnet-id {s_subnet_id} \
-         --destination-subnet-id {d_subnet_id} \
-         --source-node {s_node_ip} \
-         --destination-node local \
-         --merge-ready-timeout-secs {merge_ready_timeout} \
-         --halt-timeout-secs {halt_timeout} \
-         --registry-timeout-secs {registry_timeout} \
-         --poll-interval-secs {poll_interval} \
-         --skip cleanup \
-         2>&1",
-        tool_timeout = TOOL_TIMEOUT.as_secs(),
-        replica_version = get_guestos_img_version(),
-        s_node_ip = s_node.get_ip_addr(),
-        merge_ready_timeout = MERGE_READY_TIMEOUT.as_secs(),
-        halt_timeout = HALT_TIMEOUT.as_secs(),
-        registry_timeout = REGISTRY_TIMEOUT.as_secs(),
-        poll_interval = POLL_INTERVAL.as_secs(),
-    );
-    info!(logger, "Executing on node {d_node_ip}: {command}");
-    match d_node.block_on_bash_script_from_session(&session, &command) {
-        Ok(output) => info!(logger, "The subnet merging tool finished:\n{output}"),
-        Err(err) => panic!("The subnet merging tool failed on node {d_node_ip}:\n{err}"),
+    let nns_url = nns_node.get_public_url();
+    // Runs `steps`, consecutive steps of the tool, skipping all others.
+    let run_tool = |steps: &[StepType]| {
+        let (Some(first_step), Some(last_step)) = (steps.first(), steps.last()) else {
+            return;
+        };
+        let skipped_steps = StepType::iter()
+            .filter(|step_type| !steps.contains(step_type))
+            .filter(|step_type| *step_type as usize > *first_step as usize)
+            .map(|step_type| format!("--skip {}", cli_name(step_type)))
+            .collect::<Vec<String>>()
+            .join(" ");
+        // The tool logs to stderr. It is redirected to stdout because the output
+        // is read stdout first, stderr only after stdout's end: a full stderr
+        // would block the tool, which would then never close stdout.
+        let command = format!(
+            "IC_ADMIN_PATH={IC_ADMIN_REMOTE_PATH} timeout {tool_timeout} {TOOL_PATH} merge \
+             --nns-url {nns_url} \
+             --replica-version {replica_version} \
+             --dir {NODE_DATA_DIR} \
+             --admin-key-file {ADMIN_KEY_REMOTE_PATH} \
+             --test \
+             --skip-prompts \
+             --source-subnet-id {s_subnet_id} \
+             --destination-subnet-id {d_subnet_id} \
+             --source-node {s_node_ip} \
+             --destination-node local \
+             --merge-ready-timeout-secs {merge_ready_timeout} \
+             --halt-timeout-secs {halt_timeout} \
+             --registry-timeout-secs {registry_timeout} \
+             --poll-interval-secs {poll_interval} \
+             --resume {resume_step} \
+             {skipped_steps} \
+             2>&1",
+            tool_timeout = TOOL_TIMEOUT.as_secs(),
+            replica_version = get_guestos_img_version(),
+            s_node_ip = s_node.get_ip_addr(),
+            merge_ready_timeout = MERGE_READY_TIMEOUT.as_secs(),
+            halt_timeout = HALT_TIMEOUT.as_secs(),
+            registry_timeout = REGISTRY_TIMEOUT.as_secs(),
+            poll_interval = POLL_INTERVAL.as_secs(),
+            resume_step = cli_name(*first_step),
+        );
+        info!(logger, "Executing on node {d_node_ip}: {command}");
+        match d_node.block_on_bash_script_from_session(&session, &command) {
+            Ok(output) => info!(
+                logger,
+                "The subnet merging tool finished steps {first_step:?} to {last_step:?}:\n{output}"
+            ),
+            Err(err) => panic!(
+                "The subnet merging tool failed in steps {first_step:?} to {last_step:?} on node \
+                 {d_node_ip}:\n{err}"
+            ),
+        }
+    };
+
+    // Each part but the last ends with a `VoteFor...` step, after which the
+    // test votes for the proposal of that step.
+    let mut part = vec![];
+    for step_type in StepType::iter().filter(|step_type| *step_type != StepType::Cleanup) {
+        part.push(step_type);
+        if subnet_merging_checks::VOTE_STEPS.contains(&step_type) {
+            run_tool(&part);
+            runtime.block_on(subnet_merging_checks::vote_for_oldest_open_proposal(
+                &logger,
+                &governance,
+            ));
+            part.clear();
+        }
     }
+    run_tool(&part);
+}
+
+/// The name of `step_type` on the command line of the tool.
+fn cli_name(step_type: StepType) -> String {
+    step_type
+        .to_possible_value()
+        .expect("every step can be named on the command line")
+        .get_name()
+        .to_string()
 }
 
 /// Step 3: check that the tool assembled the merged state in its directory on

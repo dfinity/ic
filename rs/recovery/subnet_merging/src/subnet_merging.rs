@@ -9,7 +9,7 @@ use crate::{
         CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
         DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
         StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        ValidateCupStep, VoteForProposalStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -49,6 +49,15 @@ use std::{
 const SUBNET_TYPE_ALLOW_LIST: [SubnetType; 2] =
     [SubnetType::Application, SubnetType::VerifiedApplication];
 
+/// The steps of a subnet merge, in the order the tool runs them.
+///
+/// The proposals up to the one rerouting the canister ID ranges are all
+/// submitted first, before any step that waits, so that they can be reviewed by
+/// the community instead of being voted in quickly. Nothing enforces the order
+/// in which they are adopted, so each proposal has a `VoteFor...` step of its
+/// own, at the point of the merge at which it must be adopted. These steps do
+/// nothing but remind the operator (or the system test driving the tool) to
+/// vote for the proposal then.
 #[derive(
     Copy,
     Clone,
@@ -64,15 +73,28 @@ const SUBNET_TYPE_ALLOW_LIST: [SubnetType; 2] =
 pub enum StepType {
     /// Submit a proposal to label the source subnet as "cooling down".
     CoolDownSourceSubnet,
+    /// Submit a proposal to halt the source subnet at its next CUP.
+    HaltSourceSubnetAtCupHeight,
+    /// Submit a proposal to halt the destination subnet at its next CUP.
+    HaltDestinationSubnetAtCupHeight,
+    /// Submit a proposal to route the canister ID ranges of the source subnet
+    /// to the destination subnet.
+    MergeSubnets,
+    /// Vote for the proposal of `CoolDownSourceSubnet`.
+    VoteForCoolDownSourceSubnet,
     /// Wait until the registry labels the source subnet as "cooling down", and
     /// record the registry version at which the label was read.
     CheckRegistryForCoolingDownFlag,
     /// Wait until the source subnet is ready to be merged.
     CheckMergeReadiness,
-    /// Submit a proposal to halt the source subnet at its next CUP.
-    HaltSourceSubnetAtCupHeight,
-    /// Submit a proposal to halt the destination subnet at its next CUP.
-    HaltDestinationSubnetAtCupHeight,
+    /// Vote for the proposal of `HaltSourceSubnetAtCupHeight`, now that the
+    /// source subnet is ready to be merged: a subnet halted before it is
+    /// drained never becomes ready.
+    VoteForHaltSourceSubnetAtCupHeight,
+    /// Vote for the proposal of `HaltDestinationSubnetAtCupHeight`, now that
+    /// the source subnet is ready to be merged, so that the destination subnet
+    /// is not halted for longer than needed.
+    VoteForHaltDestinationSubnetAtCupHeight,
     /// Wait until the node of the source subnet the state is downloaded from
     /// serves the CUP the subnet halts at.
     WaitForHaltingCupOnSourceSubnet,
@@ -107,9 +129,11 @@ pub enum StepType {
     /// Assemble the merged state from the two downloaded states, and check its
     /// manifest against the expected one.
     MergeStates,
-    /// Submit a proposal to route the canister ID ranges of the source subnet
-    /// to the destination subnet.
-    MergeSubnets,
+    /// Vote for the proposal of `MergeSubnets`, now that both subnets have
+    /// halted and their states are merged: neither subnet may see the new
+    /// routing table before it halts, and until the proposal is adopted the
+    /// merge can still be called off by unhalting both subnets.
+    VoteForMergeSubnets,
     /// Wait until the registry routes no canister ID range to the source subnet
     /// anymore, and record the registry version at which this was read.
     CheckRegistryForRoutingTableEntry,
@@ -118,6 +142,8 @@ pub enum StepType {
     /// expired, then submit a proposal for a recovery CUP of the destination
     /// subnet at the merged state.
     ProposeCupForDestinationSubnet,
+    /// Vote for the proposal of `ProposeCupForDestinationSubnet`.
+    VoteForCupForDestinationSubnet,
     /// Upload the merged state to a node of the destination subnet.
     UploadStateToDestinationSubnet,
     /// Set permissions on the installed state and restart the destination node's replica.
@@ -126,11 +152,15 @@ pub enum StepType {
     WaitForCupOnDestinationSubnet,
     /// Submit a proposal to unhalt the destination subnet.
     UnhaltDestinationSubnet,
+    /// Vote for the proposal of `UnhaltDestinationSubnet`.
+    VoteForUnhaltDestinationSubnet,
     /// Wait until every subnet other than the source subnet has reached the
     /// registry version recorded by `CheckRegistryForRoutingTableEntry`.
     CheckRegistryVersionOnAllSubnets,
     /// Submit a proposal to delete the source subnet.
     DeleteSourceSubnet,
+    /// Vote for the proposal of `DeleteSourceSubnet`.
+    VoteForDeleteSourceSubnet,
     /// Wait until the registry no longer holds the source subnet, i.e. until
     /// the proposal deleting it has been executed.
     CheckRegistryForSourceSubnetDeletion,
@@ -556,6 +586,12 @@ impl SubnetMerging {
         }
     }
 
+    fn vote_for_proposal_step(&self) -> VoteForProposalStep {
+        VoteForProposalStep {
+            logger: self.recovery.logger.clone(),
+        }
+    }
+
     fn halt_subnet_at_cup_height_step(&self, target_subnet: TargetSubnet) -> AdminStep {
         AdminStep {
             logger: self.recovery.logger.clone(),
@@ -760,6 +796,13 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                  the subnet",
             ),
             StepType::HaltSourceSubnetAtCupHeight | StepType::HaltDestinationSubnetAtCupHeight => {}
+            StepType::VoteForCoolDownSourceSubnet
+            | StepType::VoteForHaltSourceSubnetAtCupHeight
+            | StepType::VoteForHaltDestinationSubnetAtCupHeight
+            | StepType::VoteForMergeSubnets
+            | StepType::VoteForCupForDestinationSubnet
+            | StepType::VoteForUnhaltDestinationSubnet
+            | StepType::VoteForDeleteSourceSubnet => {}
             StepType::WaitForHaltingCupOnSourceSubnet
             | StepType::StopSourceReplica
             | StepType::DownloadStateFromSourceSubnet
@@ -813,6 +856,26 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             }
             .into(),
 
+            StepType::HaltSourceSubnetAtCupHeight => self
+                .halt_subnet_at_cup_height_step(TargetSubnet::Source)
+                .into(),
+
+            StepType::HaltDestinationSubnetAtCupHeight => self
+                .halt_subnet_at_cup_height_step(TargetSubnet::Destination)
+                .into(),
+
+            StepType::MergeSubnets => AdminStep {
+                logger: self.recovery.logger.clone(),
+                ic_admin_cmd: get_propose_to_merge_subnets_command(
+                    &self.recovery.admin_helper,
+                    self.params.source_subnet_id,
+                    self.params.destination_subnet_id,
+                ),
+            }
+            .into(),
+
+            StepType::VoteForCoolDownSourceSubnet => self.vote_for_proposal_step().into(),
+
             StepType::CheckRegistryForCoolingDownFlag => CheckCoolingDownStep {
                 source_subnet_id: self.params.source_subnet_id,
                 registry_helper: self.recovery.registry_helper.clone(),
@@ -833,22 +896,22 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             }
             .into(),
 
-            StepType::HaltSourceSubnetAtCupHeight => self
-                .halt_subnet_at_cup_height_step(TargetSubnet::Source)
-                .into(),
+            StepType::VoteForHaltSourceSubnetAtCupHeight => self.vote_for_proposal_step().into(),
 
-            StepType::HaltDestinationSubnetAtCupHeight => self
-                .halt_subnet_at_cup_height_step(TargetSubnet::Destination)
-                .into(),
+            StepType::VoteForHaltDestinationSubnetAtCupHeight => {
+                self.vote_for_proposal_step().into()
+            }
 
             StepType::WaitForHaltingCupOnSourceSubnet => {
                 self.wait_for_halting_cup_step(TargetSubnet::Source)?.into()
             }
+
             StepType::WaitForHaltingCupOnDestinationSubnet => self
                 .wait_for_halting_cup_step(TargetSubnet::Destination)?
                 .into(),
 
             StepType::StopSourceReplica => self.stop_replica_step(TargetSubnet::Source)?.into(),
+
             StepType::StopDestinationReplica => {
                 self.stop_replica_step(TargetSubnet::Destination)?.into()
             }
@@ -856,6 +919,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             StepType::DownloadStateFromSourceSubnet => {
                 self.download_state_step(TargetSubnet::Source)?.into()
             }
+
             StepType::DownloadStateFromDestinationSubnet => {
                 self.download_state_step(TargetSubnet::Destination)?.into()
             }
@@ -863,6 +927,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             StepType::ValidateSourceSubnetCup => {
                 self.validate_cup_step(TargetSubnet::Source).into()
             }
+
             StepType::ValidateDestinationSubnetCup => {
                 self.validate_cup_step(TargetSubnet::Destination).into()
             }
@@ -882,15 +947,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             }
             .into(),
 
-            StepType::MergeSubnets => AdminStep {
-                logger: self.recovery.logger.clone(),
-                ic_admin_cmd: get_propose_to_merge_subnets_command(
-                    &self.recovery.admin_helper,
-                    self.params.source_subnet_id,
-                    self.params.destination_subnet_id,
-                ),
-            }
-            .into(),
+            StepType::VoteForMergeSubnets => self.vote_for_proposal_step().into(),
 
             StepType::CheckRegistryForRoutingTableEntry => CheckRoutingTableStep {
                 source_subnet_id: self.params.source_subnet_id,
@@ -912,15 +969,24 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 logger: self.recovery.logger.clone(),
             }
             .into(),
+
+            StepType::VoteForCupForDestinationSubnet => self.vote_for_proposal_step().into(),
+
             StepType::UploadStateToDestinationSubnet => self.upload_merged_state_step()?.into(),
+
             StepType::RestartDestinationReplica => RestartDestinationReplicaStep {
                 node: self.node_access(TargetSubnet::Destination)?,
                 require_confirmation: self.recovery.ssh_confirmation,
                 logger: self.recovery.logger.clone(),
             }
             .into(),
+
             StepType::WaitForCupOnDestinationSubnet => self.wait_for_recovery_cup_step()?.into(),
+
             StepType::UnhaltDestinationSubnet => self.unhalt_destination_subnet_step().into(),
+
+            StepType::VoteForUnhaltDestinationSubnet => self.vote_for_proposal_step().into(),
+
             StepType::CheckRegistryVersionOnAllSubnets => CheckRegistryVersionOnAllSubnetsStep {
                 source_subnet_id: self.params.source_subnet_id,
                 registry_helper: self.recovery.registry_helper.clone(),
@@ -930,6 +996,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 logger: self.recovery.logger.clone(),
             }
             .into(),
+
             StepType::DeleteSourceSubnet => AdminStep {
                 logger: self.recovery.logger.clone(),
                 ic_admin_cmd: get_propose_to_delete_subnet_command(
@@ -939,6 +1006,9 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 ),
             }
             .into(),
+
+            StepType::VoteForDeleteSourceSubnet => self.vote_for_proposal_step().into(),
+
             StepType::CheckRegistryForSourceSubnetDeletion => CheckSourceSubnetDeletedStep {
                 source_subnet_id: self.params.source_subnet_id,
                 registry_helper: self.recovery.registry_helper.clone(),
@@ -947,12 +1017,14 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 logger: self.recovery.logger.clone(),
             }
             .into(),
+
             StepType::StartSourceNode => StartSourceNodeStep {
                 node: self.node_access(TargetSubnet::Source)?,
                 require_confirmation: self.recovery.ssh_confirmation,
                 logger: self.logger.clone(),
             }
             .into(),
+
             StepType::Cleanup => self.recovery.get_cleanup_step().into(),
         };
 

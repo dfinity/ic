@@ -52,6 +52,30 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+/// Reminds the operator, or the system test driving the tool, to vote for the
+/// proposal the documentation of the step names, as the merge has reached the
+/// point at which that proposal must be adopted. It does nothing else: the
+/// steps after it wait for the proposal to take effect.
+pub(crate) struct VoteForProposalStep {
+    pub(crate) logger: Logger,
+}
+
+impl Step for VoteForProposalStep {
+    fn descr(&self) -> String {
+        "Vote for the proposal named above, so that it is adopted now. Go on once it is \
+         adopted: the steps after this one wait for it to take effect."
+            .to_string()
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        info!(
+            self.logger,
+            "The proposal is expected to be adopted from now on"
+        );
+        Ok(())
+    }
+}
+
 /// Waits until the record of the subnet that is being merged away is labeled
 /// "cooling down" and persists the registry version `V` it was read at (not
 /// necessarily the version that set the label), which is what the merge
