@@ -191,6 +191,13 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         Body::from_stream(futures::stream::iter(chunks).chain(error))
     }
 
+    /// Sends a body of the requested size, then never ends the body.
+    async fn handle_body_stall(body: String) -> Body {
+        let size = body.parse::<usize>().unwrap();
+        let data = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from(vec![0_u8; size]))]);
+        Body::from_stream(data.chain(futures::stream::pending()))
+    }
+
     /// Sends a body of the requested size, followed by a trailer whose value has that size.
     async fn handle_trailers(body: String) -> Body {
         let size = body.parse::<usize>().unwrap();
@@ -235,6 +242,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             .route("/invalid", get(handle_invalid))
             .route("/size", get(handle_size))
             .route("/body_error", get(handle_body_error))
+            .route("/body_stall", get(handle_body_stall))
             .route("/trailers", get(handle_trailers))
             .route("/delay", get(handle_delay))
             .route("/head", head(handle_head))
@@ -863,17 +871,42 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             ..Default::default()
         });
 
-        let response = client.https_outcall(request).await;
-        assert_eq!(
-            response.as_ref().unwrap_err().code(),
-            tonic::Code::Cancelled
-        );
-        assert!(
-            response
-                .unwrap_err()
-                .message()
-                .contains(&"Timeout expired".to_string())
-        );
+        let response = client.https_outcall(request).await.unwrap();
+        let (error, _) = unwrap_error(response);
+        assert_eq!(error.kind, CanisterHttpErrorKind::Timeout as i32);
+        assert_eq!(error.message, "Timeout expired");
+    }
+
+    #[tokio::test]
+    async fn test_request_timeout_reports_received_bytes() {
+        let body_size: u64 = 1024;
+        let response_limit: u64 = 4 * body_size;
+        let path = "/tmp/canister-http-test-".to_string() + &Uuid::new_v4().to_string();
+        let server_config = Config {
+            incoming_source: IncomingSource::Path(path.into()),
+            http_request_timeout_secs: 2,
+            ..Default::default()
+        };
+
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(server_config);
+
+        let request = tonic::Request::new(HttpsOutcallRequest {
+            url: format!("https://{url}/body_stall"),
+            headers: Vec::new(),
+            method: HttpMethod::Get as i32,
+            body: format!("{body_size}").as_bytes().to_vec(),
+            max_response_size_bytes: response_limit,
+            ..Default::default()
+        });
+
+        let response = client.https_outcall(request).await.unwrap();
+        let (error, metrics) = unwrap_error(response);
+
+        assert_eq!(error.kind, CanisterHttpErrorKind::Timeout as i32);
+        // The body bytes received before the timeout count as downloaded.
+        assert!(metrics.downloaded_bytes >= body_size);
+        assert!(metrics.downloaded_bytes < response_limit);
     }
 
     #[tokio::test]

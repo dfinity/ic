@@ -25,7 +25,7 @@ use ic_test_utilities_state::new_canister_state;
 use ic_test_utilities_types::ids::{
     SUBNET_3, SUBNET_4, SUBNET_5, SUBNET_27, SUBNET_42, canister_test_id, user_test_id,
 };
-use ic_test_utilities_types::messages::RequestBuilder;
+use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::messages::{
     CallbackId, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64, NO_DEADLINE, Payload, Refund,
     RejectContext, Request, RequestOrResponse, Response, StreamMessage,
@@ -2421,52 +2421,40 @@ fn test_observe_misrouted_messages_on_splitting_subnet() {
             );
         });
 
-        let message_to = |receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(local_canister)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-        let message = |sender: CanisterId, receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(sender)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-
         // Loopback stream, with messages to and from all canisters hosted by subnet A
-        // at any given time. The 3 messages to/from `migrated_canister` are misrouted.
-        let mut loopback_stream = Stream::default();
-        loopback_stream.push(message_to(local_canister));
-        loopback_stream.push(message_to(migrated_canister));
-        loopback_stream.push(message_to(migrating_canister));
-        loopback_stream.push(message(migrated_canister, local_canister));
-        loopback_stream.push(message(migrated_canister, migrated_canister));
-        loopback_stream.push(message(migrating_canister, local_canister));
-        loopback_stream.push(message(migrating_canister, migrating_canister));
+        // at any given time. The 6 messages to/from `migrated_canister` are misrouted.
+        let loopback_stream = stream_with_requests_and_responses(&[
+            (local_canister, local_canister),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+            (migrated_canister, local_canister),
+            (migrated_canister, migrated_canister),
+            (migrating_canister, local_canister),
+            (migrating_canister, migrating_canister),
+        ]);
 
         // Stream to subnet B, with messages to all canisters potentially hosted by
         // subnet B at any given time.
         //
-        // The 2 messages from the migrated canister and the 2 messages to the migrating
+        // The 4 messages from the migrated canister and the 4 messages to the migrating
         // canister are misrouted.
-        let mut stream_to_subnet_b = Stream::default();
-        stream_to_subnet_b.push(message_to(canister_on_b));
-        stream_to_subnet_b.push(message_to(migrated_canister));
-        stream_to_subnet_b.push(message_to(migrating_canister));
-        stream_to_subnet_b.push(message(migrated_canister, canister_on_b));
-        stream_to_subnet_b.push(message(migrated_canister, migrated_canister));
-        stream_to_subnet_b.push(message(migrating_canister, canister_on_b));
-        stream_to_subnet_b.push(message(migrating_canister, migrating_canister));
+        let stream_to_subnet_b = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_b),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+            (migrated_canister, canister_on_b),
+            (migrated_canister, migrated_canister),
+            (migrating_canister, canister_on_b),
+            (migrating_canister, migrating_canister),
+        ]);
 
-        // Stream to subnet Z: one message from each currently or previously hosted
-        // canister. The message from `migrated_canister` is misrouted.
-        let mut stream_to_subnet_z = Stream::default();
-        stream_to_subnet_z.push(message_to(canister_on_z));
-        stream_to_subnet_z.push(message(migrated_canister, canister_on_z));
-        stream_to_subnet_z.push(message(migrating_canister, canister_on_z));
+        // Stream to subnet Z: messages from each currently or previously hosted
+        // canister. The 2 messages from `migrated_canister` are misrouted.
+        let stream_to_subnet_z = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_z),
+            (migrated_canister, canister_on_z),
+            (migrating_canister, canister_on_z),
+        ]);
 
         state.modify_streams(|streams| {
             *streams = btreemap! {
@@ -2482,9 +2470,9 @@ fn test_observe_misrouted_messages_on_splitting_subnet() {
         // Assert.
         assert_eq!(
             metric_vec(&[
-                (&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 3),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 4),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_Z.to_string())], 1)
+                (&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 6),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 8),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_Z.to_string())], 2)
             ]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_MISROUTED_MESSAGES)
         );
@@ -2534,33 +2522,26 @@ fn test_observe_misrouted_messages_on_third_party_subnet() {
             );
         });
 
-        let message_to = |receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(local_canister)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-
         // Stream to subnet A with messages to all the canisters it hosted at one time
-        // or another. Only the message to `migrated_canister` is misrouted.
-        let mut stream_to_subnet_a = Stream::default();
-        stream_to_subnet_a.push(message_to(canister_on_a));
-        stream_to_subnet_a.push(message_to(migrated_canister));
-        stream_to_subnet_a.push(message_to(migrating_canister));
+        // or another. Only the 2 messages to `migrated_canister` are misrouted.
+        let stream_to_subnet_a = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_a),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+        ]);
 
         // Stream to subnet B with messages to all the canisters it could potentially
-        // have hosted. Only the message to `migrating_canister` is misrouted.
-        let mut stream_to_subnet_b = Stream::default();
-        stream_to_subnet_b.push(message_to(canister_on_b));
-        stream_to_subnet_b.push(message_to(migrated_canister));
-        stream_to_subnet_b.push(message_to(migrating_canister));
+        // have hosted. Only the 2 messages to `migrating_canister` are misrouted.
+        let stream_to_subnet_b = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_b),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+        ]);
 
         // Contents of both the loopback stream and the stream to subnet Z. It enqueues
-        // one misrouted message (e.g. due to a manual canister migration). Not counted
+        // 2 misrouted messages (e.g. due to a manual canister migration). Not counted
         // because neither the local subnet nor Z are on any migration trace.
-        let mut other_stream = Stream::default();
-        other_stream.push(message_to(canister_on_a));
+        let other_stream = stream_with_requests_and_responses(&[(local_canister, canister_on_a)]);
 
         state.modify_streams(|streams| {
             *streams = btreemap! {
@@ -2577,12 +2558,35 @@ fn test_observe_misrouted_messages_on_third_party_subnet() {
         // Assert.
         assert_eq!(
             metric_vec(&[
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_A.to_string())], 1),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 1)
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_A.to_string())], 2),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 2)
             ]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_MISROUTED_MESSAGES)
         );
     });
+}
+
+/// Returns a stream holding, for each `(sender, receiver)` pair, a request from
+/// `sender` to `receiver` and a response from `sender` to `receiver`.
+fn stream_with_requests_and_responses(messages: &[(CanisterId, CanisterId)]) -> Stream {
+    let mut stream = Stream::default();
+    for &(sender, receiver) in messages {
+        stream.push(
+            RequestBuilder::default()
+                .sender(sender)
+                .receiver(receiver)
+                .build()
+                .into(),
+        );
+        stream.push(
+            ResponseBuilder::default()
+                .respondent(sender)
+                .originator(receiver)
+                .build()
+                .into(),
+        );
+    }
+    stream
 }
 
 /// Tests that `build_streams()` exports the misrouted messages metric for the
