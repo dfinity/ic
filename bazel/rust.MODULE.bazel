@@ -1497,8 +1497,11 @@ crate.spec(
         "crypto_nossl",
         "snp",
     ],
+    # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
+    # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
+    git = "https://github.com/DGonzalezVillal/virtee-sev",
     package = "sev",
-    version = "9.0",
+    rev = "2539202729be739909c80ff807245e2030302557",
 )
 crate.spec(
     package = "sha2",
