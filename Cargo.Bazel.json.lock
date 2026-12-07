@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "8f2784a028dc41c96d31fd81d98df9ba45ce3ba4b8aa7566dc15071fdd7fe9d0",
+  "checksum": "bcfd6ba93124239601cc01ac63f60b43e530a03d40aecc7bf946652d4f2ab766",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2062,7 +2062,6 @@
     "alloy-consensus 2.7.0": {
       "common_attrs": {
         "crate_features": [
-          "k256",
           "serde"
         ],
         "deps": [
@@ -2093,10 +2092,6 @@
           {
             "id": "either 1.19.0",
             "target": "either"
-          },
-          {
-            "id": "k256 0.13.4",
-            "target": "k256"
           },
           {
             "id": "once_cell 1.21.4",
@@ -2309,7 +2304,6 @@
     "alloy-eip7702 0.6.4": {
       "common_attrs": {
         "crate_features": [
-          "k256",
           "serde"
         ],
         "deps": [
@@ -2320,10 +2314,6 @@
           {
             "id": "alloy-rlp 0.3.17",
             "target": "alloy_rlp"
-          },
-          {
-            "id": "k256 0.13.4",
-            "target": "k256"
           },
           {
             "id": "serde 1.0.229",
@@ -2466,7 +2456,6 @@
     "alloy-eips 2.7.0": {
       "common_attrs": {
         "crate_features": [
-          "k256",
           "kzg-sidecar",
           "serde",
           "sha2"
@@ -2613,7 +2602,6 @@
     "alloy-primitives 1.7.3": {
       "common_attrs": {
         "crate_features": [
-          "k256",
           "map",
           "rlp",
           "serde"
@@ -2651,10 +2639,6 @@
           {
             "id": "itoa 1.0.19",
             "target": "itoa"
-          },
-          {
-            "id": "k256 0.13.4",
-            "target": "k256"
           },
           {
             "id": "ruint 1.21.1",
@@ -6055,9 +6039,6 @@
     },
     "base16ct 0.2.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc"
-        ],
         "edition": "2021"
       },
       "library_target_name": "base16ct",
@@ -13398,27 +13379,10 @@
     },
     "crypto-bigint 0.5.5": {
       "common_attrs": {
-        "crate_features": [
-          "generic-array",
-          "rand_core",
-          "zeroize"
-        ],
         "deps": [
-          {
-            "id": "generic-array 0.14.7",
-            "target": "generic_array"
-          },
-          {
-            "id": "rand_core 0.6.4",
-            "target": "rand_core"
-          },
           {
             "id": "subtle 2.6.1",
             "target": "subtle"
-          },
-          {
-            "id": "zeroize 1.9.2",
-            "target": "zeroize"
           }
         ],
         "edition": "2021"
@@ -16040,11 +16004,9 @@
         "crate_features": [
           "alloc",
           "block-buffer",
-          "const-oid",
           "core-api",
           "default",
           "mac",
-          "oid",
           "std",
           "subtle"
         ],
@@ -16052,10 +16014,6 @@
           {
             "id": "block-buffer 0.10.4",
             "target": "block_buffer"
-          },
-          {
-            "id": "const-oid 0.9.6",
-            "target": "const_oid"
           },
           {
             "id": "crypto-common 0.1.7",
@@ -18141,37 +18099,10 @@
     },
     "ecdsa 0.16.9": {
       "common_attrs": {
-        "crate_features": [
-          "arithmetic",
-          "der",
-          "digest",
-          "hazmat",
-          "rfc6979",
-          "serde",
-          "serdect",
-          "signing",
-          "verifying"
-        ],
         "deps": [
-          {
-            "id": "der 0.7.10",
-            "target": "der"
-          },
-          {
-            "id": "digest 0.10.7",
-            "target": "digest"
-          },
           {
             "id": "elliptic-curve 0.13.8",
             "target": "elliptic_curve"
-          },
-          {
-            "id": "rfc6979 0.4.0",
-            "target": "rfc6979"
-          },
-          {
-            "id": "serdect 0.2.0",
-            "target": "serdect"
           },
           {
             "id": "signature 2.2.0",
@@ -18691,17 +18622,6 @@
     },
     "elliptic-curve 0.13.8": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "arithmetic",
-          "digest",
-          "ff",
-          "group",
-          "hazmat",
-          "pkcs8",
-          "sec1",
-          "serde"
-        ],
         "deps": [
           {
             "id": "base16ct 0.2.0",
@@ -18712,36 +18632,12 @@
             "target": "crypto_bigint"
           },
           {
-            "id": "digest 0.10.7",
-            "target": "digest"
-          },
-          {
-            "id": "ff 0.13.1",
-            "target": "ff"
-          },
-          {
             "id": "generic-array 0.14.7",
             "target": "generic_array"
           },
           {
-            "id": "group 0.13.0",
-            "target": "group"
-          },
-          {
-            "id": "pkcs8 0.10.2",
-            "target": "pkcs8"
-          },
-          {
             "id": "rand_core 0.6.4",
             "target": "rand_core"
-          },
-          {
-            "id": "sec1 0.7.3",
-            "target": "sec1"
-          },
-          {
-            "id": "serdect 0.2.0",
-            "target": "serdect"
           },
           {
             "id": "subtle 2.6.1",
@@ -20028,9 +19924,6 @@
     },
     "ff 0.13.1": {
       "common_attrs": {
-        "crate_features": [
-          "alloc"
-        ],
         "deps": [
           {
             "id": "rand_core 0.6.4",
@@ -21515,17 +21408,12 @@
       },
       "common_attrs": {
         "crate_features": [
-          "more_lengths",
-          "zeroize"
+          "more_lengths"
         ],
         "deps": [
           {
             "id": "typenum 1.20.1",
             "target": "typenum"
-          },
-          {
-            "id": "zeroize 1.9.2",
-            "target": "zeroize"
           }
         ],
         "edition": "2015",
@@ -23721,9 +23609,6 @@
     },
     "hmac 0.12.1": {
       "common_attrs": {
-        "crate_features": [
-          "reset"
-        ],
         "deps": [
           {
             "id": "digest 0.10.7",
@@ -30906,37 +30791,14 @@
     },
     "k256 0.13.4": {
       "common_attrs": {
-        "crate_features": [
-          "arithmetic",
-          "digest",
-          "ecdsa",
-          "ecdsa-core",
-          "serde",
-          "serdect",
-          "sha2",
-          "sha256"
-        ],
         "deps": [
           {
             "id": "cfg-if 1.0.5",
             "target": "cfg_if"
           },
           {
-            "alias": "ecdsa_core",
-            "id": "ecdsa 0.16.9",
-            "target": "ecdsa"
-          },
-          {
             "id": "elliptic-curve 0.13.8",
             "target": "elliptic_curve"
-          },
-          {
-            "id": "serdect 0.2.0",
-            "target": "serdect"
-          },
-          {
-            "id": "sha2 0.10.9",
-            "target": "sha2"
           }
         ],
         "edition": "2021",
@@ -48418,41 +48280,6 @@
     },
     "sec1 0.7.3": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "der",
-          "point",
-          "serde",
-          "subtle",
-          "zeroize"
-        ],
-        "deps": [
-          {
-            "id": "base16ct 0.2.0",
-            "target": "base16ct"
-          },
-          {
-            "id": "der 0.7.10",
-            "target": "der"
-          },
-          {
-            "id": "generic-array 0.14.7",
-            "target": "generic_array"
-          },
-          {
-            "id": "serdect 0.2.0",
-            "target": "serdect"
-          },
-          {
-            "id": "subtle 2.6.1",
-            "target": "subtle"
-          },
-          {
-            "id": "zeroize 1.9.2",
-            "target": "zeroize"
-          }
-        ],
         "edition": "2021"
       },
       "library_target_name": "sec1",
@@ -49960,9 +49787,6 @@
     },
     "serdect 0.2.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc"
-        ],
         "deps": [
           {
             "id": "base16ct 0.2.0",
@@ -50969,17 +50793,12 @@
         "crate_features": [
           "alloc",
           "digest",
-          "rand_core",
           "std"
         ],
         "deps": [
           {
             "id": "digest 0.10.7",
             "target": "digest"
-          },
-          {
-            "id": "rand_core 0.6.4",
-            "target": "rand_core"
           }
         ],
         "edition": "2021"

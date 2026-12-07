@@ -616,9 +616,9 @@ actix-web = { version = "4.9.0", default-features = false, features = [
 ] }
 actix-web-prom = "0.10.0"
 aide = { version = "^0.14.2", features = ["axum", "axum-json"] }
-alloy-consensus = { version = "2.7.0", default-features = false, features = ["k256", "serde"] }
-alloy-eips = { version = "2.7.0", default-features = false, features = ["k256", "serde"] }
-alloy-primitives = { version = "1.6.0", default-features = false, features = ["k256", "serde"] }
+alloy-consensus = { version = "2.7.0", default-features = false, features = ["serde"] }
+alloy-eips = { version = "2.7.0", default-features = false, features = ["serde"] }
+alloy-primitives = { version = "1.6.0", default-features = false, features = ["serde"] }
 alloy-rpc-types-eth = { version = "2.7.0", default-features = false, features = ["serde"] }
 alloy-sol-types = { version = "1.6.0", default-features = false }
 anyhow = "1.0.93"
