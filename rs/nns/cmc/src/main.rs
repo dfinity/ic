@@ -75,6 +75,8 @@ const MAX_NOTIFY_HISTORY: usize = 1_000_000;
 const MAX_NOTIFY_PURGE: usize = 100_000;
 /// The maximum number of stalled ICP burns to retry on a heartbeat.
 const MAX_STALLED_ICP_BURNS_PER_HEARTBEAT: usize = 100;
+/// Burns younger than this are probably still in flight, so don't retry them yet.
+const STALLED_ICP_BURN_MIN_AGE: Duration = Duration::from_secs(60);
 /// The maximum memo length.
 const MAX_MEMO_LENGTH: usize = 32;
 
@@ -93,9 +95,6 @@ const SUBNET_RENTAL_DEFAULT_CYCLES_LIMIT: u128 = 500e15 as u128;
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static LIMITER_REJECT_COUNT: Cell<u64> = const { Cell::new(0_u64) };
-    static STALLED_ICP_BURNS_IN_PROGRESS: RefCell<Option<()>> = const { RefCell::new(None) };
-    /// Where the next retry_stalled_icp_burns call picks up from.
-    static LAST_RETRIED_STALLED_ICP_BURN: Cell<Option<BlockIndex>> = const { Cell::new(None) };
 }
 
 fn with_state<R>(f: impl FnOnce(&State) -> R) -> R {
@@ -387,8 +386,8 @@ pub struct StateV3 {
     // not grow without bound.
     pub last_purged_notification: BlockIndex,
 
-    // When an ICP burn fails, it gets enqueued here for later retry. Retries
-    // are performed by retry_stalled_icp_burns, which gets called during
+    // An ICP burn is added here before it is sent, and removed once it goes
+    // through. Whatever stays is retried by retry_stalled_icp_burns, called from
     // heartbeat. When a retry is launched, the entry remains, and is not
     // modified. Therefore, there is no way to tell from this collection
     // whether a stalled burn is currently in flight, or waiting to be
@@ -2270,42 +2269,38 @@ async fn burn_or_record_stalled_icp(
     amount: Tokens,
 ) {
     let created_at_time = TimeStamp::from_nanos_since_unix_epoch(now_nanoseconds());
+    // Recorded before the call so that it isn't lost if we never see the reply.
+    record_stalled_icp_burn(source_block_index, from_subaccount, amount, created_at_time);
     match burn_and_log(source_block_index, from_subaccount, amount, created_at_time).await {
         Ok(()) => remove_stalled_icp_burn(source_block_index),
-        Err(err) => {
-            record_stalled_icp_burn(source_block_index, from_subaccount, amount, created_at_time);
-            print(format!(
-                "[cycles] Burn for notification block {source_block_index} will be retried: {err}"
-            ));
-        }
+        Err(err) => print(format!(
+            "[cycles] Burn for notification block {source_block_index} will be retried: {err}"
+        )),
     }
 }
 
-/// Takes up to max_count entries after last_retried, wrapping around.
+/// Takes up to max_count entries older than created_before, starting after
+/// last_retried and wrapping around.
 fn select_stalled_icp_burn_batch(
     block_index_to_stalled_icp_burn: &BTreeMap<BlockIndex, StalledIcpBurn>,
     last_retried: Option<BlockIndex>,
+    created_before: TimeStamp,
     max_count: usize,
 ) -> Vec<(BlockIndex, StalledIcpBurn)> {
     let start = last_retried.map_or(0, |block_index| block_index + 1);
     block_index_to_stalled_icp_burn
         .range(start..)
         .chain(block_index_to_stalled_icp_burn.range(..start))
+        .filter(|(_, stalled_icp_burn)| stalled_icp_burn.created_at_time < created_before)
         .take(max_count)
         .map(|(block_index, stalled_icp_burn)| (*block_index, stalled_icp_burn.clone()))
         .collect::<Vec<(BlockIndex, StalledIcpBurn)>>()
 }
 
-fn refresh_stalled_icp_burn_created_at_time(source_block_index: BlockIndex) {
-    let now = TimeStamp::from_nanos_since_unix_epoch(now_nanoseconds());
-    with_state_mut(|state| {
-        if let Some(stalled_icp_burn) = state
-            .block_index_to_stalled_icp_burn
-            .get_mut(&source_block_index)
-        {
-            stalled_icp_burn.created_at_time = now;
-        }
-    });
+thread_local! {
+    static STALLED_ICP_BURNS_IN_PROGRESS: RefCell<Option<()>> = const { RefCell::new(None) };
+    /// Where the next retry_stalled_icp_burns call picks up from.
+    static LAST_RETRIED_STALLED_ICP_BURN: Cell<Option<BlockIndex>> = const { Cell::new(None) };
 }
 
 /// Returns right away if another call is already in progress. This runs from
@@ -2317,10 +2312,14 @@ async fn retry_stalled_icp_burns() {
     };
 
     let last_retried = LAST_RETRIED_STALLED_ICP_BURN.with(|cell| cell.get());
+    let created_before = TimeStamp::from_nanos_since_unix_epoch(
+        now_nanoseconds().saturating_sub(STALLED_ICP_BURN_MIN_AGE.as_nanos() as u64),
+    );
     let stalled_icp_burn_batch = with_state(|state| {
         select_stalled_icp_burn_batch(
             &state.block_index_to_stalled_icp_burn,
             last_retried,
+            created_before,
             MAX_STALLED_ICP_BURNS_PER_HEARTBEAT,
         )
     });
@@ -2398,14 +2397,7 @@ async fn burn_and_log(
             print(format!("{msg} was already done in block {duplicate_of}."));
             return Ok(());
         }
-        Ok(Err(err)) => {
-            // Past the ledger's dedup window, so the next retry needs a new
-            // timestamp.
-            if matches!(err, TransferError::TxTooOld { .. }) {
-                refresh_stalled_icp_burn_created_at_time(source_block_index);
-            }
-            format!("{msg} failed: {err}")
-        }
+        Ok(Err(err)) => format!("{msg} failed: {err}"),
         Err(err) => {
             let (code, err) = into_reject_code_and_message(err);
             format!("{msg} failed with code {code}: {err:?}")
@@ -3088,14 +3080,25 @@ mod tests {
             amount: Tokens::from_e8s(123_456),
             created_at_time: TimeStamp::from_nanos_since_unix_epoch(1_700_000_000_000_000_000),
         };
-        let block_index_to_stalled_icp_burn = (1..=5)
+        let mut block_index_to_stalled_icp_burn = (1..=5)
             .map(|block_index| (block_index, stalled_icp_burn.clone()))
             .collect::<BTreeMap<BlockIndex, StalledIcpBurn>>();
+        let created_before = TimeStamp::from_nanos_since_unix_epoch(1_700_000_060_000_000_000);
+        let too_new = StalledIcpBurn {
+            created_at_time: created_before,
+            ..stalled_icp_burn
+        };
+        block_index_to_stalled_icp_burn.insert(6, too_new);
         let select_block_indices = |last_retried, max_count| {
-            select_stalled_icp_burn_batch(&block_index_to_stalled_icp_burn, last_retried, max_count)
-                .into_iter()
-                .map(|(block_index, _stalled_icp_burn)| block_index)
-                .collect::<Vec<BlockIndex>>()
+            select_stalled_icp_burn_batch(
+                &block_index_to_stalled_icp_burn,
+                last_retried,
+                created_before,
+                max_count,
+            )
+            .into_iter()
+            .map(|(block_index, _stalled_icp_burn)| block_index)
+            .collect::<Vec<BlockIndex>>()
         };
 
         assert_eq!(select_block_indices(None, 2), vec![1, 2]);
