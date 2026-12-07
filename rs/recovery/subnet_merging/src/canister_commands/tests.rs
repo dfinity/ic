@@ -1,0 +1,216 @@
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+/// Stages artifacts in memory. Like the subnet merging canister, it rejects a
+/// chunk whose offset is not the number of bytes of its artifact staged so far.
+#[derive(Default)]
+struct FakeCanister {
+    staged: RefCell<BTreeMap<Artifact, Vec<u8>>>,
+    /// The offsets and lengths of the chunks appended, in order.
+    appended: RefCell<Vec<(u64, usize)>>,
+    /// If set, the number of further calls of `append_chunk` that succeed
+    /// before one fails, staging nothing.
+    calls_before_failure: Cell<Option<usize>>,
+}
+
+impl FakeCanister {
+    fn with_staged(artifact: Artifact, bytes: &[u8]) -> Self {
+        let canister = Self::default();
+        canister
+            .staged
+            .borrow_mut()
+            .insert(artifact, bytes.to_vec());
+        canister
+    }
+
+    fn staged(&self, artifact: Artifact) -> Vec<u8> {
+        self.staged
+            .borrow()
+            .get(&artifact)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Returns the offsets and lengths of the chunks appended since the last
+    /// call.
+    fn take_appended(&self) -> Vec<(u64, usize)> {
+        self.appended.take()
+    }
+}
+
+impl Staging for FakeCanister {
+    async fn staged_size(&self, artifact: Artifact) -> Result<usize, String> {
+        Ok(self.staged(artifact).len())
+    }
+
+    async fn append_chunk(&self, args: AppendChunkArgs) -> Result<(), String> {
+        match self.calls_before_failure.get() {
+            Some(0) => {
+                self.calls_before_failure.set(None);
+                return Err("injected failure".to_string());
+            }
+            Some(calls) => self.calls_before_failure.set(Some(calls - 1)),
+            None => {}
+        }
+        assert!(args.chunk.len() <= CHUNK_SIZE, "chunk above CHUNK_SIZE");
+        let mut staged = self.staged.borrow_mut();
+        let bytes = staged.entry(args.artifact).or_default();
+        if args.offset != bytes.len() as u64 {
+            return Err(format!(
+                "chunk at offset {}, but {} bytes are staged",
+                args.offset,
+                bytes.len()
+            ));
+        }
+        bytes.extend_from_slice(&args.chunk);
+        self.appended
+            .borrow_mut()
+            .push((args.offset, args.chunk.len()));
+        Ok(())
+    }
+}
+
+/// `len` bytes that differ between chunks.
+fn artifact_bytes(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
+}
+
+fn logger() -> Logger {
+    Logger::root(slog::Discard, slog::o!())
+}
+
+const C: usize = CHUNK_SIZE;
+
+#[test]
+fn uploads_artifacts_in_chunks() {
+    for (len, expected_chunks) in [
+        (1, vec![(0, 1)]),
+        (C, vec![(0, C)]),
+        (C + 1, vec![(0, C), (C as u64, 1)]),
+        (2 * C, vec![(0, C), (C as u64, C)]),
+        (
+            2 * C + 123,
+            vec![(0, C), (C as u64, C), (2 * C as u64, 123)],
+        ),
+    ] {
+        let bytes = artifact_bytes(len);
+        let canister = FakeCanister::default();
+
+        block_on(upload(
+            &canister,
+            Artifact::SourceManifest,
+            &bytes,
+            &logger(),
+        ))
+        .unwrap();
+
+        assert_eq!(canister.take_appended(), expected_chunks, "len {len}");
+        assert!(
+            canister.staged(Artifact::SourceManifest) == bytes,
+            "len {len}: the staged bytes differ from the artifact"
+        );
+    }
+}
+
+#[test]
+fn resumes_an_upload_that_failed_midway() {
+    let bytes = artifact_bytes(3 * C + 123);
+    let canister = FakeCanister::default();
+    // The third chunk fails to upload.
+    canister.calls_before_failure.set(Some(2));
+
+    let err = block_on(upload(
+        &canister,
+        Artifact::DestinationManifest,
+        &bytes,
+        &logger(),
+    ))
+    .unwrap_err();
+    assert!(err.contains("injected failure"), "{err}");
+    assert_eq!(canister.take_appended(), vec![(0, C), (C as u64, C)]);
+
+    // Retrying uploads only the chunks that were not staged yet.
+    block_on(upload(
+        &canister,
+        Artifact::DestinationManifest,
+        &bytes,
+        &logger(),
+    ))
+    .unwrap();
+    assert_eq!(
+        canister.take_appended(),
+        vec![(2 * C as u64, C), (3 * C as u64, 123)]
+    );
+    assert!(canister.staged(Artifact::DestinationManifest) == bytes);
+}
+
+#[test]
+fn resumes_an_upload_of_bytes_staged_by_others() {
+    // Bytes staged up to an offset within a chunk, e.g. by another principal
+    // uploading in chunks of a different size.
+    let bytes = artifact_bytes(2 * C);
+    let staged = C / 2;
+    let canister = FakeCanister::with_staged(Artifact::SourceCup, &bytes[..staged]);
+
+    block_on(upload(&canister, Artifact::SourceCup, &bytes, &logger())).unwrap();
+
+    assert_eq!(
+        canister.take_appended(),
+        vec![(staged as u64, C), ((staged + C) as u64, C - staged)]
+    );
+    assert!(canister.staged(Artifact::SourceCup) == bytes);
+}
+
+#[test]
+fn uploads_nothing_if_the_artifact_is_staged_already() {
+    let bytes = artifact_bytes(C + 1);
+    let canister = FakeCanister::with_staged(Artifact::DestinationCup, &bytes);
+
+    block_on(upload(
+        &canister,
+        Artifact::DestinationCup,
+        &bytes,
+        &logger(),
+    ))
+    .unwrap();
+
+    assert_eq!(canister.take_appended(), vec![]);
+    assert!(canister.staged(Artifact::DestinationCup) == bytes);
+}
+
+#[test]
+fn rejects_more_staged_bytes_than_the_artifact_holds() {
+    let bytes = artifact_bytes(C + 1);
+    let canister = FakeCanister::with_staged(Artifact::SourceManifest, &artifact_bytes(C + 2));
+
+    let err = block_on(upload(
+        &canister,
+        Artifact::SourceManifest,
+        &bytes,
+        &logger(),
+    ))
+    .unwrap_err();
+
+    assert!(err.contains("more than the"), "{err}");
+    assert_eq!(canister.take_appended(), vec![]);
+}
+
+#[test]
+fn uploads_only_the_given_artifact() {
+    let staged_cup = artifact_bytes(10);
+    let canister = FakeCanister::with_staged(Artifact::SourceCup, &staged_cup);
+    let bytes = artifact_bytes(C + 1);
+
+    block_on(upload(
+        &canister,
+        Artifact::SourceManifest,
+        &bytes,
+        &logger(),
+    ))
+    .unwrap();
+
+    assert_eq!(canister.take_appended(), vec![(0, C), (C as u64, 1)]);
+    assert!(canister.staged(Artifact::SourceManifest) == bytes);
+    assert_eq!(canister.staged(Artifact::SourceCup), staged_cup);
+}

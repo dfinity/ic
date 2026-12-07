@@ -29,6 +29,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+mod tests;
+
 /// The size of the chunks artifacts are uploaded in, below the size limit of
 /// ingress messages.
 const CHUNK_SIZE: usize = 1 << 20;
@@ -153,48 +156,66 @@ pub fn upload_artifact(args: UploadArtifactArgs, logger: &Logger) -> Result<(), 
         canister.sender()?,
     );
 
-    block_on(async {
-        let staged = canister.staged_size(artifact).await?;
-        if staged > bytes.len() {
-            return Err(format!(
-                "{staged} bytes of {artifact:?} are staged already, more than the {} bytes of {}",
-                bytes.len(),
-                args.file.display()
-            ));
-        }
-        if staged > 0 {
-            warn!(
-                logger,
-                "{staged} bytes of {artifact:?} are staged already, uploading only the rest of \
-                 the file"
-            );
-        }
+    block_on(upload(&canister, artifact, &bytes, logger))
+}
 
-        for offset in (staged..bytes.len()).step_by(CHUNK_SIZE) {
-            let end = bytes.len().min(offset + CHUNK_SIZE);
-            let args = AppendChunkArgs {
+/// The calls to the subnet merging canister that uploading an artifact makes.
+trait Staging {
+    /// The number of bytes of `artifact` staged in the canister.
+    async fn staged_size(&self, artifact: Artifact) -> Result<usize, String>;
+
+    async fn append_chunk(&self, args: AppendChunkArgs) -> Result<(), String>;
+}
+
+/// Uploads `bytes` as `artifact`, in chunks of `CHUNK_SIZE`, starting after
+/// the bytes of `artifact` staged already.
+async fn upload(
+    canister: &impl Staging,
+    artifact: Artifact,
+    bytes: &[u8],
+    logger: &Logger,
+) -> Result<(), String> {
+    let staged = canister.staged_size(artifact).await?;
+    if staged > bytes.len() {
+        return Err(format!(
+            "{staged} bytes of {artifact:?} are staged already, more than the {} bytes of the \
+             file",
+            bytes.len(),
+        ));
+    }
+    if staged > 0 {
+        warn!(
+            logger,
+            "{staged} bytes of {artifact:?} are staged already, uploading only the rest of the \
+             file"
+        );
+    }
+
+    for offset in (staged..bytes.len()).step_by(CHUNK_SIZE) {
+        let end = bytes.len().min(offset + CHUNK_SIZE);
+        canister
+            .append_chunk(AppendChunkArgs {
                 artifact,
                 offset: offset as u64,
                 chunk: bytes[offset..end].to_vec(),
-            };
-            canister.update("append_chunk", encode(&args)?).await?;
-            info!(
-                logger,
-                "Uploaded {end} of {} bytes of {artifact:?}",
-                bytes.len()
-            );
-        }
+            })
+            .await?;
+        info!(
+            logger,
+            "Uploaded {end} of {} bytes of {artifact:?}",
+            bytes.len()
+        );
+    }
 
-        let staged = canister.staged_size(artifact).await?;
-        if staged != bytes.len() {
-            return Err(format!(
-                "after the upload, {staged} bytes of {artifact:?} are staged instead of {}",
-                bytes.len()
-            ));
-        }
-        info!(logger, "{artifact:?} is staged");
-        Ok(())
-    })
+    let staged = canister.staged_size(artifact).await?;
+    if staged != bytes.len() {
+        return Err(format!(
+            "after the upload, {staged} bytes of {artifact:?} are staged instead of {}",
+            bytes.len()
+        ));
+    }
+    info!(logger, "{artifact:?} is staged");
+    Ok(())
 }
 
 /// Submits the merge whose artifacts are staged to the subnet merging canister,
@@ -326,8 +347,9 @@ impl CanisterClient {
             .await
             .map_err(|err| format!("the query of {method} failed: {err}"))
     }
+}
 
-    /// The number of bytes of `artifact` staged in the canister.
+impl Staging for CanisterClient {
     async fn staged_size(&self, artifact: Artifact) -> Result<usize, String> {
         let reply = self.query("get_staged_sizes", encode(&())?).await?;
         let sizes = Decode!(&reply, Vec<(Artifact, u64)>)
@@ -336,6 +358,12 @@ impl CanisterClient {
             .into_iter()
             .find(|(staged, _)| *staged == artifact)
             .map_or(0, |(_, size)| size as usize))
+    }
+
+    async fn append_chunk(&self, args: AppendChunkArgs) -> Result<(), String> {
+        self.update("append_chunk", encode(&args)?)
+            .await
+            .map(|_| ())
     }
 }
 
