@@ -353,10 +353,6 @@ impl Registry {
     /// Makes the registry mutations that split `source_subnet_id` in the routing table: they
     /// reroute `migrated_canister_id_ranges` to the newly created `destination_subnet_id` and
     /// assign a fresh canister ID range to each of the two subnets.
-    ///
-    /// As in `add_subnet_to_routing_table`, the fresh ranges consist of canister IDs that have
-    /// never been allocated to any subnet before, and the returned mutations also record that
-    /// these canister IDs are now allocated.
     pub fn split_subnet_in_routing_table(
         &self,
         version: u64,

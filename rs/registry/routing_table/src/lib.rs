@@ -270,10 +270,6 @@ pub fn routing_table_insert_subnet(
 ///
 /// Replicas only allocate canister IDs from a fresh range, so this function ensures that neither of
 /// them merges with the routing table's last range.
-///
-/// The fresh ranges are allocated as in [routing_table_insert_subnet], so the caller must pass
-/// `next_unallocated_canister_index`, and gets back its new value, i.e., one past the end of the
-/// fresh range allocated last.
 pub fn routing_table_split_subnet_or_panic(
     routing_table: &mut RoutingTable,
     source_subnet_id: SubnetId,
