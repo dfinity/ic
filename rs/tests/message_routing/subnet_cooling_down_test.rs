@@ -95,7 +95,10 @@ Runbook::
    one in an ingress queue (and times out there). `S` can only finish a few of
    them before it starts cooling down; a cooling down subnet executes no
    canister messages, so the checkpoint `S` halts at holds the others as
-   aborted executions.
+   aborted executions. From their submission until step 11, every reject of
+   one of these calls is recorded: the one a submission returns, if the call
+   finishes before the submission does, and any `S` reports when polled for
+   their statuses.
    Then hand over to the subnet merging tool, which runs all of its steps one
    at a time, in the order in which `StepType` declares them; the checks below
    are made in between its steps, right after the step each of them names. The
@@ -111,7 +114,14 @@ Runbook::
 11. After `CheckMergeReadiness`: check that the loops of `UDS` and `UOS` of step
    2 are stalled, i.e. that their iteration counters do not advance, as read
    via queries to `D` and `O`. The counters of `USD` and `USO` cannot be read,
-   as `S` rejects query calls.
+   as `S` rejects query calls. Then stop recording the rejects of the update
+   calls of step 8, and check that `S` reports the ingress message of each of
+   them as either `processing`, i.e. its execution is paused and is aborted at
+   the checkpoint `S` halts at, or unknown, but only if a reject of it for
+   exceeding the instruction limit was recorded, i.e. `S` finished it and the
+   status was pruned (merge readiness allows no other status); and that at
+   least one of them is `processing`. These statuses no longer change, as a
+   cooling down subnet executes no canister messages.
 12. The following steps of the tool are executed: `HaltSourceSubnetAtCupHeight`
    and `HaltDestinationSubnetAtCupHeight`, which set the `halt_at_cup_height`
    flag of `S` and `D`, and `WaitForHaltingCupOnSourceSubnet` and
@@ -186,12 +196,10 @@ Runbook::
    one of the executions of step 8 that `S` aborted, i.e. until `D` reports a
    terminal status for one of their ingress messages: each runs out of
    instructions, so this is an error. Meanwhile, check that `D` reports the
-   ingress messages of step 8 that it has not finished as unknown. A known bug
-   makes `D` report the ingress message of an execution aborted on `S` as
-   unknown rather than `processing` until it finishes it: the merged state
-   holds the ingress history of `D` alone, and resuming an aborted execution
-   records no status. This step asserts the bug, as a regression test for its
-   fix, which has to change it to assert `processing`.
+   ingress message of every execution `S` aborted as `processing` until it
+   finishes it, and those `S` finished as unknown. The merged state holds the
+   ingress history of `D` alone, so it is the first round on the merged state
+   that records the former as `processing`.
 26. The following steps of the tool are executed:
    `CheckRegistryVersionOnAllSubnets`, which waits until every subnet other
    than `S` has reached the registry version recorded by
@@ -217,8 +225,8 @@ recovery CUP contents of `D` at the merged state, with `D` halted; the replica
 on `D`'s node runs on the merged state the tool uploaded to it; and once `D` is
 unhalted, the call loops of `UDS` and `UOS` advance again, and `D` finishes an
 execution that `S` aborted, reporting the ingress messages of the others as
-unknown (the known bug of step 25); finally, `S` is deleted and the recovery directory of the tool is
-empty.
+`processing`; finally, `S` is deleted and the recovery directory of the tool
+is empty.
 
 end::catalog[] */
 
@@ -226,7 +234,7 @@ mod subnet_merging_checks;
 
 use anyhow::{Result, anyhow, bail};
 use candid::Principal;
-use ic_agent::agent::{RejectCode, RequestStatusResponse};
+use ic_agent::agent::{RejectCode, RejectResponse, RequestStatusResponse};
 use ic_agent::{Agent, AgentError, RequestId};
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
@@ -269,9 +277,10 @@ use ic_universal_canister::{
 use slog::{Logger, info};
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use strum::IntoEnumIterator;
@@ -579,12 +588,17 @@ struct Context<'a> {
 }
 
 /// An ingress message, and the canister it is addressed to.
+#[derive(Clone)]
 struct IngressMessage {
     /// The name of the canister the message is addressed to.
     name: String,
     receiver: Principal,
     message_id: RequestId,
 }
+
+/// The rejects of the update calls of step 8 that have been seen, by the IDs of
+/// their ingress messages.
+type SeenRejects = Arc<Mutex<BTreeMap<RequestId, RejectResponse>>>;
 
 /// Steps 1 to 7: set the scenario up and check that `S` violates the
 /// individual conditions for merging it away.
@@ -824,7 +838,13 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         skip: None,
     };
 
-    let burn_messages = runtime.block_on(start_burn_messages(context));
+    let seen_rejects = SeenRejects::default();
+    let burn_messages = runtime.block_on(start_burn_messages(context, &seen_rejects));
+    let mut rejects_recorder = runtime.spawn(record_rejects(
+        context.s_agent.clone(),
+        burn_messages.clone(),
+        Arc::clone(&seen_rejects),
+    ));
     info!(
         logger,
         "Step 8: Handing subnet S ({}) over to the subnet merging tool", context.s_subnet.subnet_id,
@@ -837,6 +857,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     );
     let mut executed_steps = vec![];
     let mut stalled_iterations = vec![];
+    let mut aborted_messages = BTreeSet::new();
     for (step_type, step) in merging {
         info!(logger, "Next step: {step_type:?}");
         info!(logger, "{}", step.descr());
@@ -853,6 +874,15 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
             StepType::CheckMergeReadiness => {
                 info!(logger, "Step 10 done: subnet S is \"merge ready\"");
                 stalled_iterations = runtime.block_on(check_loops_stalled(context));
+                rejects_recorder.abort();
+                // The task is cancelled, so this only waits for it to stop.
+                let _ = runtime.block_on(&mut rejects_recorder);
+                let seen_rejects = seen_rejects.lock().unwrap().clone();
+                aborted_messages = runtime.block_on(check_executions_paused(
+                    context,
+                    &burn_messages,
+                    &seen_rejects,
+                ));
             }
             StepType::HaltSourceSubnetAtCupHeight => {}
             StepType::HaltDestinationSubnetAtCupHeight => {}
@@ -927,7 +957,11 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                     "Step 24 done: subnet D came up on the merged state and is unhalted"
                 );
                 runtime.block_on(check_loops_resumed(context, &stalled_iterations));
-                runtime.block_on(check_aborted_executions_finished(context, &burn_messages));
+                runtime.block_on(check_aborted_executions_finished(
+                    context,
+                    &burn_messages,
+                    &aborted_messages,
+                ));
             }
             StepType::CheckRegistryVersionOnAllSubnets => {
                 info!(
@@ -1523,10 +1557,7 @@ async fn check_loops_stalled(context: &Context<'_>) -> Vec<u64> {
             "Step 11: {name}'s call loop is stalled at iteration {after}"
         );
     }
-    info!(
-        logger,
-        "Step 11 done: the call loops of UDS and UOS are stalled"
-    );
+    info!(logger, "Step 11: the call loops of UDS and UOS are stalled");
     before
 }
 
@@ -1568,22 +1599,83 @@ async fn check_loops_resumed(context: &Context<'_>, stalled_iterations: &[u64]) 
     );
 }
 
+/// Step 11, after `check_loops_stalled`: check that `S` reports the ingress
+/// message of each update call of step 8, `burn_messages`, as either
+/// `processing`, or as unknown if `seen_rejects` holds a reject of it for
+/// exceeding the instruction limit; and that at least one of them is
+/// `processing`.
+///
+/// `S` executes no canister messages while cooling down, so the executions of
+/// the `processing` ones stay paused until the checkpoint `S` halts at aborts
+/// them. Unknown ones were finished by `S`, their statuses pruned, as merge
+/// readiness requires. The status of a finished call is only pruned
+/// `MAX_INGRESS_TTL` after it finishes, so its reject has been seen by then.
+///
+/// Returns the IDs of the `processing` ones, i.e. of the ingress messages of
+/// the executions that `S` aborts.
+async fn check_executions_paused(
+    context: &Context<'_>,
+    burn_messages: &[IngressMessage],
+    seen_rejects: &BTreeMap<RequestId, RejectResponse>,
+) -> BTreeSet<RequestId> {
+    let logger = &context.logger;
+    let mut paused = BTreeSet::new();
+    for message in burn_messages {
+        let status = request_status(context.s_agent, message.receiver, &message.message_id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        match status {
+            RequestStatusResponse::Processing => {
+                paused.insert(message.message_id);
+            }
+            RequestStatusResponse::Unknown => match seen_rejects.get(&message.message_id) {
+                Some(reject)
+                    if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) => {}
+                Some(reject) => panic!(
+                    "S rejected {}'s ingress message {} with {reject:?} rather than for \
+                     exceeding the instruction limit",
+                    message.name, message.message_id
+                ),
+                None => panic!(
+                    "S reports {}'s ingress message {} as unknown, but no reject of it was seen",
+                    message.name, message.message_id
+                ),
+            },
+            status => panic!(
+                "S reports {}'s ingress message {} with status {status:?}, which a \"merge \
+                 ready\" subnet does not hold",
+                message.name, message.message_id
+            ),
+        }
+    }
+    assert!(
+        !paused.is_empty(),
+        "S finished all executions of the U12_i before cooling down, so it aborts none of them"
+    );
+    info!(
+        logger,
+        "Step 11 done: the call loops of UDS and UOS are stalled, and S reports {} of the \
+         {BURN_MESSAGES} ingress messages of the U12_i as processing and the others as unknown",
+        paused.len()
+    );
+    paused
+}
+
 /// Step 25, after `check_loops_resumed`: wait until `D` finishes one of the
 /// executions of the update calls of step 8, `burn_messages`, that `S` aborted,
-/// i.e. until `D` reports a terminal status for one of their ingress messages,
-/// and meanwhile check that `D` reports those it has not finished as unknown.
+/// `aborted_messages`, i.e. until `D` reports a terminal status for one of
+/// their ingress messages. Meanwhile, check that `D` reports the others of
+/// `aborted_messages` as `processing`, and those of `burn_messages` that `S`
+/// finished as unknown.
 ///
-/// `D` reports a terminal status only for the ingress messages it finishes:
-/// the entries of the ones `S` finished were pruned before `S` became "merge
-/// ready". The ones `D` has not finished yet are those of executions that `S`
-/// aborted. A known bug makes `D` report them as unknown rather than
-/// `processing`: the merged state holds the ingress history of `D` alone, and
-/// resuming an aborted execution records no status. This check asserts the
-/// bug, as a regression test for its fix, which has to change it to assert
-/// `processing`.
+/// The merged state holds the ingress history of `D` alone: the entries of the
+/// ingress messages of the executions `S` aborted are recorded by the first
+/// round on the merged state, and those of the ones `S` finished were pruned
+/// before `S` became "merge ready".
 async fn check_aborted_executions_finished(
     context: &Context<'_>,
     burn_messages: &[IngressMessage],
+    aborted_messages: &BTreeSet<RequestId>,
 ) {
     let logger = &context.logger;
     info!(
@@ -1600,22 +1692,27 @@ async fn check_aborted_executions_finished(
             for message in burn_messages {
                 let status =
                     request_status(context.d_agent, message.receiver, &message.message_id).await?;
+                if !aborted_messages.contains(&message.message_id) {
+                    assert!(
+                        matches!(status, RequestStatusResponse::Unknown),
+                        "D reports {}'s ingress message {}, which S finished, with status \
+                         {status:?} rather than as unknown",
+                        message.name,
+                        message.message_id
+                    );
+                    continue;
+                }
                 match status {
-                    RequestStatusResponse::Unknown => {}
-                    RequestStatusResponse::Replied(_)
-                    | RequestStatusResponse::Rejected(_)
-                    | RequestStatusResponse::Done => {
+                    RequestStatusResponse::Processing => {}
+                    RequestStatusResponse::Rejected(ref reject)
+                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) =>
+                    {
                         finished.get_or_insert((message.name.as_str(), status));
                     }
-                    RequestStatusResponse::Processing => panic!(
-                        "D reports {}'s ingress message {} as processing rather than unknown: if \
-                         the bug of D losing the status of executions that S aborted is fixed, \
-                         change this check to expect processing until D finishes them",
-                        message.name, message.message_id
-                    ),
-                    RequestStatusResponse::Received => panic!(
-                        "D reports {}'s ingress message {}, which S started executing, as \
-                         received",
+                    status => panic!(
+                        "D reports {}'s ingress message {}, whose execution S aborted, with \
+                         status {status:?} rather than as processing or rejected for exceeding \
+                         the instruction limit",
                         message.name, message.message_id
                     ),
                 }
@@ -1629,7 +1726,7 @@ async fn check_aborted_executions_finished(
         logger,
         "Step 25 done: the call loops of UDS and UOS advance again, and D finished the execution \
          of {name}'s ingress message that S aborted, with status {status:?}, reporting those of \
-         the other U12_i it has not finished as unknown (known bug)"
+         the other U12_i whose executions S aborted as processing"
     );
 }
 
@@ -1660,8 +1757,12 @@ async fn install_burn_canisters(
 /// `processing`.
 ///
 /// Returns the ingress messages of these calls, with the IDs of their signed
-/// requests.
-async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
+/// requests. Records the rejects of these calls that it sees in
+/// `seen_rejects`.
+async fn start_burn_messages(
+    context: &Context<'_>,
+    seen_rejects: &SeenRejects,
+) -> Vec<IngressMessage> {
     let logger = &context.logger;
     info!(
         logger,
@@ -1684,22 +1785,32 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
                 .sign()
                 .unwrap_or_else(|e| panic!("signing {name}'s update call should succeed: {e}"));
             let message_id = signed.request_id;
-            match agent.update_signed(receiver, signed.signed_update).await {
-                Ok(_) => {}
+            let reject = match agent.update_signed(receiver, signed.signed_update).await {
+                Ok(_) => None,
                 // The call has finished, with the expected error for exceeding
                 // the instruction limit; the status check below rejects any
                 // other outcome.
-                Err(AgentError::CertifiedReject { .. }) => {}
+                Err(AgentError::CertifiedReject { reject, .. }) => Some(reject),
                 Err(e) => panic!("submitting {name}'s update call should succeed: {e}"),
-            }
-            IngressMessage {
+            };
+            let message = IngressMessage {
                 name,
                 receiver,
                 message_id,
-            }
+            };
+            (message, reject)
         });
     }
-    let burn_messages = submissions.join_all().await;
+    let mut burn_messages = Vec::new();
+    for (message, reject) in submissions.join_all().await {
+        if let Some(reject) = reject {
+            seen_rejects
+                .lock()
+                .unwrap()
+                .insert(message.message_id, reject);
+        }
+        burn_messages.push(message);
+    }
 
     // Each call is waited for to have been `processing` rather than for all of
     // them to be `processing` at the same time: the scheduler keeps one long
@@ -1722,8 +1833,14 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
                     request_status(context.s_agent, message.receiver, &message.message_id).await?;
                 match status {
                     RequestStatusResponse::Processing => {}
-                    RequestStatusResponse::Rejected(ref reject)
-                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) => {}
+                    RequestStatusResponse::Rejected(reject)
+                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) =>
+                    {
+                        seen_rejects
+                            .lock()
+                            .unwrap()
+                            .insert(message.message_id, reject);
+                    }
                     RequestStatusResponse::Received | RequestStatusResponse::Unknown => continue,
                     status => panic!(
                         "{}'s update call should fail for exceeding the instruction limit, but \
@@ -1751,6 +1868,41 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
         "Step 8: the update calls on the {BURN_MESSAGES} U12_i have all been processing"
     );
     burn_messages
+}
+
+/// Steps 8 to 11: poll `S`, via `agent`, for the statuses of the ingress
+/// messages of `burn_messages` until cancelled, recording every reject it sees
+/// in `seen_rejects`.
+///
+/// A call `S` finishes after step 8 has seen it `processing` is only reported
+/// with its reject until its status is pruned, `MAX_INGRESS_TTL` later, which
+/// merge readiness waits for.
+async fn record_rejects(
+    agent: Agent,
+    burn_messages: Vec<IngressMessage>,
+    seen_rejects: SeenRejects,
+) {
+    loop {
+        for message in &burn_messages {
+            if seen_rejects
+                .lock()
+                .unwrap()
+                .contains_key(&message.message_id)
+            {
+                continue;
+            }
+            // A failed read is retried in the next iteration.
+            if let Ok(RequestStatusResponse::Rejected(reject)) =
+                request_status(&agent, message.receiver, &message.message_id).await
+            {
+                seen_rejects
+                    .lock()
+                    .unwrap()
+                    .insert(message.message_id, reject);
+            }
+        }
+        tokio::time::sleep(RETRY_BACKOFF).await;
+    }
 }
 
 /// The status of the ingress message `message_id` to `receiver`, read via
