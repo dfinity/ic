@@ -52,7 +52,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use time::{OffsetDateTime, macros::format_description};
+use time::OffsetDateTime;
 
 /// Map from an unallowed log phrase to its set of exclusion phrases, as stored
 /// in `SystemTestGroup::unallowed_log_patterns`.
@@ -392,6 +392,18 @@ const VECTOR_NO_MESSAGE_FIELD_SENTINEL: &str = "Log contained no message field";
 /// becomes `"2023-11-14T22:13:20.123456Z"`. Falls back to the raw string when
 /// it does not parse and to `""` when absent (like the ElasticSearch path).
 fn render_realtime_timestamp(realtime_us: Option<&str>) -> String {
+    use std::num::NonZeroU8;
+    use time::format_description::well_known::{
+        Iso8601,
+        iso8601::{Config, EncodedConfig, TimePrecision},
+    };
+
+    const MICROSECONDS: EncodedConfig = Config::DEFAULT
+        .set_time_precision(TimePrecision::Second {
+            decimal_digits: NonZeroU8::new(6),
+        })
+        .encode();
+
     let Some(raw) = realtime_us else {
         return String::new();
     };
@@ -400,13 +412,7 @@ fn render_realtime_timestamp(realtime_us: Option<&str>) -> String {
         .and_then(|micros| {
             OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()
         })
-        .and_then(|timestamp| {
-            timestamp
-                .format(format_description!(
-                    "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z"
-                ))
-                .ok()
-        })
+        .and_then(|timestamp| timestamp.format(&Iso8601::<MICROSECONDS>).ok())
         .unwrap_or_else(|| raw.to_string())
 }
 

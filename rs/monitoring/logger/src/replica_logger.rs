@@ -137,12 +137,23 @@ pub fn get_utc_time() -> String {
     format_utc_time(SystemTime::now())
 }
 
-/// Formats `time` as RFC 3339 in UTC with millisecond precision, e.g. `2021-05-06T19:17:10.123Z`.
+/// Formats `time` as ISO 8601 (and RFC 3339) in UTC with millisecond precision, e.g.
+/// `2021-05-06T19:17:10.123Z`.
 fn format_utc_time(time: SystemTime) -> String {
+    use std::num::NonZeroU8;
+    use time::format_description::well_known::{
+        Iso8601,
+        iso8601::{Config, EncodedConfig, TimePrecision},
+    };
+
+    const MILLISECONDS: EncodedConfig = Config::DEFAULT
+        .set_time_precision(TimePrecision::Second {
+            decimal_digits: NonZeroU8::new(3),
+        })
+        .encode();
+
     time::OffsetDateTime::from(time)
-        .format(time::macros::format_description!(
-            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
-        ))
+        .format(&Iso8601::<MILLISECONDS>)
         .expect("a date-time in the supported range can be formatted")
 }
 
