@@ -177,7 +177,7 @@ system_test_nns(
 system_test_nns(
     name = "subnet_merging_on_node_test",
     srcs = ["subnet_merging_checks.rs"],
-    cpus = MIN_LOCAL_CPUS + 9 * DEFAULT_VCPUS_PER_VM,  # 1 System subnet of 1 node + 2 Application subnets of 4 nodes each = 9 IC Node VMs * 6 vCPUs.
+    cpus = MIN_LOCAL_CPUS + 10 * DEFAULT_VCPUS_PER_VM,  # 2 System subnets of 1 node each + 2 Application subnets of 4 nodes each = 10 IC Node VMs * 6 vCPUs.
     crate_root = "subnet_merging_on_node_test.rs",
     tags = [
         "long_test",  # since it takes longer than 5 minutes.
@@ -185,18 +185,24 @@ system_test_nns(
     test_timeout = "eternal",
     runtime_deps = UNIVERSAL_CANISTER_RUNTIME_DEPS | {
         "IC_ADMIN_PATH": "//rs/registry/admin:ic-admin",
+        "SUBNET_MERGING_CANISTER_WASM_PATH": "//rs/subnet_merging_canister:subnet-merging-canister",
     },
     deps = [
         # Keep sorted.
         "//rs/protobuf",
         "//rs/recovery",
         "//rs/recovery/subnet_merging",
+        "//rs/recovery/subnet_tools",
         "//rs/registry/helpers",
         "//rs/registry/subnet_type",
+        "//rs/state_manager/manifest",
+        "//rs/state_tool:state_tool_lib",
+        "//rs/subnet_merging_canister",
         "//rs/tests/consensus/utils",
         "//rs/tests/driver:ic-system-test-driver",
         "//rs/types/types",
         "@crate_index//:anyhow",
+        "@crate_index//:candid",
         "@crate_index//:hex",
         "@crate_index//:slog",
         "@crate_index//:tokio",
