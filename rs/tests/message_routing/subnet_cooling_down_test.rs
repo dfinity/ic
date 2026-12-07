@@ -88,12 +88,14 @@ Runbook::
    terms are expected to hold and are only logged; `VIOLATED_CONDITIONS` says
    why.
 8. Execute an update call on every `U12_i` that burns `BURN_INSTRUCTIONS`
-   instructions, i.e. that executes over many rounds, and wait until all of
-   these calls are `processing`, i.e. have started executing. Each goes to a
-   canister of its own, so that none waits behind another one in an ingress
-   queue (and times out there). `S` can only finish a few of them before it
-   starts cooling down; a cooling down subnet executes no canister messages,
-   so the checkpoint `S` halts at holds the others as aborted executions.
+   instructions, i.e. that executes over many rounds, and wait until each of
+   these calls has been `processing`, i.e. has started executing (a call `S`
+   already finished, with an error for exceeding the instruction limit, has
+   been). Each goes to a canister of its own, so that none waits behind another
+   one in an ingress queue (and times out there). `S` can only finish a few of
+   them before it starts cooling down; a cooling down subnet executes no
+   canister messages, so the checkpoint `S` halts at holds the others as
+   aborted executions.
    Then hand over to the subnet merging tool, which runs all of its steps one
    at a time, in the order in which `StepType` declares them; the checks below
    are made in between its steps, right after the step each of them names. The
@@ -225,7 +227,7 @@ mod subnet_merging_checks;
 use anyhow::{Result, anyhow, bail};
 use candid::Principal;
 use ic_agent::agent::{RejectCode, RequestStatusResponse};
-use ic_agent::{Agent, RequestId};
+use ic_agent::{Agent, AgentError, RequestId};
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::{
@@ -317,6 +319,9 @@ const BURN_MESSAGES: usize = 100;
 /// an update call can, and ends in an error as it runs out of instructions.
 /// That is fine: the test only checks that the call finishes.
 const BURN_INSTRUCTIONS: u64 = 40 * B;
+/// The error code of a message execution exceeding the instruction limit, which
+/// a call burning `BURN_INSTRUCTIONS` fails with.
+const INSTRUCTION_LIMIT_ERROR_CODE: &str = "IC0522";
 
 /// The global data value that would end the endless loops of `U3`, `U5`, `U7`,
 /// `U9` and `U11`. The test never sets it, so those loops never end.
@@ -1651,10 +1656,11 @@ async fn install_burn_canisters(
 }
 
 /// Step 8, up to handing over to the subnet merging tool: execute an update
-/// call on every `U12_i` and wait until all of these calls are `processing`.
+/// call on every `U12_i` and wait until each of these calls has been
+/// `processing`.
 ///
-/// Returns the ingress messages of these calls, with the IDs the submissions
-/// returned.
+/// Returns the ingress messages of these calls, with the IDs of their signed
+/// requests.
 async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
     let logger = &context.logger;
     info!(
@@ -1664,18 +1670,28 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
     );
     // Submitted concurrently, as a submission only returns once the call
     // finishes or the replica stops waiting for it to, after several seconds.
+    // A call can finish within that time, and a submission then returns its
+    // reject: the message ID is therefore taken from the signed request rather
+    // than from the submission.
     let mut submissions = JoinSet::new();
     for (index, &receiver) in context.burn_canisters.iter().enumerate() {
         let agent = context.s_agent.clone();
         submissions.spawn(async move {
             let name = format!("U12_{index}");
-            let message_id = UniversalCanister::from_canister_id(&agent, receiver)
-                .submit_update(burn_payload())
-                .await
-                .unwrap_or_else(|e| panic!("submitting {name}'s update call should succeed: {e}"))
-                .unwrap_or_else(|| {
-                    panic!("{name}'s update call should not have completed already")
-                });
+            let signed = agent
+                .update(&receiver, "update")
+                .with_arg(burn_payload())
+                .sign()
+                .unwrap_or_else(|e| panic!("signing {name}'s update call should succeed: {e}"));
+            let message_id = signed.request_id;
+            match agent.update_signed(receiver, signed.signed_update).await {
+                Ok(_) => {}
+                // The call has finished, with the expected error for exceeding
+                // the instruction limit; the status check below rejects any
+                // other outcome.
+                Err(AgentError::CertifiedReject { .. }) => {}
+                Err(e) => panic!("submitting {name}'s update call should succeed: {e}"),
+            }
             IngressMessage {
                 name,
                 receiver,
@@ -1685,13 +1701,15 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
     }
     let burn_messages = submissions.join_all().await;
 
-    // Each call is waited for to have been seen `processing` rather than for all
-    // of them to be `processing` at the same time: the scheduler keeps one long
+    // Each call is waited for to have been `processing` rather than for all of
+    // them to be `processing` at the same time: the scheduler keeps one long
     // execution going until it finishes, which may be before the last call
-    // starts executing.
+    // starts executing. A call that has finished has been `processing`, as it
+    // pauses before reaching the instruction limit, but it may finish between
+    // two status reads, so its final status is accepted too.
     let seen_processing = RefCell::new(BTreeSet::new());
     retry_with_msg_async!(
-        "waiting until the update calls on the U12_i are all processing",
+        "waiting until the update calls on the U12_i have all been processing",
         logger,
         READY_WAIT_TIMEOUT,
         RETRY_BACKOFF,
@@ -1702,9 +1720,18 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
                 }
                 let status =
                     request_status(context.s_agent, message.receiver, &message.message_id).await?;
-                if matches!(status, RequestStatusResponse::Processing) {
-                    seen_processing.borrow_mut().insert(message.message_id);
+                match status {
+                    RequestStatusResponse::Processing => {}
+                    RequestStatusResponse::Rejected(ref reject)
+                        if reject.error_code.as_deref() == Some(INSTRUCTION_LIMIT_ERROR_CODE) => {}
+                    RequestStatusResponse::Received | RequestStatusResponse::Unknown => continue,
+                    status => panic!(
+                        "{}'s update call should fail for exceeding the instruction limit, but \
+                         has status {status:?}",
+                        message.name
+                    ),
                 }
+                seen_processing.borrow_mut().insert(message.message_id);
             }
             let not_processing: Vec<_> = burn_messages
                 .iter()
@@ -1721,7 +1748,7 @@ async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
     .unwrap_or_else(|e| panic!("the update calls on the U12_i did not all start executing: {e}"));
     info!(
         logger,
-        "Step 8: the update calls on the {BURN_MESSAGES} U12_i are all processing"
+        "Step 8: the update calls on the {BURN_MESSAGES} U12_i have all been processing"
     );
     burn_messages
 }
