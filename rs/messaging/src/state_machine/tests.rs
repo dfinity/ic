@@ -8,6 +8,7 @@ use crate::state_machine::StateMachineImpl;
 use ic_config::message_routing::{MAX_STREAM_MESSAGES, TARGET_STREAM_SIZE_BYTES};
 use ic_interfaces::execution_environment::{RegistryExecutionSettings, Scheduler};
 use ic_limits::SYSTEM_SUBNET_STREAM_MSG_LIMIT;
+use ic_management_canister_types_private::{EcdsaCurve, EcdsaKeyId, MasterPublicKeyId};
 use ic_metrics::MetricsRegistry;
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_registry_subnet_features::SubnetFeatures;
@@ -841,7 +842,7 @@ fn checkpoint_round_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
         .with(eq(provided_batch.registry_version), eq(SUBNET_A))
         .returning(|_, subnet_id| {
             (
-                checkpoint_round_network_topology(),
+                checkpoint_round_network_topology(subnet_id),
                 own_subnet_info(subnet_id),
                 Arc::new(test_registry_settings()),
             )
@@ -866,7 +867,7 @@ fn checkpoint_round_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
             .with(eq(provided_batch.registry_version), eq(new_subnet_id))
             .returning(|_, subnet_id| {
                 (
-                    checkpoint_round_network_topology(),
+                    checkpoint_round_network_topology(subnet_id),
                     own_subnet_info(subnet_id),
                     Arc::new(test_registry_settings()),
                 )
@@ -887,9 +888,11 @@ fn checkpoint_round_fixture(provided_batch: &Batch) -> StateMachineTestFixture {
     }
 }
 
-/// The network topology read by the registry reader of `checkpoint_round_fixture()`:
-/// `CANISTER_RANGE_A` is hosted by `SUBNET_A` and `CANISTER_RANGE_B` by `SUBNET_B`.
-fn checkpoint_round_network_topology() -> Arc<NetworkTopology> {
+/// The network topology read by the registry reader of `checkpoint_round_fixture()`
+/// for `subnet_id`: `CANISTER_RANGE_A` is hosted by `SUBNET_A` and `CANISTER_RANGE_B`
+/// by `SUBNET_B`. Like a network topology read from the registry, it depends on the
+/// reading subnet: here, `subnet_id` is the only chain-key-enabled subnet.
+fn checkpoint_round_network_topology(subnet_id: SubnetId) -> Arc<NetworkTopology> {
     let subnets = btreemap! {
         SUBNET_A => SubnetTopology::default(),
         SUBNET_B => SubnetTopology::default(),
@@ -905,6 +908,12 @@ fn checkpoint_round_network_topology() -> Arc<NetworkTopology> {
         })
         .unwrap(),
     );
+    network_topology.chain_key_enabled_subnets = btreemap! {
+        MasterPublicKeyId::Ecdsa(EcdsaKeyId {
+            curve: EcdsaCurve::Secp256k1,
+            name: "key".to_string(),
+        }) => vec![subnet_id],
+    };
     Arc::new(network_topology)
 }
 
@@ -948,6 +957,10 @@ fn test_online_split(new_subnet_id: SubnetId, other_subnet_id: SubnetId) -> Repl
     // The split state holds the registry records of `new_subnet_id`, rather than
     // those of the subnet being split.
     assert_eq!(new_subnet_id, state_after_split.metadata.own_subnet_id);
+    assert_eq!(
+        checkpoint_round_network_topology(new_subnet_id),
+        state_after_split.metadata.network_topology
+    );
     assert_eq!(
         own_subnet_info(new_subnet_id),
         state_after_split.metadata.own_subnet_info
