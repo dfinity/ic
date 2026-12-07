@@ -101,9 +101,10 @@ impl StateMachineImpl {
 impl StateMachine for StateMachineImpl {
     fn execute_round(&self, mut state: ReplicatedState, batch: Batch) -> ReplicatedState {
         let read_registry_timer = self.metrics.start_phase_timer(PHASE_READ_REGISTRY);
+        let registry_version = batch.registry_version;
         let (network_topology, own_subnet_info, registry_settings) = self
             .registry_reader
-            .read_registry(batch.registry_version, state.metadata.own_subnet_id);
+            .read_registry(registry_version, state.metadata.own_subnet_id);
         read_registry_timer.observe_duration();
 
         let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
@@ -157,12 +158,7 @@ impl StateMachine for StateMachineImpl {
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(
-                    state,
-                    new_subnet_id,
-                    other_subnet_id,
-                    batch.registry_version,
-                );
+                return self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
