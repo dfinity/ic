@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Fixed
-- Rotate `log/rosetta-api.log` once it holds 100 MB, keeping the 10 newest rotated files, `rosetta-api.log.1` (the newest) to `rosetta-api.log.10`. Previously the first rotation never finished: no further lines were written to the log file, and the thread writing it kept a CPU core busy. Rotated files can be deleted while Rosetta runs, and if the log file is deleted or moved, the next line starts a new one.
+- Rotate `log/rosetta-api.log` once it holds 100 MB, keeping the 10 newest rotated files, `rosetta-api.log.1` (the newest) to `rosetta-api.log.10`. Previously the first rotation never finished: no further lines were written to the log file, and the thread writing it kept a CPU core busy. Rotated files can be deleted while Rosetta runs, and if the log file is deleted or moved, the next line starts a new one ([#12433](https://github.com/dfinity/ic/pull/12433)).
 
 ## [2.1.11] - 2026-12-02
 ### Fixed
