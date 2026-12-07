@@ -113,8 +113,10 @@ pub enum StepType {
     /// Wait until the registry routes no canister ID range to the source subnet
     /// anymore, and record the registry version at which this was read.
     CheckRegistryForRoutingTableEntry,
-    /// Submit a proposal for a recovery CUP of the destination subnet at the
-    /// merged state.
+    /// Wait until 6 minutes have passed since the time of the CUP the source
+    /// subnet halted at, so that every ingress message it accepted has
+    /// expired, then submit a proposal for a recovery CUP of the destination
+    /// subnet at the merged state.
     ProposeCupForDestinationSubnet,
     /// Upload the merged state to a node of the destination subnet.
     UploadStateToDestinationSubnet,
