@@ -166,6 +166,21 @@ fn recovery_cup_time_must_be_past_both_halting_times() {
     }
 }
 
+#[test]
+fn recovery_cup_time_is_at_least_six_minutes_past_source_halting_time() {
+    let halting_nanos = 1_234_567_890;
+    assert_eq!(
+        earliest_recovery_cup_time(Time::from_nanos_since_unix_epoch(halting_nanos)),
+        UNIX_EPOCH + Duration::from_nanos(halting_nanos) + Duration::from_secs(6 * 60),
+    );
+    // The subnet that halted accepted no ingress message expiring later than
+    // this past the time of a block.
+    assert!(
+        MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING
+            >= MAX_INGRESS_TTL + ic_limits::PERMITTED_DRIFT_AT_VALIDATOR
+    );
+}
+
 /// The copy of the merged state that is moved into place on the node of the
 /// destination subnet shares no files with the downloaded states, even though
 /// the merged state does.
