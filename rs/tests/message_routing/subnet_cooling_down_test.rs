@@ -21,6 +21,10 @@ subnet it is merged into, and, once every other subnet routes them there,
 deletes the cooling down subnet. The cooling down subnet also holds calls
 waiting for responses that never arrive: they are not drained, but make it
 possible to assert that a subnet merge populates the ingress history properly.
+Finally, the cooling down subnet is in the middle of executing ingress
+messages when it starts cooling down: these executions are aborted at the
+checkpoint the subnet halts at, and the subnet it is merged into has to finish
+them.
 
 The subnet that is cooled down, i.e. the one that is merged away, is
 called `S`, and the Application subnet the tool is told to merge `S` into is
@@ -48,8 +52,9 @@ Runbook::
 3. Wait until all loops have completed a few iterations, i.e. messages are
    actually flowing between `S` and each of `D` and `O` in both directions.
 4. Install the universal canisters of the steps below (`U1`, `U3`, `U5`, `U6`,
-   `U9` and `U10` on `S`, `U4` and `U7` on `D`, `U8` and `U11` on `O`) and
-   create two empty canisters `U2a` and `U2b` on `S`, controlled by `U1`.
+   `U9`, `U10` and the `BURN_MESSAGES` canisters `U12_i` on `S`, `U4` and `U7`
+   on `D`, `U8` and `U11` on `O`) and create two empty canisters `U2a` and
+   `U2b` on `S`, controlled by `U1`.
 5. Start the endless loops, each of which calls the management canister's
    `canister_status` method for the looping canister over and over until the
    global data of that canister is set to `LOOP_BREAK_TRIGGER`, which this test
@@ -82,9 +87,16 @@ Runbook::
    contexts (the `install_code` calls that are executing). The remaining three
    terms are expected to hold and are only logged; `VIOLATED_CONDITIONS` says
    why.
-8. Hand over to the subnet merging tool, which runs all of its steps one at a
-   time, in the order in which `StepType` declares them; the checks below are
-   made in between its steps, right after the step each of them names. The
+8. Execute an update call on every `U12_i` that burns `BURN_INSTRUCTIONS`
+   instructions, i.e. that executes over many rounds, and wait until all of
+   these calls are `processing`, i.e. have started executing. Each goes to a
+   canister of its own, so that none waits behind another one in an ingress
+   queue (and times out there). `S` can only finish a few of them before it
+   starts cooling down; a cooling down subnet executes no canister messages,
+   so the checkpoint `S` halts at holds the others as aborted executions.
+   Then hand over to the subnet merging tool, which runs all of its steps one
+   at a time, in the order in which `StepType` declares them; the checks below
+   are made in between its steps, right after the step each of them names. The
    following steps of the tool are executed:
    `CoolDownSourceSubnet`, which labels `S` as "cooling down", and
    `CheckRegistryForCoolingDownFlag`, which records the registry version `V`
@@ -168,7 +180,16 @@ Runbook::
    `UOS` of step 2, stalled since step 11, advance again. Their peers `USD` and
    `USO` were hosted by `S` and are served by `D` now: `UDS`'s loop only
    advances once `D` executes again, and `UOS`'s loop once the calls from `O`
-   to a canister of `S` are responded to again.
+   to a canister of `S` are responded to again. Then wait until `D` finishes
+   one of the executions of step 8 that `S` aborted, i.e. until `D` reports a
+   terminal status for one of their ingress messages: each runs out of
+   instructions, so this is an error. Meanwhile, check that `D` reports the
+   ingress messages of step 8 that it has not finished as unknown. A known bug
+   makes `D` report the ingress message of an execution aborted on `S` as
+   unknown rather than `processing` until it finishes it: the merged state
+   holds the ingress history of `D` alone, and resuming an aborted execution
+   records no status. This step asserts the bug, as a regression test for its
+   fix, which has to change it to assert `processing`.
 26. The following steps of the tool are executed:
    `CheckRegistryVersionOnAllSubnets`, which waits until every subnet other
    than `S` has reached the registry version recorded by
@@ -192,8 +213,10 @@ holds exactly the canisters of both, and the registry version the tool records
 routes the canister ID ranges of `S` to `D`; and the registry holds the
 recovery CUP contents of `D` at the merged state, with `D` halted; the replica
 on `D`'s node runs on the merged state the tool uploaded to it; and once `D` is
-unhalted, the call loops of `UDS` and `UOS` advance again; finally, `S` is
-deleted and the recovery directory of the tool is empty.
+unhalted, the call loops of `UDS` and `UOS` advance again, and `D` finishes an
+execution that `S` aborted, reporting the ingress messages of the others as
+unknown (the known bug of step 25); finally, `S` is deleted and the recovery directory of the tool is
+empty.
 
 end::catalog[] */
 
@@ -201,8 +224,8 @@ mod subnet_merging_checks;
 
 use anyhow::{Result, anyhow, bail};
 use candid::Principal;
-use ic_agent::Agent;
-use ic_agent::agent::RejectCode;
+use ic_agent::agent::{RejectCode, RequestStatusResponse};
+use ic_agent::{Agent, RequestId};
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::{
@@ -236,20 +259,21 @@ use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
     UniversalCanister, assert_create_agent, create_canister, set_controller,
 };
-use ic_types::{Height, RegistryVersion, consensus::HasHeight};
+use ic_types::{Height, PrincipalId, RegistryVersion, consensus::HasHeight};
 use ic_universal_canister::management::InstallMode;
 use ic_universal_canister::{
     CallInterface, PayloadBuilder, call_args, get_universal_canister_wasm, management, wasm,
 };
 use slog::{Logger, info};
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     net::IpAddr,
     path::PathBuf,
     time::{Duration, Instant},
 };
 use strum::IntoEnumIterator;
-use tokio::runtime::Runtime;
+use tokio::{runtime::Runtime, task::JoinSet};
 
 /// The value of the `type` label selecting the `install_code` call contexts of
 /// `METRIC_SUBNET_CALL_CONTEXTS`.
@@ -260,7 +284,8 @@ const LABEL_INSTALL_CODE: &str = "install_code";
 /// cross-subnet calls by then.
 const MIN_LOOP_ITERATIONS: u64 = 3;
 
-/// One billion, the unit `INIT_INSTRUCTIONS` is expressed in.
+/// One billion, the unit `INIT_INSTRUCTIONS` and `BURN_INSTRUCTIONS` are
+/// expressed in.
 const B: u64 = 1_000_000_000;
 
 /// The names of the canisters `U1` installs code on.
@@ -280,6 +305,18 @@ const INSTALL_CODE_TARGETS: [&str; 2] = ["U2a", "U2b"];
 /// compiling the module; hence the budget for `canister_init` has to leave room
 /// for it.
 const INIT_INSTRUCTIONS: u64 = 295 * B;
+
+/// The number of canisters `U12_i`, i.e. of update calls of step 8. As these
+/// share the few execution cores of `S`, executing all of them takes well past
+/// the time `S` starts cooling down, which follows right after step 8.
+const BURN_MESSAGES: usize = 100;
+
+/// Instructions each update call on a `U12_i` burns. This is the instruction limit
+/// of an update call on an Application subnet (`MAX_INSTRUCTIONS_PER_MESSAGE` =
+/// 40B in `rs/config/src/subnet_config.rs`), so every call runs for as long as
+/// an update call can, and ends in an error as it runs out of instructions.
+/// That is fine: the test only checks that the call finishes.
+const BURN_INSTRUCTIONS: u64 = 40 * B;
 
 /// The global data value that would end the endless loops of `U3`, `U5`, `U7`,
 /// `U9` and `U11`. The test never sets it, so those loops never end.
@@ -356,6 +393,14 @@ const HALT_TIMEOUT: Duration = Duration::from_millis(TWO_DKG_INTERVALS * ROUND_M
 /// unhalting `D`, and `O` has to deliver the calls of `UOS` to `D`.
 const LOOPS_RESUMED_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Timeout for `D` to finish one of the executions of step 8 that `S` aborted
+/// (step 25). By the time it is waited for, `D` executes again (the call loops
+/// of `UDS` and `UOS` advance). An aborted execution starts over from the
+/// beginning, and the scheduler keeps one long execution going until it
+/// finishes, i.e. for about 20 rounds (`BURN_INSTRUCTIONS` at 2B instructions
+/// per round); the rest is slack.
+const ABORTED_EXECUTION_FINISHED_TIMEOUT: Duration = Duration::from_millis(120 * ROUND_MILLIS);
+
 /// How long the loops of `UDS` and `UOS` are observed to be stalled (step 11).
 const STALL_OBSERVATION_PERIOD: Duration = Duration::from_secs(15);
 
@@ -367,7 +412,8 @@ const HALT_OBSERVATION_PERIOD: Duration = Duration::from_secs(30);
 /// so that a stuck step fails with its own error. The sum is dominated by
 /// `MERGE_READY_TIMEOUT`, `HALT_TIMEOUT`, the replica restart timeout (300s),
 /// the wait of `WaitForCupOnDestinationSubnet` for the recovery CUP (35 polls
-/// 15s apart, about 525s), `LOOPS_RESUMED_TIMEOUT` and three registry waits after
+/// 15s apart, about 525s), `LOOPS_RESUMED_TIMEOUT`,
+/// `ABORTED_EXECUTION_FINISHED_TIMEOUT` and three registry waits after
 /// unhalting (including the driver's). The source download node has up to 420s
 /// to wipe its state and trim its filesystem after its services start.
 /// `HALT_TIMEOUT` is counted once although it applies to each of the two
@@ -376,8 +422,8 @@ const HALT_OBSERVATION_PERIOD: Duration = Duration::from_secs(30);
 /// the IC and installing the NNS) and has to stay below the 3600s of the
 /// `eternal` timeout of the Bazel target, which also covers what runs outside
 /// of the test driver's own timeouts.
-const PER_TEST_TIMEOUT: Duration = Duration::from_secs(3250);
-const OVERALL_TIMEOUT: Duration = Duration::from_secs(3400);
+const PER_TEST_TIMEOUT: Duration = Duration::from_secs(3350);
+const OVERALL_TIMEOUT: Duration = Duration::from_secs(3500);
 
 /// The conditions this scenario violates, i.e. the ones step 7 checks. This
 /// includes `CommonQuorum`, since the replicas do not satisfy the individual
@@ -515,11 +561,24 @@ struct Context<'a> {
     s_subnet: SubnetSnapshot,
     /// The subnet `S` is merged into.
     d_subnet: SubnetSnapshot,
+    /// The agents talking to a node of `S` and to a node of `D`, respectively.
+    s_agent: &'a Agent,
+    d_agent: &'a Agent,
     /// A canister on `S` calling another subnet in a loop, `USO`.
     uso: UniversalCanister<'a>,
     /// The canisters on `D` and `O` calling `S` in a loop, `UDS` and `UOS`.
     uds: UniversalCanister<'a>,
     uos: UniversalCanister<'a>,
+    /// The canisters on `S` executing the update calls of step 8, the `U12_i`.
+    burn_canisters: Vec<Principal>,
+}
+
+/// An ingress message, and the canister it is addressed to.
+struct IngressMessage {
+    /// The name of the canister the message is addressed to.
+    name: String,
+    receiver: Principal,
+    message_id: RequestId,
 }
 
 /// Steps 1 to 7: set the scenario up and check that `S` violates the
@@ -614,8 +673,8 @@ async fn prepare<'a>(
     // `U1`'s calls for as long as they run.
     info!(
         logger,
-        "Step 4: Installing U1, U3, U5, U6, U9, U10 on S, U4, U7 on D and U8, U11 on O, and \
-         creating {} canisters for U1 to install code on",
+        "Step 4: Installing U1, U3, U5, U6, U9, U10, the {BURN_MESSAGES} U12_i on S, U4, U7 on \
+         D and U8, U11 on O, and creating {} canisters for U1 to install code on",
         INSTALL_CODE_TARGETS.len(),
     );
     let u1 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
@@ -628,16 +687,18 @@ async fn prepare<'a>(
     let u9 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
     let u10 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
     let u11 = UniversalCanister::new_with_retries(o_agent, o_id, &logger).await;
+    let burn_canisters = install_burn_canisters(s_agent, s_id, &logger).await;
     info!(
         logger,
-        "Step 4: U1={}, U3={}, U5={}, U6={}, U9={}, U10={} on S; U4={}, U7={} on D; U8={}, \
-         U11={} on O",
+        "Step 4: U1={}, U3={}, U5={}, U6={}, U9={}, U10={}, U12_i={:?} on S; U4={}, U7={} on \
+         D; U8={}, U11={} on O",
         u1.canister_id(),
         u3.canister_id(),
         u5.canister_id(),
         u6.canister_id(),
         u9.canister_id(),
         u10.canister_id(),
+        burn_canisters,
         u4.canister_id(),
         u7.canister_id(),
         u8.canister_id(),
@@ -708,9 +769,12 @@ async fn prepare<'a>(
 
     Context {
         logger,
+        s_agent,
+        d_agent,
         uso,
         uds,
         uos,
+        burn_canisters,
         s_subnet,
         d_subnet,
     }
@@ -755,6 +819,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
         skip: None,
     };
 
+    let burn_messages = runtime.block_on(start_burn_messages(context));
     info!(
         logger,
         "Step 8: Handing subnet S ({}) over to the subnet merging tool", context.s_subnet.subnet_id,
@@ -857,6 +922,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                     "Step 24 done: subnet D came up on the merged state and is unhalted"
                 );
                 runtime.block_on(check_loops_resumed(context, &stalled_iterations));
+                runtime.block_on(check_aborted_executions_finished(context, &burn_messages));
             }
             StepType::CheckRegistryVersionOnAllSubnets => {
                 info!(
@@ -1493,8 +1559,185 @@ async fn check_loops_resumed(context: &Context<'_>, stalled_iterations: &[u64]) 
     }
     info!(
         logger,
-        "Step 25 done: the call loops of UDS and UOS advance again"
+        "Step 25: the call loops of UDS and UOS advance again"
     );
+}
+
+/// Step 25, after `check_loops_resumed`: wait until `D` finishes one of the
+/// executions of the update calls of step 8, `burn_messages`, that `S` aborted,
+/// i.e. until `D` reports a terminal status for one of their ingress messages,
+/// and meanwhile check that `D` reports those it has not finished as unknown.
+///
+/// `D` reports a terminal status only for the ingress messages it finishes:
+/// the entries of the ones `S` finished were pruned before `S` became "merge
+/// ready". The ones `D` has not finished yet are those of executions that `S`
+/// aborted. A known bug makes `D` report them as unknown rather than
+/// `processing`: the merged state holds the ingress history of `D` alone, and
+/// resuming an aborted execution records no status. This check asserts the
+/// bug, as a regression test for its fix, which has to change it to assert
+/// `processing`.
+async fn check_aborted_executions_finished(
+    context: &Context<'_>,
+    burn_messages: &[IngressMessage],
+) {
+    let logger = &context.logger;
+    info!(
+        logger,
+        "Step 25: Waiting until D finishes one of the executions of the U12_i that S aborted"
+    );
+    let (name, status) = retry_with_msg_async!(
+        "waiting until D finishes one of the executions of the U12_i that S aborted",
+        logger,
+        ABORTED_EXECUTION_FINISHED_TIMEOUT,
+        RETRY_BACKOFF,
+        || async {
+            let mut finished = None;
+            for message in burn_messages {
+                let status =
+                    request_status(context.d_agent, message.receiver, &message.message_id).await?;
+                match status {
+                    RequestStatusResponse::Unknown => {}
+                    RequestStatusResponse::Replied(_)
+                    | RequestStatusResponse::Rejected(_)
+                    | RequestStatusResponse::Done => {
+                        finished.get_or_insert((message.name.as_str(), status));
+                    }
+                    RequestStatusResponse::Processing => panic!(
+                        "D reports {}'s ingress message {} as processing rather than unknown: if \
+                         the bug of D losing the status of executions that S aborted is fixed, \
+                         change this check to expect processing until D finishes them",
+                        message.name, message.message_id
+                    ),
+                    RequestStatusResponse::Received => panic!(
+                        "D reports {}'s ingress message {}, which S started executing, as \
+                         received",
+                        message.name, message.message_id
+                    ),
+                }
+            }
+            finished.ok_or_else(|| anyhow!("D has finished none of the executions of the U12_i"))
+        }
+    )
+    .await
+    .unwrap_or_else(|e| panic!("D did not finish any of the executions of the U12_i: {e}"));
+    info!(
+        logger,
+        "Step 25 done: the call loops of UDS and UOS advance again, and D finished the execution \
+         of {name}'s ingress message that S aborted, with status {status:?}, reporting those of \
+         the other U12_i it has not finished as unknown (known bug)"
+    );
+}
+
+/// Step 4: install the `BURN_MESSAGES` canisters `U12_i` on the subnet of
+/// `effective_canister_id`, all at once, as there are many of them.
+///
+/// Returns their IDs.
+async fn install_burn_canisters(
+    agent: &Agent,
+    effective_canister_id: PrincipalId,
+    logger: &Logger,
+) -> Vec<Principal> {
+    let mut installations = JoinSet::new();
+    for _ in 0..BURN_MESSAGES {
+        let agent = agent.clone();
+        let logger = logger.clone();
+        installations.spawn(async move {
+            UniversalCanister::new_with_retries(&agent, effective_canister_id, &logger)
+                .await
+                .canister_id()
+        });
+    }
+    installations.join_all().await
+}
+
+/// Step 8, up to handing over to the subnet merging tool: execute an update
+/// call on every `U12_i` and wait until all of these calls are `processing`.
+///
+/// Returns the ingress messages of these calls, with the IDs the submissions
+/// returned.
+async fn start_burn_messages(context: &Context<'_>) -> Vec<IngressMessage> {
+    let logger = &context.logger;
+    info!(
+        logger,
+        "Step 8: Executing an update call burning {BURN_INSTRUCTIONS} instructions on each of \
+         the {BURN_MESSAGES} U12_i"
+    );
+    // Submitted concurrently, as a submission only returns once the call
+    // finishes or the replica stops waiting for it to, after several seconds.
+    let mut submissions = JoinSet::new();
+    for (index, &receiver) in context.burn_canisters.iter().enumerate() {
+        let agent = context.s_agent.clone();
+        submissions.spawn(async move {
+            let name = format!("U12_{index}");
+            let message_id = UniversalCanister::from_canister_id(&agent, receiver)
+                .submit_update(burn_payload())
+                .await
+                .unwrap_or_else(|e| panic!("submitting {name}'s update call should succeed: {e}"))
+                .unwrap_or_else(|| {
+                    panic!("{name}'s update call should not have completed already")
+                });
+            IngressMessage {
+                name,
+                receiver,
+                message_id,
+            }
+        });
+    }
+    let burn_messages = submissions.join_all().await;
+
+    // Each call is waited for to have been seen `processing` rather than for all
+    // of them to be `processing` at the same time: the scheduler keeps one long
+    // execution going until it finishes, which may be before the last call
+    // starts executing.
+    let seen_processing = RefCell::new(BTreeSet::new());
+    retry_with_msg_async!(
+        "waiting until the update calls on the U12_i are all processing",
+        logger,
+        READY_WAIT_TIMEOUT,
+        RETRY_BACKOFF,
+        || async {
+            for message in &burn_messages {
+                if seen_processing.borrow().contains(&message.message_id) {
+                    continue;
+                }
+                let status =
+                    request_status(context.s_agent, message.receiver, &message.message_id).await?;
+                if matches!(status, RequestStatusResponse::Processing) {
+                    seen_processing.borrow_mut().insert(message.message_id);
+                }
+            }
+            let not_processing: Vec<_> = burn_messages
+                .iter()
+                .filter(|message| !seen_processing.borrow().contains(&message.message_id))
+                .map(|message| message.name.as_str())
+                .collect();
+            if !not_processing.is_empty() {
+                bail!("the update calls on {not_processing:?} have not been processing yet");
+            }
+            Ok(())
+        }
+    )
+    .await
+    .unwrap_or_else(|e| panic!("the update calls on the U12_i did not all start executing: {e}"));
+    info!(
+        logger,
+        "Step 8: the update calls on the {BURN_MESSAGES} U12_i are all processing"
+    );
+    burn_messages
+}
+
+/// The status of the ingress message `message_id` to `receiver`, read via
+/// `agent`.
+async fn request_status(
+    agent: &Agent,
+    receiver: Principal,
+    message_id: &RequestId,
+) -> Result<RequestStatusResponse> {
+    let (status, _certificate) = agent
+        .request_status_raw(message_id, receiver)
+        .await
+        .map_err(|e| anyhow!("failed to read the status of ingress message {message_id}: {e}"))?;
+    Ok(status)
 }
 
 /// Step 7: check that none of the `VIOLATED_CONDITIONS` of the "merge
@@ -1685,6 +1928,15 @@ fn endless_loop() -> Vec<u8> {
 fn endless_loop_call(callee: Principal) -> Vec<u8> {
     wasm()
         .call_simple(callee, "update", call_args().other_side(endless_loop()))
+        .build()
+}
+
+/// The payload of the update calls on the `U12_i` of step 8: burn
+/// `BURN_INSTRUCTIONS` instructions, then reply.
+fn burn_payload() -> Vec<u8> {
+    wasm()
+        .instruction_counter_is_at_least(BURN_INSTRUCTIONS)
+        .reply()
         .build()
 }
 
