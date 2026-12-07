@@ -70,6 +70,8 @@ struct RecordedRegistryVersion {
 /// |  |   |-- data/
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${recovery_height}/
+/// |  |   |-- state_machine/
+/// |  |   |   |-- ic_state/         (a copy of the merged state to execute a round on)
 /// |  |   |-- upload/
 /// |  |   |   |-- ic_state/         (a copy of the merged state)
 /// |  |   |-- old_ic_state/         (the state a local upload found on the node)
@@ -196,6 +198,13 @@ impl Layout {
     /// the copy shares no files with the downloaded states.
     pub(crate) fn merged_ic_state_copy_dir(&self) -> PathBuf {
         self.merged_work_dir().join("upload").join(IC_STATE)
+    }
+
+    /// A copy of the merged state that a `StateMachine` executes a round on:
+    /// like `Self::merged_ic_state_copy_dir`, the copy shares no files with
+    /// anything else, so the `StateMachine` can write to it.
+    pub(crate) fn merged_state_machine_ic_state_dir(&self) -> PathBuf {
+        self.merged_work_dir().join("state_machine").join(IC_STATE)
     }
 
     pub(crate) fn merged_checkpoints_dir(&self) -> PathBuf {

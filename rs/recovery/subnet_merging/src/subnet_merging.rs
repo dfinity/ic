@@ -7,9 +7,9 @@ use crate::{
     steps::{
         CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
         CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
-        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        DownloadStateStep, ExecuteRoundOnMergedStateStep, MergeStatesStep, ProposeRecoveryCupStep,
+        RestartDestinationReplicaStep, StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep,
+        UploadMergedStateStep, ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -107,6 +107,11 @@ pub enum StepType {
     /// Assemble the merged state from the two downloaded states, and check its
     /// manifest against the expected one.
     MergeStates,
+    /// Execute a round on a copy of the merged state in a `StateMachine` that
+    /// runs as the destination subnet after the merge (with its subnet record
+    /// from the registry and with the canister ID ranges of the source subnet
+    /// routed to it), and check that no critical error is raised.
+    ExecuteRoundOnMergedState,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.
     MergeSubnets,
@@ -407,9 +412,9 @@ impl SubnetMerging {
             // destination subnet.
             is_halted: _,
             halt_at_cup_height: _,
-            // Capacity, not checked yet: a follow-up is to load the merged
-            // state into a `StateMachine` with the destination subnet's
-            // settings and check that the merged state is fine there.
+            // Capacity, not compared directly: `ExecuteRoundOnMergedState`
+            // executes a round on the merged state with the destination
+            // subnet's record and checks that no critical error is raised.
             max_number_of_canisters: _,
             resource_limits: _,
             // Settings of each subnet on its own: the merged subnet keeps those
@@ -789,6 +794,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             | StepType::ValidateDestinationSubnetCup
             | StepType::ComputeExpectedMergedManifest
             | StepType::MergeStates
+            | StepType::ExecuteRoundOnMergedState
             | StepType::MergeSubnets
             | StepType::CheckRegistryForRoutingTableEntry
             | StepType::ProposeCupForDestinationSubnet
@@ -876,6 +882,16 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
                 source_subnet_id: self.params.source_subnet_id,
                 destination_subnet_id: self.params.destination_subnet_id,
                 layout: self.layout.clone(),
+                logger: self.recovery.logger.clone(),
+            }
+            .into(),
+
+            StepType::ExecuteRoundOnMergedState => ExecuteRoundOnMergedStateStep {
+                source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
+                registry_helper: self.recovery.registry_helper.clone(),
+                layout: self.layout.clone(),
+                require_confirmation: self.recovery.ssh_confirmation,
                 logger: self.recovery.logger.clone(),
             }
             .into(),

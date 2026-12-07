@@ -28,6 +28,7 @@ const RUNNABLE_AS_SANDBOX: &[&str] = &[
     "pocket-ic",
     "pocket-ic-server",
     "pocket-ic-server-head-nns",
+    "subnet-merging-tool",
 ];
 
 enum SandboxCrate {

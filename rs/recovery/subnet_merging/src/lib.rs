@@ -6,5 +6,6 @@ pub mod subnet_merging;
 
 mod admin_helper;
 mod layout;
+mod merged_state_check;
 mod steps;
 mod utils;

@@ -11,13 +11,19 @@ clap = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 ic-base-types = { path = "../../types/base_types/" }
+ic-canister-sandbox-backend-lib = { path = "../../canister_sandbox" }
 ic-cup-explorer = { path = "../../cup_explorer" }
 ic-interfaces-registry = { path = "../../interfaces/registry" }
+ic-interfaces-state-manager = { path = "../../interfaces/state_manager" }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../" }
 ic-registry-client-helpers = { path = "../../registry/helpers" }
+ic-registry-keys = { path = "../../registry/keys" }
+ic-registry-proto-data-provider = { path = "../../registry/proto_data_provider" }
+ic-registry-routing-table = { path = "../../registry/routing_table" }
 ic-registry-subnet-type = { path = "../../registry/subnet_type" }
 ic-state-layout = { path = "../../state_layout" }
+ic-state-machine-tests = { path = "../../state_machine_tests" }
 ic-subnet-tools = { path = "../subnet_tools" }
 ic-types = { path = "../../types/types" }
 prometheus-parse = { workspace = true }
@@ -35,9 +41,8 @@ url = { workspace = true }
 ic-config = { path = "../../config" }
 ic-metrics = { path = "../../monitoring/metrics" }
 ic-registry-client-fake = { path = "../../registry/fake" }
-ic-registry-keys = { path = "../../registry/keys" }
-ic-registry-proto-data-provider = { path = "../../registry/proto_data_provider" }
 ic-replicated-state = { path = "../../replicated_state" }
+ic-types-cycles = { path = "../../types/cycles" }
 tempfile = { workspace = true }
 
 [[bin]]

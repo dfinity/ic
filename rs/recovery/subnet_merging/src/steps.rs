@@ -1,6 +1,9 @@
 use crate::{
     admin_helper::get_propose_recovery_cup_command,
     layout::Layout,
+    merged_state_check::{
+        MergedSubnet, execute_round_on_state, route_source_ranges_to_destination,
+    },
     readiness,
     subnet_merging::TargetSubnet,
     utils::{
@@ -685,6 +688,158 @@ fn remove_file_if_exists(path: &Path) -> RecoveryResult<()> {
             Err(RecoveryError::file_error(path, err))
         }
         _ => Ok(()),
+    }
+}
+
+/// Executes a round on a copy of the merged state assembled by
+/// [MergeStatesStep] in a `StateMachine` that runs as the destination subnet
+/// after the merge, and fails if a critical error is raised.
+///
+/// The registry of the `StateMachine` holds the subnet record of the
+/// destination subnet as read from the registry (but with the
+/// `StateMachine`'s own nodes as members) and the routing table that the
+/// proposal merging the two subnets results in, i.e. with the canister ID
+/// ranges of the source subnet routed to the destination subnet.
+///
+/// The `StateMachine` writes to its state directory, so it runs on a copy of
+/// the merged state that shares no files with it. The copy is removed once
+/// the round succeeds, and kept for inspection otherwise.
+pub(crate) struct ExecuteRoundOnMergedStateStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) registry_helper: RegistryHelper,
+    pub(crate) layout: Layout,
+    pub(crate) require_confirmation: bool,
+    pub(crate) logger: Logger,
+}
+
+impl ExecuteRoundOnMergedStateStep {
+    /// Copies the merged state to `Layout::merged_state_machine_ic_state_dir`,
+    /// replacing any copy left by an earlier run of this step. `cp` without
+    /// `-a` gives each link its own file, so the copy shares no files with
+    /// anything else.
+    fn copy_merged_state(&self) -> RecoveryResult<()> {
+        let copy = self.layout.merged_state_machine_ic_state_dir();
+        remove_dir(&copy)?;
+        create_dir(copy.parent().expect("the copy is in a directory"))?;
+        let mut cp = Command::new("cp");
+        cp.arg("-r")
+            .arg(self.layout.merged_ic_state_dir())
+            .arg(&copy);
+        confirm_exec_cmd(&mut cp, self.require_confirmation.then_some(&self.logger))?;
+        Ok(())
+    }
+
+    /// Reads the destination subnet from the registry, as it is after the
+    /// merge.
+    fn read_merged_subnet(&self) -> RecoveryResult<MergedSubnet> {
+        let (source_subnet_id, destination_subnet_id) =
+            (self.source_subnet_id, self.destination_subnet_id);
+        let (registry_version, routing_table) = self.registry_helper.get_routing_table()?;
+        let routing_table = routing_table.ok_or_else(|| {
+            RecoveryError::RegistryError(format!(
+                "No routing table at registry version {registry_version}"
+            ))
+        })?;
+        let routing_table = route_source_ranges_to_destination(
+            routing_table,
+            source_subnet_id,
+            destination_subnet_id,
+        )?;
+        let subnet_record = get_subnet_record_at_version(
+            &self.registry_helper,
+            destination_subnet_id,
+            registry_version,
+        )?
+        .ok_or_else(|| {
+            RecoveryError::RegistryError(format!(
+                "Subnet {destination_subnet_id} has no record at registry version \
+                 {registry_version}"
+            ))
+        })?;
+        let nns_subnet_id = self
+            .registry_helper
+            .registry_client()
+            .get_root_subnet_id(registry_version)
+            .map_err(|err| {
+                RecoveryError::RegistryError(format!(
+                    "Failed to read the NNS subnet id at registry version {registry_version}: \
+                     {err}"
+                ))
+            })?
+            .ok_or_else(|| {
+                RecoveryError::RegistryError(format!(
+                    "No NNS subnet id at registry version {registry_version}"
+                ))
+            })?;
+        info!(
+            self.logger,
+            "Executing the round as subnet {destination_subnet_id} at registry version \
+             {registry_version}, with the canister id ranges of subnet {source_subnet_id} routed \
+             to it",
+        );
+        Ok(MergedSubnet {
+            subnet_id: destination_subnet_id,
+            subnet_record,
+            routing_table,
+            nns_subnet_id,
+        })
+    }
+}
+
+impl Step for ExecuteRoundOnMergedStateStep {
+    fn descr(&self) -> String {
+        format!(
+            "Copy the merged state {} to {}, load the copy into a StateMachine that runs as \
+             subnet {} after the merge (with its subnet record from the registry and with the \
+             canister id ranges of subnet {} routed to it), execute a round, and check that no \
+             critical error is raised. The copy is removed if the round succeeds.",
+            self.layout.merged_ic_state_dir().display(),
+            self.layout.merged_state_machine_ic_state_dir().display(),
+            self.destination_subnet_id,
+            self.source_subnet_id,
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        let merged_height = merged_state_height(
+            &self.layout,
+            self.source_subnet_id,
+            self.destination_subnet_id,
+        )?;
+        let merged_checkpoint = self.layout.merged_checkpoint_dir(merged_height);
+        if !merged_checkpoint.is_dir() {
+            return Err(RecoveryError::ValidationFailed(format!(
+                "The merged checkpoint {} does not exist",
+                merged_checkpoint.display()
+            )));
+        }
+        let merged_subnet = self.read_merged_subnet()?;
+
+        info!(self.logger, "Copying the merged state...");
+        self.copy_merged_state()?;
+
+        let copy = self.layout.merged_state_machine_ic_state_dir();
+        info!(
+            self.logger,
+            "Executing a round on the copy of the merged state at height {merged_height}..."
+        );
+        let executed_round =
+            execute_round_on_state(&copy, merged_subnet, &self.logger).map_err(|err| {
+                RecoveryError::ValidationFailed(format!(
+                    "{err}. The copy of the merged state is kept at {}",
+                    copy.display()
+                ))
+            })?;
+        info!(
+            self.logger,
+            "Executed a round on the merged state without critical errors, resulting in the state \
+             at height {} with {} canisters",
+            executed_round.height,
+            executed_round.canister_count,
+        );
+
+        remove_dir(&copy)
     }
 }
 

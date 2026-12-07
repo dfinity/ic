@@ -1,15 +1,21 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//bazel:defs.bzl", "rust_ic_test")
 
 DEPENDENCIES = [
     # Keep sorted.
     "//rs/cup_explorer",
     "//rs/interfaces/registry",
+    "//rs/interfaces/state_manager",
     "//rs/protobuf",
     "//rs/recovery",
     "//rs/recovery/subnet_tools",
     "//rs/registry/helpers",
+    "//rs/registry/keys",
+    "//rs/registry/proto_data_provider",
+    "//rs/registry/routing_table",
     "//rs/registry/subnet_type",
     "//rs/state_layout",
+    "//rs/state_machine_tests",
     "//rs/types/base_types",
     "//rs/types/types",
     "@crate_index//:clap",
@@ -55,7 +61,7 @@ rust_binary(
     ],
 )
 
-rust_test(
+rust_ic_test(
     name = "subnet_merging_test",
     crate = ":subnet_merging",
     proc_macro_deps = DEPENDENCIES_MACROS,
@@ -64,9 +70,8 @@ rust_test(
         "//rs/config",
         "//rs/monitoring/metrics",
         "//rs/registry/fake",
-        "//rs/registry/keys",
-        "//rs/registry/proto_data_provider",
         "//rs/replicated_state",
+        "//rs/types/cycles",
         "@crate_index//:tempfile",
     ],
 )

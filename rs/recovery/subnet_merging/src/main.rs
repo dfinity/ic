@@ -1,4 +1,9 @@
 use clap::Parser;
+use ic_canister_sandbox_backend_lib::{
+    RUN_AS_CANISTER_SANDBOX_FLAG, RUN_AS_COMPILER_SANDBOX_FLAG, RUN_AS_SANDBOX_LAUNCHER_FLAG,
+    canister_sandbox_main, compiler_sandbox::compiler_sandbox_main,
+    launcher::sandbox_launcher_main,
+};
 use ic_recovery::{NeuronArgs, RecoveryArgs, cli, util};
 use ic_subnet_merging::subnet_merging::{SubnetMerging, SubnetMergingArgs};
 use ic_types::ReplicaVersion;
@@ -116,6 +121,19 @@ fn do_merge(args: MergeArgs, logger: Logger) {
 }
 
 fn main() {
+    // The tool executes a round on the merged state, for which it runs as its
+    // own canister sandbox, sandbox launcher and compiler sandbox.
+    if std::env::args().any(|arg| arg == RUN_AS_CANISTER_SANDBOX_FLAG) {
+        canister_sandbox_main();
+        return;
+    } else if std::env::args().any(|arg| arg == RUN_AS_SANDBOX_LAUNCHER_FLAG) {
+        sandbox_launcher_main();
+        return;
+    } else if std::env::args().any(|arg| arg == RUN_AS_COMPILER_SANDBOX_FLAG) {
+        compiler_sandbox_main();
+        return;
+    }
+
     let args = SubnetMergingToolArgs::parse();
 
     let logger = util::make_logger();

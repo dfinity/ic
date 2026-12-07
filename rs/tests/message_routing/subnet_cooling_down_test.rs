@@ -125,8 +125,13 @@ Runbook::
    Neither subnet nor the registry is touched.
 16. After `MergeStates`: check that the merged state is a single checkpoint that
    holds exactly the canisters of the two downloaded checkpoints of `S` and `D`.
-17. The following steps of the tool are executed: `MergeSubnets`, which submits
-   a proposal rerouting the canister ID ranges of `S` to `D`, and
+17. The following steps of the tool are executed:
+   `ExecuteRoundOnMergedState`, which executes a round on a copy of the merged
+   state in a `StateMachine` that runs as `D` after the merge (with `D`'s
+   subnet record from the registry and the canister ID ranges of `S` routed to
+   `D`), checks that no critical error is raised, and removes the copy;
+   `MergeSubnets`, which submits a proposal rerouting the canister ID ranges of
+   `S` to `D`; and
    `CheckRegistryForRoutingTableEntry`, which waits until the registry routes
    no canister ID range to `S` anymore and records the registry version at
    which it read this.
@@ -813,6 +818,18 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                     "Step 15 done: the merged state is assembled and has the expected state hash"
                 );
                 check_merged_state(env, context);
+            }
+            StepType::ExecuteRoundOnMergedState => {
+                let copy = env
+                    .get_path(MERGING_DIR)
+                    .join(RECOVERY_DIRECTORY_NAME)
+                    .join("merged_working_dir")
+                    .join("state_machine");
+                assert!(
+                    std::fs::read_dir(&copy).is_ok_and(|mut entries| entries.next().is_none()),
+                    "the copy of the merged state in {} was not removed",
+                    copy.display()
+                );
             }
             StepType::MergeSubnets => {}
             StepType::CheckRegistryForRoutingTableEntry => {
