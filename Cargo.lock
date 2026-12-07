@@ -8254,7 +8254,7 @@ dependencies = [
  "itertools 0.15.0",
  "pairing",
  "parking_lot",
- "paste",
+ "pastey",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "sha2 0.10.9",
@@ -8376,7 +8376,7 @@ dependencies = [
  "ic-crypto-internal-threshold-sig-bls12381",
  "ic-protobuf",
  "ic-types",
- "paste",
+ "pastey",
  "proptest",
  "strum 0.28.0",
 ]
@@ -8519,7 +8519,7 @@ dependencies = [
  "k256 0.14.0",
  "num-traits",
  "p256",
- "paste",
+ "pastey",
  "rand 0.10.4",
  "serde",
  "serde_bytes",
@@ -9570,7 +9570,7 @@ version = "0.9.0"
 dependencies = [
  "candid",
  "ic-heap-bytes-derive",
- "paste",
+ "pastey",
  "prometheus",
  "tempfile",
 ]
@@ -10723,7 +10723,6 @@ dependencies = [
  "maplit",
  "mockall",
  "num-traits",
- "paste",
  "pocket-ic",
  "proptest",
  "rand 0.10.4",
@@ -10751,7 +10750,7 @@ dependencies = [
  "ic-types-cycles",
  "ic-universal-canister",
  "icrc-ledger-types",
- "paste",
+ "pastey",
  "pocket-ic",
 ]
 
@@ -19331,6 +19330,12 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pbkdf2"
