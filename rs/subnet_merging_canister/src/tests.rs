@@ -17,3 +17,15 @@ fn test_implemented_interface_matches_declared_interface_exactly() {
     let result = service_equal(declared_interface, implemented_interface);
     assert!(result.is_ok(), "{:?}\n\n", result.unwrap_err());
 }
+
+#[test]
+fn merged_cup_delay_exceeds_the_ingress_expiry_bound() {
+    use crate::validation::MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP;
+    use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT_AT_VALIDATOR};
+
+    // A subnet accepts no ingress message expiring later than this past the
+    // time of a block.
+    assert!(
+        MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP >= MAX_INGRESS_TTL + PERMITTED_DRIFT_AT_VALIDATOR
+    );
+}

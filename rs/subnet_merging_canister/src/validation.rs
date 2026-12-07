@@ -3,7 +3,6 @@
 use crate::CupInfo;
 use crate::registry::VersionedValue;
 use candid::Principal;
-use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT};
 use ic_protobuf::registry::crypto::v1::{AlgorithmId, PublicKey as PublicKeyProto};
 use ic_protobuf::registry::subnet::v1::{
     CatchUpPackageContents, SubnetRecord, catch_up_package_contents::CupType,
@@ -243,17 +242,17 @@ pub(crate) fn merge(
 }
 
 /// How long after the time of the CUP the source subnet halted at the merged
-/// CUP is at the earliest.
+/// CUP is at the earliest: 6 minutes.
 ///
-/// The source subnet accepted ingress messages expiring up to `MAX_INGRESS_TTL`
-/// (plus a permitted drift) past the time of that CUP, and the merged state
-/// does not remember which of them it executed. The blocks of the destination
-/// subnet following the merged CUP are no older than that CUP, so this delay
-/// makes every such message expired by the time the destination subnet, which
-/// hosts the canisters of the source subnet after the merge, could execute it
-/// again.
-pub(crate) const MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP: Duration =
-    Duration::from_secs(MAX_INGRESS_TTL.as_secs() + PERMITTED_DRIFT.as_secs());
+/// The source subnet accepted ingress messages expiring up to
+/// `MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR` (5 minutes and 30
+/// seconds) past the time of that CUP, and the merged state does not remember
+/// which of them it executed. The blocks of the destination subnet following
+/// the merged CUP are no older than that CUP, so this delay (that bound plus
+/// some slack) makes every such message expired by the time the destination
+/// subnet, which hosts the canisters of the source subnet after the merge,
+/// could execute it again.
+pub(crate) const MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP: Duration = Duration::from_secs(6 * 60);
 
 /// Checks that `merged_cup` is above the CUPs of the source and destination
 /// subnets, in height and in time, and at least

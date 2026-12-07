@@ -6,7 +6,6 @@ package(default_visibility = ["//visibility:public"])
 DEPENDENCIES = [
     # Keep sorted.
     "//packages/ic-dummy-getrandom-for-wasm",
-    "//rs/limits",
     "//rs/nns/constants",
     "//rs/protobuf",
     "//rs/registry/keys",
@@ -53,6 +52,7 @@ rust_test(
     crate_name = "ic_subnet_merging_canister",
     proc_macro_deps = MACRO_DEPENDENCIES,
     deps = DEPENDENCIES + [
+        "//rs/limits",
         "@crate_index//:candid_parser",
     ],
 )
