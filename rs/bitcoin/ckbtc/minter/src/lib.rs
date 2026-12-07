@@ -210,7 +210,11 @@ fn undo_withdrawal_request(requests: state::SubmittedWithdrawalRequests, utxos: 
 
 /// Updates the UTXOs for the main account of the minter to pick up change from
 /// previous retrieve BTC requests.
-async fn fetch_main_utxos<R: CanisterRuntime>(main_address: &String, runtime: &R) -> Vec<Utxo> {
+async fn fetch_main_utxos<R: CanisterRuntime>(
+    main_account: &Account,
+    main_address: &String,
+    runtime: &R,
+) -> Vec<Utxo> {
     let (btc_network, min_confirmations) =
         state::read_state(|s| (s.btc_network, s.min_confirmations));
 
@@ -233,7 +237,12 @@ async fn fetch_main_utxos<R: CanisterRuntime>(main_address: &String, runtime: &R
         }
     };
 
-    // Compare by outpoint: after a reorg the same outpoint can be reported at a different height.
+    // After a reorg, a known outpoint can be reported at a different height. Count it like
+    // for deposits, then compare by outpoint so that it is not added a second time.
+    let (utxos, height_changed) =
+        state::read_state(|s| s.replace_with_known_utxos(utxos, main_account));
+    updates::update_balance::record_height_changes(height_changed);
+
     state::read_state(|s| {
         utxos
             .into_iter()
@@ -718,7 +727,7 @@ async fn finalize_requests<R: CanisterRuntime>(runtime: &R) {
             runtime.derive_minter_address_str(s),
         )
     });
-    let new_utxos = fetch_main_utxos(&main_address_str, runtime).await;
+    let new_utxos = fetch_main_utxos(&main_account, &main_address_str, runtime).await;
 
     state::mutate_state(|state| {
         process_maybe_finalized_transactions(
