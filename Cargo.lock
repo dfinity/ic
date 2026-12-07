@@ -14571,6 +14571,7 @@ dependencies = [
  "ic-base-types",
  "ic-cdk",
  "ic-dummy-getrandom-for-wasm",
+ "ic-limits",
  "ic-nns-constants",
  "ic-protobuf",
  "ic-registry-keys",
