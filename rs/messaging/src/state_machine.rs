@@ -92,9 +92,9 @@ impl StateMachine for StateMachineImpl {
         let (network_topology, own_subnet_info, registry_settings) = self
             .registry_reader
             .read_registry(batch.registry_version, state.metadata.own_subnet_id);
+        state.metadata.network_topology = network_topology;
+        state.metadata.own_subnet_info = own_subnet_info;
         read_registry_timer.observe_duration();
-
-        let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
 
         if batch.time > state.metadata.batch_time {
             state.metadata.batch_time = batch.time;
@@ -108,8 +108,6 @@ impl StateMachine for StateMachineImpl {
             )
         }
 
-        state.metadata.network_topology = network_topology;
-        state.metadata.own_subnet_info = own_subnet_info;
         if let Err(message) = state.metadata.init_allocation_ranges_if_empty() {
             self.metrics
                 .observe_no_canister_allocation_range(&self.log, message);
@@ -177,14 +175,13 @@ impl StateMachine for StateMachineImpl {
         }
 
         // Time out expired messages.
-        //
+        let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
         // Preservation of cycles is validated (in debug builds) here for timing out and
         // below for routing + shedding. Validation for induction is only done for each
         // inducted message separately, as doing it for induction as a whole would
         // require detailed accounting of GC-ed and rejected messages.
         #[cfg(debug_assertions)]
         let balance_before_time_out = state.balance_with_messages();
-
         state.time_out_messages(&self.metrics);
         time_out_messages_timer.observe_duration();
 
