@@ -23,7 +23,7 @@ use ic_registry_client_helpers::subnet::SubnetRegistry;
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::ReplicatedState;
 use ic_types::{
-    CountBytes, NodeId, canister_http::*, crypto::Signed, messages::CallbackId,
+    CountBytes, NodeId, Time, canister_http::*, crypto::Signed, messages::CallbackId,
     replica_config::ReplicaConfig,
 };
 use std::{
@@ -54,6 +54,10 @@ pub struct CanisterHttpPoolManagerImpl {
     /// For each HTTP stream this node runs, how many request body bytes were
     /// handed to the client so far.
     handed_body_bytes: RefCell<BTreeMap<HttpStreamId, u64>>,
+    /// The time of the latest finalized block in this node's consensus pool
+    /// when it started. Streams opened up to then may have had a session on
+    /// this node before it restarted.
+    started_at: Time,
     metrics: CanisterHttpPoolManagerMetrics,
     log: ReplicaLogger,
 }
@@ -71,6 +75,7 @@ impl CanisterHttpPoolManagerImpl {
         metrics_registry: MetricsRegistry,
         log: ReplicaLogger,
     ) -> Self {
+        let started_at = consensus_pool_cache.finalized_block().context.time;
         let membership = Arc::new(Membership::new(
             consensus_pool_cache.clone(),
             registry_client.clone(),
@@ -95,6 +100,7 @@ impl CanisterHttpPoolManagerImpl {
             log,
             requested_id_cache: RefCell::new(BTreeSet::new()),
             handed_body_bytes: RefCell::new(BTreeMap::new()),
+            started_at,
         }
     }
 
@@ -104,6 +110,7 @@ impl CanisterHttpPoolManagerImpl {
         let streams = streams_to_sync(
             state,
             self.replica_config.node_id,
+            self.started_at,
             &mut self.handed_body_bytes.borrow_mut(),
             socks_proxy_addrs,
         );
@@ -299,8 +306,10 @@ impl CanisterHttpPoolManagerImpl {
                     });
                 } else {
                     self.requested_id_cache.borrow_mut().insert(*id);
-                    self.metrics
-                        .observe_pool_manager_event("request_sent_to_adapter");
+                    self.metrics.observe_pool_manager_event(match context.kind {
+                        CanisterHttpContextKind::Outcall => "request_sent_to_adapter",
+                        CanisterHttpContextKind::StreamSlot { .. } => "slot_sent_to_session",
+                    });
                 }
             }
         }
@@ -336,8 +345,15 @@ impl CanisterHttpPoolManagerImpl {
             match self.http_adapter_shim.lock().unwrap().try_receive() {
                 Err(TryReceiveError::Empty) => break,
                 Ok((response, payment_receipt)) => {
-                    self.metrics
-                        .observe_pool_manager_event("adapter_response_received");
+                    let is_slot = active_contexts
+                        .get(&response.id)
+                        .or_else(|| delivered_contexts.get(&response.id))
+                        .is_some_and(|context| context.kind != CanisterHttpContextKind::Outcall);
+                    self.metrics.observe_pool_manager_event(if is_slot {
+                        "slot_answer_received"
+                    } else {
+                        "adapter_response_received"
+                    });
                     // Drop the response if its context is no longer present in the replicated state.
                     // We continue gossiping a share (though not the response itself) even if a
                     // response to the context has already been delivered, in order to report the
@@ -348,8 +364,11 @@ impl CanisterHttpPoolManagerImpl {
                             Some(context) => {
                                 // Consensus already answered this request; we only sign a
                                 // share to report the cycles we spent on it.
-                                self.metrics
-                                    .observe_pool_manager_event("response_for_delivered_context");
+                                if !is_slot {
+                                    self.metrics.observe_pool_manager_event(
+                                        "response_for_delivered_context",
+                                    );
+                                }
                                 (context, true)
                             }
                             None => {
@@ -422,7 +441,9 @@ impl CanisterHttpPoolManagerImpl {
                         signature,
                     };
                     self.requested_id_cache.borrow_mut().remove(&response.id);
-                    self.metrics.shares_signed.inc();
+                    if !is_slot {
+                        self.metrics.shares_signed.inc();
+                    }
 
                     change_set.push(CanisterHttpChangeAction::AddToValidated(
                         share,
@@ -616,9 +637,23 @@ impl CanisterHttpPoolManagerImpl {
         // Attempt to validate unvalidated shares
         change_set.extend(self.validate_shares(&state, canister_http_pool));
 
+        // Slots that sessions hold are not outcalls in the client.
+        let outcalls_in_client = self
+            .requested_id_cache
+            .borrow()
+            .iter()
+            .filter(|id| {
+                state
+                    .metadata
+                    .subnet_call_context_manager
+                    .canister_http_request_contexts
+                    .get(id)
+                    .is_none_or(|context| context.kind == CanisterHttpContextKind::Outcall)
+            })
+            .count();
         self.metrics
             .in_client_requests
-            .set(self.requested_id_cache.borrow().len().try_into().unwrap());
+            .set(outcalls_in_client.try_into().unwrap());
 
         change_set
     }
@@ -648,10 +683,12 @@ impl CanisterHttpPoolManagerImpl {
 
 /// The running HTTP streams that `own_node` runs, each with the request body
 /// bytes that were not handed over before, according to `handed_body_bytes`,
-/// which is updated accordingly.
+/// which is updated accordingly. Streams opened up to `started_at` are marked
+/// as opened before this node started.
 fn streams_to_sync(
     state: &ReplicatedState,
     own_node: NodeId,
+    started_at: Time,
     handed_body_bytes: &mut BTreeMap<HttpStreamId, u64>,
     socks_proxy_addrs: &[String],
 ) -> Vec<HttpStreamSync> {
@@ -673,7 +710,7 @@ fn streams_to_sync(
             HttpStreamSync {
                 id: *id,
                 request: Arc::clone(&stream.request),
-                opened_at: stream.opened_at,
+                opened_before_start: stream.opened_at <= started_at,
                 head_received: stream.head().is_some(),
                 received: stream.received(),
                 sent: stream.sent(),
@@ -701,6 +738,11 @@ impl<T: CanisterHttpPool> PoolMutationsProducer<T> for CanisterHttpPoolManagerIm
         {
             return self.generate_change_set(canister_http_pool);
         }
+        // Without outcalls, streams fail, so the sessions of this node end.
+        self.http_adapter_shim
+            .lock()
+            .unwrap()
+            .sync_streams(Vec::new());
         vec![]
     }
 }
@@ -762,10 +804,10 @@ pub mod test {
     fn streams_to_sync_hands_over_new_body_bytes_of_own_streams() {
         use ic_replicated_state::metadata_state::subnet_call_context_manager::http_stream::HttpStream;
         let own_node = node_test_id(1);
+        let opened_at = UNIX_EPOCH + std::time::Duration::from_secs(10);
         let stream = |node, body: &[u8]| {
             HttpStream::new(
                 ic_test_utilities_types::ids::canister_test_id(1),
-                0,
                 None,
                 node,
                 Arc::new(HttpStreamRequest {
@@ -773,7 +815,7 @@ pub mod test {
                     method: CanisterHttpMethod::POST,
                     headers: Arc::new(vec![]),
                 }),
-                UNIX_EPOCH,
+                opened_at,
                 100,
                 100,
                 body.to_vec(),
@@ -787,11 +829,15 @@ pub mod test {
         manager.push_http_stream(stream(node_test_id(2), b"other"));
         let mut handed = BTreeMap::new();
 
-        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        let synced = streams_to_sync(&state, own_node, UNIX_EPOCH, &mut handed, &[]);
         assert_eq!(synced.len(), 1);
         assert_eq!(synced[0].id, own);
         assert_eq!(synced[0].outbox, b"hello");
         assert_eq!(synced[0].outbox_offset, 0);
+        assert!(!synced[0].opened_before_start);
+        // A node that started when the stream had been opened may have run it.
+        let synced = streams_to_sync(&state, own_node, opened_at, &mut BTreeMap::new(), &[]);
+        assert!(synced[0].opened_before_start);
 
         // The node sent 3 bytes and the owner wrote more: only the new bytes are
         // handed over.
@@ -807,10 +853,10 @@ pub mod test {
         };
         own_stream.apply(sent, UNIX_EPOCH).unwrap();
         own_stream.write(5, b" world", false).unwrap();
-        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        let synced = streams_to_sync(&state, own_node, UNIX_EPOCH, &mut handed, &[]);
         assert_eq!(synced[0].outbox, b" world");
         assert_eq!(synced[0].outbox_offset, 5);
-        let synced = streams_to_sync(&state, own_node, &mut handed, &[]);
+        let synced = streams_to_sync(&state, own_node, UNIX_EPOCH, &mut handed, &[]);
         assert!(synced[0].outbox.is_empty());
         assert_eq!(synced[0].outbox_offset, 11);
 
@@ -820,7 +866,7 @@ pub mod test {
             .subnet_call_context_manager
             .http_streams
             .remove(&own);
-        assert!(streams_to_sync(&state, own_node, &mut handed, &[]).is_empty());
+        assert!(streams_to_sync(&state, own_node, UNIX_EPOCH, &mut handed, &[]).is_empty());
         assert!(handed.is_empty());
     }
 

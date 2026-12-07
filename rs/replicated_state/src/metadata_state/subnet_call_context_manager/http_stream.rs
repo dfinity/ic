@@ -32,9 +32,6 @@ use std::{collections::VecDeque, sync::Arc};
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct HttpStream {
     pub owner: CanisterId,
-    /// How many changes the owner's canister history had recorded when the
-    /// stream was opened.
-    pub owner_changes: u64,
     /// Chosen by the owner at open.
     pub tag: Option<Vec<u8>>,
     /// The node that runs the stream's HTTP session.
@@ -118,7 +115,6 @@ impl HttpStream {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         owner: CanisterId,
-        owner_changes: u64,
         tag: Option<Vec<u8>>,
         node: NodeId,
         request: Arc<HttpStreamRequest>,
@@ -134,7 +130,6 @@ impl HttpStream {
         append(&mut outbox, &body);
         Self {
             owner,
-            owner_changes,
             tag,
             node,
             request,
@@ -219,19 +214,10 @@ impl HttpStream {
         self.outbox.iter()
     }
 
-    /// The buffer bytes the stream reserves. A running stream reserves its
-    /// inbox capacity and its outbox capacity, or only the request bytes it
-    /// holds once the request body is complete. A finished stream reserves
-    /// only the bytes it holds.
+    /// The buffer bytes the stream reserves: its inbox and outbox capacity,
+    /// until it is removed.
     pub fn reserved_bytes(&self) -> u64 {
-        let outbox_bytes = self.written - self.sent;
-        if !self.is_running() {
-            self.inbox_bytes() + outbox_bytes
-        } else if self.body_complete {
-            self.inbox_capacity + outbox_bytes
-        } else {
-            self.inbox_capacity + self.outbox_capacity
-        }
+        self.inbox_capacity + self.outbox_capacity
     }
 
     /// Drops the response head and all buffered bytes.
@@ -241,11 +227,6 @@ impl HttpStream {
         self.acknowledged = self.received;
         self.outbox.clear();
         self.sent = self.written;
-    }
-
-    /// Whether the owner acknowledged everything that was received.
-    pub fn all_acknowledged(&self) -> bool {
-        self.acknowledged == self.received
     }
 
     /// Drops the inbox data below body offset `ack` and returns the data from
@@ -427,7 +408,6 @@ impl HttpStream {
         pb_metadata::HttpStream {
             id: id.get(),
             owner: Some(pb_types::CanisterId::from(self.owner)),
-            owner_changes: self.owner_changes,
             tag: self.tag.clone(),
             node: Some(node_id_into_protobuf(self.node)),
             url: self.request.url.clone(),
@@ -524,7 +504,6 @@ impl HttpStream {
             HttpStreamId::from(stream.id),
             HttpStream {
                 owner,
-                owner_changes: stream.owner_changes,
                 tag: stream.tag,
                 node,
                 request: Arc::new(HttpStreamRequest {
@@ -581,7 +560,6 @@ mod tests {
     fn stream() -> HttpStream {
         HttpStream::new(
             canister_test_id(1),
-            5,
             Some(b"tag".to_vec()),
             node_test_id(2),
             Arc::new(HttpStreamRequest {
@@ -661,7 +639,7 @@ mod tests {
         assert_eq!(stream.read(2, 100), Ok((2, b"cdefg".to_vec())));
         assert_eq!(stream.inbox_bytes(), HEAD_BYTES + 5);
         assert_eq!(stream.read(7, 100), Ok((7, vec![])));
-        assert!(stream.all_acknowledged());
+        assert_eq!(stream.acknowledged(), stream.received());
         assert_eq!(stream.inbox_free(), 100 - HEAD_BYTES);
         assert_eq!(stream.read(8, 100), Err(7));
     }
@@ -716,7 +694,6 @@ mod tests {
     fn heads_over_the_limit_are_rejected() {
         let mut stream = HttpStream::new(
             canister_test_id(1),
-            0,
             None,
             node_test_id(2),
             stream().request,
@@ -753,7 +730,6 @@ mod tests {
     fn chunks_hold_at_most_64_kib() {
         let mut stream = HttpStream::new(
             canister_test_id(1),
-            0,
             None,
             node_test_id(2),
             stream().request,
@@ -786,7 +762,6 @@ mod tests {
     fn small_chunks_are_merged() {
         let mut stream = HttpStream::new(
             canister_test_id(1),
-            0,
             None,
             node_test_id(2),
             stream().request,
@@ -821,37 +796,20 @@ mod tests {
     }
 
     #[test]
-    fn streams_reserve_their_capacity_while_they_run() {
+    fn streams_reserve_their_capacity_until_they_are_removed() {
         let mut stream = stream();
-        // Inbox and outbox capacity, while the request body can grow.
         assert_eq!(stream.reserved_bytes(), 100 + 50);
         stream
             .apply(update(Some(head()), 0, b"abc"), time(8))
             .unwrap();
+        stream.write(5, b"!", true).unwrap();
+        stream.finish(HttpStreamStatus::Ended, time(9));
         assert_eq!(stream.reserved_bytes(), 100 + 50);
 
-        // Once the body is complete, only the request bytes it still holds.
-        stream.write(5, b"!", true).unwrap();
-        assert_eq!(stream.reserved_bytes(), 100 + 6);
-        let sent = HttpStreamUpdate {
-            offset: 3,
-            sent: 4,
-            ..Default::default()
-        };
-        stream.apply(sent, time(8)).unwrap();
-        assert_eq!(stream.reserved_bytes(), 100 + 2);
-
-        // Once finished, only the bytes it holds: the head, the unacknowledged
-        // data and the unsent request bytes.
-        stream.finish(HttpStreamStatus::Ended, time(9));
-        assert_eq!(stream.reserved_bytes(), HEAD_BYTES + 3 + 2);
-        stream.read(3, 0).unwrap();
-        assert_eq!(stream.reserved_bytes(), HEAD_BYTES + 2);
-
         stream.drop_buffers();
-        assert_eq!(stream.reserved_bytes(), 0);
+        assert_eq!(stream.reserved_bytes(), 100 + 50);
         assert_eq!(stream.head(), None);
-        assert!(stream.all_acknowledged());
+        assert_eq!(stream.inbox_bytes(), 0);
         assert_eq!(stream.outbox().count(), 0);
         // Repeats of written bytes are still recognized.
         stream.write(0, b"hello!", true).unwrap();

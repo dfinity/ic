@@ -25,11 +25,6 @@ use rpc_server::CanisterHttp;
 use std::time::Duration;
 use tonic::transport::Server;
 
-/// The most bytes a message from the replica may take. The message that opens
-/// a stream, and each one that passes its request body on, carries up to the
-/// stream's outbox capacity of at most 10 MiB, besides the request head.
-const MAX_MESSAGE_BYTES: usize = 12 * 1024 * 1024;
-
 pub fn start_server(
     log: &ReplicaLogger,
     metrics_registry: &MetricsRegistry,
@@ -42,10 +37,7 @@ pub fn start_server(
 
     let server = Server::builder()
         .timeout(Duration::from_secs(config.http_request_timeout_secs))
-        .add_service(
-            HttpsOutcallsServiceServer::new(canister_http)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES),
-        );
+        .add_service(HttpsOutcallsServiceServer::new(canister_http));
 
     let incoming = match config.incoming_source {
         IncomingSource::Path(uds_path) => incoming_from_path(uds_path).boxed(),

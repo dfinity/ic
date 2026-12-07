@@ -487,7 +487,6 @@ impl SystemStateModifications {
             | Ok(Ic00Method::HttpStreamRead)
             | Ok(Ic00Method::HttpStreamWrite)
             | Ok(Ic00Method::HttpStreamClose)
-            | Ok(Ic00Method::HttpStreamList)
             | Ok(Ic00Method::HttpRequest)
             | Ok(Ic00Method::SetupInitialDKG)
             | Ok(Ic00Method::ECDSAPublicKey)

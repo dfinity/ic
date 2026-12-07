@@ -690,7 +690,6 @@ pub fn extract_effective_canister_id(
         | Ok(Method::HttpStreamRead)
         | Ok(Method::HttpStreamWrite)
         | Ok(Method::HttpStreamClose)
-        | Ok(Method::HttpStreamList)
         | Ok(Method::RawRand)
         | Ok(Method::ECDSAPublicKey)
         | Ok(Method::SignWithECDSA)

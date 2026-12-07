@@ -144,7 +144,6 @@ impl CanisterManager {
             | Ok(Ic00Method::HttpStreamRead)
             | Ok(Ic00Method::HttpStreamWrite)
             | Ok(Ic00Method::HttpStreamClose)
-            | Ok(Ic00Method::HttpStreamList)
             // Nobody pays for `raw_rand`, so this cannot be used via ingress messages
             | Ok(Ic00Method::RawRand)
             // Bitcoin messages require cycles, so we reject all ingress messages.

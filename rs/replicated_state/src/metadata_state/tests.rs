@@ -848,7 +848,6 @@ fn split_off_subnet_continues_http_stream_ids() {
     let stream = || {
         HttpStream::new(
             canister_test_id(1),
-            0,
             None,
             node_test_id(1),
             Arc::new(HttpStreamRequest {
@@ -1091,7 +1090,6 @@ fn subnet_call_contexts_metric() {
         .subnet_call_context_manager
         .push_http_stream(HttpStream::new(
             canister_test_id(1),
-            0,
             None,
             node_test_id(1),
             Arc::new(HttpStreamRequest {

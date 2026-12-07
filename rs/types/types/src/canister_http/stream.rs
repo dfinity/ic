@@ -15,7 +15,6 @@
 //! [`CanisterHttpRequestContext`]: super::CanisterHttpRequestContext
 //! [`CanisterHttpContextKind::StreamSlot`]: super::CanisterHttpContextKind::StreamSlot
 use super::{CanisterHttpHeader, CanisterHttpMethod, MAX_CANISTER_HTTP_RESPONSE_BYTES};
-use crate::Time;
 use candid::{CandidType, Decode, Encode};
 use ic_management_canister_types_private::{HttpStreamHead, decoder_config};
 use phantom_newtype::Id;
@@ -113,10 +112,10 @@ pub struct HttpStreamRequest {
 pub struct HttpStreamSync {
     pub id: HttpStreamId,
     pub request: Arc<HttpStreamRequest>,
-    /// When the stream was opened. A node runs a session only for a stream
-    /// opened after it started: it may have sent the request of an older one
-    /// before it restarted, and cannot resume that session.
-    pub opened_at: Time,
+    /// Whether the stream was opened before this node started, as far as the
+    /// node's own consensus pool shows. The node may have sent the request of
+    /// such a stream before it restarted, so it does not run its session.
+    pub opened_before_start: bool,
     /// Whether the state has the response head.
     pub head_received: bool,
     /// The response body bytes the state has.

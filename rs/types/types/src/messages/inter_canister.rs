@@ -306,7 +306,6 @@ impl Request {
             | Ok(Method::HttpStreamRead)
             | Ok(Method::HttpStreamWrite)
             | Ok(Method::HttpStreamClose)
-            | Ok(Method::HttpStreamList)
             | Ok(Method::RawRand)
             | Ok(Method::ECDSAPublicKey)
             | Ok(Method::SignWithECDSA)

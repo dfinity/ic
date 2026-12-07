@@ -1,6 +1,6 @@
 //! Payloads of the HTTP stream methods of the management canister:
-//! `http_stream_open`, `http_stream_read`, `http_stream_write`,
-//! `http_stream_close` and `http_stream_list`.
+//! `http_stream_open`, `http_stream_read`, `http_stream_write` and
+//! `http_stream_close`.
 use crate::PayloadCandid;
 use crate::bounded_bytes::{
     deserialize_bounded_blob, deserialize_bounded_option_blob, deserialize_bounded_text,
@@ -41,10 +41,10 @@ pub struct HttpStreamOpenArgs {
     /// Whether `body` is the whole request body, i.e. no writes follow.
     pub body_complete: bool,
     pub inbox_capacity: Option<u64>,
+    /// 1 MiB if not given, or the length of `body` if it is complete.
     pub outbox_capacity: Option<u64>,
     /// Names the stream among the caller's streams: an `http_stream_open` with
     /// a tag that one of them has, e.g. a retry, returns that stream.
-    /// `http_stream_list` returns the tags too.
     #[serde(deserialize_with = "deserialize_bounded_option_blob::<_, HTTP_STREAM_TAG_MAX_SIZE>")]
     pub tag: Option<Vec<u8>>,
 }
@@ -217,28 +217,6 @@ pub struct HttpStreamReadResult {
 
 impl PayloadCandid<'_> for HttpStreamReadResult {}
 
-/// Struct used for encoding/decoding
-/// ```text
-/// record {
-///   stream : nat64;
-///   tag : opt blob;
-///   status : http_stream_status;
-/// }
-/// ```
-#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
-pub struct HttpStreamListEntry {
-    pub stream: u64,
-    pub tag: Option<Vec<u8>>,
-    pub status: HttpStreamStatus,
-}
-
-/// The reply of `http_stream_list`: `vec http_stream_list_entry`.
-#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
-#[serde(transparent)]
-pub struct HttpStreamListResult(pub Vec<HttpStreamListEntry>);
-
-impl PayloadCandid<'_> for HttpStreamListResult {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,17 +279,6 @@ mod tests {
             HttpStreamReadResult::decode(&result.encode()).unwrap(),
             result
         );
-    }
-
-    #[test]
-    fn list_result_is_a_vector() {
-        let result = HttpStreamListResult(vec![HttpStreamListEntry {
-            stream: 1,
-            tag: None,
-            status: HttpStreamStatus::Ended,
-        }]);
-        let decoded: Vec<HttpStreamListEntry> = candid::decode_one(&result.encode()).unwrap();
-        assert_eq!(decoded, result.0);
     }
 
     #[test]

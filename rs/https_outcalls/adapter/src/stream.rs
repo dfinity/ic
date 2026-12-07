@@ -120,7 +120,7 @@ pub(crate) struct ChannelBody {
     replay: VecDeque<Bytes>,
     chunks: mpsc::Receiver<Bytes>,
     sent: Arc<watch::Sender<u64>>,
-    /// The length of the body, if it was complete when the attempt started.
+    /// The length of the body, if it was known when the attempt started.
     len: Option<u64>,
     feed: Arc<Mutex<BodyFeed>>,
     /// Whether the connection took any of the body yet.
@@ -145,7 +145,7 @@ impl Body for ChannelBody {
             Some(chunk) => chunk,
             None => match self.chunks.poll_recv(cx) {
                 Poll::Ready(Some(chunk)) => chunk,
-                Poll::Ready(None) if self.feed.lock().complete => return Poll::Ready(None),
+                Poll::Ready(None) if self.feed.lock().ended => return Poll::Ready(None),
                 Poll::Ready(None) => return Poll::Ready(Some(Err(BodyAborted))),
                 Poll::Pending => return Poll::Pending,
             },
@@ -175,39 +175,49 @@ pub(crate) struct BodyFeed {
     /// another route replays them. Connecting fails before any body byte is
     /// sent.
     replay: Option<Vec<Bytes>>,
-    complete: bool,
+    /// The length of the body, once known: from the start if it was complete
+    /// then, or when the replica ends it.
+    length: Option<u64>,
+    /// The body bytes received so far.
+    received: u64,
+    /// Whether all of the body was received.
+    ended: bool,
     current: Option<mpsc::Sender<Bytes>>,
 }
 
 impl BodyFeed {
-    fn connecting(body: Vec<u8>, complete: bool) -> Self {
-        let mut feed = Self {
+    fn connecting(length: Option<u64>) -> Self {
+        Self {
             replay: Some(Vec::new()),
+            length,
+            ended: length == Some(0),
             ..Default::default()
-        };
-        if !body.is_empty() {
-            feed.push(Bytes::from(body));
         }
-        feed.complete = complete;
-        feed
     }
 
     /// Records `chunk` for replay while connecting and returns where to send
     /// it, if a connection attempt takes more of the body.
     fn push(&mut self, chunk: Bytes) -> Option<mpsc::Sender<Bytes>> {
+        self.received += chunk.len() as u64;
         if let Some(replay) = &mut self.replay {
             replay.push(chunk);
         }
-        self.current.clone()
+        let current = self.current.clone();
+        if self.length == Some(self.received) {
+            self.ended = true;
+            self.current = None;
+        }
+        current
     }
 
     fn finish(&mut self) {
-        self.complete = true;
+        self.length = Some(self.received);
+        self.ended = true;
         self.current = None;
     }
 
-    /// Stops feeding the body. Unless it was complete, the connection attempt
-    /// sees it fail.
+    /// Stops feeding the body. Unless all of it was received, the connection
+    /// attempt sees it fail.
     fn abort(&mut self) {
         self.current = None;
     }
@@ -223,15 +233,12 @@ fn attach(feed: &Arc<Mutex<BodyFeed>>, sent: &Arc<watch::Sender<u64>>) -> Channe
     let (sender, chunks) = mpsc::channel(BODY_CHUNKS);
     let replay: VecDeque<Bytes> = guard.replay.iter().flatten().cloned().collect();
     // Without a sender the body ends after the chunks so far.
-    guard.current = (!guard.complete).then_some(sender);
-    let len = guard
-        .complete
-        .then(|| replay.iter().map(|chunk| chunk.len() as u64).sum());
+    guard.current = (!guard.ended).then_some(sender);
     ChannelBody {
         replay,
         chunks,
         sent: Arc::clone(sent),
-        len,
+        len: guard.length,
         feed: Arc::clone(feed),
         polled: false,
     }
@@ -353,10 +360,7 @@ impl Streams {
 
         // Passes the request body on, and notices when the replica ends the
         // stream.
-        let feed = Arc::new(Mutex::new(BodyFeed::connecting(
-            open.body.clone(),
-            open.body_complete,
-        )));
+        let feed = Arc::new(Mutex::new(BodyFeed::connecting(open.body_length)));
         let _abort_feed = AbortFeedOnDrop(Arc::clone(&feed));
         // The connection to the server is closed when the stream ends, even if
         // the server does not read the request body bytes still on their way.
@@ -704,8 +708,11 @@ mod tests {
     use super::*;
     use futures::FutureExt;
 
+    /// A feed of a body of unknown length that received `body`.
     fn feed(body: &[u8]) -> Arc<Mutex<BodyFeed>> {
-        Arc::new(Mutex::new(BodyFeed::connecting(body.to_vec(), false)))
+        let feed = Arc::new(Mutex::new(BodyFeed::connecting(None)));
+        let _ = feed.lock().push(Bytes::copy_from_slice(body));
+        feed
     }
 
     #[test]
@@ -741,5 +748,21 @@ mod tests {
         feed.lock().finish();
         assert!(body.frame().await.is_none());
         assert_eq!(*sent.borrow(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_body_of_known_length_ends_once_it_all_came() {
+        let feed = Arc::new(Mutex::new(BodyFeed::connecting(Some(6))));
+        let sent = Arc::new(watch::channel(0).0);
+        let mut body = attach(&feed, &sent);
+        assert_eq!(body.size_hint().exact(), Some(6));
+        for part in [&b"abc"[..], &b"def"[..]] {
+            let sender = feed.lock().push(Bytes::copy_from_slice(part)).unwrap();
+            sender.send(Bytes::copy_from_slice(part)).await.unwrap();
+        }
+        assert!(body.frame().await.unwrap().is_ok());
+        assert!(body.frame().await.unwrap().is_ok());
+        assert!(body.frame().await.is_none());
+        assert_eq!(*sent.borrow(), 6);
     }
 }

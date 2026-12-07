@@ -1951,7 +1951,6 @@ fn get_instruction_limits_for_subnet_message(
             | HttpStreamRead
             | HttpStreamWrite
             | HttpStreamClose
-            | HttpStreamList
             | SetupInitialDKG
             | SignWithECDSA
             | ReshareChainKey

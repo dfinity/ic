@@ -495,7 +495,6 @@ impl ExecutionEnvironmentMetrics {
                     | ic00::Method::HttpStreamRead
                     | ic00::Method::HttpStreamWrite
                     | ic00::Method::HttpStreamClose
-                    | ic00::Method::HttpStreamList
                     | ic00::Method::CanisterMetrics => String::from("fast"),
 
                     // "Slow" management methods that might require several execution

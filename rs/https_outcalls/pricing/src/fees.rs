@@ -406,27 +406,6 @@ pub fn stream_buffer_fee(
     CompoundCycles::new(Cycles::new(amount), subnet_cycles_config.cost_schedule)
 }
 
-/// What an HTTP stream that ended or failed pays per second for its place
-/// among the streams a subnet can have, on a subnet of the reference size; the
-/// fee scales with the subnet size. It is about what a running stream without
-/// traffic pays in empty updates: one every 4 minutes, at 29.85M cycles plus
-/// 300 cycles per millisecond it waited, which is 1.53B cycles an hour on 13
-/// nodes.
-const STREAM_PLACE_FEE_PER_SECOND: u128 = 425_000;
-
-/// The fee for keeping an HTTP stream that ended or failed for `duration`, on
-/// the subnet described by `subnet_cycles_config`.
-pub fn stream_place_fee(
-    duration: Duration,
-    subnet_cycles_config: CyclesAccountManagerSubnetConfig,
-) -> CompoundCycles<HTTPOutcalls> {
-    let amount = STREAM_PLACE_FEE_PER_SECOND
-        * duration.as_nanos()
-        * subnet_cycles_config.subnet_size as u128
-        / (1_000_000_000 * subnet_cycles_config.reference_subnet_size.max(1) as u128);
-    CompoundCycles::new(Cycles::new(amount), subnet_cycles_config.cost_schedule)
-}
-
 // =============================== Initial spent ===============================
 
 /// Computes the collective initial spent cycles for a fully-replicated (or
@@ -1760,29 +1739,5 @@ mod tests {
         );
         assert_eq!(free.real(), Cycles::zero());
         assert_eq!(free.nominal().get(), 5_898_240_000);
-    }
-
-    #[test]
-    fn stream_place_fee_scales_with_time_and_subnet_size() {
-        let config = |subnet_size, cost_schedule| {
-            CyclesAccountManagerSubnetConfig::new(subnet_size, cost_schedule, 13)
-        };
-        let fee = |secs: u64, subnet_size| {
-            stream_place_fee(
-                Duration::from_secs(secs),
-                config(subnet_size, CanisterCyclesCostSchedule::Normal),
-            )
-            .real()
-        };
-        assert_eq!(fee(3600, 13), Cycles::new(1_530_000_000));
-        assert_eq!(fee(3600, 26), Cycles::new(2 * 1_530_000_000));
-        assert_eq!(fee(10, 13), Cycles::new(4_250_000));
-
-        let free = stream_place_fee(
-            Duration::from_secs(3600),
-            config(13, CanisterCyclesCostSchedule::Free),
-        );
-        assert_eq!(free.real(), Cycles::zero());
-        assert_eq!(free.nominal().get(), 1_530_000_000);
     }
 }

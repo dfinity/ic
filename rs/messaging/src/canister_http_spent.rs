@@ -884,7 +884,6 @@ mod tests {
             let manager = &mut state.metadata.subnet_call_context_manager;
             let stream = manager.push_http_stream(HttpStream::new(
                 caller,
-                0,
                 None,
                 node,
                 Arc::new(HttpStreamRequest {
@@ -907,7 +906,7 @@ mod tests {
             if !stream_is_open {
                 manager.http_streams.remove(&stream);
             }
-            let (_, metrics) = metrics();
+            let (metrics_registry, metrics) = metrics();
 
             let report = CanisterHttpSpent {
                 initial: vec![CanisterHttpInitialSpent {
@@ -933,6 +932,10 @@ mod tests {
                 assert_eq!(refunded(&state, caller), Cycles::new(600));
             }
             assert_eq!(consumed(&state, caller), spent.get());
+            // Slots are not counted among the outcalls whose refunds are observed.
+            for status in STATUSES {
+                assert_no_refunds(&metrics_registry, status);
+            }
         }
     }
 

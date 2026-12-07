@@ -1116,6 +1116,46 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         (addr, closed_rx)
     }
 
+    /// Spawns a TLS server on 127.0.0.1 that advertises `alpn_protocols` and
+    /// takes a single connection, on which it never reads request bodies.
+    /// With `send_head`, it answers with a response head and a body that never
+    /// comes; otherwise it does not answer at all. Returns the server's address
+    /// and a receiver that completes once that connection is closed.
+    async fn spawn_unread_body_tls_server(
+        alpn_protocols: Vec<Vec<u8>>,
+        send_head: bool,
+    ) -> (std::net::SocketAddr, tokio::sync::oneshot::Receiver<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_config = tls_server_config(alpn_protocols).await;
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let service = hyper::service::service_fn(
+                move |request: Request<hyper::body::Incoming>| async move {
+                    if !send_head {
+                        std::future::pending::<()>().await;
+                    }
+                    // Keep the request body, unread, while the response lasts.
+                    let body = futures::stream::once(async move {
+                        let _request = request;
+                        std::future::pending::<Result<hyper::body::Frame<Bytes>, String>>().await
+                    });
+                    Ok::<_, String>(http::Response::new(http_body_util::StreamBody::new(body)))
+                },
+            );
+            let (tcp_stream, _) = listener.accept().await.unwrap();
+            let tls_stream = TlsAcceptor::from(Arc::new(server_config))
+                .accept(tcp_stream)
+                .await
+                .unwrap();
+            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(tls_stream), service)
+                .await;
+            let _ = closed_tx.send(());
+        });
+        (addr, closed_rx)
+    }
+
     /// Returns a port on 127.0.0.1 that nothing listens on.
     fn closed_local_port() -> u16 {
         std::net::TcpListener::bind("127.0.0.1:0")
@@ -1312,13 +1352,29 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
                         headers: vec![],
                         method: HttpMethod::Post as i32,
                         socks_proxy_addrs: vec![],
-                        body: body.to_vec(),
-                        body_complete: body_end,
+                        body_length: body_end.then_some(body.len() as u64),
                     },
                 )),
             })
             .unwrap();
         let messages = client.https_stream(receiver).await.unwrap().into_inner();
+        // The body goes in pieces of at most 64 KiB, as the replica sends it.
+        let pieces: Vec<_> = body.chunks(64 * 1024).map(<[u8]>::to_vec).collect();
+        if pieces.len() < 16 {
+            for piece in pieces {
+                sender.try_send(body_message(piece)).unwrap();
+            }
+        } else {
+            let mut pieces_sender = sender.clone();
+            tokio::spawn(async move {
+                use futures::SinkExt;
+                for piece in pieces {
+                    if pieces_sender.send(body_message(piece)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         (sender, messages)
     }
 
@@ -1591,7 +1647,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     }
 
     #[tokio::test]
-    async fn test_stream_takes_an_open_body_over_4_mib() {
+    async fn test_stream_sends_a_large_complete_body_with_its_length() {
         let url = start_server(CERT_INIT.get_or_init(generate_certs));
         let mut client = spawn_grpc_server(stream_config());
         let body = vec![1; 5 * 1024 * 1024];
@@ -1603,6 +1659,93 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         )
         .await;
         assert_eq!(collect(messages).await.data, b"5242880");
+    }
+
+    /// When the replica ends a stream whose server stopped reading the request
+    /// body, the adapter closes its connection to the server, although body
+    /// bytes are still on their way, which would otherwise keep it open.
+    #[tokio::test]
+    async fn test_stream_closes_its_server_connection_when_it_ends() {
+        let (addr, closed) = spawn_unread_body_tls_server(vec![b"h2".to_vec()], false).await;
+        let config = stream_config();
+        let _ = spawn_grpc_server(config.clone());
+        let connection = TaskGroup::new(tokio::runtime::Handle::current());
+        let mut client = connect_in(&config, connection.clone());
+        let (mut sender, messages) = open_stream(
+            &mut client,
+            format!("https://localhost:{}/upload", addr.port()),
+            b"",
+            false,
+        )
+        .await;
+        // More body than the server's flow control lets through.
+        let filling = tokio::spawn(async move {
+            use futures::SinkExt;
+            for _ in 0..256 {
+                if sender.send(body_message(vec![0; 64 * 1024])).await.is_err() {
+                    break;
+                }
+            }
+            sender
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        connection.abort();
+        filling.abort();
+        drop((messages, client));
+        tokio::time::timeout(std::time::Duration::from_secs(10), closed)
+            .await
+            .expect("the adapter kept its connection to the server")
+            .unwrap();
+    }
+
+    /// A stream ends once the replica closes its connection while the response
+    /// body comes in, also while the adapter holds request body bytes the
+    /// server does not take, which keep it from seeing the call end otherwise.
+    #[tokio::test]
+    async fn test_stream_dropped_while_receiving_the_body_ends() {
+        let (addr, _closed) = spawn_unread_body_tls_server(vec![b"h2".to_vec()], true).await;
+        let metrics = MetricsRegistry::default();
+        let config = stream_config();
+        let _ = spawn_grpc_server_with_metrics(config.clone(), &metrics);
+        let connection = TaskGroup::new(tokio::runtime::Handle::current());
+        let mut client = connect_in(&config, connection.clone());
+        let (mut sender, mut messages) = open_stream(
+            &mut client,
+            format!("https://localhost:{}/upload", addr.port()),
+            b"",
+            false,
+        )
+        .await;
+        loop {
+            use https_stream_server_message::Message;
+            match messages.message().await.unwrap().unwrap().message.unwrap() {
+                Message::Head(_) => break,
+                Message::Sent(_) => {}
+                message => panic!("unexpected message {message:?}"),
+            }
+        }
+        // More body than the server's flow control lets through.
+        let filling = tokio::spawn(async move {
+            use futures::SinkExt;
+            for _ in 0..256 {
+                if sender.send(body_message(vec![0; 64 * 1024])).await.is_err() {
+                    break;
+                }
+            }
+            sender
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert_eq!(open_streams(&metrics), 1.0);
+        connection.abort();
+        filling.abort();
+        drop((messages, client));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while open_streams(&metrics) > 0.0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the adapter kept serving a stream the replica dropped");
     }
 
     /// Streams whose owners do not read do not hold up other streams to the

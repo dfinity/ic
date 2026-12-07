@@ -1423,8 +1423,7 @@ impl ExecutionEnvironment {
                 method @ (Ic00Method::HttpStreamOpen
                 | Ic00Method::HttpStreamRead
                 | Ic00Method::HttpStreamWrite
-                | Ic00Method::HttpStreamClose
-                | Ic00Method::HttpStreamList),
+                | Ic00Method::HttpStreamClose),
             ) => self.execute_http_stream_method(
                 method,
                 &mut msg,
@@ -5072,10 +5071,6 @@ impl ExecutionEnvironment {
                     Ok(http_streams::close(state, caller, args)),
                     msg.take_cycles(),
                 )
-            }
-            Ic00Method::HttpStreamList => {
-                decode!(EmptyBlob);
-                (Ok(http_streams::list(state, caller)), msg.take_cycles())
             }
             _ => unreachable!("only called for the HTTP stream methods"),
         };

@@ -60,15 +60,15 @@ message HttpsOutcallResult {
 
 // Opens the HTTP session of a stream. The first message of an HttpsStream call.
 message HttpsStreamOpen {
+  reserved 5, 6;
   string url = 1;
   repeated HttpHeader headers = 2;
   HttpMethod method = 3;
   repeated string socks_proxy_addrs = 4;
-  // The first request body bytes.
-  bytes body = 5;
-  // Whether `body` is the whole request body. Its length is then sent as the
-  // content length.
-  bool body_complete = 6;
+  // The length of the request body, if it is complete. It is sent as the
+  // content length, and the body ends once that many bytes came. Otherwise
+  // the body ends with `body_end`.
+  optional uint64 body_length = 7;
 }
 
 message HttpsStreamClientMessage {
