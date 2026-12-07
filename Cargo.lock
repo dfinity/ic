@@ -10172,6 +10172,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "reqwest",
+ "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -13545,6 +13546,7 @@ dependencies = [
  "rand 0.10.4",
  "registry-canister",
  "reqwest",
+ "rolling-file",
  "rosetta-core",
  "rusqlite",
  "serde",
@@ -21396,6 +21398,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rolling-file"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "rosetta-core"
 version = "0.9.0"
 dependencies = [
@@ -21421,7 +21432,6 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "serde_with",
- "tempfile",
  "tokio",
  "tower",
  "tracing",
