@@ -1128,15 +1128,6 @@ fn read_registry_caches_values_by_registry_version_and_subnet() {
         assert!(Arc::ptr_eq(&res_1, &res_2));
         assert_eq!(784, res_1.max_number_of_canisters);
 
-        // A read at the same version for a different subnet bypasses the cache and
-        // returns the records of that subnet.
-        let (nt_other, osi_other, res_other) =
-            registry_reader.read_registry(version_1, other_subnet_id);
-        assert!(!Arc::ptr_eq(&nt_1, &nt_other));
-        assert!(!Arc::ptr_eq(&osi_1, &osi_other));
-        assert!(!Arc::ptr_eq(&res_1, &res_other));
-        assert_eq!(387, res_other.max_number_of_canisters);
-
         // Writing the same records again bumps the registry to a new version.
         fixture.write_test_records(&input).unwrap();
         let version_2 = fixture.registry.get_latest_version();
@@ -1156,6 +1147,15 @@ fn read_registry_caches_values_by_registry_version_and_subnet() {
         assert!(Arc::ptr_eq(&nt_3, &nt_4));
         assert!(Arc::ptr_eq(&osi_3, &osi_4));
         assert!(Arc::ptr_eq(&res_3, &res_4));
+
+        // A read at the same version for a different subnet bypasses the cache and
+        // returns the records of that subnet.
+        let (nt_other, osi_other, res_other) =
+            registry_reader.read_registry(version_2, other_subnet_id);
+        assert!(!Arc::ptr_eq(&nt_3, &nt_other));
+        assert!(!Arc::ptr_eq(&osi_3, &osi_other));
+        assert!(!Arc::ptr_eq(&res_3, &res_other));
+        assert_eq!(387, res_other.max_number_of_canisters);
     });
 }
 
