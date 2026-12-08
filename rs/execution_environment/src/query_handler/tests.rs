@@ -2052,20 +2052,8 @@ fn composite_query_call_to_management_canister_charges_instructions() {
     assert_eq!(reply, WasmResult::Reply(b"done".to_vec()));
 }
 
-// ---------------------------------------------------------------------------
-// NNS delegation vs. certified state:
-// `get_latest_certified_state_and_data_certificate` must only embed the NNS
-// delegation into the data certificate after verifying it against the certified
-// state the certificate is built from, and must return an error when the two do
-// not match (e.g. around subnet splits and canister migrations). What the
-// verification compares is tested in `ic_nns_delegation_reader`; these tests cover
-// how its outcome ends up in the data certificate.
-// ---------------------------------------------------------------------------
-
-/// Creates a fake NNS delegation for `subnet_id` certifying `canister_id_ranges`, and
-/// returns a reader holding it together with the threshold public key it certifies
-/// for `subnet_id`, i.e. the key a certified state must assign to the subnet for the
-/// delegation to be consistent with it.
+/// Creates a fake NNS delegation for `subnet_id` certifying `canister_id_ranges` and a new
+/// threshold public key.
 fn fake_nns_delegation(
     subnet_id: SubnetId,
     canister_id_ranges: &Vec<(CanisterId, CanisterId)>,
@@ -2111,10 +2099,11 @@ fn data_certificate_embeds_the_nns_delegation_verified_against_the_certified_sta
     let canister_id = canister_test_id(0);
     let (nns_delegation_reader, certified_public_key) = fake_nns_delegation(
         subnet_id,
+        // The delegation certifies that canister 0 is assigned to the subnet.
         &vec![(canister_test_id(0), canister_test_id(10))],
     );
-    // The state assigns the subnet the public key certified by the delegation, and the
-    // whole canister ID space, which covers `canister_id` like the delegation does.
+    // `ReplicatedStateBuilder::build` assigns canisters in `[0, u64::MAX]` (i.e. all canisters) to
+    // the subnet, including canister 0. The delegation is thus consistent with the certified state.
     let state = ReplicatedStateBuilder::new()
         .with_subnet_id(subnet_id)
         .with_subnet_public_key(certified_public_key)

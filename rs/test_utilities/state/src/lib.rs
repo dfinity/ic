@@ -132,7 +132,6 @@ impl ReplicatedStateBuilder {
         self
     }
 
-    /// Sets the threshold public key which the network topology assigns to the subnet.
     pub fn with_subnet_public_key(mut self, subnet_public_key: Vec<u8>) -> Self {
         self.subnet_public_key = subnet_public_key;
         self

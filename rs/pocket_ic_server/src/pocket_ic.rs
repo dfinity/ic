@@ -4987,10 +4987,8 @@ impl Operation for Query {
                     self.0.canister_id,
                     self.0.method.clone(),
                     self.0.payload.clone(),
-                    // Test fixture delegations are not guaranteed to be consistent with the
-                    // canister ranges in the test state, so only verify the subnet public key,
-                    // and serve the delegation with the flat canister ranges (as on the `/api/v2`
-                    // query endpoint).
+                    // Only verify the subnet public key matches the delegation and serve canister
+                    // ranges like the legacy `/api/v2` endpoint does.
                     delegation_reader
                         .snapshot(CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat)),
                     self.0.sender_info.clone(),

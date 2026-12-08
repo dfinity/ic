@@ -68,17 +68,13 @@ fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
     ser.into_inner()
 }
 
-/// The result of [`get_latest_certified_state_and_data_certificate`]: the certified
-/// state together with the data certificate built from it (with the NNS delegation
-/// embedded) and the metadata of the embedded delegation, if any.
 struct CertifiedStateWithDataCertificate {
     state: Labeled<Arc<ReplicatedState>>,
     data_certificate_with_delegation_metadata: DataCertificateWithDelegationMetadata,
 }
 
-/// Reads the latest certified state and builds the data certificate for the canister
-/// from it, with the NNS delegation held by `nns_delegation`, if any, embedded.
-/// Also returns the metadata of the embedded delegation, if any.
+/// Reads the latest certified state and builds the data certificate for the canister from it,
+/// embedding the NNS delegation held by `nns_delegation` and its metadata, if any.
 fn get_latest_certified_state_and_data_certificate(
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
     nns_delegation: NNSDelegationSnapshot,
@@ -100,8 +96,6 @@ fn get_latest_certified_state_and_data_certificate(
         return Err(QueryExecutionError::CertifiedStateUnavailable);
     };
 
-    // Only embed a delegation which is consistent with the certified state which the
-    // data certificate is built from.
     let (certificate_delegation, certificate_delegation_metadata) = nns_delegation
         .get_delegation_with_metadata(state.as_ref())
         .map_err(QueryExecutionError::DelegationInconsistentWithState)?

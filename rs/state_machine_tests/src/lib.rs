@@ -4694,7 +4694,7 @@ impl StateMachine {
     }
 
     /// Queries the canister with the specified ID, with sender info and the NNS delegation held by
-    /// `delegation_snapshot`, verified and served according to the canister ranges check it carries.
+    /// `delegation_snapshot`.
     pub fn query_as_with_delegation_and_sender_info(
         &self,
         sender: PrincipalId,
