@@ -1,13 +1,14 @@
 use crate::manifest::{
-    AlignedBuffer, BaseManifestInfo, ChunkAction, ChunkValidationError, DEFAULT_CHUNK_SIZE,
-    DIRECT_IO_ALIGN, DiffScript, FileWithSize, MANIFEST_SPAN_CHUNKS, MAX_FILE_SIZE_TO_GROUP_V3,
-    MAX_FILE_SIZE_TO_GROUP_V4, ManifestMetrics, ManifestValidationError, RehashManifest,
-    StateSyncVersion, build_chunk_table_parallel, build_file_group_chunks, build_meta_manifest,
-    compute_manifest, diff_manifest, file_chunk_range, files_with_same_inodes, files_with_sizes,
+    AlignedBuffer, BaseManifestInfo, ChunkAction, ChunkToHash, ChunkValidationError,
+    DEFAULT_CHUNK_SIZE, DIRECT_IO_ALIGN, DiffScript, FileWithSize, MANIFEST_SPAN_CHUNKS,
+    MAX_FILE_SIZE_TO_GROUP_V3, MAX_FILE_SIZE_TO_GROUP_V4, MAX_REHASH_BYTES, ManifestMetrics,
+    ManifestValidationError, REHASH_FRACTION, RehashManifest, StateSyncVersion,
+    build_chunk_table_parallel, build_file_group_chunks, build_meta_manifest, compute_manifest,
+    diff_manifest, file_chunk_range, files_with_same_inodes, files_with_sizes,
     filter_out_zero_chunks,
     hash::{ManifestHash, chunk_hasher},
-    hash_plan, manifest_hash, manifest_hash_v1, manifest_hash_v2, meta_manifest_hash,
-    observe_file_sizes, open_for_hashing, read_chunk, validate_chunk, validate_manifest,
+    hash_plan, manifest_hash, manifest_hash_v1, meta_manifest_hash, observe_file_sizes,
+    open_for_hashing, read_chunk, rehash_window, validate_chunk, validate_manifest,
     validate_manifest_internal_consistency, validate_meta_manifest, validate_sub_manifest,
 };
 use crate::state_sync::types::{
@@ -21,6 +22,7 @@ use ic_metrics::MetricsRegistry;
 use ic_state_layout::{
     BIN_FILE, CANISTER_FILE, CheckpointLayout, OVERLAY, UNVERIFIED_CHECKPOINT_MARKER,
 };
+use ic_state_manifest::manifest_hash_v2;
 use ic_test_utilities_tmpdir::tmpdir;
 use ic_types::state_sync::CURRENT_STATE_SYNC_VERSION;
 use ic_types::{CryptoHashOfState, Height, crypto::CryptoHash};
@@ -426,33 +428,29 @@ fn test_chunk_actions_follow_their_chunks_over_several_spans() {
     // hash of their own, so that rereading and recomputing them would show.
     let reused_hash = |index: usize| [(index % 255) as u8 + 1; 32];
     let is_reused = |index: usize| index.is_multiple_of(3) && index != MANIFEST_SPAN_CHUNKS;
-    let chunk_actions = manifest
-        .chunk_table
-        .iter()
-        .enumerate()
-        .map(|(index, chunk_info)| {
-            if index == MANIFEST_SPAN_CHUNKS {
-                ChunkAction::RecomputeAndCompare([0; 32])
-            } else if is_reused(index) {
-                ChunkAction::UseHash(reused_hash(index))
-            } else if index % 3 == 1 {
-                ChunkAction::RecomputeAndCompare(chunk_info.hash)
-            } else {
-                ChunkAction::Recompute
-            }
-        })
-        .collect();
     let mut files =
         files_with_sizes(root, "".into(), &mut thread_pool).expect("failed to traverse the files");
     files.sort_unstable_by(|lhs, rhs| lhs.0.cmp(&rhs.0));
+    let mut chunks = hash_plan(&files, SPAN_TEST_CHUNK_SIZE, None);
+    for chunk in &mut chunks {
+        let index = chunk.index;
+        chunk.action = if index == MANIFEST_SPAN_CHUNKS {
+            ChunkAction::RecomputeAndCompare([0; 32])
+        } else if is_reused(index) {
+            ChunkAction::UseHash(reused_hash(index))
+        } else if index % 3 == 1 {
+            ChunkAction::RecomputeAndCompare(manifest.chunk_table[index].hash)
+        } else {
+            ChunkAction::Recompute
+        };
+    }
     let (file_table, chunk_table) = build_chunk_table_parallel(
         &mut thread_pool,
         &manifest_metrics,
         &no_op_logger(),
         root,
         files,
-        SPAN_TEST_CHUNK_SIZE,
-        chunk_actions,
+        chunks,
         CURRENT_STATE_SYNC_VERSION,
     );
 
@@ -1129,7 +1127,7 @@ fn test_hash_plan() {
         PathBuf::from("root.bin"),
     };
 
-    let build_manifest_from_hash_plan = |hash_plan| {
+    let build_manifest_from_hash_plan = |chunks| {
         let mut thread_pool = scoped_threadpool::Pool::new(NUM_THREADS);
         let (file_table, chunk_table) = build_chunk_table_parallel(
             &mut thread_pool,
@@ -1137,52 +1135,20 @@ fn test_hash_plan() {
             &no_op_logger(),
             &next_dir,
             files.clone(),
-            max_chunk_size,
-            hash_plan,
+            chunks,
             CURRENT_STATE_SYNC_VERSION,
         );
 
         Manifest::new(CURRENT_STATE_SYNC_VERSION, file_table, chunk_table)
     };
-
-    // Hash plan with recompute_period == 1
-    let chunk_actions = hash_plan(
-        &manifest_old,
+    let chunks = hash_plan(
         &files,
-        files_with_same_inodes.clone(),
         max_chunk_size,
-        0,
-        1,
+        Some((&manifest_old, &files_with_same_inodes)),
     );
-
+    let actions: Vec<ChunkAction> = chunks.iter().map(|c| c.action.clone()).collect();
     assert_eq!(
-        chunk_actions,
-        vec![
-            ChunkAction::RecomputeAndCompare(manifest_old.chunk_table[0].hash),
-            ChunkAction::Recompute,
-            ChunkAction::Recompute,
-            ChunkAction::Recompute,
-            ChunkAction::Recompute,
-            ChunkAction::Recompute
-        ]
-    );
-
-    let incremental_manifest = build_manifest_from_hash_plan(chunk_actions);
-
-    assert_eq!(manifest_new, incremental_manifest);
-
-    // Hash plan with recompute_period == 0
-    let chunk_actions = hash_plan(
-        &manifest_old,
-        &files,
-        files_with_same_inodes.clone(),
-        max_chunk_size,
-        0,
-        u64::MAX,
-    );
-
-    assert_eq!(
-        chunk_actions,
+        actions,
         vec![
             ChunkAction::UseHash(manifest_old.chunk_table[0].hash),
             ChunkAction::Recompute,
@@ -1192,60 +1158,161 @@ fn test_hash_plan() {
             ChunkAction::Recompute
         ]
     );
+    assert_eq!(manifest_new, build_manifest_from_hash_plan(chunks.clone()));
 
-    let incremental_manifest = build_manifest_from_hash_plan(chunk_actions);
+    // Recomputing the reused hash, as a rehash does, gives the same manifest.
+    let mut rehash_chunks = chunks;
+    rehash_chunks[0].action = ChunkAction::RecomputeAndCompare(manifest_old.chunk_table[0].hash);
+    assert_eq!(manifest_new, build_manifest_from_hash_plan(rehash_chunks));
+}
 
-    assert_eq!(manifest_new, incremental_manifest);
+/// Chunks of the given sizes, all with reusable hashes.
+fn reusable_chunks(sizes: &[u32]) -> Vec<ChunkToHash> {
+    let mut offset = 0;
+    sizes
+        .iter()
+        .enumerate()
+        .map(|(index, &size_bytes)| {
+            let hash = [index as u8; 32];
+            let info = ChunkInfo {
+                file_index: 0,
+                offset,
+                size_bytes,
+                hash,
+            };
+            offset += size_bytes as u64;
+            ChunkToHash {
+                index,
+                info,
+                action: ChunkAction::UseHash(hash),
+            }
+        })
+        .collect()
+}
 
-    // Hash plan with recompute_period == 2
-    // We loop several times and check that we recompute the chunk between 40% and
-    // 60%
-    let repetitions = 1000;
-    let mut seen_used = 0;
-    for seed in 0..repetitions {
-        let chunk_actions = hash_plan(
-            &manifest_old,
-            &files,
-            files_with_same_inodes.clone(),
-            max_chunk_size,
-            seed,
-            2,
+/// Which of `chunks` `rehash_window` selects with `seed`.
+fn rehash_window_of(mut chunks: Vec<ChunkToHash>, seed: u64) -> Vec<bool> {
+    rehash_window(&mut chunks, seed);
+    chunks
+        .iter()
+        .map(|chunk| matches!(chunk.action, ChunkAction::RecomputeAndCompare(_)))
+        .collect()
+}
+
+/// 50 chunks of 1 to 7 MiB, 197 MiB in all.
+fn mixed_sizes() -> Vec<u32> {
+    (0..50).map(|i| (1 + i % 7) << 20).collect()
+}
+
+/// The bytes `rehash_window` covers, for chunks of the given sizes.
+fn rehash_budget(sizes: &[u32]) -> u64 {
+    let total: u64 = sizes.iter().map(|&size| size as u64).sum();
+    total.div_ceil(REHASH_FRACTION).min(MAX_REHASH_BYTES)
+}
+
+#[test]
+fn rehash_window_is_a_run_of_consecutive_chunks() {
+    let sizes = mixed_sizes();
+    let n = sizes.len();
+    let budget = rehash_budget(&sizes);
+    for seed in 0..200 {
+        let selected = rehash_window_of(reusable_chunks(&sizes), seed);
+        assert_eq!(selected, rehash_window_of(reusable_chunks(&sizes), seed));
+
+        // One run, possibly wrapping around after the last chunk.
+        let starts: Vec<_> = (0..n)
+            .filter(|&i| selected[i] && !selected[(i + n - 1) % n])
+            .collect();
+        assert_eq!(starts.len(), 1, "seed {seed}: {selected:?}");
+        let mut run = vec![];
+        let mut i = starts[0];
+        while selected[i] {
+            run.push(sizes[i] as u64);
+            i = (i + 1) % n;
+        }
+        // Covering `budget` bytes, which only its first and last chunks may extend
+        // beyond.
+        let bytes: u64 = run.iter().sum();
+        let inner_bytes: u64 = run[1..].iter().rev().skip(1).sum();
+        assert!(bytes >= budget, "seed {seed}: {bytes} bytes");
+        assert!(
+            inner_bytes < budget,
+            "seed {seed}: {inner_bytes} inner bytes"
         );
+    }
+}
 
-        // It's random, so there could be two possible hash plans
-        if let ChunkAction::UseHash(_) = chunk_actions[0] {
-            seen_used += 1;
-            assert_eq!(
-                chunk_actions,
-                vec![
-                    ChunkAction::UseHash(manifest_old.chunk_table[0].hash),
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute
-                ]
-            );
-        } else {
-            assert_eq!(
-                chunk_actions,
-                vec![
-                    ChunkAction::RecomputeAndCompare(manifest_old.chunk_table[0].hash),
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute,
-                    ChunkAction::Recompute
-                ]
+#[test]
+fn rehash_window_checks_every_byte_as_often() {
+    const SEEDS: u64 = 1000;
+    // Also nine 1 MiB chunks and a 4 KiB one: the window, smaller than a chunk,
+    // must still reach the short chunk 10% of the time.
+    let short_tail = [vec![1 << 20; 9], vec![4 << 10]].concat();
+    for sizes in [mixed_sizes(), short_tail] {
+        let total: u64 = sizes.iter().map(|&size| size as u64).sum();
+        let budget = rehash_budget(&sizes);
+        let mut times_selected = vec![0; sizes.len()];
+        for seed in 0..SEEDS {
+            let selected = rehash_window_of(reusable_chunks(&sizes), seed);
+            for (count, selected) in times_selected.iter_mut().zip(selected) {
+                *count += selected as u64;
+            }
+        }
+        // A chunk is selected if the offset is in it or less than `budget` bytes
+        // before it. Allowing 4 standard deviations for chance.
+        for (index, (count, &size)) in times_selected.into_iter().zip(&sizes).enumerate() {
+            let p = (size as u64 + budget - 1) as f64 / total as f64;
+            let expected = p * SEEDS as f64;
+            let tolerance = 4.0 * (expected * (1.0 - p)).sqrt();
+            assert!(
+                (count as f64 - expected).abs() <= tolerance,
+                "chunk {index} of {size} bytes: {count} times, expected {expected:.0}"
             );
         }
-
-        let incremental_manifest = build_manifest_from_hash_plan(chunk_actions);
-
-        assert_eq!(manifest_new, incremental_manifest);
     }
-    assert!(seen_used as f64 >= 0.4 * repetitions as f64);
-    assert!(seen_used as f64 <= 0.6 * repetitions as f64);
+}
+
+#[test]
+fn rehash_window_reads_at_most_max_rehash_bytes() {
+    // 2000 chunks of 1 GiB: a tenth would be 200 GiB.
+    const GIB: u64 = 1 << 30;
+    let sizes = vec![GIB as u32; 2000];
+    for seed in 0..10 {
+        let selected = rehash_window_of(reusable_chunks(&sizes), seed);
+        let bytes = selected.iter().filter(|&&selected| selected).count() as u64 * GIB;
+        // The range, rounded out to whole chunks at both ends.
+        assert!(bytes >= MAX_REHASH_BYTES, "seed {seed}: {bytes} bytes");
+        assert!(
+            bytes < MAX_REHASH_BYTES + 2 * GIB,
+            "seed {seed}: {bytes} bytes"
+        );
+    }
+}
+
+#[test]
+fn rehash_window_only_rehashes_reused_hashes() {
+    let sizes = mixed_sizes();
+    for seed in 0..10 {
+        let window = rehash_window_of(reusable_chunks(&sizes), seed);
+
+        // Recomputing every other chunk anyway leaves the window unchanged.
+        let mut chunks = reusable_chunks(&sizes);
+        for chunk in chunks.iter_mut().step_by(2) {
+            chunk.action = ChunkAction::Recompute;
+        }
+        rehash_window(&mut chunks, seed);
+        for (chunk, in_window) in chunks.iter().zip(window) {
+            let hash = chunk.info.hash;
+            let expected = match (chunk.index % 2 == 0, in_window) {
+                (true, _) => ChunkAction::Recompute,
+                (false, true) => ChunkAction::RecomputeAndCompare(hash),
+                (false, false) => ChunkAction::UseHash(hash),
+            };
+            assert_eq!(chunk.action, expected, "seed {seed}, chunk {}", chunk.index);
+        }
+    }
+    // Nothing to select from.
+    rehash_window(&mut [], 0);
 }
 
 #[test]

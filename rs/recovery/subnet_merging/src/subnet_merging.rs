@@ -81,11 +81,13 @@ pub enum StepType {
     WaitForHaltingCupOnDestinationSubnet,
     /// Wait until the node of the source subnet the state is downloaded from
     /// holds a finished checkpoint at the height of the CUP the subnet halts
-    /// at, then stop its replica and crypto vault.
+    /// at and has persisted its manifest, then stop its replica and crypto
+    /// vault.
     StopSourceReplica,
     /// Wait until the node of the destination subnet the state is downloaded
     /// from holds a finished checkpoint at the height of the CUP the subnet
-    /// halts at, then stop its replica and crypto vault.
+    /// halts at and has persisted its manifest, then stop its replica and
+    /// crypto vault.
     StopDestinationReplica,
     /// Download the checkpoint at the height of the CUP the source subnet
     /// halted at.
@@ -691,15 +693,24 @@ impl SubnetMerging {
 
     /// The URL of the dashboard evaluating the merge readiness condition, for
     /// the registry version `V` recorded by `CheckRegistryForCoolingDownFlag`.
+    ///
+    /// Also prints `V`, so that the operator can check that the dashboard uses
+    /// it.
     fn dashboard_url(&self) -> String {
         let source_subnet_id = self.params.source_subnet_id;
         match self
             .layout
             .read_cooling_down_registry_version(source_subnet_id)
         {
-            Ok(registry_version) => format!(
-                "https://grafana.mainnet.dfinity.network/d/subnet-merging?var-ic=mercury&var-ic_subnet={source_subnet_id}&var-registry_version={registry_version}",
-            ),
+            Ok(registry_version) => {
+                warn!(
+                    self.logger,
+                    "Registry version to use for the dashboard: {}", registry_version
+                );
+                format!(
+                    "https://grafana.mainnet.dfinity.network/d/subnet-merging?var-ic=mercury&var-ic_subnet={source_subnet_id}&var-registry_version={registry_version}",
+                )
+            }
             Err(err) => {
                 warn!(
                     self.logger,

@@ -50,6 +50,8 @@ struct RecordedRegistryVersion {
 /// |  |-- merge_registry_version.json
 /// |  |-- merged.manifest
 /// |  |-- nns.pem
+/// |  |-- node_ic_state_${source_subnet_id}/
+/// |  |-- node_ic_state_${destination_subnet_id}/
 /// |  |-- ${source_subnet_id}.pruned_state_tree.cbor
 /// |  |-- ${destination_subnet_id}.pruned_state_tree.cbor
 /// |  |-- halting_cup_${source_subnet_id}.pb
@@ -127,6 +129,14 @@ impl Layout {
 
     pub(crate) fn actual_manifest_file(&self, subnet_id: SubnetId) -> PathBuf {
         self.root.join(format!("{subnet_id}.manifest"))
+    }
+
+    /// Copies of the files of the node of `subnet_id` that may hold the
+    /// persisted manifest of the checkpoint to download, at their paths in its
+    /// `ic_state` directory. Taken while its replica may still be running, to
+    /// check whether the replica has persisted that manifest yet.
+    pub(crate) fn node_ic_state_dir(&self, subnet_id: SubnetId) -> PathBuf {
+        self.root.join(format!("node_ic_state_{subnet_id}"))
     }
 
     pub(crate) fn subnet_public_key_file(&self, subnet_id: SubnetId) -> PathBuf {
