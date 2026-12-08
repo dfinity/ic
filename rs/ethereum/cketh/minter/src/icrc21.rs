@@ -12,8 +12,8 @@ use crate::lifecycle::EthereumNetwork;
 use crate::numeric::{Erc20Value, Wei};
 use crate::state::{State, read_state};
 use candid::{CandidType, DecoderConfig, Deserialize, Nat, Principal, decode_one_with_config};
+use ic_cdk::call::{Call, Error as CallError};
 use ic_ethereum_types::Address;
-use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
 use icrc_ledger_types::icrc1::account::Subaccount;
 use icrc_ledger_types::icrc21::errors::{ErrorInfo, Icrc21Error};
 use icrc_ledger_types::icrc21::lib::MAX_CONSENT_MESSAGE_ARG_SIZE_BYTES;
@@ -102,21 +102,21 @@ pub async fn icrc21_canister_call_consent_message(
 /// The minter does not keep track of the number of decimals of ckERC20 tokens,
 /// so they are retrieved from the ckERC20 ledger, which uses the same number of
 /// decimals as the corresponding ERC-20 token.
+///
+/// The call is a bounded-wait call, so that a ledger that does not respond cannot keep
+/// the consent message request pending.
 async fn ckerc20_ledger_decimals(ckerc20_ledger_id: Principal) -> Result<u8, Icrc21Error> {
-    ICRC1Client {
-        runtime: CdkRuntime,
-        ledger_canister_id: ckerc20_ledger_id,
-    }
-    .decimals()
-    .await
-    .map_err(|(code, message)| {
-        Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
-            description: format!(
-                "Failed to retrieve the decimals of the ckERC20 ledger {ckerc20_ledger_id}: \
-                 {message} (code {code})"
-            ),
+    Call::bounded_wait(ckerc20_ledger_id, "icrc1_decimals")
+        .await
+        .map_err(CallError::from)
+        .and_then(|response| response.candid().map_err(CallError::from))
+        .map_err(|e| {
+            Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+                description: format!(
+                    "Failed to retrieve the decimals of the ckERC20 ledger {ckerc20_ledger_id}: {e}"
+                ),
+            })
         })
-    })
 }
 
 /// Builds the consent message for the given request.
