@@ -302,7 +302,7 @@ mod eip7702 {
     #[test]
     fn should_recover_authority_from_signed_authorization() {
         use crate::address::ecdsa_public_key_to_address;
-        use alloy_primitives::{B256, Signature};
+        use ic_cketh_test_utils::response::recover_address_from_prehash;
         use ic_secp256k1::PrivateKey;
 
         let private_key = PrivateKey::deserialize_sec1(&[0x46_u8; 32]).unwrap();
@@ -335,13 +335,8 @@ mod eip7702 {
             s: u256::from_be_bytes(s_bytes),
         };
 
-        let recovered = Signature::from_scalars_and_parity(
-            B256::from(r_bytes),
-            B256::from(s_bytes),
-            tuple.y_parity,
-        )
-        .recover_address_from_prehash(&B256::from(hash.0))
-        .unwrap();
+        let recovered =
+            recover_address_from_prehash(&hash.0, r_bytes, s_bytes, tuple.y_parity).unwrap();
 
         assert_eq!(recovered.as_slice(), authority.as_ref());
     }
@@ -358,7 +353,7 @@ mod eip7702 {
     #[test]
     fn should_recover_viem_authority_from_signed_authorization() {
         use crate::address::ecdsa_public_key_to_address;
-        use alloy_primitives::{B256, Signature};
+        use ic_cketh_test_utils::response::recover_address_from_prehash;
         use ic_secp256k1::PrivateKey;
 
         let private_key = PrivateKey::deserialize_sec1(
@@ -386,13 +381,9 @@ mod eip7702 {
         assert!(!recovery_id.is_x_reduced());
 
         let (r_bytes, s_bytes) = super::super::split_in_two(signature);
-        let recovered = Signature::from_scalars_and_parity(
-            B256::from(r_bytes),
-            B256::from(s_bytes),
-            recovery_id.is_y_odd(),
-        )
-        .recover_address_from_prehash(&B256::from(hash.0))
-        .unwrap();
+        let recovered =
+            recover_address_from_prehash(&hash.0, r_bytes, s_bytes, recovery_id.is_y_odd())
+                .unwrap();
 
         assert_eq!(recovered.as_slice(), authority.as_ref());
     }

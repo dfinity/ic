@@ -37,7 +37,7 @@ use ic_types::{
     },
     time::expiry_time_from_now,
 };
-use rand::{Rng, seq::SliceRandom};
+use rand::{RngExt, seq::IndexedRandom};
 use rustls::{
     ClientConfig,
     pki_types::{CertificateDer, ServerName, pem::PemObject},
@@ -100,7 +100,6 @@ pub fn start_nns_delegation_manager(
     tls_config: Arc<dyn TlsConfig>,
     cancellation_token: CancellationToken,
 ) -> (JoinHandle<()>, NNSDelegationReader) {
-    let logger = log.clone();
     let manager = DelegationManager {
         config,
         log,
@@ -124,18 +123,17 @@ pub fn start_nns_delegation_manager(
             .await
     });
 
-    (join_handle, NNSDelegationReader::new(rx, logger))
+    (join_handle, NNSDelegationReader::new(rx))
 }
 
 /// What the [`DelegationManager`] last published to the [`NNSDelegationReader`]s.
-#[allow(clippy::large_enum_variant)]
 enum PublishedDelegation {
     /// Nothing has been published yet, i.e. the readers are still waiting to be initialized.
     Uninitialized,
     /// We are on the NNS subnet, where there is no delegation. Published as `None`.
     AbsentBecauseNNS,
     /// A delegation which has been published.
-    Present(NNSDelegationBuilder),
+    Present(Arc<NNSDelegationBuilder>),
 }
 
 struct DelegationManager {
@@ -243,7 +241,7 @@ impl DelegationManager {
         None
     }
 
-    async fn run(mut self, sender: watch::Sender<Option<NNSDelegationBuilder>>) {
+    async fn run(mut self, sender: watch::Sender<Option<Arc<NNSDelegationBuilder>>>) {
         let mut proactive_interval = tokio::time::interval(DELEGATION_PROACTIVE_UPDATE_INTERVAL);
         let mut reactive_interval = tokio::time::interval(DELEGATION_REACTIVE_UPDATE_INTERVAL);
         // If we miss a tick because fetching the delegation took too long (f.ex. because the NNS
@@ -261,6 +259,7 @@ impl DelegationManager {
                 // No new delegation was fetched. Retry on the next tick.
                 continue;
             };
+            let new_delegation = new_delegation.map(Arc::new);
 
             sender.send_replace(new_delegation.clone());
             self.metrics.updates.inc();
@@ -302,9 +301,8 @@ async fn load_root_delegation(
             fetching_root_delagation_attempts
         );
 
-        let backoff = Duration::from_secs(
-            rand::thread_rng().gen_range(1..DELEGATION_RETRY_MAX_BACKOFF_SECONDS),
-        );
+        let backoff =
+            Duration::from_secs(rand::rng().random_range(1..DELEGATION_RETRY_MAX_BACKOFF_SECONDS));
 
         match try_fetch_delegation_from_nns(
             config,
@@ -516,7 +514,7 @@ async fn try_fetch_delegation_from_nns(
         labeled_tree,
         response.certificate,
         subnet_id,
-        log,
+        log.clone(),
     );
 
     observe_delegation_sizes(&nns_delegation_builder, metrics);
@@ -739,7 +737,7 @@ fn get_random_node_record_from_ids(
     registry_client: &dyn RegistryClient,
     node_ids: &[NodeId],
 ) -> Result<(NodeId, NodeRecord), String> {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let node_id = node_ids.choose(&mut rng).ok_or(format!(
         "Failed to choose a random node. Node list: {node_ids:?}"
     ))?;
@@ -808,7 +806,6 @@ mod tests {
         NodeId,
         messages::{Blob, HttpReadStateResponse},
     };
-    use rand::thread_rng;
     use rcgen::{CertifiedKey, generate_simple_self_signed};
     use rstest::rstest;
     use rustls::{
@@ -851,14 +848,17 @@ mod tests {
     }
 
     async fn generate_self_signed_cert() -> RustlsConfig {
-        let CertifiedKey { cert, key_pair } =
+        let CertifiedKey { cert, signing_key } =
             generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
 
         let cert_der = CertificateDer::from(cert);
 
-        RustlsConfig::from_der(vec![cert_der.as_ref().to_vec()], key_pair.serialize_der())
-            .await
-            .unwrap()
+        RustlsConfig::from_der(
+            vec![cert_der.as_ref().to_vec()],
+            signing_key.serialize_der(),
+        )
+        .await
+        .unwrap()
     }
 
     #[derive(Copy, Clone, Eq, PartialEq)]
@@ -953,15 +953,15 @@ mod tests {
                 .build(),
         );
 
-        let (nns_public_key, nns_secret_key) = generate_root_of_trust(&mut thread_rng());
+        let (nns_public_key, nns_secret_key) = generate_root_of_trust(&mut rand::rng());
         let (system_subnet_public_key, _system_subnet_secret_key) =
-            generate_root_of_trust(&mut thread_rng());
+            generate_root_of_trust(&mut rand::rng());
         let (app_subnet_public_key, _app_subnet_secret_key) =
-            generate_root_of_trust(&mut thread_rng());
+            generate_root_of_trust(&mut rand::rng());
         let (verified_app_subnet_public_key, _verified_app_subnet_secret_key) =
-            generate_root_of_trust(&mut thread_rng());
+            generate_root_of_trust(&mut rand::rng());
         let (cloud_engine_public_key, _cloud_engine_secret_key) =
-            generate_root_of_trust(&mut thread_rng());
+            generate_root_of_trust(&mut rand::rng());
 
         add_subnet_key_record(
             &data_provider,
@@ -1180,6 +1180,7 @@ mod tests {
             });
 
             axum_server::from_tcp_rustls(tcp_listener, generate_self_signed_cert().await)
+                .unwrap()
                 .serve(router.into_make_service())
                 .await
                 .unwrap()
@@ -1268,6 +1269,7 @@ mod tests {
 
         assert!(
             reader
+                .snapshot()
                 .get_delegation(
                     CanisterRangesCheck::AllSubnetRanges,
                     &*mutable_state.read().unwrap()
@@ -1310,6 +1312,7 @@ mod tests {
             reader.wait_until_updated().await.unwrap();
 
             let delegation = reader
+                .snapshot()
                 .get_delegation(
                     CanisterRangesCheck::AllSubnetRanges,
                     &*mutable_state.read().unwrap(),
@@ -1517,7 +1520,6 @@ mod tests {
                     .build_verified(
                         CanisterRangesCheck::AllSubnetRanges,
                         &*mutable_state.read().unwrap(),
-                        &no_op_logger(),
                     )
                     .expect("Delegation should be valid")
                     .certificate,
@@ -1679,20 +1681,22 @@ mod tests {
         rt_handle: &tokio::runtime::Handle,
         registry_client: &dyn RegistryClient,
         tls_config: &dyn TlsConfig,
-    ) -> NNSDelegationBuilder {
-        load_root_delegation(
-            &Config::default(),
-            &no_op_logger(),
-            rt_handle,
-            APP_SUBNET_ID,
-            SubnetType::Application,
-            NNS_SUBNET_ID,
-            registry_client,
-            tls_config,
-            &DelegationManagerMetrics::new(&MetricsRegistry::new()),
+    ) -> Arc<NNSDelegationBuilder> {
+        Arc::new(
+            load_root_delegation(
+                &Config::default(),
+                &no_op_logger(),
+                rt_handle,
+                APP_SUBNET_ID,
+                SubnetType::Application,
+                NNS_SUBNET_ID,
+                registry_client,
+                tls_config,
+                &DelegationManagerMetrics::new(&MetricsRegistry::new()),
+            )
+            .await
+            .expect("Should fetch an initial delegation on an app subnet"),
         )
-        .await
-        .expect("Should fetch an initial delegation on an app subnet")
     }
 
     #[tokio::test]
@@ -1943,7 +1947,7 @@ mod tests {
         .unwrap();
 
         assert_matches!(
-            reader.get_delegation(
+            reader.snapshot().get_delegation(
                 CanisterRangesCheck::AllSubnetRanges,
                 &*mutable_state.read().unwrap()
             ),

@@ -281,7 +281,7 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
                             // boundary node.
                             if unvalidated_artifact.peer_id == self.node_id {
                                 transmits.push(ArtifactTransmit::Deliver(ArtifactWithOpt {
-                                    artifact: unvalidated_artifact.message.signed_ingress.clone(),
+                                    artifact: unvalidated_artifact.message.signed_ingress().clone(),
                                     is_latency_sensitive: true,
                                 }));
                             }
@@ -316,7 +316,7 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
                     transmits.extend(
                         expired_validated
                             .values()
-                            .map(|i| (&i.msg.signed_ingress).into())
+                            .map(|i| i.msg.signed_ingress().into())
                             .map(ArtifactTransmit::Abort),
                     );
 
@@ -350,7 +350,9 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
 
 impl ValidatedPoolReader<SignedIngress> for IngressPoolImpl {
     fn get(&self, id: &IngressMessageId) -> Option<SignedIngress> {
-        self.validated.get(id).map(|a| a.msg.signed_ingress.clone())
+        self.validated
+            .get(id)
+            .map(|a| a.msg.signed_ingress().clone())
     }
 }
 
@@ -377,7 +379,7 @@ mod tests {
     use ic_test_utilities_time::FastForwardTimeSource;
     use ic_test_utilities_types::{ids::node_test_id, messages::SignedIngressBuilder};
     use ic_types::{artifact::IdentifiableArtifact, time::UNIX_EPOCH};
-    use rand::Rng;
+    use rand::RngExt;
     use std::time::Duration;
 
     #[test]
@@ -572,14 +574,14 @@ mod tests {
                 let nodes = 10;
                 let mut changeset = Mutations::new();
                 let ingress_size = 10;
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 let now = time_source.get_relative_time();
                 let cutoff_time = now + MAX_INGRESS_TTL * 3 / 2;
                 let initial_count = 1000;
                 let mut non_expired_count = 0;
                 for i in 0..initial_count {
                     let expiry = Duration::from_millis(
-                        rng.r#gen::<u64>() % (3 * (MAX_INGRESS_TTL.as_millis() as u64)),
+                        rng.random::<u64>() % (3 * (MAX_INGRESS_TTL.as_millis() as u64)),
                     );
                     if now + expiry >= cutoff_time {
                         non_expired_count += 1;

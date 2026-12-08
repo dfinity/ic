@@ -16,13 +16,12 @@ use candid::{CandidType, Decode, Encode};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use ic_base_types::{EnvironmentVariables, NumSeconds, PrincipalId};
-use ic_config::embedders::DEFAULT_CREATE_EXECUTION_STATE_BASE_COST;
+use ic_config::embedders::{DEFAULT_CREATE_EXECUTION_STATE_BASE_COST, WASM_MAX_SIZE};
 use ic_config::{
     execution_environment::{
         CANISTER_GUARANTEED_CALLBACK_QUOTA, Config, DEFAULT_WASM_MEMORY_LIMIT,
-        MAX_ENVIRONMENT_VARIABLE_NAME_LENGTH, MAX_ENVIRONMENT_VARIABLE_VALUE_LENGTH,
-        MAX_ENVIRONMENT_VARIABLES, MAX_NUMBER_OF_SNAPSHOTS_PER_CANISTER,
-        SUBNET_CALLBACK_SOFT_LIMIT, SUBNET_MEMORY_RESERVATION, TEST_DEFAULT_LOG_MEMORY_USAGE,
+        MAX_NUMBER_OF_SNAPSHOTS_PER_CANISTER, SUBNET_CALLBACK_SOFT_LIMIT,
+        SUBNET_MEMORY_RESERVATION, TEST_DEFAULT_LOG_MEMORY_USAGE,
     },
     flag_status::FlagStatus,
     subnet_config::{CANISTER_CREATION_FEE, SchedulerConfig},
@@ -42,13 +41,16 @@ use ic_management_canister_types_private::{
     CanisterChange, CanisterChangeDetails, CanisterChangeOrigin, CanisterIdRecord,
     CanisterInstallMode, CanisterInstallModeV2, CanisterMetricsResult, CanisterSettingsArgsBuilder,
     CanisterStatusResultV2, CanisterStatusType, CanisterUpgradeOptions, ChunkHash,
-    ClearChunkStoreArgs, CreateCanisterArgs, CyclesConsumed, EmptyBlob, EnvironmentVariable, IC_00,
-    InstallCodeArgsV2, LoadCanisterSnapshotArgs, Method, NodeMetricsHistoryArgs,
-    NodeMetricsHistoryResponse, OnLowWasmMemoryHookStatus, Payload,
-    ProvisionalCreateCanisterWithCyclesArgs, RenameCanisterArgs, RenameToArgs, StoredChunksArgs,
-    StoredChunksReply, SubnetInfoArgs, SubnetInfoResponse, SubnetMetricsArgs,
-    SubnetMetricsResponse, TakeCanisterSnapshotArgs, UpdateSettingsArgs,
-    UploadCanisterSnapshotMetadataArgs, UploadChunkArgs, UploadChunkReply, WasmMemoryPersistence,
+    ClearChunkStoreArgs, CreateCanisterArgs, CyclesConsumed, EmptyBlob, EnvironmentVariable,
+    HASH_LENGTH, IC_00, InstallCodeArgsV2, LoadCanisterSnapshotArgs,
+    MAX_ALLOWED_CHUNK_HASHES_COUNT, MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH,
+    MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH, MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT,
+    MAX_ALLOWED_WASM_CHUNK_LENGTH, Method, NodeMetricsHistoryArgs, NodeMetricsHistoryResponse,
+    OnLowWasmMemoryHookStatus, Payload, ProvisionalCreateCanisterWithCyclesArgs,
+    RenameCanisterArgs, RenameToArgs, StoredChunksArgs, StoredChunksReply, SubnetInfoArgs,
+    SubnetInfoResponse, SubnetMetricsArgs, SubnetMetricsResponse, TakeCanisterSnapshotArgs,
+    UpdateSettingsArgs, UploadCanisterSnapshotMetadataArgs, UploadChunkArgs, UploadChunkReply,
+    WasmMemoryPersistence,
 };
 use ic_metrics::MetricsRegistry;
 use ic_registry_provisional_whitelist::ProvisionalWhitelist;
@@ -330,9 +332,6 @@ fn canister_manager_config(
         SchedulerConfig::application_subnet().canister_log_resize_instructions_per_byte,
         DEFAULT_WASM_MEMORY_LIMIT,
         MAX_NUMBER_OF_SNAPSHOTS_PER_CANISTER,
-        MAX_ENVIRONMENT_VARIABLES,
-        MAX_ENVIRONMENT_VARIABLE_NAME_LENGTH,
-        MAX_ENVIRONMENT_VARIABLE_VALUE_LENGTH,
     )
 }
 
@@ -646,14 +645,17 @@ fn provisional_create_canister_has_no_creation_fee() {
 
     let canister = test.canister_state(canister_id);
     assert_eq!(
-        canister.system_state.canister_metrics().consumed_cycles(),
+        canister
+            .system_state
+            .canister_metrics()
+            .consumed_cycles_monotonic(),
         NominalCycles::default(),
     );
     assert_eq!(
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::CanisterCreation),
         None
     );
@@ -3005,6 +3007,7 @@ fn install_code_preserves_system_state_and_scheduler_state() {
         .canister_id(canister_id)
         .build();
     let module_hash = ctxt.wasm_source.module_hash();
+    let args_hash = ic_crypto_sha2::Sha256::hash(&ctxt.arg);
     let (instructions_left, res, canister) =
         install_code(&canister_manager, ctxt, &mut state, &mut round_limits);
     state.put_canister_state(canister.unwrap());
@@ -3031,7 +3034,11 @@ fn install_code_preserves_system_state_and_scheduler_state() {
     original_canister.system_state.add_canister_change(
         state.time(),
         canister_change_origin_from_canister(&controller),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Install, module_hash),
+        CanisterChangeDetails::code_deployment(
+            CanisterInstallMode::Install,
+            module_hash,
+            Some(args_hash),
+        ),
     );
     assert_eq!(new_state, original_canister.system_state);
 
@@ -3048,8 +3055,10 @@ fn install_code_preserves_system_state_and_scheduler_state() {
         .mode(CanisterInstallModeV2::Reinstall)
         .sender(controller.into())
         .canister_id(canister_id)
+        .arg(b"reinstall args".to_vec())
         .build();
     let module_hash = ctxt.wasm_source.module_hash();
+    let args_hash = ic_crypto_sha2::Sha256::hash(&ctxt.arg);
     let (instructions_left, res, canister) =
         install_code(&canister_manager, ctxt, &mut state, &mut round_limits);
     state.put_canister_state(canister.unwrap());
@@ -3076,7 +3085,11 @@ fn install_code_preserves_system_state_and_scheduler_state() {
     original_canister.system_state.add_canister_change(
         state.time(),
         canister_change_origin_from_canister(&controller),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Reinstall, module_hash),
+        CanisterChangeDetails::code_deployment(
+            CanisterInstallMode::Reinstall,
+            module_hash,
+            Some(args_hash),
+        ),
     );
     assert_eq!(new_state, original_canister.system_state);
 
@@ -3103,6 +3116,7 @@ fn install_code_preserves_system_state_and_scheduler_state() {
         .sender(controller.into())
         .canister_id(canister_id)
         .build();
+    let args_hash = ic_crypto_sha2::Sha256::hash(&ctxt.arg);
 
     let (instructions_left, res, canister) =
         install_code(&canister_manager, ctxt, &mut state, &mut round_limits);
@@ -3129,7 +3143,11 @@ fn install_code_preserves_system_state_and_scheduler_state() {
     original_canister.system_state.add_canister_change(
         state.time(),
         canister_change_origin_from_canister(&controller),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Upgrade, module_hash),
+        CanisterChangeDetails::code_deployment(
+            CanisterInstallMode::Upgrade,
+            module_hash,
+            Some(args_hash),
+        ),
     );
     assert_eq!(new_state, original_canister.system_state);
 
@@ -5431,13 +5449,16 @@ fn upload_chunk_fails_when_it_exceeds_chunk_size() {
         canister_id: canister_id.into(),
         chunk: vec![42; max_chunk_size + 1],
     };
-    test.subnet_message("upload_chunk", upload_args.encode())
-        .unwrap_err()
-        .assert_contains(
-            ErrorCode::CanisterContractViolation,
-            "Error from Wasm chunk store: Wasm chunk size 1048577 exceeds the maximum \
-        chunk size of 1048576.",
-        );
+    let err = test
+        .subnet_message("upload_chunk", upload_args.encode())
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidManagementPayload);
+    assert!(
+        err.description()
+            .contains("The blob length 1048577 exceeds maximum allowed 1048576"),
+        "Actual: {}",
+        err.description()
+    );
 
     assert_eq!(
         test.subnet_available_memory(),
@@ -5988,7 +6009,7 @@ fn update_settings_charges_log_resize_instructions_when_the_call_fails() {
         .management_canister_cost(resize_instructions, test.get_own_subnet_cycles_config())
         .nominal();
     assert_ne!(expected_charge, NominalCycles::zero());
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     // Resize the log (`LOG_LIMIT - 1`) and change the controllers. The resize
     // runs and is charged; recording the `controllers_change` history entry then
@@ -6018,9 +6039,8 @@ fn update_settings_charges_log_resize_instructions_when_the_call_fails() {
 
     // The resize instructions are charged despite the failure. Before the fix
     // they were refunded on rollback, leaving these deltas at zero.
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
-    assert_eq!(gauge_after - gauge_before, expected_charge);
-    assert_eq!(counter_after - counter_before, expected_charge);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
+    assert_eq!(consumed_after - consumed_before, expected_charge);
 
     // The round instruction budget is debited too: this is what bounds the
     // number of log resizes a canister can trigger within a single round.
@@ -6149,7 +6169,7 @@ fn update_settings_validates_log_resize_against_the_pre_update_freezing_threshol
     assert!(balance > target_balance);
     test.consume_cycles(canister_id, balance - target_balance);
 
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     // Lower the freezing threshold and grow the log in one call.
     let args = UpdateSettingsArgs {
@@ -6182,9 +6202,8 @@ fn update_settings_validates_log_resize_against_the_pre_update_freezing_threshol
 
     // The resize never ran, so neither the canister nor the round is charged
     // for it, ...
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
-    assert_eq!(gauge_after, gauge_before);
-    assert_eq!(counter_after, counter_before);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
+    assert_eq!(consumed_after, consumed_before);
     assert_eq!(test.subnet_message_instructions(), NumInstructions::new(0));
 
     // ... and no charge was left behind for the rollback to fail to re-apply.
@@ -6368,33 +6387,22 @@ fn upload_chunk_charges_canister_cycles() {
     );
 }
 
-/// Returns the `Instructions` entries of the canister's consumed-cycles gauge
-/// and monotonic counter maps, in that order.
-fn consumed_instruction_cycles(
-    test: &ExecutionTest,
-    canister_id: CanisterId,
-) -> (NominalCycles, NominalCycles) {
-    let canister_metrics = test
-        .canister_state(canister_id)
+/// Returns the cycles the canister has consumed for `Instructions`.
+fn consumed_instruction_cycles(test: &ExecutionTest, canister_id: CanisterId) -> NominalCycles {
+    test.canister_state(canister_id)
         .system_state
-        .canister_metrics();
-    let instructions = |use_cases: &BTreeMap<CyclesUseCase, NominalCycles>| {
-        use_cases
-            .get(&CyclesUseCase::Instructions)
-            .cloned()
-            .unwrap_or_default()
-    };
-    (
-        instructions(canister_metrics.consumed_cycles_by_use_cases()),
-        instructions(canister_metrics.consumed_cycles_by_use_cases_monotonic()),
-    )
+        .canister_metrics()
+        .consumed_cycles_by_use_cases_monotonic()
+        .get(&CyclesUseCase::Instructions)
+        .cloned()
+        .unwrap_or_default()
 }
 
 // The management-canister instruction cost of `upload_chunk` is a direct, final
-// charge: it is consumed without a subsequent refund. Since the monotonic
-// per-use-case counter defers `Instructions` accounting to refund time, such a
-// charge only reaches the counter if the consuming code observes a zero refund
-// for it. Regression test that it does, i.e. that the counter tracks the gauge.
+// charge: it is consumed without a subsequent refund. Since the consumed cycles
+// metrics defer `Instructions` accounting to refund time, such a charge only
+// reaches them if the consuming code observes a zero refund for it. Regression
+// test that it does.
 #[test]
 fn upload_chunk_records_charge_on_consumed_cycles_counter() {
     const CYCLES: Cycles = Cycles::new(1_000_000_000_000_000);
@@ -6409,7 +6417,7 @@ fn upload_chunk_records_charge_on_consumed_cycles_counter() {
         .nominal();
     assert_ne!(expected_charge, NominalCycles::zero());
 
-    let (gauge_before, counter_before) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_before = consumed_instruction_cycles(&test, canister_id);
 
     let payload = UploadChunkArgs {
         canister_id: canister_id.into(),
@@ -6418,10 +6426,9 @@ fn upload_chunk_records_charge_on_consumed_cycles_counter() {
     .encode();
     let _hash = test.subnet_message("upload_chunk", payload).unwrap();
 
-    let (gauge_after, counter_after) = consumed_instruction_cycles(&test, canister_id);
+    let consumed_after = consumed_instruction_cycles(&test, canister_id);
 
-    assert_eq!(gauge_after - gauge_before, expected_charge);
-    assert_eq!(counter_after - counter_before, expected_charge);
+    assert_eq!(consumed_after - consumed_before, expected_charge);
 }
 
 #[test]
@@ -6619,7 +6626,17 @@ fn wasm_mode_canister_wat(is_wasm64_mode: bool) -> String {
 fn run_canister_in_wasm_mode(is_wasm64_mode: bool, execute_ingress: bool) -> (Cycles, Cycles) {
     let canister_wat = wasm_mode_canister_wat(is_wasm64_mode);
 
-    let mut test = ExecutionTestBuilder::new().build();
+    // Instrument both modules without the heap page limit checks: their
+    // injected helper functions differ between Wasm32 and Wasm64, which would
+    // make the two modules differ in size and thus in compilation cost.
+    let mut config = ic_config::execution_environment::Config::default();
+    config
+        .embedders_config
+        .feature_flags
+        .wasm_memory_accessed_page_limit = ic_config::flag_status::FlagStatus::Disabled;
+    let mut test = ExecutionTestBuilder::new()
+        .with_execution_config(config)
+        .build();
     let canister_id = test
         .canister_from_cycles_and_wat(DEFAULT_PROVISIONAL_BALANCE, canister_wat)
         .unwrap();
@@ -7373,11 +7390,30 @@ fn test_environment_variables_are_updated_on_update_settings() {
     assert_eq!(canister.system_state.environment_variables, env_vars);
 }
 
+/// A payload exceeding these bounds is rejected when decoding it, i.e. before
+/// the limits are checked, so that a bound lower than its limit would reject
+/// valid payloads.
+#[test]
+fn decoding_bounds_match_limits() {
+    assert_eq!(
+        MAX_ALLOWED_WASM_CHUNK_LENGTH as u64,
+        wasm_chunk_store::CHUNK_SIZE
+    );
+    assert_eq!(
+        MAX_ALLOWED_CHUNK_HASHES_COUNT as u64,
+        WASM_MAX_SIZE.get() / wasm_chunk_store::CHUNK_SIZE
+    );
+    assert_eq!(
+        HASH_LENGTH,
+        std::mem::size_of::<wasm_chunk_store::WasmChunkHash>()
+    );
+}
+
 #[test]
 fn test_environment_variables_are_not_set_when_too_many_keys() {
     let mut test = ExecutionTestBuilder::new().build();
 
-    let env_vars = (0..MAX_ENVIRONMENT_VARIABLES + 1)
+    let env_vars = (0..MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT + 1)
         .map(|i| (format!("KEY{i}"), "VAL".to_string()))
         .map(|(k, v)| EnvironmentVariable { name: k, value: v })
         .collect::<Vec<_>>();
@@ -7392,16 +7428,13 @@ fn test_environment_variables_are_not_set_when_too_many_keys() {
         )
         .unwrap_err();
 
-    assert_eq!(
-        err,
-        UserError::new(
-            ErrorCode::InvalidManagementPayload,
-            format!(
-                "Too many environment variables: {} (max: {})",
-                env_vars.len(),
-                MAX_ENVIRONMENT_VARIABLES
-            )
-        )
+    assert_eq!(err.code(), ErrorCode::InvalidManagementPayload);
+    assert!(
+        err.description().contains(&format!(
+            "The number of elements exceeds maximum allowed {MAX_ALLOWED_ENVIRONMENT_VARIABLES_COUNT}"
+        )),
+        "Actual: {}",
+        err.description()
     );
 }
 
@@ -7409,7 +7442,7 @@ fn test_environment_variables_are_not_set_when_too_many_keys() {
 fn test_environment_variables_are_not_set_when_key_is_too_long() {
     let mut test = ExecutionTestBuilder::new().build();
 
-    let long_key = "K".repeat(MAX_ENVIRONMENT_VARIABLE_NAME_LENGTH + 1);
+    let long_key = "K".repeat(MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH + 1);
     let env_vars = [
         ("KEY1".to_string(), "VALUE1".to_string()),
         ("KEY2".to_string(), "VALUE2".to_string()),
@@ -7435,7 +7468,7 @@ fn test_environment_variables_are_not_set_when_key_is_too_long() {
         UserError::new(
             ErrorCode::InvalidManagementPayload,
             format!(
-                "Environment variable name \"{long_key}\" exceeds the maximum allowed length of {MAX_ENVIRONMENT_VARIABLE_NAME_LENGTH}."
+                "Environment variable name \"{long_key}\" exceeds the maximum allowed length of {MAX_ALLOWED_ENVIRONMENT_VARIABLE_NAME_LENGTH}."
             )
         )
     );
@@ -7445,7 +7478,7 @@ fn test_environment_variables_are_not_set_when_key_is_too_long() {
 fn test_environment_variables_are_not_set_when_value_is_too_long() {
     let mut test = ExecutionTestBuilder::new().build();
 
-    let long_value = "V".repeat(MAX_ENVIRONMENT_VARIABLE_VALUE_LENGTH + 1);
+    let long_value = "V".repeat(MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH + 1);
     let env_vars = [
         ("KEY1".to_string(), "VALUE1".to_string()),
         ("KEY2".to_string(), "VALUE2".to_string()),
@@ -7471,7 +7504,7 @@ fn test_environment_variables_are_not_set_when_value_is_too_long() {
         UserError::new(
             ErrorCode::InvalidManagementPayload,
             format!(
-                "Environment variable value \"{long_value}\" exceeds the maximum allowed length of {MAX_ENVIRONMENT_VARIABLE_VALUE_LENGTH}."
+                "Environment variable value \"{long_value}\" exceeds the maximum allowed length of {MAX_ALLOWED_ENVIRONMENT_VARIABLE_VALUE_LENGTH}."
             )
         )
     );
@@ -8414,7 +8447,7 @@ fn create_canister_updates_consumed_cycles_metric_correctly() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         creation_fee.get()
     );
@@ -8422,17 +8455,9 @@ fn create_canister_updates_consumed_cycles_metric_correctly() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::CanisterCreation)
             .unwrap()
-            .get(),
-        creation_fee.get()
-    );
-    assert_eq!(
-        canister
-            .system_state
-            .canister_metrics()
-            .consumed_cycles()
             .get(),
         creation_fee.get()
     );
@@ -8483,7 +8508,7 @@ fn create_canister_free() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         CANISTER_CREATION_FEE.get()
     );
@@ -8516,7 +8541,7 @@ fn create_canister_as_subnet_admin_succeeds_on_free_cost_schedule() {
         canister
             .system_state
             .canister_metrics()
-            .consumed_cycles()
+            .consumed_cycles_monotonic()
             .get(),
         CANISTER_CREATION_FEE.get()
     );
@@ -10433,4 +10458,86 @@ fn update_settings_of_frozen_canister_succeeds() {
         test.canister_state(canister_id).system_state.balance(),
         balance_before
     );
+}
+
+#[test]
+fn update_allocations_of_frozen_canister() {
+    let mut test = ExecutionTestBuilder::new()
+        .with_allocatable_compute_capacity_in_percent(51)
+        .build();
+    let canister_id = test
+        .universal_canister_with_cycles(Cycles::new(1_000_000_000_000))
+        .unwrap();
+
+    // Set the freezing threshold high to freeze the canister.
+    let payload = UpdateSettingsArgs {
+        canister_id: canister_id.get(),
+        settings: CanisterSettingsArgsBuilder::new()
+            .with_freezing_threshold(1_000_000_000_000)
+            .build(),
+        sender_canister_version: None,
+    }
+    .encode();
+    test.subnet_message(Method::UpdateSettings, payload)
+        .unwrap();
+    assert_lt!(
+        test.canister_state(canister_id).system_state.balance(),
+        test.freezing_threshold(canister_id)
+    );
+
+    let memory_usage = test.canister_state(canister_id).memory_usage();
+    let balance = test.canister_state(canister_id).system_state.balance();
+    let subnet_available_memory = test.subnet_available_memory().get_execution_memory();
+    assert_eq!(
+        test.canister_state(canister_id).memory_allocation(),
+        MemoryAllocation::default()
+    );
+    assert_eq!(
+        test.canister_state(canister_id).compute_allocation(),
+        ComputeAllocation::zero()
+    );
+
+    let assert_unchanged = |test: &ExecutionTest, memory_allocation: MemoryAllocation| {
+        let canister = test.canister_state(canister_id);
+        assert_eq!(canister.memory_allocation(), memory_allocation);
+        assert_eq!(canister.compute_allocation(), ComputeAllocation::zero());
+        assert_eq!(canister.memory_usage(), memory_usage);
+        assert_eq!(canister.system_state.balance(), balance);
+        assert_eq!(
+            test.subnet_available_memory().get_execution_memory(),
+            subnet_available_memory
+        );
+    };
+
+    // Raising the memory allocation below the memory usage does not increase
+    // the memory allocated bytes (the maximum of memory usage and memory allocation),
+    // so the frozen canister is not charged and the operation succeeds.
+    let below_memory_usage = memory_usage.get() / 2;
+    test.canister_update_allocations_settings(canister_id, None, Some(below_memory_usage))
+        .unwrap();
+    assert_unchanged(
+        &test,
+        MemoryAllocation::from(NumBytes::new(below_memory_usage)),
+    );
+
+    // The same holds for raising the memory allocation up to the memory usage.
+    test.canister_update_allocations_settings(canister_id, None, Some(memory_usage.get()))
+        .unwrap();
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
+
+    // Raising the memory allocation above the memory usage increases the memory
+    // allocated bytes, so the operation fails for the frozen canister and is rolled back.
+    let err = test
+        .canister_update_allocations_settings(canister_id, None, Some(memory_usage.get() + 1))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InsufficientCyclesInMemoryAllocation);
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
+
+    // Raising the compute allocation fails for the frozen canister and is rolled back,
+    // even if the memory allocated bytes do not increase.
+    let err = test
+        .canister_update_allocations_settings(canister_id, Some(1), Some(below_memory_usage))
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InsufficientCyclesInComputeAllocation);
+    assert_unchanged(&test, MemoryAllocation::from(memory_usage));
 }

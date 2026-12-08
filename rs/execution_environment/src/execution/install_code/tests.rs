@@ -287,7 +287,7 @@ fn consumed_cycles_for_instructions(
     test.canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::Instructions)
         .cloned()
         .unwrap_or_default()
@@ -2335,7 +2335,8 @@ fn install_chunked_recorded_in_history() {
             CanisterChangeOrigin::from_user(test.user_id().get()),
             CanisterChangeDetails::code_deployment(
                 CanisterInstallMode::Install,
-                wasm_module_hash.try_into().unwrap()
+                wasm_module_hash.try_into().unwrap(),
+                Some(ic_crypto_sha2::Sha256::hash(&[])),
             ),
         ))
     )

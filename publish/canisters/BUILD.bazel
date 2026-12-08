@@ -49,6 +49,7 @@ CANISTERS = {
     "sns-root-canister.wasm.gz": "//rs/sns/root:sns-root-canister",
     "sns-swap-canister.wasm.gz": "//rs/sns/swap:sns-swap-canister",
     "sns-wasm-canister.wasm.gz": "//rs/nns/sns-wasm:sns-wasm-canister",
+    "subnet-merging-canister.wasm.gz": "//rs/subnet_merging_canister:subnet-merging-canister",
     # Needed by DRE team for qualification
     "xnet-test-canister.wasm.gz": "//rs/rust_canisters/xnet_test:xnet-test-canister",
     # Used in snsdemo repo for NNS dapp test environment
@@ -125,6 +126,7 @@ CANISTERS_MAX_SIZE_COMPRESSED_E5_BYTES.update(SNS_CANISTER_NAME_TO_MAX_COMPRESSE
         name = "copy_" + compressed_file_name,
         src = target,
         out = compressed_file_name,
+        allow_symlink = True,
     )
     for (compressed_file_name, target) in CANISTERS.items() + COMPRESSED_CANISTERS.items()
     if compressed_file_name.endswith(".wasm.gz")
@@ -154,6 +156,7 @@ artifact_bundle(
         testonly = True,
         src = target + ".didfile",
         out = name + ".did",
+        allow_symlink = True,
     )
     for (name, target) in CANISTERS.items()
     if (

@@ -1,6 +1,6 @@
 use hex_literal::hex;
 use ic_ed25519::*;
-use rand::Rng;
+use rand::{Rng, RngExt};
 use rand_chacha::ChaCha20Rng;
 
 fn test_rng_with_seed(seed: [u8; 32]) -> ChaCha20Rng {
@@ -9,15 +9,15 @@ fn test_rng_with_seed(seed: [u8; 32]) -> ChaCha20Rng {
 }
 
 fn test_rng() -> ChaCha20Rng {
-    let seed = rand::thread_rng().r#gen::<[u8; 32]>();
+    let seed = rand::rng().random::<[u8; 32]>();
     // If a test ever fails, reproduce it using
     // let mut rng = test_rng_with_seed(hex!("SEED"));
     println!("RNG seed: {}", hex::encode(seed));
     test_rng_with_seed(seed)
 }
 
-fn random_key<R: rand::CryptoRng + rand::Rng>(rng: &mut R) -> PrivateKey {
-    PrivateKey::generate_from_seed(&rng.r#gen::<[u8; 32]>())
+fn random_key<R: rand::CryptoRng>(rng: &mut R) -> PrivateKey {
+    PrivateKey::generate_from_seed(&rng.random::<[u8; 32]>())
 }
 
 #[test]
@@ -72,6 +72,26 @@ fn secret_key_generation_from_seed_is_stable() {
 }
 
 #[test]
+#[cfg(feature = "rand")]
+fn secret_key_generation_from_rng_is_stable() {
+    // Each key is the next 32 bytes of the RNG output
+    let mut rng = test_rng_with_seed([42; 32]);
+
+    let keys = (0..3)
+        .map(|_| hex::encode(PrivateKey::generate_using_rng(&mut rng).serialize_raw()))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        keys,
+        [
+            "98191f46e5830216445436978803697a5e3ab61b1e8951d4fe9ae67bab614a5f",
+            "7bfcfd7544b1078dda397cef45df2e6de498746805081ebc8fb90ad04eba9d02",
+            "36f00e57d42f871e3987e832d90f56c6940b5937688edf03c4fd3908aec402be",
+        ]
+    );
+}
+
+#[test]
 fn pkcs8_v2_rep_includes_the_public_key() {
     let mut rng = &mut test_rng();
     let sk = random_key(&mut rng);
@@ -91,13 +111,29 @@ fn signatures_we_generate_will_verify() {
         let sk = random_key(&mut rng);
         let pk = sk.public_key();
 
-        let msg = rng.r#gen::<[u8; 32]>();
+        let msg = rng.random::<[u8; 32]>();
 
         let sig = sk.sign_message(&msg);
         assert_eq!(sig.len(), 64);
 
         assert!(pk.verify_signature(&msg, &sig).is_ok());
     }
+}
+
+#[test]
+fn signature_generation_is_stable() {
+    let sk = PrivateKey::generate_from_seed(b"ic-ed25519 signature stability");
+    let (derived_sk, _chain_code) = sk.derive_subkey(&DerivationPath::new_bip32(&[1, 2, 3]));
+    let msg = b"message";
+
+    assert_eq!(
+        hex::encode(sk.sign_message(msg)),
+        "2e31e594fdcd048cfced4a90863b3dfc414df0a6de167812eb0155fd944c60f5c4a6e1bfa63f4509269c4d71e6f9505aa3fa664af577523fb1a9e98e77649806"
+    );
+    assert_eq!(
+        hex::encode(derived_sk.sign_message(msg)),
+        "2598db51bc9759adb3b6714435a7b3e68d4544c0a61487ccc3b76ba0bae99ac6cd02a92087a0b5e2735c159a44ae24f2da6f98cf3cc8d7b5377647f8d8351803"
+    );
 }
 
 #[test]
@@ -137,10 +173,10 @@ fn batch_verification_works() {
     fn two_positions<R: Rng>(max: usize, rng: &mut R) -> (usize, usize) {
         assert!(max > 1);
 
-        let pos0 = rng.r#gen::<usize>() % max;
+        let pos0 = rng.random::<u64>() as usize % max;
 
         loop {
-            let pos1 = rng.r#gen::<usize>() % max;
+            let pos1 = rng.random::<u64>() as usize % max;
             if pos0 != pos1 {
                 return (pos0, pos1);
             }
@@ -157,7 +193,7 @@ fn batch_verification_works() {
         let mut pk = sk.iter().map(|k| k.public_key()).collect::<Vec<_>>();
 
         let mut msg = (0..batch_size)
-            .map(|_| rng.r#gen::<[u8; 32]>())
+            .map(|_| rng.random::<[u8; 32]>())
             .collect::<Vec<_>>();
         let mut sigs = (0..batch_size)
             .map(|i| sk[i].sign_message(&msg[i]))
@@ -166,9 +202,9 @@ fn batch_verification_works() {
         assert!(batch_verifies(&msg, &sigs, &pk, rng));
 
         // Corrupt a random signature and check that the batch fails:
-        let corrupted_sig_idx = rng.r#gen::<usize>() % batch_size;
-        let corrupted_sig_byte = rng.r#gen::<usize>() % 64;
-        let corrupted_sig_mask = std::cmp::max(1, rng.r#gen::<u8>());
+        let corrupted_sig_idx = rng.random::<u64>() as usize % batch_size;
+        let corrupted_sig_byte = rng.random::<u64>() as usize % 64;
+        let corrupted_sig_mask = std::cmp::max(1, rng.random::<u8>());
         sigs[corrupted_sig_idx][corrupted_sig_byte] ^= corrupted_sig_mask;
         assert!(!batch_verifies(&msg, &sigs, &pk, rng));
 
@@ -177,9 +213,9 @@ fn batch_verification_works() {
         // We fixed the signature so the batch should verify again:
         debug_assert!(batch_verifies(&msg, &sigs, &pk, rng));
 
-        let corrupted_msg_idx = rng.r#gen::<usize>() % batch_size;
-        let corrupted_msg_byte = rng.r#gen::<usize>() % 32;
-        let corrupted_msg_mask = std::cmp::max(1, rng.r#gen::<u8>());
+        let corrupted_msg_idx = rng.random::<u64>() as usize % batch_size;
+        let corrupted_msg_byte = rng.random::<u64>() as usize % 32;
+        let corrupted_msg_mask = std::cmp::max(1, rng.random::<u8>());
         msg[corrupted_msg_idx][corrupted_msg_byte] ^= corrupted_msg_mask;
         assert!(!batch_verifies(&msg, &sigs, &pk, rng));
 
@@ -187,7 +223,7 @@ fn batch_verification_works() {
         msg[corrupted_msg_idx][corrupted_msg_byte] ^= corrupted_msg_mask;
 
         // Corrupt a random public key and check that the batch fails:
-        let corrupted_pk_idx = rng.r#gen::<usize>() % batch_size;
+        let corrupted_pk_idx = rng.random::<u64>() as usize % batch_size;
         let correct_pk = pk[corrupted_pk_idx];
         let wrong_pk = random_key(rng).public_key();
         assert_ne!(correct_pk, wrong_pk);
@@ -247,6 +283,46 @@ fn test_der_public_key_conversions() {
 }
 
 #[test]
+fn rfc8410_der_encoding_matches_convert_raw32_to_der() {
+    fn check_der_encoding(pk: &PublicKey) {
+        let der = PublicKey::convert_raw32_to_der(pk.serialize_raw());
+        assert_eq!(pk.serialize_rfc8410_der(), der);
+        assert_eq!(PublicKey::deserialize_rfc8410_der(&der).unwrap(), *pk);
+    }
+
+    let rng = &mut test_rng();
+
+    for _ in 0..1000 {
+        check_der_encoding(&random_key(rng).public_key());
+    }
+
+    // The DER encoding keeps the point encoding as given, including for
+    // points with a torsion component and for non-canonical encodings
+    let mut decodable = 0;
+    while decodable < 1000 {
+        if let Ok(pk) = PublicKey::deserialize_raw(&rng.random::<[u8; 32]>()) {
+            check_der_encoding(&pk);
+            decodable += 1;
+        }
+    }
+
+    const NON_CANONICAL: [[u8; 32]; 6] = [
+        hex!("0100000000000000000000000000000000000000000000000000000000000080"),
+        hex!("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+        hex!("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        hex!("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+        hex!("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+        hex!("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+    ];
+
+    for raw in &NON_CANONICAL {
+        let pk = PublicKey::deserialize_raw(raw).unwrap();
+        assert!(!pk.is_canonical());
+        check_der_encoding(&pk);
+    }
+}
+
+#[test]
 fn can_parse_pkcs8_v1_der_secret_key() {
     let pkcs8_v1 = hex!(
         "302e020100300506032b657004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842"
@@ -257,6 +333,7 @@ fn can_parse_pkcs8_v1_der_secret_key() {
         hex::encode(sk.serialize_raw()),
         "d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842"
     );
+    assert_eq!(sk.serialize_pkcs8(PrivateKeyFormat::Pkcs8v1), pkcs8_v1);
 }
 
 #[test]
@@ -288,6 +365,27 @@ fn can_parse_pkcs8_v2_der_secret_key() {
         hex::encode(sk.serialize_raw()),
         "d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842"
     );
+    assert_eq!(sk.serialize_pkcs8(PrivateKeyFormat::Pkcs8v2), pkcs8_v2);
+}
+
+#[test]
+fn pkcs8_v2_rejects_public_key_bit_string_with_unused_bits() {
+    let rng = &mut test_rng();
+    let sk = random_key(rng);
+    let other_pk = random_key(rng).public_key().serialize_raw();
+
+    let mut der = sk.serialize_pkcs8(PrivateKeyFormat::Pkcs8v2);
+    // The public key is a [1] IMPLICIT BIT STRING of 33 bytes: the number of
+    // unused bits followed by the 32-byte key
+    assert_eq!(der[48..51], hex!("812100"));
+    der[51..].copy_from_slice(&other_pk);
+
+    // A public key that does not match the private key is rejected
+    assert!(PrivateKey::deserialize_pkcs8(&der).is_err());
+
+    // A public key whose BIT STRING has unused bits is rejected
+    der[50] = 1;
+    assert!(PrivateKey::deserialize_pkcs8(&der).is_err());
 }
 
 #[test]
@@ -358,6 +456,12 @@ fn can_pass_old_basic_sig_utils_parsing_tests() {
     }
 }
 
+/// Wycheproof Ed25519 test cases that are invalid under RFC 8032 but valid
+/// under ZIP215, which `verify_signature` follows. Test case 151 encodes R as
+/// y = 1 with the sign bit of x set, a non-canonical encoding of the point
+/// (0, 1) that ZIP215 accepts.
+const WYCHEPROOF_ED25519_VALID_UNDER_ZIP215: [usize; 1] = [151];
+
 #[test]
 fn should_pass_wycheproof_test_vectors() {
     let test_set = wycheproof::eddsa::TestSet::load(wycheproof::eddsa::TestName::Ed25519)
@@ -369,10 +473,12 @@ fn should_pass_wycheproof_test_vectors() {
         for test in test_group.tests {
             let accept = pk.verify_signature(&test.msg, &test.sig).is_ok();
 
-            if test.result == wycheproof::TestResult::Valid {
-                assert!(accept);
+            if test.result == wycheproof::TestResult::Valid
+                || WYCHEPROOF_ED25519_VALID_UNDER_ZIP215.contains(&test.tc_id)
+            {
+                assert!(accept, "test case {} was rejected", test.tc_id);
             } else {
-                assert!(!accept);
+                assert!(!accept, "test case {} was accepted", test.tc_id);
             }
         }
     }
@@ -425,8 +531,8 @@ fn private_derivation_is_compatible_with_public_derivation() {
     let rng = &mut test_rng();
 
     fn random_path<R: Rng>(rng: &mut R) -> DerivationPath {
-        let l = 1 + rng.r#gen::<usize>() % 9;
-        let path = (0..l).map(|_| rng.r#gen::<u32>()).collect::<Vec<u32>>();
+        let l = 1 + rng.random::<u64>() as usize % 9;
+        let path = (0..l).map(|_| rng.random::<u32>()).collect::<Vec<u32>>();
         DerivationPath::new_bip32(&path)
     }
 
@@ -436,7 +542,7 @@ fn private_derivation_is_compatible_with_public_derivation() {
 
         let path = random_path(rng);
 
-        let chain_code = rng.r#gen::<[u8; 32]>();
+        let chain_code = rng.random::<[u8; 32]>();
 
         let (derived_pk, cc_pk) = master_pk.derive_subkey_with_chain_code(&path, &chain_code);
 
@@ -449,7 +555,7 @@ fn private_derivation_is_compatible_with_public_derivation() {
 
         assert_eq!(hex::encode(cc_pk), hex::encode(cc_sk));
 
-        let msg = rng.r#gen::<[u8; 32]>();
+        let msg = rng.random::<[u8; 32]>();
         let derived_sig = derived_sk.sign_message(&msg);
 
         assert!(derived_pk.verify_signature(&msg, &derived_sig).is_ok());
@@ -463,10 +569,10 @@ fn private_derivation_also_works_for_derived_keys() {
     for _ in 0..100 {
         let master_sk = random_key(rng);
 
-        let chain_code = rng.r#gen::<[u8; 32]>();
-        let path_len = 2 + rng.r#gen::<usize>() % 32;
+        let chain_code = rng.random::<[u8; 32]>();
+        let path_len = 2 + rng.random::<u64>() as usize % 32;
         let path = (0..path_len)
-            .map(|_| rng.r#gen::<u32>())
+            .map(|_| rng.random::<u32>())
             .collect::<Vec<u32>>();
 
         // First derive directly from a normal key
@@ -475,7 +581,7 @@ fn private_derivation_also_works_for_derived_keys() {
 
         // Now derive with the path split in half
 
-        let split = rng.r#gen::<usize>() % (path_len - 1);
+        let split = rng.random::<u64>() as usize % (path_len - 1);
         let path1 = DerivationPath::new_bip32(&path[..split]);
         let path2 = DerivationPath::new_bip32(&path[split..]);
 
@@ -600,7 +706,7 @@ fn verification_follows_zip215() {
 
             for _ in 0..n {
                 // Note this intentionally allows repeats!
-                let idx = rng.r#gen::<usize>() % testcases.len();
+                let idx = rng.random::<u64>() as usize % testcases.len();
                 keys.push(testcases[idx].0);
                 sigs.push(&testcases[idx].1[..]);
             }

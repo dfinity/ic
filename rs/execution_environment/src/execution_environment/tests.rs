@@ -34,7 +34,8 @@ use ic_test_utilities_execution_environment::{
     get_reject, get_reply,
 };
 use ic_test_utilities_metrics::{
-    fetch_histogram_vec_count, fetch_int_counter_vec, metric_vec, nonzero_values,
+    HistogramStats, fetch_histogram_stats, fetch_histogram_vec_count, fetch_histogram_vec_stats,
+    fetch_int_counter_vec, metric_vec, nonzero_values,
 };
 use ic_types::{
     CanisterId, CountBytes, NumInstructions, PrincipalId, RegistryVersion,
@@ -53,7 +54,7 @@ use ic_types_cycles::{
 use ic_types_test_utils::ids::{canister_test_id, node_test_id, subnet_test_id, user_test_id};
 use ic_universal_canister::{CallArgs, UNIVERSAL_CANISTER_WASM, call_args, wasm};
 use maplit::btreemap;
-use more_asserts::{assert_ge, assert_gt, assert_le, assert_lt};
+use more_asserts::{assert_ge, assert_gt, assert_le};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -2645,7 +2646,7 @@ fn ingress_deducts_execution_cost_from_canister_balance_and_updates_consumed_met
             .canister_state(canister)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::Instructions)
             .unwrap_or(&NominalCycles::zero());
         test.ingress(canister, "update", run).unwrap();
@@ -2655,7 +2656,7 @@ fn ingress_deducts_execution_cost_from_canister_balance_and_updates_consumed_met
             .canister_state(canister)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::Instructions)
             .unwrap_or(&NominalCycles::zero());
 
@@ -5291,18 +5292,10 @@ fn replicated_query_can_burn_cycles() {
         .canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
-        .get(&CyclesUseCase::BurnedCycles)
-        .unwrap();
-    assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
-    let burned_cycles_monotonic = *test
-        .canister_state(canister_id)
-        .system_state
-        .canister_metrics()
         .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::BurnedCycles)
         .unwrap();
-    assert_eq!(burned_cycles_monotonic, burned_cycles);
+    assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
 }
 
 #[test]
@@ -5339,14 +5332,6 @@ fn replicated_query_does_not_burn_cycles_on_trap() {
         test.canister_state(canister_id)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
-            .get(&CyclesUseCase::BurnedCycles)
-            .is_none()
-    );
-    assert!(
-        test.canister_state(canister_id)
-            .system_state
-            .canister_metrics()
             .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::BurnedCycles)
             .is_none()
@@ -5375,7 +5360,7 @@ fn canister_init_can_burn_cycles() {
         .canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::BurnedCycles)
         .unwrap();
     assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
@@ -5407,7 +5392,7 @@ fn canister_post_upgrade_can_burn_cycles() {
         .canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::BurnedCycles)
         .unwrap();
     assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
@@ -5441,7 +5426,7 @@ fn canister_pre_upgrade_can_burn_cycles() {
         .canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::BurnedCycles)
         .unwrap();
     assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
@@ -5473,7 +5458,7 @@ fn reply_callback_can_burn_cycles() {
         .canister_state(caller_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .clone();
     let transmission_cost = Cycles::new(
         use_cases
@@ -5519,7 +5504,7 @@ fn reject_callback_can_burn_cycles() {
         .canister_state(caller_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .clone();
     let transmission_cost = Cycles::new(
         use_cases
@@ -5568,7 +5553,7 @@ fn cleanup_callback_can_burn_cycles() {
         .canister_state(caller_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .clone();
     let transmission_cost = Cycles::new(
         use_cases
@@ -5615,7 +5600,7 @@ fn heartbeat_can_burn_cycles() {
         .canister_state(canister_id)
         .system_state
         .canister_metrics()
-        .consumed_cycles_by_use_cases()
+        .consumed_cycles_by_use_cases_monotonic()
         .get(&CyclesUseCase::BurnedCycles)
         .unwrap();
     assert_eq!(burned_cycles, NominalCycles::new(cycles_to_burn.get()));
@@ -5651,7 +5636,7 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             )
             .build();
 
-        let instruction_consumption_initial_counters = *test
+        let instruction_consumption_initial = *test
             .canister_state(a_id)
             .system_state
             .canister_metrics()
@@ -5663,7 +5648,7 @@ fn test_consumed_cycles_by_use_case_with_refund() {
         let (message_id, _) = test.ingress_raw(a_id, "update", a_payload);
         // Canister A sends the message to canister B.
         test.execute_message(a_id);
-        let instruction_consumption_after_message_execution_counters = *test
+        let instruction_consumption_after_message_execution = *test
             .canister_state(a_id)
             .system_state
             .canister_metrics()
@@ -5672,8 +5657,8 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             .unwrap();
         let execution_cost_after_message = test.canister_execution_cost(a_id);
         assert_eq!(
-            instruction_consumption_after_message_execution_counters,
-            instruction_consumption_initial_counters
+            instruction_consumption_after_message_execution,
+            instruction_consumption_initial
                 + (execution_cost_after_message - execution_cost_initial).nominal(),
         );
         test.induct_messages();
@@ -5699,49 +5684,30 @@ fn test_consumed_cycles_by_use_case_with_refund() {
         }
 
         // Get consumption for 'RequestAndResponseTransmission' and 'Instructions'
-        // before receiving a response on canister A for gauges.
+        // before receiving a response on canister A. The prepayments for the
+        // response do not count until it is executed.
         let transmission_consumption_before_response = *test
             .canister_state(a_id)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::RequestAndResponseTransmission)
             .unwrap();
         let instruction_consumption_before_response = *test
             .canister_state(a_id)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
-            .get(&CyclesUseCase::Instructions)
-            .unwrap();
-
-        assert_gt!(transmission_consumption_before_response.get(), 0);
-        assert_gt!(instruction_consumption_before_response.get(), 0);
-
-        // // Get consumption for 'RequestAndResponseTransmission' and 'Instructions'
-        // before receiving a response on canister A for counters.
-        let transmission_consumption_before_response_counters = *test
-            .canister_state(a_id)
-            .system_state
-            .canister_metrics()
-            .consumed_cycles_by_use_cases_monotonic()
-            .get(&CyclesUseCase::RequestAndResponseTransmission)
-            .unwrap();
-        let instruction_consumption_before_response_counters = *test
-            .canister_state(a_id)
-            .system_state
-            .canister_metrics()
             .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::Instructions)
             .unwrap();
 
         assert_eq!(
-            transmission_consumption_before_response_counters,
+            transmission_consumption_before_response,
             NominalCycles::zero()
         );
         assert_eq!(
-            instruction_consumption_after_message_execution_counters,
-            instruction_consumption_before_response_counters,
+            instruction_consumption_after_message_execution,
+            instruction_consumption_before_response,
         );
 
         // Canister A executed the response.
@@ -5776,7 +5742,7 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             test.canister_state(a_id)
                 .system_state
                 .canister_metrics()
-                .consumed_cycles_by_use_cases()
+                .consumed_cycles_by_use_cases_monotonic()
                 .len(),
             2
         );
@@ -5785,25 +5751,10 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             .canister_state(a_id)
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
-            .get(&CyclesUseCase::RequestAndResponseTransmission)
-            .unwrap();
-        let instruction_consumption_after_response = *test
-            .canister_state(a_id)
-            .system_state
-            .canister_metrics()
-            .consumed_cycles_by_use_cases()
-            .get(&CyclesUseCase::Instructions)
-            .unwrap();
-
-        let transmission_consumption_after_response_counters = *test
-            .canister_state(a_id)
-            .system_state
-            .canister_metrics()
             .consumed_cycles_by_use_cases_monotonic()
             .get(&CyclesUseCase::RequestAndResponseTransmission)
             .unwrap();
-        let instruction_consumption_after_response_counters = *test
+        let instruction_consumption_after_response = *test
             .canister_state(a_id)
             .system_state
             .canister_metrics()
@@ -5816,43 +5767,19 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             transmission_consumption_after_response,
             transmission_cost.nominal(),
         );
-
         assert_eq!(
             instruction_consumption_after_response,
             execution_cost_after_response.nominal(),
         );
-
-        // Consumed cycles after the response should be smaller than before
-        // the response because we expect a refund for prepaid cycles.
-        assert_lt!(
+        assert_eq!(
             transmission_consumption_after_response,
-            transmission_consumption_before_response
+            transmission_consumption_before_response + transmission_cost.nominal(),
         );
-        assert_lt!(
+
+        assert_eq!(
             instruction_consumption_after_response,
             instruction_consumption_before_response
-        );
-
-        // Check that consumed cycles are correct for both use cases for counter metrics.
-        assert_eq!(
-            transmission_consumption_after_response_counters,
-            transmission_consumption_before_response_counters + transmission_cost.nominal(),
-        );
-
-        assert_eq!(
-            instruction_consumption_after_response_counters,
-            instruction_consumption_before_response_counters
                 + (execution_cost_after_response - execution_cost_after_message).nominal(),
-        );
-
-        // Both the gauge and counter metrics should show the same consumption.
-        assert_eq!(
-            transmission_consumption_after_response,
-            transmission_consumption_after_response_counters,
-        );
-        assert_eq!(
-            instruction_consumption_after_response,
-            instruction_consumption_after_response_counters,
         );
 
         // Check that canister B's balance is updated correctly.
@@ -5866,7 +5793,7 @@ fn test_consumed_cycles_by_use_case_with_refund() {
             test.canister_state(b_id)
                 .system_state
                 .canister_metrics()
-                .consumed_cycles_by_use_cases()
+                .consumed_cycles_by_use_cases_monotonic()
                 .len(),
             1
         );
@@ -5876,7 +5803,7 @@ fn test_consumed_cycles_by_use_case_with_refund() {
                 .canister_state(b_id)
                 .system_state
                 .canister_metrics()
-                .consumed_cycles_by_use_cases()
+                .consumed_cycles_by_use_cases_monotonic()
                 .get(&CyclesUseCase::Instructions)
                 .unwrap(),
             test.canister_execution_cost(b_id).nominal(),
@@ -6176,6 +6103,254 @@ fn test_schnorr_public_key_api_is_enabled() {
         assert_eq!(response.originator, nns_canister);
         assert_eq!(response.respondent, own_subnet.into());
     }
+}
+
+#[test]
+fn derivation_path_metrics() {
+    let ecdsa_key_id = make_ecdsa_key("correct_key");
+    let schnorr_key_id = make_bip340_key("correct_key");
+    let own_subnet = subnet_test_id(1);
+    let nns_subnet = subnet_test_id(2);
+    let nns_canister = canister_test_id(0x10);
+    let mut test = ExecutionTestBuilder::new()
+        .with_own_subnet_id(own_subnet)
+        .with_nns_subnet_id(nns_subnet)
+        .with_caller(nns_subnet, nns_canister)
+        .with_chain_key(ecdsa_key_id.clone())
+        .with_chain_key(schnorr_key_id.clone())
+        .build();
+
+    let path = |elements: Vec<Vec<u8>>| {
+        DerivationPath::new(
+            elements
+                .into_iter()
+                .map(serde_bytes::ByteBuf::from)
+                .collect(),
+        )
+    };
+
+    // `ecdsa_public_key`: one call with 3 elements of 1 + 29 + 32 = 62 bytes
+    // and one call with 2 elements of 0 + 10 = 10 bytes.
+    for derivation_path in [
+        path(vec![vec![1], vec![2; 29], vec![3; 32]]),
+        path(vec![vec![], vec![4; 10]]),
+    ] {
+        test.inject_call_to_ic00(
+            Method::ECDSAPublicKey,
+            ic00::ECDSAPublicKeyArgs {
+                canister_id: None,
+                derivation_path,
+                key_id: into_inner_ecdsa(ecdsa_key_id.clone()),
+            }
+            .encode(),
+            Cycles::new(0),
+        );
+    }
+    // `schnorr_public_key`: one call with an empty derivation path.
+    test.inject_call_to_ic00(
+        Method::SchnorrPublicKey,
+        ic00::SchnorrPublicKeyArgs {
+            canister_id: None,
+            derivation_path: DerivationPath::default(),
+            key_id: into_inner_schnorr(schnorr_key_id.clone()),
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    // `sign_with_ecdsa`: one call with 1 element of 5 bytes.
+    test.inject_call_to_ic00(
+        Method::SignWithECDSA,
+        ic00::SignWithECDSAArgs {
+            message_hash: [1; 32],
+            derivation_path: path(vec![vec![5; 5]]),
+            key_id: into_inner_ecdsa(ecdsa_key_id.clone()),
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    // `sign_with_schnorr`: one call with 3 elements of 0 + 7 + 3 = 10 bytes.
+    test.inject_call_to_ic00(
+        Method::SignWithSchnorr,
+        ic00::SignWithSchnorrArgs {
+            message: vec![6; 32],
+            derivation_path: path(vec![vec![], vec![7; 7], vec![8; 3]]),
+            key_id: into_inner_schnorr(schnorr_key_id),
+            aux: None,
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    // Calls for a key that the subnet does not hold are rejected before
+    // the derivation and thus not observed.
+    test.inject_call_to_ic00(
+        Method::SchnorrPublicKey,
+        ic00::SchnorrPublicKeyArgs {
+            canister_id: None,
+            derivation_path: path(vec![vec![9; 100]]),
+            key_id: into_inner_schnorr(make_bip340_key("nonexistent_key_id")),
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    test.inject_call_to_ic00(
+        Method::SignWithECDSA,
+        ic00::SignWithECDSAArgs {
+            message_hash: [1; 32],
+            derivation_path: path(vec![vec![9; 100]]),
+            key_id: into_inner_ecdsa(make_ecdsa_key("nonexistent_key_id")),
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    test.execute_all();
+    // The public key calls and the calls for a nonexistent key are answered immediately
+    // while the signing calls are still processing (i.e., they were not rejected).
+    assert_eq!(test.xnet_messages().len(), 5);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .sign_with_threshold_contexts_count(&ecdsa_key_id),
+        1
+    );
+
+    let expected = |stats: [(&str, u64, f64); 4]| {
+        let labels = stats.map(|(method_name, _, _)| [("method_name", method_name)]);
+        let entries: Vec<_> = labels
+            .iter()
+            .zip(stats)
+            .map(|(labels, (_, count, sum))| (&labels[..], HistogramStats { count, sum }))
+            .collect();
+        metric_vec(&entries)
+    };
+    assert_eq!(
+        fetch_histogram_vec_stats(
+            test.metrics_registry(),
+            "execution_threshold_derivation_path_length"
+        ),
+        expected([
+            ("ic00_ecdsa_public_key", 2, 5.0),
+            ("ic00_schnorr_public_key", 1, 0.0),
+            ("ic00_sign_with_ecdsa", 1, 1.0),
+            ("ic00_sign_with_schnorr", 1, 3.0),
+        ])
+    );
+    assert_eq!(
+        fetch_histogram_vec_stats(
+            test.metrics_registry(),
+            "execution_threshold_derivation_path_bytes"
+        ),
+        expected([
+            ("ic00_ecdsa_public_key", 2, 72.0),
+            ("ic00_schnorr_public_key", 1, 0.0),
+            ("ic00_sign_with_ecdsa", 1, 5.0),
+            ("ic00_sign_with_schnorr", 1, 10.0),
+        ])
+    );
+    assert_eq!(
+        fetch_histogram_stats(
+            test.metrics_registry(),
+            "execution_sign_with_schnorr_message_bytes"
+        ),
+        Some(HistogramStats {
+            count: 1,
+            sum: 32.0
+        })
+    );
+}
+
+#[test]
+fn vetkd_context_metrics() {
+    let key_id = make_vetkd_key("correct_key");
+    let own_subnet = subnet_test_id(1);
+    let nns_subnet = subnet_test_id(2);
+    let nns_canister = canister_test_id(0x10);
+    let mut test = ExecutionTestBuilder::new()
+        .with_own_subnet_id(own_subnet)
+        .with_nns_subnet_id(nns_subnet)
+        .with_caller(nns_subnet, nns_canister)
+        .with_chain_key(key_id.clone())
+        .build();
+
+    // `vetkd_public_key`: two calls with contexts of 0 + 32 = 32 bytes.
+    for context in [vec![], vec![1; 32]] {
+        test.inject_call_to_ic00(
+            Method::VetKdPublicKey,
+            ic00::VetKdPublicKeyArgs {
+                canister_id: None,
+                context,
+                key_id: into_inner_vetkd(key_id.clone()),
+            }
+            .encode(),
+            Cycles::new(0),
+        );
+    }
+    // `vetkd_derive_key`: one call with a context of 20 bytes and an input of 50 bytes.
+    let mut derive_key_args = ic00::VetKdDeriveKeyArgs::decode(&sign_with_threshold_key_payload(
+        Method::VetKdDeriveKey,
+        key_id.clone(),
+    ))
+    .unwrap();
+    derive_key_args.context = vec![2; 20];
+    derive_key_args.input = vec![4; 50];
+    test.inject_call_to_ic00(
+        Method::VetKdDeriveKey,
+        derive_key_args.encode(),
+        Cycles::new(0),
+    );
+    // Calls for a key that the subnet does not hold are rejected before
+    // the derivation and thus not observed.
+    test.inject_call_to_ic00(
+        Method::VetKdPublicKey,
+        ic00::VetKdPublicKeyArgs {
+            canister_id: None,
+            context: vec![3; 100],
+            key_id: into_inner_vetkd(make_vetkd_key("nonexistent_key_id")),
+        }
+        .encode(),
+        Cycles::new(0),
+    );
+    test.execute_all();
+    // The public key calls and the call for a nonexistent key are answered immediately
+    // while the `vetkd_derive_key` call is still processing (i.e., it was not rejected).
+    assert_eq!(test.xnet_messages().len(), 3);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .sign_with_threshold_contexts_count(&key_id),
+        1
+    );
+
+    assert_eq!(
+        fetch_histogram_vec_stats(test.metrics_registry(), "execution_vetkd_context_bytes"),
+        metric_vec(&[
+            (
+                &[("method_name", "ic00_vetkd_public_key")],
+                HistogramStats {
+                    count: 2,
+                    sum: 32.0
+                },
+            ),
+            (
+                &[("method_name", "ic00_vetkd_derive_key")],
+                HistogramStats {
+                    count: 1,
+                    sum: 20.0
+                },
+            ),
+        ])
+    );
+    assert_eq!(
+        fetch_histogram_stats(
+            test.metrics_registry(),
+            "execution_vetkd_derive_key_input_bytes"
+        ),
+        Some(HistogramStats {
+            count: 1,
+            sum: 50.0
+        })
+    );
 }
 
 #[test]
@@ -6694,11 +6869,10 @@ fn list_canisters_via_ingress_fails_at_execution() {
 /// to check the accounting of a paused execution that fails to resume.
 #[derive(Clone, Copy)]
 struct ExecutionAccounting {
-    /// The counter metric is used because it only records the cycles consumed
-    /// for instructions when the prepaid execution cycles are refunded at the
-    /// end of a message execution: unlike the gauge metric, which is bumped
-    /// already by the prepayment, it thus does not depend on whether the
-    /// snapshot is taken before or after the prepayment.
+    /// The cycles consumed for instructions are only recorded when the prepaid
+    /// execution cycles are refunded at the end of a message execution, so this
+    /// does not depend on whether the snapshot is taken before or after the
+    /// prepayment.
     consumed_cycles: NominalCycles,
     /// The instructions executed by all the slices of the canister, including
     /// slices of an execution that was paused and did not finish (yet).

@@ -8,7 +8,7 @@ use ic_btc_replica_types::{
 use ic_error_types::RejectCode;
 use ic_management_canister_types_private::{
     BitcoinGetSuccessorsResponse, CanisterChange, CanisterChangeDetails, CanisterChangeOrigin,
-    EcdsaCurve, EcdsaKeyId, EmptyBlob, Payload as _,
+    CanisterIdRecord, EcdsaCurve, EcdsaKeyId, EmptyBlob, Method as Ic00Method, Payload as _,
 };
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_registry_subnet_type::SubnetType;
@@ -766,6 +766,82 @@ fn push_input_queues_respects_local_remote_subnet() {
     assert_eq!(fixture.local_subnet_input_schedule(&CANISTER_ID).len(), 2);
 }
 
+fn start_canister_request(target: CanisterId) -> Request {
+    RequestBuilder::default()
+        .sender(CANISTER_ID)
+        .receiver(SUBNET_ID.into())
+        .method_name(Ic00Method::StartCanister)
+        .method_payload(CanisterIdRecord::from(target).encode())
+        .build()
+}
+
+/// Pushes `request` into the subnet queues of `state` and pops it back out.
+fn push_and_pop_subnet_request(state: &mut ReplicatedState, request: Arc<Request>) -> Arc<Request> {
+    assert_eq!(
+        state.push_input(
+            RequestOrResponse::Request(request),
+            &mut SUBNET_AVAILABLE_GUARANTEED_RESPONSE_MEMORY.clone()
+        ),
+        Ok(true)
+    );
+    match state.pop_subnet_input() {
+        Some(SubnetMessage::Request(request)) => request,
+        msg => panic!("Expected a subnet request, got {msg:?}"),
+    }
+}
+
+#[test]
+fn subnet_queue_push_input_caches_effective_canister_id() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // A request whose `Arc` is not shared (e.g. from an XNet stream slice) is
+    // cached in place, without a copy.
+    let target = canister_test_id(13);
+    let request = Arc::new(start_canister_request(target));
+    let request_ptr = Arc::as_ptr(&request);
+    let inducted = push_and_pop_subnet_request(&mut state, request);
+    assert_eq!(inducted.effective_canister_id, Some(Box::new(target)));
+    assert_eq!(Arc::as_ptr(&inducted), request_ptr);
+
+    // A request without an effective canister ID is not cached.
+    let mut request = start_canister_request(target);
+    request.method_payload = vec![1, 2, 3];
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::new(request));
+    assert_eq!(inducted.effective_canister_id, None);
+}
+
+#[test]
+fn subnet_queue_push_input_shared_request_already_cached_is_not_copied() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // An already cached request whose `Arc` is shared (as it is with the loopback
+    // stream).
+    let target = canister_test_id(13);
+    let mut request = start_canister_request(target);
+    request.effective_canister_id = Some(Box::new(target));
+    let request = Arc::new(request);
+
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::clone(&request));
+
+    assert!(Arc::ptr_eq(&inducted, &request));
+}
+
+#[test]
+fn subnet_queue_push_input_shared_request_not_cached_is_copied() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // An uncached request whose `Arc` is shared.
+    let target = canister_test_id(13);
+    let request = Arc::new(start_canister_request(target));
+
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::clone(&request));
+
+    // The inducted request was copied and cached; the shared one is unchanged.
+    assert!(!Arc::ptr_eq(&inducted, &request));
+    assert_eq!(inducted.effective_canister_id, Some(Box::new(target)));
+    assert_eq!(request.effective_canister_id, None);
+}
+
 #[test]
 fn subnet_queue_push_input_response() {
     let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
@@ -1498,15 +1574,10 @@ fn online_split() {
         canister
             .system_state
             .consume_cycles(prepaid_install_code_cycles);
-        // The prepayment was consumed in full: out of the balance and into the
-        // consumed cycles gauge.
+        // The prepayment was taken out of the balance.
         assert_eq!(
             canister.system_state.balance(),
             balance_before_prepayment - prepaid_install_code_cycles.real()
-        );
-        assert_eq!(
-            canister.system_state.canister_metrics().consumed_cycles(),
-            prepaid_install_code_cycles.nominal()
         );
         canister
             .system_state
@@ -1894,13 +1965,12 @@ fn credit_refund() {
 }
 
 /// A replica restarting from a checkpoint must arrive at the same
-/// `consumed_cycles_total_including_canisters` (and
-/// `consumed_cycles_total_including_canisters_monotonic`) as one that keeps running:
+/// `consumed_cycles_total_including_canisters_monotonic` as one that keeps running:
 /// `ReplicatedState::new_from_checkpoint` re-derives the aggregate from the
 /// persisted subnet-level total and the loaded canisters, exactly as
 /// `refresh_consumed_cycles` does on every commit. Were the two to diverge, the
 /// certified `/subnet/<subnet_id>/metrics` subtree -- and hence the state hash
-/// from certification version `V29` on -- would differ across a restart.
+/// -- would differ across a restart.
 #[test]
 fn consumed_cycles_total_is_the_same_across_a_restart() {
     // Non-zero subnet-level consumption, covering both ways it accumulates:
@@ -1923,9 +1993,9 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
     let subnet_level = metadata.subnet_metrics.consumed_cycles_total();
     assert!(subnet_level > NominalCycles::zero());
 
-    // A still-existing canister that has consumed some cycles: both via a direct
-    // charge (raising the gauge and the monotonic amount) and via a prepayment
-    // whose refund is still outstanding (raising the gauge only).
+    // A still-existing canister that has consumed some cycles via a direct charge,
+    // and has prepaid some more whose refund is still outstanding (and thus does
+    // not count as consumed yet).
     let mut canister = CanisterState::new(
         SystemState::new_running_for_testing(
             CANISTER_ID,
@@ -1937,37 +2007,26 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
         SchedulerState::default(),
         CanisterSnapshots::default(),
     );
-    canister
-        .system_state
-        .consume_cycles(CompoundCycles::<Memory>::new(
-            Cycles::new(7_890),
-            CanisterCyclesCostSchedule::Normal,
-        ));
+    let memory_charge =
+        CompoundCycles::<Memory>::new(Cycles::new(7_890), CanisterCyclesCostSchedule::Normal);
+    canister.system_state.consume_cycles(memory_charge);
     canister
         .system_state
         .consume_cycles(CompoundCycles::<Instructions>::new(
             Cycles::new(123_456),
             CanisterCyclesCostSchedule::Normal,
         ));
-    let consumed_by_canister = canister.system_state.canister_metrics().consumed_cycles();
     let consumed_by_canister_monotonic = canister
         .system_state
         .canister_metrics()
         .consumed_cycles_monotonic();
-    assert!(consumed_by_canister_monotonic > NominalCycles::zero());
-    assert!(consumed_by_canister > consumed_by_canister_monotonic);
+    assert_eq!(consumed_by_canister_monotonic, memory_charge.nominal());
 
     // A running replica publishes the aggregate on every commit.
     let mut live = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
     live.metadata.subnet_metrics = metadata.subnet_metrics.clone();
     live.put_canister_state(canister.clone());
     live.refresh_consumed_cycles();
-    assert_eq!(
-        live.metadata
-            .subnet_metrics
-            .consumed_cycles_total_including_canisters(),
-        subnet_level + consumed_by_canister
-    );
     assert_eq!(
         live.metadata
             .subnet_metrics

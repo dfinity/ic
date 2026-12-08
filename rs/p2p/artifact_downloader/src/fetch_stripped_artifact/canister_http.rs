@@ -40,8 +40,8 @@ use ic_protobuf::types::v1 as pb;
 use ic_types::{
     CountBytes, NumBytes,
     batch::{
-        MAX_CANISTER_HTTP_PAYLOAD_SIZE, iterator_to_bytes, slice_to_messages,
-        slice_to_messages_iter,
+        MAX_CANISTER_HTTP_PAYLOAD_SIZE, MIN_STRIPPED_CONTENT_BYTES, iterator_to_bytes,
+        slice_to_messages, slice_to_messages_iter,
     },
     canister_http::{CanisterHttpReject, CanisterHttpResponse},
     crypto::{CryptoHash, CryptoHashOf},
@@ -70,12 +70,14 @@ pub(crate) enum CanisterHttpPayloadError {
         MAX_CANISTER_HTTP_PAYLOAD_SIZE
     )]
     TooLarge,
+    #[error("The stripped responses are not exactly the ones worth stripping")]
+    MismatchedStrippedResponses,
 }
 
 /// Returns the payload with the content of every response worth stripping removed,
 /// together with the hashes of the contents that were removed, or `None` if the
 /// payload is to be left as it is: if there is nothing worth stripping, or if it
-/// could not be parsed (the block then fails validation later on).
+/// could not be parsed (the block then fails to reassemble).
 ///
 /// Assumes that the payload is canonically encoded, i.e. exactly what prost encodes
 /// its messages to, as payload validation requires. A receiver puts the payload back
@@ -117,9 +119,6 @@ pub(crate) fn strip_responses(
     Some((encode(messages), stripped))
 }
 
-/// The smallest response content that is worth stripping.
-pub const MIN_STRIPPED_CONTENT_BYTES: usize = 64;
-
 /// Whether a slot holds a response whose content is worth stripping.
 fn is_worth_stripping(response: &Option<pb::CanisterHttpResponse>) -> bool {
     response
@@ -144,9 +143,9 @@ fn content_size(response: &pb::CanisterHttpResponse) -> usize {
 /// Puts the given response contents back into the payload, in place of the ones
 /// that [`strip_responses`] removed, and returns the reassembled payload.
 ///
-/// Fails if the payload is missing a response whose content was not provided, or as
-/// soon as it is clear that the reassembled payload would be bigger than any valid
-/// block's.
+/// Fails unless the given contents are exactly the ones worth stripping from the
+/// reassembled payload, or as soon as it is clear that the reassembled payload would
+/// be bigger than any valid block's.
 pub(crate) fn reinsert_responses(
     payload_bytes: &[u8],
     responses: &BTreeMap<CanisterHttpResponseContentHash, Option<CanisterHttpResponse>>,
@@ -161,20 +160,28 @@ pub(crate) fn reinsert_responses(
     // Putting a content back grows the payload by more than the content itself, so
     // this is a lower bound on the size of the reassembled payload.
     let mut reassembled_size = payload_bytes.len();
+    // The responses worth stripping from the reassembled payload.
+    let mut worth_stripping = BTreeSet::new();
     for message in &mut messages {
         for (content_hash, response) in response_slots(message) {
-            if response.is_some() {
-                continue;
+            if response.is_none() {
+                let Some(Some(content)) = responses.get(&content_hash) else {
+                    return Err(CanisterHttpPayloadError::MissingResponse(content_hash));
+                };
+                reassembled_size = reassembled_size.saturating_add(content.content.count_bytes());
+                if reassembled_size > MAX_CANISTER_HTTP_PAYLOAD_SIZE {
+                    return Err(CanisterHttpPayloadError::TooLarge);
+                }
+                *response = Some(pb::CanisterHttpResponse::from(content.clone()));
             }
-            let Some(Some(content)) = responses.get(&content_hash) else {
-                return Err(CanisterHttpPayloadError::MissingResponse(content_hash));
-            };
-            reassembled_size = reassembled_size.saturating_add(content.content.count_bytes());
-            if reassembled_size > MAX_CANISTER_HTTP_PAYLOAD_SIZE {
-                return Err(CanisterHttpPayloadError::TooLarge);
+            if is_worth_stripping(response) {
+                worth_stripping.insert(content_hash);
             }
-            *response = Some(pb::CanisterHttpResponse::from(content.clone()));
         }
+    }
+    // Peers strip exactly the responses worth stripping.
+    if !responses.keys().eq(&worth_stripping) {
+        return Err(CanisterHttpPayloadError::MismatchedStrippedResponses);
     }
 
     Ok(encode(messages))
@@ -231,7 +238,7 @@ fn response_slots(message: &mut pb::CanisterHttpResponseMessage) -> Vec<Response
 
     match message.message_type.as_mut() {
         Some(MessageType::Response(response)) => {
-            let content_hash = CryptoHashOf::new(CryptoHash(response.hash.clone()));
+            let content_hash = CryptoHashOf::new(CryptoHash::from(response.hash.clone()));
             vec![(content_hash, &mut response.response)]
         }
         Some(MessageType::FlexibleResponses(group)) => {
@@ -273,7 +280,7 @@ fn flexible_response_slots(
                 .content_hash
                 .clone();
             Some((
-                CryptoHashOf::new(CryptoHash(content_hash)),
+                CryptoHashOf::new(CryptoHash::from(content_hash)),
                 &mut response.response,
             ))
         })
@@ -435,7 +442,8 @@ mod tests {
     }
 
     /// The threshold applies to the very quantity that a response's metadata reports
-    /// as its `content_size`.
+    /// as its `content_size`, and that the payload builder estimates the savings of
+    /// stripping with (see [`ic_types::batch::stripping_savings`]).
     #[test]
     fn content_size_is_the_metadata_content_size_test() {
         for response in [
@@ -479,11 +487,9 @@ mod tests {
     /// A payload with nothing missing needs no contents to reassemble.
     #[test]
     fn reinsert_nothing_test() {
-        let response = fake_canister_http_response(1, 1024);
-        let payload = fake_canister_http_payload(vec![fake_canister_http_response_message(
-            &response,
-            &[NODE_1],
-        )]);
+        let tiny = fake_canister_http_response(1, MIN_STRIPPED_CONTENT_BYTES - 1);
+        let payload =
+            fake_canister_http_payload(vec![fake_canister_http_response_message(&tiny, &[NODE_1])]);
 
         assert_eq!(
             reinsert_responses(&payload, &BTreeMap::new()).unwrap(),
@@ -491,22 +497,67 @@ mod tests {
         );
     }
 
-    /// A slot that already holds its content is left alone, even if the content is
-    /// provided again, so putting the contents back a second time changes nothing.
+    /// Peers strip every response worth stripping, so a payload that still holds one it
+    /// doesn't declare is refused.
     #[test]
-    fn reinsert_responses_is_idempotent_test() {
+    fn reinsert_refuses_an_undeclared_response_left_in_test() {
+        let (payload, _) = fake_canister_http_payload_with_every_kind();
+
+        assert_matches!(
+            reinsert_responses(&payload, &BTreeMap::new()),
+            Err(CanisterHttpPayloadError::MismatchedStrippedResponses)
+        );
+    }
+
+    /// A declared response that was left in reassembles as if it had been stripped.
+    #[test]
+    fn reinsert_accepts_a_declared_response_left_in_test() {
         let (payload, all) = fake_canister_http_payload_with_every_kind();
-        let (stripped, _) = strip_responses(&payload).expect("Should have stripped something");
         let responses = all
             .into_iter()
             .map(|response| (hash_of(&response), Some(response)))
             .collect();
 
-        let reinserted = reinsert_responses(&stripped, &responses).unwrap();
+        assert_eq!(reinsert_responses(&payload, &responses).unwrap(), payload);
+    }
 
-        assert_eq!(
-            reinsert_responses(&reinserted, &responses).unwrap(),
-            reinserted
+    /// Peers strip only responses worth stripping, so one too small to be worth it can't
+    /// be put back.
+    #[test]
+    fn reinsert_refuses_a_response_not_worth_stripping_test() {
+        let tiny = fake_canister_http_response(1, MIN_STRIPPED_CONTENT_BYTES - 1);
+        let stripped =
+            fake_canister_http_payload(vec![fake_stripped_canister_http_response_message(
+                &tiny,
+                &[NODE_1],
+            )]);
+        let responses = BTreeMap::from_iter([(hash_of(&tiny), Some(tiny.clone()))]);
+
+        assert_matches!(
+            reinsert_responses(&stripped, &responses),
+            Err(CanisterHttpPayloadError::MismatchedStrippedResponses)
+        );
+    }
+
+    /// Peers declare only the responses they stripped, so every response that is put back
+    /// has to fill a slot.
+    #[test]
+    fn reinsert_refuses_an_unused_response_test() {
+        let response = fake_canister_http_response(1, 1024);
+        let other = fake_canister_http_response(2, 1024);
+        let stripped =
+            fake_canister_http_payload(vec![fake_stripped_canister_http_response_message(
+                &response,
+                &[NODE_1],
+            )]);
+        let responses = BTreeMap::from_iter([
+            (hash_of(&response), Some(response)),
+            (hash_of(&other), Some(other.clone())),
+        ]);
+
+        assert_matches!(
+            reinsert_responses(&stripped, &responses),
+            Err(CanisterHttpPayloadError::MismatchedStrippedResponses)
         );
     }
 
