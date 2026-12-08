@@ -2,11 +2,11 @@
 use ic_artifact_pool::{
     canister_http_pool, certification_pool::CertificationPoolImpl,
     consensus_pool::ConsensusPoolImpl, dkg_pool, idkg_pool,
+    upgrade_permit_auth_pool::UpgradePermitAuthPoolImpl,
 };
 use ic_config::artifact_pool::ArtifactPoolConfig;
 use ic_consensus::consensus::{ConsensusBouncer, ConsensusImpl};
 use ic_consensus_idkg::IDkgImpl;
-use ic_consensus_upgrade::payload_builder::UpgradePayloadBuilderImpl;
 use ic_consensus_utils::{MAX_CONSENSUS_THREADS, build_thread_pool};
 use ic_https_outcalls_consensus::test_utils::FakeCanisterHttpPayloadBuilder;
 use ic_interfaces::{
@@ -177,11 +177,11 @@ pub struct ConsensusDependencies {
     pub(crate) canister_http_payload_builder: Arc<dyn BatchPayloadBuilder>,
     pub(crate) query_stats_payload_builder: Arc<dyn BatchPayloadBuilder>,
     pub(crate) chain_key_payload_builder: Arc<dyn BatchPayloadBuilder>,
-    pub(crate) upgrade_payload_builder: Arc<dyn BatchPayloadBuilder>,
     pub consensus_pool: Arc<RwLock<ConsensusPoolImpl>>,
     pub dkg_pool: Arc<RwLock<dkg_pool::DkgPoolImpl>>,
     pub idkg_pool: Arc<RwLock<idkg_pool::IDkgPoolImpl>>,
     pub canister_http_pool: Arc<RwLock<canister_http_pool::CanisterHttpPoolImpl>>,
+    pub(crate) upgrade_permit_auth_pool: Arc<RwLock<UpgradePermitAuthPoolImpl>>,
     pub message_routing: Arc<FakeMessageRouting>,
     pub state_manager: Arc<FakeStateManager>,
     pub thread_pool: Arc<ThreadPool>,
@@ -224,6 +224,8 @@ impl ConsensusDependencies {
         );
         let canister_http_pool =
             canister_http_pool::CanisterHttpPoolImpl::new(metrics_registry.clone(), no_op_logger());
+        let upgrade_permit_auth_pool =
+            UpgradePermitAuthPoolImpl::new(metrics_registry.clone(), no_op_logger());
         let xnet_payload_builder = FakeXNetPayloadBuilder::new();
 
         ConsensusDependencies {
@@ -232,6 +234,7 @@ impl ConsensusDependencies {
             dkg_pool: Arc::new(RwLock::new(dkg_pool)),
             idkg_pool: Arc::new(RwLock::new(idkg_pool)),
             canister_http_pool: Arc::new(RwLock::new(canister_http_pool)),
+            upgrade_permit_auth_pool: Arc::new(RwLock::new(upgrade_permit_auth_pool)),
             message_routing: Arc::new(FakeMessageRouting::with_state_manager(
                 state_manager.clone(),
             )),
@@ -241,7 +244,6 @@ impl ConsensusDependencies {
             canister_http_payload_builder: Arc::new(FakeCanisterHttpPayloadBuilder::new()),
             query_stats_payload_builder: Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
             chain_key_payload_builder: Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
-            upgrade_payload_builder: Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
             state_manager,
             thread_pool: build_thread_pool(MAX_CONSENSUS_THREADS),
             metrics_registry,

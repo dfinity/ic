@@ -15,11 +15,13 @@ rust_library(
     deps = [
         # Keep sorted.
         "//packages/ic-error-types",
+        "//rs/artifact_pool",
         "//rs/config",
         "//rs/consensus/chain_key",
         "//rs/consensus/cup_utils",
         "//rs/consensus/dkg",
         "//rs/consensus/idkg",
+        "//rs/consensus/upgrade",
         "//rs/consensus/utils",
         "//rs/crypto/prng",
         "//rs/crypto/utils/threshold_sig_der",
@@ -58,6 +60,7 @@ rust_library(
     deps = [
         # Keep sorted.
         "//packages/ic-error-types",
+        "//rs/artifact_pool",
         "//rs/config",
         "//rs/consensus/chain_key",
         "//rs/consensus/cup_utils",
