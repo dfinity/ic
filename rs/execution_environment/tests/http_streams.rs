@@ -816,7 +816,7 @@ fn streams_pay_for_their_buffers() {
 }
 
 #[test]
-fn stream_that_cannot_pay_for_its_buffers_fails() {
+fn stream_that_cannot_pay_for_its_buffers_is_removed() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
     // The budget pays for the buffers for 5 minutes, beyond the open slot.
@@ -829,12 +829,7 @@ fn stream_that_cannot_pay_for_its_buffers_fails() {
     );
     env.advance_time(Duration::from_secs(2 * 60));
     env.tick();
-    let result = read(&env, canister, stream, 0);
-    assert_failed(
-        result.info.status,
-        RejectCode::SysTransient,
-        "could not pay its fees",
-    );
+    assert_no_stream(&env, canister, stream);
 }
 
 #[test]

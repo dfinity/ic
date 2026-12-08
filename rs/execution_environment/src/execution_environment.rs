@@ -2353,10 +2353,7 @@ impl ExecutionEnvironment {
         if state
             .metadata
             .subnet_call_context_manager
-            .canister_http_request_contexts
-            .values()
-            .filter(|context| context.kind == CanisterHttpContextKind::Outcall)
-            .count()
+            .canister_http_outcalls_in_flight()
             >= self.config.max_canister_http_requests_in_flight
         {
             return Err(UserError::new(

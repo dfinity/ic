@@ -728,13 +728,10 @@ fn owner_gone(state: &ReplicatedState, owner: CanisterId) -> bool {
     })
 }
 
-/// Charges stream `id` the fees it owes since it last paid. A stream whose
-/// budget cannot pay pays what it has and drops its buffered body bytes. It
-/// fails if it was running, and an ended stream fails if the drop discarded
-/// response bytes its owner had not read, so that the owner does not take a
-/// cut-off response as complete. The head stays, so the owner still learns
-/// the response status.
-fn charge_fees(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: Time) {
+/// Charges stream `id` the fees it owes since it last paid, and returns whether
+/// the stream is still there: a stream whose budget cannot pay pays what it has
+/// and is removed.
+fn charge_fees(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: Time) -> bool {
     let stream = &state.metadata.subnet_call_context_manager.http_streams()[&id];
     let owner = stream.owner;
     let owed = fee(
@@ -743,35 +740,20 @@ fn charge_fees(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: T
         stream,
         time.saturating_duration_since(stream.fees_paid_until),
     );
-    let cost_schedule = state.get_own_cost_schedule();
+    if owed.real() > stream.budget {
+        remove(env.cycles_account_manager, state, id);
+        return false;
+    }
     let mut stream = state
         .metadata
         .subnet_call_context_manager
         .http_stream_mut(&id)
         .expect("the stream exists");
     stream.fees_paid_until = time;
-    if owed.real() <= stream.budget {
-        stream.budget -= owed.real();
-        drop(stream);
-        observe_consumed_cycles(state, owner, owed.nominal());
-        return;
-    }
-    let paid =
-        CompoundCycles::<HTTPOutcalls>::new(std::mem::take(&mut stream.budget), cost_schedule);
-    let dropped_unread = stream.received() > stream.acknowledged();
-    stream.drop_buffers();
-    let failure = HttpStreamStatus::Failed(HttpStreamFailure {
-        code: RejectCode::SysTransient as u32,
-        message: "The stream's budget could not pay its fees.".to_string(),
-    });
-    if stream.is_running() {
-        stream.finish(failure, time);
-    } else if dropped_unread && stream.status == HttpStreamStatus::Ended {
-        // Keeps the time it finished, and with it when it is removed.
-        stream.status = failure;
-    }
+    stream.budget -= owed.real();
     drop(stream);
-    observe_consumed_cycles(state, owner, paid.nominal());
+    observe_consumed_cycles(state, owner, owed.nominal());
+    true
 }
 
 /// Upkeep of all streams, once per round:
@@ -781,7 +763,8 @@ fn charge_fees(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: T
 ///    finished;
 ///  - fails running streams while streams are turned off, and those whose node
 ///    left the subnet;
-///  - every [`FEE_INTERVAL`], charges streams their fees;
+///  - every [`FEE_INTERVAL`], charges streams their fees, and removes those
+///    whose budget cannot pay them;
 ///  - opens slots for running streams that have none, e.g. after a refund
 ///    topped up their budget;
 ///  - fails streams that waited too long for their budget to fund a slot.
@@ -833,8 +816,8 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
             }
         }
         drop(stream);
-        if fee_due {
-            charge_fees(env, state, id, time);
+        if fee_due && !charge_fees(env, state, id, time) {
+            continue;
         }
         open_slot(env, state, id);
         let mut stream = state
@@ -862,7 +845,6 @@ mod tests {
     use ic_management_canister_types_private::{BoundedHttpHeaders, HttpHeader, HttpMethod};
     use ic_test_utilities_execution_environment::{ExecutionTestBuilder, test_registry_settings};
     use ic_test_utilities_types::ids::{canister_test_id, node_test_id};
-    use ic_types::canister_http::head_bytes;
     use rand::SeedableRng;
 
     const BUDGET: Cycles = Cycles::new(1_000_000_000_000);
@@ -1149,14 +1131,22 @@ mod tests {
     }
 
     #[test]
-    fn stream_that_cannot_pay_its_fees_fails() {
+    fn stream_that_cannot_pay_its_fees_is_removed() {
         let (mut state, _, id, cycles_account_manager) = state_with_stream();
         stream_mut(&mut state, id).budget = Cycles::new(1);
         state.metadata.batch_time += FEE_INTERVAL;
         maintain_with(&mut state, &cycles_account_manager, false, true);
-        let failed = stream(&state, id).unwrap();
-        assert_eq!(failed.budget, Cycles::zero());
-        assert!(failure(failed).contains("fees"));
+        // It paid what it had, and reserves nothing any more.
+        assert!(stream(&state, id).is_none());
+        assert_eq!(state.refunds().total(), Cycles::zero());
+        assert_eq!(
+            state
+                .metadata
+                .subnet_call_context_manager
+                .http_stream_index()
+                .reserved_bytes(),
+            0
+        );
     }
 
     /// An ended stream whose owner has not read the response yet.
@@ -1184,29 +1174,14 @@ mod tests {
     }
 
     #[test]
-    fn an_ended_stream_that_cannot_pay_fails_if_it_drops_unread_data() {
+    fn an_ended_stream_that_cannot_pay_is_removed() {
         let (mut state, _, id, cycles_account_manager) = ended_with_unread_data();
         stream_mut(&mut state, id).budget = Cycles::new(1);
         state.metadata.batch_time += FEE_INTERVAL;
         maintain_with(&mut state, &cycles_account_manager, false, true);
-        let stream = stream(&state, id).unwrap();
-        // The owner does not take the cut-off response as complete, and still
-        // learns its status.
-        assert!(failure(stream).contains("fees"));
-        assert_eq!(stream.head(), Some(&head()));
-        assert_eq!(stream.inbox_bytes(), head_bytes(&head()));
-    }
-
-    #[test]
-    fn an_ended_stream_read_in_full_stays_ended_when_it_cannot_pay() {
-        let (mut state, _, id, cycles_account_manager) = ended_with_unread_data();
-        let mut ended = stream_mut(&mut state, id);
-        ended.read(1000, u64::MAX).unwrap();
-        ended.budget = Cycles::new(1);
-        drop(ended);
-        state.metadata.batch_time += FEE_INTERVAL;
-        maintain_with(&mut state, &cycles_account_manager, false, true);
-        assert_eq!(stream(&state, id).unwrap().status, HttpStreamStatus::Ended);
+        // Its owner finds no stream, so it cannot take the response it has not
+        // read in full for complete.
+        assert!(stream(&state, id).is_none());
     }
 
     #[test]

@@ -220,15 +220,6 @@ impl HttpStream {
         self.request.head_bytes() + self.inbox_capacity + self.outbox_capacity
     }
 
-    /// Drops the buffered body bytes: the response bytes not acknowledged yet
-    /// and the request bytes not reported as sent. The response head stays.
-    pub fn drop_buffers(&mut self) {
-        self.inbox.clear();
-        self.acknowledged = self.received;
-        self.outbox.clear();
-        self.sent = self.written;
-    }
-
     /// Drops the inbox data below body offset `ack` and returns the data from
     /// there on, at most `max_bytes`, with its offset. An `ack` beyond the data
     /// received is an error that returns the bytes received.
@@ -808,15 +799,6 @@ mod tests {
         stream.write(5, b"!", true).unwrap();
         stream.finish(HttpStreamStatus::Ended, time(9));
         assert_eq!(stream.reserved_bytes(), request_head + 100 + 50);
-
-        stream.drop_buffers();
-        assert_eq!(stream.reserved_bytes(), request_head + 100 + 50);
-        // The head stays, so the owner still learns the status.
-        assert_eq!(stream.head(), Some(&head()));
-        assert_eq!(stream.inbox_bytes(), HEAD_BYTES);
-        assert_eq!(stream.outbox().count(), 0);
-        // Repeats of written bytes are still recognized.
-        stream.write(0, b"hello!", true).unwrap();
     }
 
     #[test]

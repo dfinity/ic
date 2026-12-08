@@ -1256,13 +1256,14 @@ fn http_streams_and_their_slots_round_trip_through_a_checkpoint() {
     };
     let open_slot = manager.push_context(SubnetCallContext::CanisterHttpRequest(slot(id)));
     let delivered_slot = manager.push_context(SubnetCallContext::CanisterHttpRequest(slot(id)));
-    let delivered = manager
-        .canister_http_request_contexts
-        .remove(&delivered_slot)
-        .unwrap();
     manager
-        .delivered_canister_http_request_contexts
-        .insert(delivered_slot, delivered);
+        .retrieve_context(delivered_slot, UNIX_EPOCH, &no_op_logger())
+        .unwrap();
+    assert!(
+        manager
+            .delivered_canister_http_request_contexts
+            .contains_key(&delivered_slot)
+    );
     let mut stream_mut = manager.http_stream_mut(&id).unwrap();
     stream_mut
         .apply(
@@ -1298,6 +1299,60 @@ fn http_streams_and_their_slots_round_trip_through_a_checkpoint() {
         round_trip.push_http_stream(stream(None)),
         manager.push_http_stream(stream(None))
     );
+}
+
+/// The outcalls in flight leave out the slots of HTTP streams, as contexts are
+/// pushed and retrieved, and after a checkpoint.
+#[test]
+fn outcalls_in_flight_leave_out_the_slots_of_http_streams() {
+    use ic_types::canister_http::{CanisterHttpContextKind, HttpStreamId};
+    let context = |kind| {
+        SubnetCallContext::CanisterHttpRequest(CanisterHttpRequestContext {
+            kind,
+            request: RequestBuilder::default()
+                .sender(canister_test_id(1))
+                .receiver(IC_00)
+                .build_arc(),
+            url: String::new(),
+            max_response_bytes: None,
+            headers: Arc::new(vec![]),
+            body: None,
+            http_method: CanisterHttpMethod::GET,
+            transform: None,
+            time: UNIX_EPOCH,
+            replication: Replication::NonReplicated(node_test_id(2)),
+            pricing_version: PricingVersion::PayAsYouGo,
+            refund_status: RefundStatus::default(),
+            registry_version: RegistryVersion::from(1),
+            subnet_size: NumberOfNodes::from(13),
+            cost_schedule: CanisterCyclesCostSchedule::Normal,
+        })
+    };
+    let outcall = || context(CanisterHttpContextKind::Outcall);
+    let slot = || {
+        context(CanisterHttpContextKind::StreamSlot {
+            stream: HttpStreamId::from(0),
+        })
+    };
+    let mut manager = SubnetCallContextManager::default();
+    let answered_outcall = manager.push_context(outcall());
+    let answered_slot = manager.push_context(slot());
+    manager.push_context(slot());
+    manager.push_context(outcall());
+    assert_eq!(manager.canister_http_outcalls_in_flight(), 2);
+
+    for id in [answered_slot, answered_outcall] {
+        manager
+            .retrieve_context(id, UNIX_EPOCH, &no_op_logger())
+            .unwrap();
+    }
+    assert_eq!(manager.canister_http_request_contexts.len(), 2);
+    assert_eq!(manager.canister_http_outcalls_in_flight(), 1);
+
+    let proto: pb_metadata::SubnetCallContextManager = (&manager).into();
+    let round_trip = SubnetCallContextManager::try_from((UNIX_EPOCH, proto)).unwrap();
+    assert_eq!(round_trip, manager);
+    assert_eq!(round_trip.canister_http_outcalls_in_flight(), 1);
 }
 
 #[test]

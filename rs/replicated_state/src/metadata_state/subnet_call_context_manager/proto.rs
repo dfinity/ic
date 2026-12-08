@@ -203,6 +203,10 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
                 try_from_option_field(entry.context, "SystemMetadata::CanisterHttpRequestContext")?;
             canister_http_request_contexts.insert(CallbackId::new(entry.callback_id), context);
         }
+        let http_stream_slot_count = canister_http_request_contexts
+            .values()
+            .filter(|context| context.kind != CanisterHttpContextKind::Outcall)
+            .count();
 
         let mut delivered_canister_http_request_contexts =
             BTreeMap::<CallbackId, CanisterHttpRequestContext>::new();
@@ -296,6 +300,7 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
             setup_initial_dkg_contexts,
             sign_with_threshold_contexts,
             canister_http_request_contexts,
+            http_stream_slot_count,
             delivered_canister_http_request_contexts,
             bitcoin_get_successors_contexts,
             bitcoin_send_transaction_internal_contexts,

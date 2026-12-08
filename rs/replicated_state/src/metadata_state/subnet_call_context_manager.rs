@@ -226,6 +226,8 @@ pub struct SubnetCallContextManager {
     pub setup_initial_dkg_contexts: BTreeMap<CallbackId, SetupInitialDkgContext>,
     pub sign_with_threshold_contexts: BTreeMap<CallbackId, SignWithThresholdContext>,
     pub canister_http_request_contexts: BTreeMap<CallbackId, CanisterHttpRequestContext>,
+    /// The number of slots of HTTP streams among `canister_http_request_contexts`.
+    http_stream_slot_count: usize,
     /// `CanisterHttpRequestContext`s whose responses have already been delivered to execution.
     /// They are kept here such that asynchronous refunds may continue to be processed, until
     /// all replicas assigned to the request have been accounted for, or they time out.
@@ -400,6 +402,14 @@ impl SubnetCallContextManager {
         CallbackId::from(self.next_callback_id)
     }
 
+    /// The number of outcalls in flight: `canister_http_request_contexts` without
+    /// the slots of HTTP streams.
+    pub fn canister_http_outcalls_in_flight(&self) -> usize {
+        self.canister_http_request_contexts
+            .len()
+            .saturating_sub(self.http_stream_slot_count)
+    }
+
     pub fn push_context(&mut self, context: SubnetCallContext) -> CallbackId {
         let callback_id = CallbackId::new(self.next_callback_id);
         self.next_callback_id += 1;
@@ -413,6 +423,9 @@ impl SubnetCallContextManager {
                     .insert(callback_id, context);
             }
             SubnetCallContext::CanisterHttpRequest(context) => {
+                if context.kind != CanisterHttpContextKind::Outcall {
+                    self.http_stream_slot_count += 1;
+                }
                 self.canister_http_request_contexts
                     .insert(callback_id, context);
             }
@@ -492,6 +505,9 @@ impl SubnetCallContextManager {
                                 context.request.sender_reply_callback,
                                 context.request.sender
                             );
+                        } else {
+                            self.http_stream_slot_count =
+                                self.http_stream_slot_count.saturating_sub(1);
                         }
                         if context.pricing_version == PricingVersion::PayAsYouGo {
                             // If the pricing version is pay-as-you-go, move the context
@@ -649,7 +665,8 @@ impl SubnetCallContextManager {
             next_callback_id: _,
             setup_initial_dkg_contexts,
             sign_with_threshold_contexts,
-            canister_http_request_contexts,
+            canister_http_request_contexts: _,
+            http_stream_slot_count,
             delivered_canister_http_request_contexts,
             reshare_chain_key_contexts,
             bitcoin_get_successors_contexts,
@@ -664,22 +681,18 @@ impl SubnetCallContextManager {
         } = self;
 
         // Slots of HTTP streams are counted apart from outcalls.
-        let slots = |contexts: &BTreeMap<CallbackId, CanisterHttpRequestContext>| {
-            contexts
-                .values()
-                .filter(|context| context.kind != CanisterHttpContextKind::Outcall)
-                .count()
-        };
-        let http_stream_slots = slots(canister_http_request_contexts);
-        let delivered_http_stream_slots = slots(delivered_canister_http_request_contexts);
+        let delivered_http_stream_slots = delivered_canister_http_request_contexts
+            .values()
+            .filter(|context| context.kind != CanisterHttpContextKind::Outcall)
+            .count();
         [
             ("setup_initial_dkg", setup_initial_dkg_contexts.len()),
             ("sign_with_threshold", sign_with_threshold_contexts.len()),
             (
                 "canister_http_request",
-                canister_http_request_contexts.len() - http_stream_slots,
+                self.canister_http_outcalls_in_flight(),
             ),
-            ("http_stream_slot", http_stream_slots),
+            ("http_stream_slot", *http_stream_slot_count),
             (
                 "delivered_canister_http_request",
                 delivered_canister_http_request_contexts.len() - delivered_http_stream_slots,
@@ -1021,6 +1034,7 @@ mod testing {
             setup_initial_dkg_contexts: Default::default(),
             sign_with_threshold_contexts: Default::default(),
             canister_http_request_contexts: Default::default(),
+            http_stream_slot_count: 0,
             delivered_canister_http_request_contexts: Default::default(),
             reshare_chain_key_contexts: Default::default(),
             bitcoin_get_successors_contexts: Default::default(),
