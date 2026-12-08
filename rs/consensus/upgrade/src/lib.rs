@@ -27,6 +27,7 @@ use ic_types::{Height, NodeId, RegistryVersion, batch::UpgradePayload};
 use std::collections::BTreeSet;
 
 pub mod payload_builder;
+pub mod pool_manager;
 
 pub struct SubnetMembership {
     /// The actual current members: registry membership at the CUP/summary
