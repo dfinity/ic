@@ -69,6 +69,7 @@ pub struct CanisterHttp {
     logger: ReplicaLogger,
     metrics: AdapterMetrics,
     http_connect_timeout_secs: u64,
+    http_request_timeout: Duration,
 }
 
 /// Returns a TCP connector that gives up connecting after `connect_timeout_secs`.
@@ -107,6 +108,7 @@ impl CanisterHttp {
             logger,
             metrics: AdapterMetrics::new(metrics),
             http_connect_timeout_secs: config.http_connect_timeout_secs,
+            http_request_timeout: Duration::from_secs(config.http_request_timeout_secs),
         }
     }
 
@@ -243,7 +245,7 @@ impl HttpsOutcallsService for CanisterHttp {
         // Mutable state to track metrics across the lifecycle
         let mut total_downloaded_bytes: u64 = 0;
 
-        let execution_result: Result<HttpsOutcallResponse, CanisterHttpError> = async {
+        let execution = async {
             let req = request.into_inner();
 
             let uri = req.url.parse::<Uri>().map_err(|err| {
@@ -465,8 +467,18 @@ impl HttpsOutcallsService for CanisterHttp {
                 headers,
                 content: body_bytes,
             })
-        }
-        .await;
+        };
+
+        // The timeout is enforced here, so that the response still reports the downloaded bytes.
+        let execution_result: Result<HttpsOutcallResponse, CanisterHttpError> =
+            tokio::time::timeout(self.http_request_timeout, execution)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(CanisterHttpError {
+                        kind: CanisterHttpErrorKind::Timeout as i32,
+                        message: "Timeout expired".to_string(),
+                    })
+                });
 
         let http_result = match execution_result {
             Ok(response) => https_outcall_result::Result::Response(response),

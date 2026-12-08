@@ -449,6 +449,7 @@ members = [
     "rs/state_manager",
     "rs/state_manager/manifest",
     "rs/state_tool",
+    "rs/subnet_merging_canister",
     "rs/sys",
     "rs/test_utilities",
     "rs/test_utilities/artifact_pool",
