@@ -28,7 +28,6 @@ rust_library(
     deps = [
         # Keep sorted.
         ":build_script",
-        "//packages/ic-dummy-getrandom-for-wasm",
         "//packages/ic-http-types",
         "//packages/icrc-ledger-types:icrc_ledger_types_storable",
         "//rs/crypto/tree_hash",
@@ -67,7 +66,6 @@ rust_canister(
         # Keep sorted.
         ":build_script",
         ":cmc",
-        "//packages/ic-dummy-getrandom-for-wasm",
         "//packages/ic-http-types",
         "//packages/icrc-ledger-types:icrc_ledger_types_storable",
         "//rs/crypto/tree_hash",
@@ -102,7 +100,6 @@ rust_test(
     crate = ":cmc",
     deps = [
         # Keep sorted.
-        "//packages/ic-dummy-getrandom-for-wasm",
         "//packages/ic-http-types",
         "//packages/icrc-ledger-types:icrc_ledger_types_storable",
         "//rs/crypto/tree_hash",
@@ -139,7 +136,6 @@ rust_test(
     },
     deps = [
         # Keep sorted.
-        "//packages/ic-dummy-getrandom-for-wasm",
         "//packages/ic-http-types",
         "//packages/icrc-ledger-types:icrc_ledger_types_storable",
         "//rs/crypto/tree_hash",

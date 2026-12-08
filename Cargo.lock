@@ -1181,7 +1181,6 @@ dependencies = [
  "attestation_testing",
  "candid",
  "der 0.8.3",
- "getrandom 0.2.17",
  "hex",
  "ic-utils 0.9.0",
  "ic-utils-rustfmt",
@@ -3578,7 +3577,6 @@ dependencies = [
  "futures",
  "ic-cdk",
  "ic-crypto-tree-hash",
- "ic-dummy-getrandom-for-wasm",
  "ic-http-types",
  "ic-ledger-core",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -6866,7 +6864,6 @@ dependencies = [
  "ic-canister-log 0.2.0",
  "ic-cdk",
  "ic-cdk-management-canister",
- "ic-dummy-getrandom-for-wasm",
  "ic-http-types",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "ic-metrics-assert",
@@ -7419,7 +7416,6 @@ dependencies = [
  "ic-config",
  "ic-crypto-sha2",
  "ic-crypto-test-utils-reproducible-rng",
- "ic-dummy-getrandom-for-wasm",
  "ic-http-types",
  "ic-icrc1-ledger",
  "ic-management-canister-types-private",
@@ -9215,13 +9211,6 @@ dependencies = [
  "datasize",
  "serde",
  "serde_bytes",
-]
-
-[[package]]
-name = "ic-dummy-getrandom-for-wasm"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.2.17",
 ]
 
 [[package]]
@@ -11861,7 +11850,6 @@ dependencies = [
  "ic-cdk",
  "ic-cdk-timers",
  "ic-crypto-sha2",
- "ic-dummy-getrandom-for-wasm",
  "ic-http-types",
  "ic-ledger-core",
  "ic-limits",
@@ -14570,7 +14558,6 @@ dependencies = [
  "candid_parser",
  "ic-base-types",
  "ic-cdk",
- "ic-dummy-getrandom-for-wasm",
  "ic-limits",
  "ic-nns-constants",
  "ic-protobuf",
@@ -15551,7 +15538,6 @@ version = "0.9.0"
 dependencies = [
  "assert_matches",
  "base64 0.23.1",
- "getrandom 0.2.17",
  "hex",
  "ic-canister-client-sender",
  "ic-cdk",
@@ -21061,7 +21047,6 @@ dependencies = [
  "dfn_core",
  "dfn_http_metrics",
  "futures",
- "getrandom 0.2.17",
  "hex",
  "ic-base-types",
  "ic-canister-client-sender",
@@ -25892,7 +25877,6 @@ dependencies = [
  "candid",
  "futures",
  "ic-cdk",
- "ic-dummy-getrandom-for-wasm",
  "ic-management-canister-types 0.11.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rand 0.10.4",
  "serde",

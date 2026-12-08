@@ -3,7 +3,6 @@
 members = [
     "packages/canlog",
     "packages/canlog_derive",
-    "packages/ic-dummy-getrandom-for-wasm",
     "packages/ic-ed25519",
     "packages/ic-error-types",
     "packages/ic-ethereum-types",
