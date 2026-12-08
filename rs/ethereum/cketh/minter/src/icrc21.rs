@@ -26,7 +26,7 @@ use icrc_ledger_types::icrc21::responses::{ConsentInfo, ConsentMessage, FieldsDi
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The number of decimals of ckETH and ETH (1 ETH = 10^18 wei).
 const CKETH_DECIMALS: u8 = 18;
@@ -110,10 +110,36 @@ thread_local! {
     /// The number of decimals of each ckERC20 ledger, cached after the first successful
     /// lookup since it never changes. The cache is lost on upgrade.
     static CKERC20_DECIMALS: RefCell<BTreeMap<Principal, u8>> = RefCell::default();
+
+    /// The ckERC20 ledgers whose decimals are being looked up.
+    static CKERC20_DECIMALS_LOOKUPS: RefCell<BTreeSet<Principal>> = RefCell::default();
+}
+
+/// Marks the decimals lookup for a ckERC20 ledger as in flight until dropped, which also
+/// happens if the lookup fails, or if its future is dropped, e.g. during the cleanup after
+/// a trap.
+struct DecimalsLookupGuard(Principal);
+
+impl DecimalsLookupGuard {
+    fn new(ckerc20_ledger_id: Principal) -> Option<Self> {
+        CKERC20_DECIMALS_LOOKUPS
+            .with(|lookups| lookups.borrow_mut().insert(ckerc20_ledger_id))
+            .then_some(Self(ckerc20_ledger_id))
+    }
+}
+
+impl Drop for DecimalsLookupGuard {
+    fn drop(&mut self) {
+        CKERC20_DECIMALS_LOOKUPS.with(|lookups| lookups.borrow_mut().remove(&self.0));
+    }
 }
 
 /// Returns the cached number of decimals of the given ckERC20 ledger, or looks it up with
 /// `lookup` and caches it if the lookup succeeds.
+///
+/// There is at most one lookup in flight per ledger, so that consent message requests cannot
+/// fill the queue to the ledger that withdrawals use. While one is in flight, other requests
+/// for the same ledger fail with `ConsentMessageUnavailable`.
 async fn cached_ckerc20_decimals(
     ckerc20_ledger_id: Principal,
     lookup: impl AsyncFnOnce(Principal) -> Result<u8, Icrc21Error>,
@@ -121,6 +147,14 @@ async fn cached_ckerc20_decimals(
     if let Some(decimals) = CKERC20_DECIMALS.with(|c| c.borrow().get(&ckerc20_ledger_id).copied()) {
         return Ok(decimals);
     }
+    let _guard = DecimalsLookupGuard::new(ckerc20_ledger_id).ok_or_else(|| {
+        Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+            description: format!(
+                "The decimals of the ckERC20 ledger {ckerc20_ledger_id} are being retrieved. \
+                 Try again shortly."
+            ),
+        })
+    })?;
     let decimals = lookup(ckerc20_ledger_id).await?;
     CKERC20_DECIMALS.with(|c| c.borrow_mut().insert(ckerc20_ledger_id, decimals));
     Ok(decimals)

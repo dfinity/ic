@@ -17,6 +17,8 @@ use icrc_ledger_types::icrc21::requests::{
 use icrc_ledger_types::icrc21::responses::{ConsentInfo, ConsentMessage, FieldsDisplay, Value};
 use num_bigint::BigUint;
 use std::cell::Cell;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
 const DESTINATION: &str = "0x221E931fbFcb9bd54DdD26cE6f5e29E98AdD01C0";
 const USDC_DECIMALS: u8 = 6;
@@ -722,6 +724,61 @@ async fn test_ckerc20_decimals_are_cached_after_a_successful_lookup() {
     assert!(request_consent_info().await.is_ok());
     assert!(request_consent_info().await.is_ok());
     assert_eq!(lookups.get(), 2);
+}
+
+#[tokio::test]
+async fn test_at_most_one_ckerc20_decimals_lookup_in_flight_per_ledger() {
+    let ledger_id = ckusdc().ckerc20_ledger_id;
+    let (respond, response) = tokio::sync::oneshot::channel();
+    let mut first = pin!(cached_ckerc20_decimals(
+        ledger_id,
+        async move |_ledger_id| response.await.unwrap()
+    ));
+    assert_eq!(
+        first.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
+
+    // While the first lookup is in flight, another one for the same ledger is rejected.
+    let second = cached_ckerc20_decimals(ledger_id, async |ledger_id| {
+        panic!("BUG: unexpected lookup for the ckERC20 ledger {ledger_id}")
+    })
+    .await;
+    let Err(Icrc21Error::ConsentMessageUnavailable(info)) = &second else {
+        panic!("unexpected result: {second:?}");
+    };
+    assert!(info.description.contains("Try again shortly"), "{info:?}");
+
+    // Once the first lookup has failed, the ledger can be looked up again.
+    respond
+        .send(Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+            description: "ledger unavailable".to_string(),
+        })))
+        .unwrap();
+    assert!(first.await.is_err());
+    assert_eq!(
+        cached_ckerc20_decimals(ledger_id, async |_ledger_id| Ok(USDC_DECIMALS)).await,
+        Ok(USDC_DECIMALS)
+    );
+
+    // The same holds if the future of the lookup is dropped.
+    let other_ledger_id = cksepolia_usdc().ckerc20_ledger_id;
+    {
+        let mut dropped = pin!(cached_ckerc20_decimals(
+            other_ledger_id,
+            async |_ledger_id| std::future::pending().await
+        ));
+        assert_eq!(
+            dropped
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        );
+    }
+    assert_eq!(
+        cached_ckerc20_decimals(other_ledger_id, async |_ledger_id| Ok(USDC_DECIMALS)).await,
+        Ok(USDC_DECIMALS)
+    );
 }
 
 #[tokio::test]
