@@ -235,13 +235,12 @@ impl From<&CertificationMessageId> for TypeKey {
 }
 
 /// Message id as Key. The first 8 bytes is the big-endian representation
-/// of the height, and the rest is hash.
-#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct IdKey(Vec<u8>);
+/// of the height, the next byte is the type key, and the rest is hash.
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct IdKey([u8; IdKey::LEN]);
 
-const HEIGHT_OFFSET: usize = 0;
-const TYPE_OFFSET: usize = 8;
-const HASH_OFFSET: usize = 9;
+const TYPE_OFFSET: usize = size_of::<Height>();
+const HASH_OFFSET: usize = TYPE_OFFSET + size_of::<TypeKey>();
 
 impl Debug for IdKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
@@ -254,20 +253,20 @@ impl Debug for IdKey {
 }
 
 impl IdKey {
+    const LEN: usize = size_of::<Height>() + size_of::<TypeKey>() + CryptoHash::LEN;
+
     fn new(height: Height, type_key: TypeKey, hash: &CryptoHash) -> Self {
-        let hash_bytes = hash.as_ref();
-        let len = hash_bytes.len() + 8 + 1;
-        let mut bytes: Vec<u8> = vec![0; len];
-        bytes[HEIGHT_OFFSET..TYPE_OFFSET].copy_from_slice(&u64::to_be_bytes(height.get()));
+        let mut bytes = [0; Self::LEN];
+        bytes[..TYPE_OFFSET].copy_from_slice(&u64::to_be_bytes(height.get()));
         bytes[TYPE_OFFSET] = type_key.into();
-        bytes[HASH_OFFSET..].copy_from_slice(hash_bytes);
+        bytes[HASH_OFFSET..].copy_from_slice(&hash.0);
 
         Self(bytes)
     }
 
     fn height(&self) -> Height {
         let mut bytes = [0; 8];
-        bytes.copy_from_slice(&self.0[HEIGHT_OFFSET..TYPE_OFFSET]);
+        bytes.copy_from_slice(&self.0[..TYPE_OFFSET]);
         Height::from(u64::from_be_bytes(bytes))
     }
 
@@ -275,19 +274,16 @@ impl IdKey {
         TypeKey::try_from(self.0[TYPE_OFFSET])
     }
 
-    fn hash(&self) -> Result<CryptoHash, String> {
-        let bytes = &self.0[HASH_OFFSET..];
-        bytes
-            .try_into()
-            .map(CryptoHash)
-            .map_err(|_| format!("Invalid hash length {} in IdKey", bytes.len()))
+    fn hash(&self) -> CryptoHash {
+        let mut bytes = [0; CryptoHash::LEN];
+        bytes.copy_from_slice(&self.0[HASH_OFFSET..]);
+        CryptoHash(bytes)
     }
 
-    fn with_type_key(&self, type_key: TypeKey) -> Self {
-        let mut copy = self.clone();
-        copy.0[TYPE_OFFSET] = type_key.into();
+    fn with_type_key(mut self, type_key: TypeKey) -> Self {
+        self.0[TYPE_OFFSET] = type_key.into();
 
-        copy
+        self
     }
 }
 
@@ -297,9 +293,17 @@ impl AsRef<[u8]> for IdKey {
     }
 }
 
-impl From<&[u8]> for IdKey {
-    fn from(bytes: &[u8]) -> IdKey {
-        IdKey(bytes.to_vec())
+impl TryFrom<&[u8]> for IdKey {
+    type Error = String;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+        bytes.try_into().map(IdKey).map_err(|_| {
+            format!(
+                "Invalid IdKey length {}, expected {}",
+                bytes.len(),
+                IdKey::LEN
+            )
+        })
     }
 }
 
@@ -543,7 +547,9 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
             min_key,
             max_key,
             move |tx: &RoTransaction<'_>, key: &[u8]| {
-                Artifact::load_as::<Message>(&IdKey::from(key), db_env.clone(), artifacts, tx, &log)
+                let id_key = log_err!(IdKey::try_from(key), log, "iterate IdKey::try_from")
+                    .ok_or(lmdb::Error::Panic)?;
+                Artifact::load_as::<Message>(&id_key, db_env.clone(), artifacts, tx, &log)
             },
             self.log.clone(),
         ))
@@ -645,11 +651,18 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
                     if HeightKey::from(key) >= height_key {
                         break;
                     }
-                    artifact_ids.push(ArtifactKey {
-                        type_key,
-                        height_key: HeightKey::from(key),
-                        id_key: IdKey::from(id),
-                    });
+                    // A malformed entry is purged too, but left out of the returned keys.
+                    if let Some(id_key) = log_err!(
+                        IdKey::try_from(id),
+                        self.log,
+                        "tx_purge_index_below IdKey::try_from"
+                    ) {
+                        artifact_ids.push(ArtifactKey {
+                            type_key,
+                            height_key: HeightKey::from(key),
+                            id_key,
+                        });
+                    }
                     cursor.del(WriteFlags::empty())?;
                 }
             }
@@ -691,7 +704,13 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
         let height = Height::from(height_key);
 
         while let Some((key, _)) = cursor.iter().next().transpose()? {
-            if IdKey::from(key).height() >= height {
+            // A malformed key is purged, whatever its height.
+            let id_key = log_err!(
+                IdKey::try_from(key),
+                self.log,
+                "tx_purge_below IdKey::try_from"
+            );
+            if id_key.is_some_and(|id_key| id_key.height() >= height) {
                 break;
             }
             cursor.del(WriteFlags::empty())?;
@@ -965,7 +984,7 @@ impl From<&ConsensusMessageId> for ArtifactKey {
 impl TryFrom<ArtifactKey> for ConsensusMessageId {
     type Error = String;
     fn try_from(key: ArtifactKey) -> Result<Self, Self::Error> {
-        let h = key.id_key.hash()?;
+        let h = key.id_key.hash();
         let hash = match key.type_key {
             TypeKey::RandomBeacon => ConsensusMessageHash::RandomBeacon(h.into()),
             TypeKey::Finalization => ConsensusMessageHash::Finalization(h.into()),
@@ -1402,7 +1421,7 @@ impl HasTypeKey for CertificationShare {
 impl TryFrom<ArtifactKey> for CertificationMessageId {
     type Error = String;
     fn try_from(key: ArtifactKey) -> Result<Self, Self::Error> {
-        let h = key.id_key.hash()?;
+        let h = key.id_key.hash();
         let hash = match key.type_key {
             TypeKey::Certification => CertificationMessageHash::Certification(h.into()),
             TypeKey::CertificationShare => CertificationMessageHash::CertificationShare(h.into()),
@@ -2232,7 +2251,7 @@ mod tests {
         assert_eq!(Height::from(height_key), height, "height does not match");
         assert_eq!(id_key.height(), height, "Height of IdKey does not match");
         assert_eq!(
-            &id_key.hash().unwrap(),
+            &id_key.hash(),
             hash.digest(),
             "Hash of IdKey does not match"
         );
@@ -2243,32 +2262,24 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_key_with_hash_of_wrong_length_fails() {
-        let height = Height::from(10);
-        for type_key in [TypeKey::RandomBeacon, TypeKey::Certification] {
-            let valid_key = IdKey::new(height, type_key, &CryptoHash::for_test());
-            for len in [0, CryptoHash::LEN - 1, CryptoHash::LEN + 1] {
-                let mut bytes = valid_key.as_ref()[..HASH_OFFSET].to_vec();
-                bytes.extend(vec![7; len]);
-                let id_key = IdKey::from(bytes.as_slice());
-                let expected_error = format!("Invalid hash length {len} in IdKey");
+    fn test_decode_key_of_wrong_length_fails() {
+        let valid_key = IdKey::new(
+            Height::from(10),
+            TypeKey::RandomBeacon,
+            &CryptoHash::for_test(),
+        );
+        assert_eq!(IdKey::try_from(valid_key.as_ref()), Ok(valid_key));
 
-                assert_eq!(id_key.hash(), Err(expected_error.clone()));
-                let artifact_key = ArtifactKey {
-                    type_key,
-                    height_key: HeightKey::from(height),
-                    id_key,
-                };
-                let error = match type_key {
-                    TypeKey::Certification => CertificationMessageId::try_from(artifact_key)
-                        .map(|_| ())
-                        .unwrap_err(),
-                    _ => ConsensusMessageId::try_from(artifact_key)
-                        .map(|_| ())
-                        .unwrap_err(),
-                };
-                assert_eq!(error, expected_error);
-            }
+        for len in [0, IdKey::LEN - 1, IdKey::LEN + 1] {
+            let mut bytes = valid_key.as_ref().to_vec();
+            bytes.resize(len, 7);
+            assert_eq!(
+                IdKey::try_from(bytes.as_slice()),
+                Err(format!(
+                    "Invalid IdKey length {len}, expected {}",
+                    IdKey::LEN
+                ))
+            );
         }
     }
 
@@ -2705,6 +2716,52 @@ mod tests {
         });
     }
 
+    #[test]
+    fn test_purge_below_removes_malformed_keys() {
+        run_persistent_pool_test("test_purge_below_removes_malformed_keys", |config, log| {
+            const MALFORMED_HEIGHT: Height = Height::new(2);
+            const PURGE_HEIGHT: Height = Height::new(5);
+            const MAX_HEIGHT: Height = Height::new(10);
+            let mut pool = PersistentHeightIndexedPool::new_consensus_pool(
+                config, /*read_only=*/ false, log,
+            );
+            pool.mutate(random_beacon_ops(1..=MAX_HEIGHT.get()));
+
+            // Add a key one byte too short, below the purge height, to both the artifacts
+            // database and the random beacon index.
+            let valid_key = IdKey::new(
+                MALFORMED_HEIGHT,
+                TypeKey::RandomBeacon,
+                &CryptoHash::for_test(),
+            );
+            let malformed_key = &valid_key.as_ref()[..IdKey::LEN - 1];
+            {
+                let mut tx = pool.db_env.begin_rw_txn().unwrap();
+                tx.put(pool.artifacts, &malformed_key, b"", WriteFlags::empty())
+                    .unwrap();
+                tx.put(
+                    pool.get_index_db(&TypeKey::RandomBeacon),
+                    &HeightKey::from(MALFORMED_HEIGHT),
+                    &malformed_key,
+                    WriteFlags::NO_DUP_DATA,
+                )
+                .unwrap();
+                tx.commit().unwrap();
+            }
+
+            let mut purge_ops = PoolSectionOps::new();
+            purge_ops.purge_below(PURGE_HEIGHT);
+            pool.mutate(purge_ops);
+
+            assert_eq!(
+                pool.random_beacon().height_range(),
+                Some(HeightRange::new(PURGE_HEIGHT, MAX_HEIGHT))
+            );
+            // Fails if a malformed key is left in either database.
+            assert_consistency(&pool);
+        });
+    }
+
     fn assert_count_consistency_<T>(pool: &dyn HeightIndexedPool<T>) {
         assert_eq!(pool.size(), pool.get_all().count());
     }
@@ -2739,7 +2796,7 @@ mod tests {
                     .iter()
                     .map(|res| {
                         let (_, id) = res.unwrap();
-                        IdKey::from(id)
+                        IdKey::try_from(id).unwrap()
                     })
                     .collect::<Vec<_>>()
             })
@@ -2752,7 +2809,7 @@ mod tests {
                 .iter()
                 .map(|res| {
                     let (_, id_key) = res.unwrap();
-                    IdKey::from(id_key)
+                    IdKey::try_from(id_key).unwrap()
                 })
                 .collect::<Vec<_>>()
         };
@@ -2769,7 +2826,7 @@ mod tests {
                 .iter()
                 .map(|res| {
                     let (id, _) = res.unwrap();
-                    IdKey::from(id)
+                    IdKey::try_from(id).unwrap()
                 })
                 .collect::<Vec<_>>()
         };
