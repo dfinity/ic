@@ -211,6 +211,11 @@ async fn build_consent_info(
             validate_symbol(&ckerc20_token.ckerc20_token_symbol)?;
             let destination = validate_destination(&args.recipient)?;
             let _: Erc20Value = validate_amount(&args.amount)?;
+            if args.amount.0.is_zero() {
+                return Err(Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
+                    description: "The amount must be greater than zero.".to_string(),
+                }));
+            }
             let decimals = ckerc20_decimals(ckerc20_token.ckerc20_ledger_id).await?;
             build_withdraw_erc20_message(
                 &args,

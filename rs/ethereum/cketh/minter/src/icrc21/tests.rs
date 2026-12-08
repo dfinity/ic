@@ -724,6 +724,21 @@ async fn test_ckerc20_decimals_are_cached_after_a_successful_lookup() {
     assert_eq!(lookups.get(), 2);
 }
 
+#[tokio::test]
+async fn test_withdraw_erc20_zero_amount_is_rejected() {
+    let req = make_request(
+        "withdraw_erc20",
+        Encode!(&withdraw_erc20_arg(0)).unwrap(),
+        None,
+    );
+    assert_eq!(
+        expect_unsupported_canister_call(
+            consent_info_without_ledger_call(req, &mainnet_config()).await
+        ),
+        "The amount must be greater than zero."
+    );
+}
+
 #[test]
 fn test_ckerc20_symbols_in_use_can_be_displayed() {
     for symbol in [
