@@ -1349,10 +1349,6 @@ crate.spec(
     version = "^0.25.0",
 )
 crate.spec(
-    package = "rolling-file",
-    version = "^0.2.0",
-)
-crate.spec(
     default_features = False,
     features = [
         "encoding",

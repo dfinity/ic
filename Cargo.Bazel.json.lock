@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "3693a6682dd3a73a8d6b7f6522d7bf30a050714b9e85850c3eda6e75eab7e114",
+  "checksum": "2d0fb77c3b748d0eaeee889448b144ec9349f6ff5e2cab42658da0fcb5801916",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16984,10 +16984,6 @@
           {
             "id": "rocksdb 0.25.0",
             "target": "rocksdb"
-          },
-          {
-            "id": "rolling-file 0.2.0",
-            "target": "rolling_file"
           },
           {
             "id": "rsa 0.10.0",
@@ -45991,41 +45987,6 @@
       ],
       "version": "0.25.0"
     },
-    "rolling-file 0.2.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "chrono 0.4.45",
-            "target": "chrono"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "rolling_file",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "rolling-file",
-      "package_url": "https://github.com/Axcient/rolling-file-rs",
-      "repository": {
-        "Http": {
-          "sha256": "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906",
-          "url": "https://static.crates.io/crates/rolling-file/0.2.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "rolling_file",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.0"
-    },
     "rsa 0.10.0": {
       "common_attrs": {
         "crate_features": [
@@ -65479,7 +65440,6 @@
     "ripemd 0.2.0",
     "rlp 0.6.1",
     "rocksdb 0.25.0",
-    "rolling-file 0.2.0",
     "rsa 0.10.0",
     "rstest 0.28.0",
     "rusb 0.9.4",
