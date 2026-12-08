@@ -646,9 +646,9 @@ mod test {
         "};
         assert_eq!(
             rules_error(rules),
-            "unknown variant `blah`, expected one of unknown, query_v2, query_v3, call, call_v2, \
-             call_v3, sync_call, call_v4, read_state_v2, read_state_v3, read_state_subnet_v2, \
-             read_state_subnet_v3 at line 2, column 19"
+            "unknown variant `blah`, expected one of `unknown`, `query_v2`, `query_v3`, `call`, \
+             `call_v2`, `call_v3`, `sync_call`, `call_v4`, `read_state_v2`, `read_state_v3`, \
+             `read_state_subnet_v2`, `read_state_subnet_v3` at line 2, column 19"
         );
 
         // Backwards compatibility for call_v2 (call) and call_v3 (sync_call)

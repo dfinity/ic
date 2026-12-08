@@ -5340,9 +5340,9 @@ dependencies = [
 
 [[package]]
 name = "granit-parser"
-version = "2.2.0"
+version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+checksum = "a5881e6505660c4aed7f51996c1de13aa09c1e9a61a09ab30132ed870bb26368"
 dependencies = [
  "arraydeque",
  "smallvec",
@@ -9154,7 +9154,6 @@ dependencies = [
  "ic-types",
  "prost",
  "serde",
- "tempfile",
  "tokio",
  "url",
 ]
@@ -14573,6 +14572,7 @@ dependencies = [
  "ic-config",
  "ic-cup-explorer",
  "ic-interfaces-registry",
+ "ic-limits",
  "ic-metrics",
  "ic-protobuf",
  "ic-recovery",
@@ -14596,6 +14596,31 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "ic-subnet-merging-canister"
+version = "0.9.0"
+dependencies = [
+ "async-trait",
+ "candid",
+ "candid_parser",
+ "ic-base-types",
+ "ic-cdk",
+ "ic-dummy-getrandom-for-wasm",
+ "ic-nns-constants",
+ "ic-protobuf",
+ "ic-registry-keys",
+ "ic-registry-transport",
+ "ic-stable-structures 0.7.2",
+ "ic-state-manifest",
+ "ic-test-utilities-consensus",
+ "ic-types",
+ "ic-verify-bls-signature",
+ "pocket-ic",
+ "prost",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]
@@ -15962,6 +15987,7 @@ dependencies = [
  "ic-nns-test-utils",
  "ic-protobuf",
  "ic-recovery",
+ "ic-registry-client-helpers",
  "ic-registry-routing-table",
  "ic-registry-subnet-features",
  "ic-registry-subnet-type",
@@ -17872,7 +17898,10 @@ dependencies = [
  "ic-recovery",
  "ic-registry-client-helpers",
  "ic-registry-subnet-type",
+ "ic-state-manifest",
+ "ic-state-tool",
  "ic-subnet-merging",
+ "ic-subnet-merging-canister",
  "ic-subnet-tools",
  "ic-system-test-driver",
  "ic-types",
@@ -22211,9 +22240,9 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "2.2.0"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+checksum = "cc57e92db721674b093ae5f4381b58270e51703cb03c967c9b9cbb3a3195fe58"
 dependencies = [
  "annotate-snippets",
  "base64 0.23.1",

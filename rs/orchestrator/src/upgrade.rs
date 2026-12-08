@@ -8,6 +8,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use guest_upgrade_server::DiskEncryptionKeyExchangeServerAgent;
+use ic_config::{Config, ConfigSource};
 use ic_consensus_cup_utils::get_master_public_keys;
 use ic_http_utils::file_downloader::FileDownloader;
 use ic_image_upgrader::{
@@ -29,7 +30,7 @@ use std::{
     collections::BTreeMap,
     ffi::{CString, OsString},
     os::unix::ffi::OsStrExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
@@ -492,10 +493,20 @@ impl Upgrade {
     async fn remove_state(&self) -> OrchestratorResult<()> {
         // Reset the key changed errors counter to not raise alerts in other subnets
         self.metrics.master_public_key_changed_errors.reset();
+        let tmpdir = tempfile::Builder::new()
+            .prefix("ic_config")
+            .tempdir()
+            .map_err(|err| {
+                OrchestratorError::IoError("Couldn't create a temporary directory".into(), err)
+            })?;
+        let replica_config = Config::load_with_tmpdir(
+            ConfigSource::File(self.replica_config_file.clone()),
+            tmpdir.path().to_path_buf(),
+        );
         remove_node_state(
-            self.replica_config_file.clone(),
-            self.cup_provider.get_cup_path(),
-            self.orchestrator_data_directory.clone(),
+            &replica_config,
+            &self.cup_provider.get_cup_path(),
+            &self.orchestrator_data_directory,
         )
         .map_err(OrchestratorError::UpgradeError)?;
         info!(self.logger, "Subnet state removed");
@@ -872,105 +883,72 @@ async fn sync_and_trim_fs(logger: &ReplicaLogger) -> Result<(), String> {
     }
 }
 
+/// Deletes everything inside `dir` except entries for which `except` returns true.
+/// The directory itself is kept.
+fn remove_dir_contents_except(
+    dir: &Path,
+    mut except: impl FnMut(&Path) -> bool,
+) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir)
+        .map_err(|err| format!("Couldn't read the directory {dir:?}: {err:?}"))?
+    {
+        let entry = entry.map_err(|err| format!("Couldn't read an entry of {dir:?}: {err:?}"))?;
+        let path = entry.path();
+        if except(&path) {
+            continue;
+        }
+        let file_type = entry
+            .file_type()
+            .map_err(|err| format!("Couldn't get the file type of {path:?}: {err:?}"))?;
+        if file_type.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        }
+        .map_err(|err| format!("Couldn't delete {path:?}: {err:?}"))?;
+    }
+    Ok(())
+}
+
+/// Deletes everything inside `dir`.
+/// The directory itself is kept.
+fn remove_dir_contents(dir: &Path) -> Result<(), String> {
+    remove_dir_contents_except(dir, |_| false)
+}
+
 /// Deletes the subnet state consisting of the consensus pool, execution state,
 /// the local CUP and the persisted error metric of threshold key changes.
 fn remove_node_state(
-    replica_config_file: PathBuf,
-    cup_path: PathBuf,
-    orchestrator_data_directory: PathBuf,
+    config: &Config,
+    cup_path: &Path,
+    orchestrator_data_directory: &Path,
 ) -> Result<(), String> {
-    use ic_config::{Config, ConfigSource};
-    use std::fs::{remove_dir_all, remove_file};
-    let tmpdir = tempfile::Builder::new()
-        .prefix("ic_config")
-        .tempdir()
-        .map_err(|err| format!("Couldn't create a temporary directory: {err:?}"))?;
-    let config = Config::load_with_tmpdir(
-        ConfigSource::File(replica_config_file),
-        tmpdir.path().to_path_buf(),
-    );
-
-    let consensus_pool_path = config.artifact_pool.consensus_pool_path;
-    remove_dir_all(&consensus_pool_path).map_err(|err| {
-        format!("Couldn't delete the consensus pool at {consensus_pool_path:?}: {err:?}")
-    })?;
+    let consensus_pool_path = &config.artifact_pool.consensus_pool_path;
+    // Do not call `remove_dir_all(consensus_pool_path)` to stay idempotent: in case a previous
+    // iteration of the loop managed to delete the consensus pool but not the state,
+    // `remove_dir_all` would attempt to delete a directory that does not exist and return an error.
+    // Instead, we delete the *contents* of the directory.
+    remove_dir_contents(consensus_pool_path)?;
 
     let state_path = config.state_manager.state_root();
+    let page_deltas = state_path.join(config.state_manager.page_deltas_dirname());
+    // Do not call `remove_dir_all(state_path)` for the same reason.
+    // Do not call `remove_dir_contents(state_path)` either, because deleting the `page_deltas`
+    // directory results in a SELinux issue: upon deletion of a directory/file, its SELinux class is
+    // not persisted if it's recreated. Upon re-creation, the SELinux rights of the creator are
+    // applied, not the "old" ones. Deleting the page_deltas directory would thus remove the sandbox
+    // capacity to do IO in the page delta files.
+    remove_dir_contents_except(&state_path, |path| path == page_deltas)?;
+    remove_dir_contents(&page_deltas)?;
 
-    // We have to explicitly delete child sub-directories and files from the state_root,
-    // instead of calling remove_dir_all(state_path) because
-    // deleting the "page_deltas" directory results in a SELinux issue: upon deletion of
-    // a directory/file, its SELinux class is not persisted if it's recreated. Upon
-    // re-creation, the SELinux rights of the creator are applied, not the "old" ones.
-    // Deleting the page_deltas directory would thus remove the sandbox capacity to
-    // do IO in the page delta files.
-    for entry in std::fs::read_dir(state_path.as_path()).map_err(|err| {
-        format!(
-            "Error iterating through dir {:?}, because {:?}",
-            state_path.as_path(),
-            err
-        )
-    })? {
-        let en = entry
-            .as_ref()
-            .expect("Getting reference of dir entry failed.");
-        // If this isn't the page deltas directory, it's safe to delete.
-        if en
-            .file_name()
-            .into_string()
-            .expect("Converting file name to string failed.")
-            != config.state_manager.page_deltas_dirname()
-        {
-            if en
-                .file_type()
-                .expect("IO error fetching file type.")
-                .is_dir()
-            {
-                remove_dir_all(en.path())
-            } else {
-                std::fs::remove_file(en.path())
-            }
-            .map_err(|err| {
-                format!(
-                    "Couldn't delete the path {:?}, because {:?}",
-                    en.path(),
-                    err
-                )
-            })?;
-        } else {
-            // Look into the page_deltas/ directory and delete any possible leftover files.
-            for entry in std::fs::read_dir(
-                state_path
-                    .as_path()
-                    .join(config.state_manager.page_deltas_dirname()),
-            )
-            .map_err(|err| {
-                format!(
-                    "Error iterating through dir {:?}, because {:?}",
-                    state_path.as_path(),
-                    err
-                )
-            })? {
-                std::fs::remove_file(entry.expect("Error getting file under page_delta/.").path())
-                    .map_err(|err| {
-                        format!(
-                            "Couldn't delete the file {:?}, because {:?}",
-                            en.path(),
-                            err
-                        )
-                    })?;
-            }
-        }
-    }
-
-    remove_file(&cup_path)
+    std::fs::remove_file(cup_path)
         .map_err(|err| format!("Couldn't delete the CUP at {cup_path:?}: {err:?}"))?;
 
     let key_changed_metric = orchestrator_data_directory.join(KEY_CHANGES_FILENAME);
     if key_changed_metric.try_exists().map_err(|err| {
         format!("Failed to check if {key_changed_metric:?} exists, because {err:?}")
     })? {
-        remove_file(&key_changed_metric).map_err(|err| {
+        std::fs::remove_file(&key_changed_metric).map_err(|err| {
             format!("Couldn't delete the key changes metric at {key_changed_metric:?}: {err:?}")
         })?;
     }
@@ -4335,5 +4313,146 @@ mod tests {
             subnet_id,
             version
         ))
+    }
+
+    /// Creates a file at `path`, along with any missing parent directories.
+    fn create_file(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"content").unwrap();
+    }
+
+    /// Returns the sorted names of the entries directly inside `dir`.
+    fn dir_entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn remove_dir_contents_except_keeps_only_excepted_entries() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        create_file(&dir.join("file"));
+        create_file(&dir.join("nested/dir/file"));
+        create_file(&dir.join("kept_file"));
+        create_file(&dir.join("kept_dir/file"));
+
+        remove_dir_contents_except(&dir, |path| {
+            path == dir.join("kept_file") || path == dir.join("kept_dir")
+        })
+        .unwrap();
+
+        assert_eq!(dir_entry_names(&dir), ["kept_dir", "kept_file"]);
+        assert_eq!(dir_entry_names(&dir.join("kept_dir")), ["file"]);
+    }
+
+    #[test]
+    fn remove_dir_contents_keeps_the_directory_and_can_be_repeated() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        create_file(&dir.join("file"));
+        create_file(&dir.join("nested/file"));
+
+        for _ in 0..2 {
+            remove_dir_contents(&dir).unwrap();
+            assert!(dir.exists());
+            assert_eq!(dir_entry_names(&dir), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn remove_dir_contents_fails_on_missing_directory() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("missing");
+
+        assert!(!dir.exists());
+        assert!(remove_dir_contents(&dir).is_err());
+    }
+
+    #[test]
+    fn remove_dir_contents_fails_if_path_is_not_a_directory() {
+        let tmp = tempdir().unwrap();
+        let file = tmp.path().join("file");
+        create_file(&file);
+
+        assert!(remove_dir_contents(&file).is_err());
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn remove_node_state_deletes_the_subnet_state() {
+        let (config, tmp) = Config::temp_config();
+        let consensus_pool = &config.artifact_pool.consensus_pool_path;
+        let state_root = config.state_manager.state_root();
+        let page_deltas = state_root.join(config.state_manager.page_deltas_dirname());
+        let cup_path = tmp.path().join("cup.pb");
+        let key_changes_metric = tmp.path().join(KEY_CHANGES_FILENAME);
+        let other_orchestrator_file = tmp.path().join("other_file");
+        for file in [
+            &consensus_pool.join("replica_version"),
+            &consensus_pool.join("consensus/data.mdb"),
+            &state_root.join("states_metadata.pbuf"),
+            &state_root.join("checkpoints/0000000000000064/system_metadata.pbuf"),
+            &page_deltas.join("page_delta_file"),
+            &cup_path,
+            &key_changes_metric,
+            &other_orchestrator_file,
+        ] {
+            create_file(file);
+        }
+
+        remove_node_state(&config, &cup_path, tmp.path()).unwrap();
+
+        assert!(consensus_pool.exists());
+        assert_eq!(dir_entry_names(consensus_pool), Vec::<String>::new());
+        assert!(state_root.exists());
+        assert_eq!(
+            dir_entry_names(&state_root),
+            [config.state_manager.page_deltas_dirname()]
+        );
+        assert_eq!(dir_entry_names(&page_deltas), Vec::<String>::new());
+        assert!(!cup_path.exists());
+        assert!(!key_changes_metric.exists());
+        assert!(other_orchestrator_file.exists());
+    }
+
+    #[test]
+    fn remove_node_state_can_be_retried_after_failing_halfway() {
+        let (config, tmp) = Config::temp_config();
+        let state_root = config.state_manager.state_root();
+        let page_deltas = state_root.join(config.state_manager.page_deltas_dirname());
+        let cup_path = tmp.path().join("cup.pb");
+        for file in [
+            &config
+                .artifact_pool
+                .consensus_pool_path
+                .join("replica_version"),
+            &state_root.join("states_metadata.pbuf"),
+            &cup_path,
+        ] {
+            create_file(file);
+        }
+
+        // With `page_deltas` being a file rather than a directory, emptying it fails. That step
+        // comes after emptying the consensus pool and the rest of the state, and before deleting
+        // the CUP.
+        create_file(&page_deltas);
+        let err = remove_node_state(&config, &cup_path, tmp.path()).unwrap_err();
+        assert!(err.contains("Couldn't read the directory"), "{err}");
+        assert!(cup_path.exists());
+
+        // Retrying succeeds
+        std::fs::remove_file(&page_deltas).unwrap();
+        std::fs::create_dir(&page_deltas).unwrap();
+        remove_node_state(&config, &cup_path, tmp.path()).unwrap();
+        assert!(!cup_path.exists());
+
+        // Retrying again fails because the CUP is gone. The upgrade loop should only call this
+        // function if there is a local CUP.
+        let err = remove_node_state(&config, &cup_path, tmp.path()).unwrap_err();
+        assert!(err.contains("Couldn't delete the CUP"), "{err}");
     }
 }
