@@ -21,4 +21,10 @@ impl ReplicaConfig {
     pub fn guestos_version(&self) -> &ReplicaVersion {
         &self.platform_version.guestos_version
     }
+
+    /// True while a fast upgrade swapped the binaries but the node has not
+    /// yet rebooted into the target GuestOS.
+    pub fn needs_reboot(&self) -> bool {
+        self.guestos_version() != self.replica_version()
+    }
 }
