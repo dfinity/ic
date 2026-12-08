@@ -17,6 +17,7 @@ use ic_types::{
 };
 use ic_verify_bls_signature::verify_bls_signature;
 use prost::Message;
+use std::time::Duration;
 
 /// A BLS12-381 threshold public key, i.e. a compressed G2 point.
 pub(crate) type BlsPublicKey = [u8; 96];
@@ -240,8 +241,22 @@ pub(crate) fn merge(
         .map_err(|err| format!("failed to merge the manifests: {err}"))
 }
 
+/// The merged CUP is more than this long (6 minutes) after the time of the
+/// CUP the source subnet halted at.
+///
+/// The source subnet accepted ingress messages expiring up to
+/// `MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR` (5 minutes and 30
+/// seconds) past the time of that CUP, and the merged state does not remember
+/// which of them it executed. The blocks of the destination subnet following
+/// the merged CUP are no older than that CUP, so this delay (that bound plus
+/// some slack) makes every such message expired by the time the destination
+/// subnet, which hosts the canisters of the source subnet after the merge,
+/// could execute it again.
+pub(crate) const MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP: Duration = Duration::from_secs(360);
+
 /// Checks that `merged_cup` is above the CUPs of the source and destination
-/// subnets, in height and in time.
+/// subnets, in height and in time, and more than
+/// `MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP` after the CUP of the source subnet.
 pub(crate) fn check_merged_cup_above(
     merged_cup: &Cup,
     source_cup: &Cup,
@@ -255,13 +270,22 @@ pub(crate) fn check_merged_cup_above(
                 merged_cup.height, cup.height
             ));
         }
-        if merged_cup.time <= cup.time {
-            return Err(format!(
-                "the merged CUP is at time {}, not after the time {} of the CUP of the {label} \
-                 subnet",
-                merged_cup.time, cup.time
-            ));
-        }
+    }
+    if merged_cup.time <= destination_cup.time {
+        return Err(format!(
+            "the merged CUP is at time {}, not after the time {} of the CUP of the destination \
+             subnet",
+            merged_cup.time, destination_cup.time
+        ));
+    }
+    let min_delay = MIN_MERGED_CUP_DELAY_AFTER_SOURCE_CUP;
+    if u128::from(merged_cup.time) <= u128::from(source_cup.time) + min_delay.as_nanos() {
+        return Err(format!(
+            "the merged CUP is at time {}, not more than {min_delay:?} after the time {} of the \
+             CUP of the source subnet, so ingress messages to the source subnet might not have \
+             expired",
+            merged_cup.time, source_cup.time
+        ));
     }
     Ok(())
 }

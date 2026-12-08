@@ -535,7 +535,9 @@ impl Submission {
             merged_cup: CupInfo {
                 subnet_id: destination_subnet_id,
                 height: 2_100,
-                time_nanos: 30,
+                // 1 ns more than 6 minutes after the CUP of the source
+                // subnet, the earliest the merged CUP can be.
+                time_nanos: 360_000_000_011,
                 registry_version: merged_registry_version,
                 state_hash: manifest_hash(&merged_manifest).to_vec(),
             },
@@ -1242,6 +1244,35 @@ fn rejects_invalid_merges() {
                 ),
             ),
             "of the CUP of the source subnet",
+        ),
+        (
+            "a merged CUP exactly 6 minutes after the CUP of the source subnet",
+            valid.clone().with(
+                Artifact::SourceCup,
+                cup(
+                    &CupInfo {
+                        // Exactly 6 minutes before the merged CUP.
+                        time_nanos: 11,
+                        ..source_cup.clone()
+                    },
+                    Some(&keys.source),
+                ),
+            ),
+            "not more than 360s after the time 11 of the CUP of the source subnet",
+        ),
+        (
+            "a merged CUP not after the CUP of the destination subnet",
+            valid.clone().with(
+                Artifact::DestinationCup,
+                cup(
+                    &CupInfo {
+                        time_nanos: merged_cup.time_nanos,
+                        ..destination_cup.clone()
+                    },
+                    Some(&keys.destination),
+                ),
+            ),
+            "not after the time 360000000011 of the CUP of the destination subnet",
         ),
         (
             "a deletion registry version before the source subnet was deleted",
