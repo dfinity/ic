@@ -5929,7 +5929,7 @@ impl Governance {
         let subaccount = ledger::compute_neuron_staking_subaccount(controller, memo);
         match self.neuron_store.get_neuron_id_for_subaccount(subaccount) {
             Some(neuron_id) => {
-                self.refresh_neuron(neuron_id, subaccount, claim_or_refresh)
+                self.refresh_neuron(caller, neuron_id, subaccount, claim_or_refresh)
                     .await
             }
             None => {
@@ -5943,6 +5943,7 @@ impl Governance {
     /// of them was provided as argument.
     async fn refresh_neuron_by_id_or_subaccount(
         &mut self,
+        caller: &PrincipalId,
         id: NeuronIdOrSubaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
@@ -5961,13 +5962,15 @@ impl Governance {
                 (neuron_id, subaccount)
             }
         };
-        self.refresh_neuron(nid, subaccount, claim_or_refresh).await
+        self.refresh_neuron(caller, nid, subaccount, claim_or_refresh)
+            .await
     }
 
     /// Refreshes the stake of a given neuron by checking it's account.
     #[cfg_attr(feature = "tla", tla_update_method(REFRESH_NEURON_DESC.clone(), tla_snapshotter!()))]
     async fn refresh_neuron(
         &mut self,
+        caller: &PrincipalId,
         nid: NeuronId,
         subaccount: Subaccount,
         claim_or_refresh: &ClaimOrRefresh,
@@ -5990,6 +5993,11 @@ impl Governance {
         // lost: once they add up to the minimum stake, a later refresh adds
         // all of them to the neuron's stake.
         //
+        // The neuron's controller can refresh any increase. It may need to,
+        // e.g. before merging or disbursing the neuron: those only move the
+        // neuron's stake out of its account, and would leave an increase that
+        // has not been refreshed behind.
+        //
         // This check is made WITHOUT holding the neuron's lock. That is safe,
         // because it does not modify the neuron. If the balance it reads is
         // already out of date, returning early has the same effect as if this
@@ -6005,12 +6013,20 @@ impl Governance {
             read_neuron_account_balance_without_lock(&*self.ledger, account).await?;
         self.validate_neuron_stake_amount(unlocked_balance)?;
         let unlocked_balance_e8s = unlocked_balance.get_e8s();
-        let cached_neuron_stake_e8s =
-            self.with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)?;
-        let minimum_stake_increase_e8s = self.economics().neuron_minimum_stake_e8s;
+        let (cached_neuron_stake_e8s, is_caller_controller) = self.with_neuron(&nid, |neuron| {
+            (
+                neuron.cached_neuron_stake_e8s,
+                neuron.is_controlled_by(caller),
+            )
+        })?;
+        let minimum_balance_increase_e8s = if is_caller_controller {
+            1
+        } else {
+            self.economics().neuron_minimum_stake_e8s.max(1)
+        };
         let is_balance_lower = unlocked_balance_e8s < cached_neuron_stake_e8s;
-        let is_balance_increase_large_enough = unlocked_balance_e8s > cached_neuron_stake_e8s
-            && unlocked_balance_e8s - cached_neuron_stake_e8s >= minimum_stake_increase_e8s;
+        let is_balance_increase_large_enough = unlocked_balance_e8s
+            >= cached_neuron_stake_e8s.saturating_add(minimum_balance_increase_e8s);
         if !is_balance_lower && !is_balance_increase_large_enough {
             return Ok(nid);
         }
@@ -6298,7 +6314,7 @@ impl Governance {
                             "No neuron ID specified in the management request.",
                         )
                     })?;
-                    self.refresh_neuron_by_id_or_subaccount(id, claim_or_refresh)
+                    self.refresh_neuron_by_id_or_subaccount(caller, id, claim_or_refresh)
                         .await
                         .map(ManageNeuronResponse::claim_or_refresh_neuron_response)
                 }
