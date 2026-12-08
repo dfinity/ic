@@ -307,7 +307,11 @@ impl HostSevCertificateProviderImpl {
 mod tests {
     use super::*;
     use crate::firmware::MockSevHostFirmware;
-    use crate::testing::{MOCK_AMD_KEY_SERVER_URL, MOCK_CACHE_FILENAME};
+    use crate::testing::{
+        MOCK_AMD_KEY_SERVER_RESPONSE, MOCK_AMD_KEY_SERVER_URL, MOCK_CACHE_FILENAME,
+        mock_host_sev_certificate_provider,
+    };
+    use sev::certs::snp::{Certificate, Chain, Verifiable, ca};
     use std::fs;
     use tempfile::TempDir;
     use testing::{mock_chip_id, mock_sev_host_firmware, mock_snp_platform_status};
@@ -485,6 +489,73 @@ mod tests {
         let cached_data =
             fs::read(cache_dir.join(MOCK_CACHE_FILENAME)).expect("Could not read cached data");
         assert!(!cached_data.is_empty(), "Cached VCEK should not be empty");
+    }
+
+    /// Parses a certificate chain in the order `load_certificate_chain_pem` returns it: VCEK,
+    /// ASK, ARK.
+    fn parse_chain_pem(chain_pem: &str) -> Chain {
+        let pems = pem::parse_many(chain_pem).expect("Parsing PEMs failed");
+        let [vcek, ask, ark] = pems.as_slice() else {
+            panic!(
+                "Expected a VCEK, an ASK and an ARK, got {} PEMs",
+                pems.len()
+            );
+        };
+        let certificate =
+            |pem: &pem::Pem| Certificate::from_der(pem.contents()).expect("Invalid certificate");
+        Chain {
+            ca: ca::Chain {
+                ark: certificate(ark),
+                ask: certificate(ask),
+            },
+            vek: certificate(vcek),
+        }
+    }
+
+    // MOCK_AMD_KEY_SERVER_RESPONSE is a real VCEK from AMD's key server, so the chain built
+    // from it passes the checks that attestation verification runs: the ARK is self-signed,
+    // the ARK signs the ASK and the ASK signs the VCEK.
+    #[tokio::test]
+    async fn test_certificate_chain_with_real_vcek_verifies() {
+        let (mut provider, _cache_dir) = mock_host_sev_certificate_provider().unwrap();
+
+        let chain_pem = provider
+            .load_certificate_chain_pem()
+            .await
+            .expect("Failed to load certificate chain")
+            .expect("No certificate chain");
+
+        parse_chain_pem(&chain_pem)
+            .verify()
+            .expect("The real VCEK should verify against the built-in Milan chain");
+    }
+
+    #[test]
+    fn test_real_vcek_does_not_verify_with_wrong_signature_or_chain() {
+        let vcek = Certificate::from_der(MOCK_AMD_KEY_SERVER_RESPONSE).unwrap();
+
+        // The last byte of the DER encoding belongs to the ASK's signature over the VCEK.
+        let mut tampered_der = MOCK_AMD_KEY_SERVER_RESPONSE.to_vec();
+        *tampered_der.last_mut().unwrap() ^= 1;
+        let tampered_vcek = Certificate::from_der(&tampered_der).unwrap();
+
+        for (ca, vek, description) in [
+            (
+                ca::Chain::from(Generation::Milan),
+                tampered_vcek,
+                "tampered VCEK",
+            ),
+            (
+                ca::Chain::from(Generation::Genoa),
+                vcek,
+                "VCEK under the Genoa chain",
+            ),
+        ] {
+            assert!(
+                Chain { ca, vek }.verify().is_err(),
+                "Verification should fail for the {description}"
+            );
+        }
     }
 
     #[test]

@@ -1,25 +1,25 @@
 use crate::canister_http_spent::{
     deliver_canister_http_spent, refund_timed_out_canister_http_contexts,
 };
-use crate::message_routing::{CRITICAL_ERROR_INDUCT_RESPONSE_FAILED, MessageRoutingMetrics};
+use crate::message_routing::{
+    CRITICAL_ERROR_INDUCT_RESPONSE_FAILED, MessageRoutingMetrics, RegistryReader,
+};
 use crate::routing::demux::Demux;
 use crate::routing::stream_builder::{
     StreamBuilder, generate_reject_responses_for_deleted_subnets,
 };
-use ic_interfaces::execution_environment::{
-    ExecutionRoundSummary, ExecutionRoundType, RegistryExecutionSettings, Scheduler,
-};
+use ic_interfaces::execution_environment::{ExecutionRoundSummary, ExecutionRoundType, Scheduler};
 use ic_interfaces::time_source::system_time_now;
 use ic_logger::{ReplicaLogger, error, fatal};
 use ic_query_stats::deliver_query_stats;
-use ic_replicated_state::{NetworkTopology, OwnSubnetInfo, ReplicatedState};
+use ic_replicated_state::ReplicatedState;
 use ic_types::batch::{Batch, BatchContent};
-use ic_types::{ExecutionRound, SubnetId};
-use std::sync::Arc;
+use ic_types::{ExecutionRound, RegistryVersion, SubnetId};
 
 #[cfg(test)]
 mod tests;
 
+const PHASE_READ_REGISTRY: &str = "read_registry";
 const PHASE_INDUCTION: &str = "induction";
 const PHASE_EXECUTION: &str = "execution";
 const PHASE_MESSAGE_ROUTING: &str = "message_routing";
@@ -28,19 +28,13 @@ const PHASE_TIME_OUT_MESSAGES: &str = "time_out_messages";
 const PHASE_SHED_MESSAGES: &str = "shed_messages";
 
 pub(crate) trait StateMachine: Send {
-    fn execute_round(
-        &self,
-        state: ReplicatedState,
-        batch: Batch,
-        network_topology: Arc<NetworkTopology>,
-        own_subnet_info: Arc<OwnSubnetInfo>,
-        registry_settings: &RegistryExecutionSettings,
-    ) -> ReplicatedState;
+    fn execute_round(&self, state: ReplicatedState, batch: Batch) -> ReplicatedState;
 }
 pub(crate) struct StateMachineImpl {
     scheduler: Box<dyn Scheduler<State = ReplicatedState>>,
     demux: Box<dyn Demux>,
     stream_builder: Box<dyn StreamBuilder>,
+    registry_reader: Box<dyn RegistryReader>,
     log: ReplicaLogger,
     metrics: MessageRoutingMetrics,
 }
@@ -50,6 +44,7 @@ impl StateMachineImpl {
         scheduler: Box<dyn Scheduler<State = ReplicatedState>>,
         demux: Box<dyn Demux>,
         stream_builder: Box<dyn StreamBuilder>,
+        registry_reader: Box<dyn RegistryReader>,
         log: ReplicaLogger,
         metrics: MessageRoutingMetrics,
     ) -> Self {
@@ -57,6 +52,7 @@ impl StateMachineImpl {
             scheduler,
             demux,
             stream_builder,
+            registry_reader,
             log,
             metrics,
         }
@@ -64,6 +60,9 @@ impl StateMachineImpl {
 
     /// Runs a special round during which the state is split (and no messages are
     /// inducted, executed or routed).
+    ///
+    /// The network topology and own subnet info are read from the registry a second
+    /// time, according to `new_subnet_id`.
     ///
     /// Retains the canisters mapped to `new_subnet_id` in the routing table.
     /// Validates that all other canisters are mapped to and will be retained by
@@ -74,10 +73,19 @@ impl StateMachineImpl {
     /// original `own_subnet_id`).
     fn online_split(
         &self,
-        state: ReplicatedState,
+        mut state: ReplicatedState,
         new_subnet_id: SubnetId,
         other_subnet_id: SubnetId,
+        registry_version: RegistryVersion,
     ) -> ReplicatedState {
+        // The registry was just read with the old subnet ID. Re-read it with the
+        // new subnet ID, and re-apply the network topology and own subnet info.
+        let (network_topology, own_subnet_info, _) = self
+            .registry_reader
+            .read_registry(registry_version, new_subnet_id);
+        state.metadata.network_topology = network_topology;
+        state.metadata.own_subnet_info = own_subnet_info;
+
         let old_subnet_id = state.metadata.own_subnet_id;
         state
             .online_split(new_subnet_id, other_subnet_id)
@@ -91,14 +99,14 @@ impl StateMachineImpl {
 }
 
 impl StateMachine for StateMachineImpl {
-    fn execute_round(
-        &self,
-        mut state: ReplicatedState,
-        batch: Batch,
-        network_topology: Arc<NetworkTopology>,
-        own_subnet_info: Arc<OwnSubnetInfo>,
-        registry_settings: &RegistryExecutionSettings,
-    ) -> ReplicatedState {
+    fn execute_round(&self, mut state: ReplicatedState, batch: Batch) -> ReplicatedState {
+        let read_registry_timer = self.metrics.start_phase_timer(PHASE_READ_REGISTRY);
+        let registry_version = batch.registry_version;
+        let (network_topology, own_subnet_info, registry_settings) = self
+            .registry_reader
+            .read_registry(registry_version, state.metadata.own_subnet_id);
+        read_registry_timer.observe_duration();
+
         let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
 
         if batch.time > state.metadata.batch_time {
@@ -150,7 +158,7 @@ impl StateMachine for StateMachineImpl {
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(state, new_subnet_id, other_subnet_id);
+                return self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
@@ -254,7 +262,7 @@ impl StateMachine for StateMachineImpl {
             current_round,
             round_summary,
             execution_round_type,
-            registry_settings,
+            &registry_settings,
         );
         if !state_after_execution.consensus_queue.is_empty() {
             fatal!(

@@ -22,7 +22,7 @@ ic-crypto-sha2 = { path = "../../../../sha2" }
 ic-types = { path = "../../../../../types/types" }
 k256 = { workspace = true }
 p256 = { workspace = true }
-paste = { workspace = true }
+pastey = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }

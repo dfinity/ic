@@ -15,7 +15,7 @@ ic_bls12_381 = { workspace = true }
 itertools = { workspace = true }
 pairing = { workspace = true }
 parking_lot = { workspace = true }
-paste = { workspace = true }
+pastey = { workspace = true }
 rand = { workspace = true }
 sha2_0_10 = { workspace = true }
 subtle = { workspace = true }
