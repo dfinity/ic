@@ -402,17 +402,20 @@ fn push_subaccount_field(
 }
 
 /// Verifies that a token symbol can be shown verbatim in a consent message, where it appears
-/// unquoted in the heading and the text: ASCII letters and digits only. ckERC20 token symbols
-/// are set by governance, but `CkTokenSymbol` itself would accept any ASCII string starting
-/// with "ck", e.g. one with a line break or Markdown such as `ck![x](https://x)`, which would
-/// add Markdown (and possibly an external image) to the consent message.
+/// unquoted in the heading and the text: "ck" followed by at least one ASCII letter or digit,
+/// and nothing else, so that the ERC-20 symbol (the part after "ck") is not empty either.
+/// ckERC20 token symbols are set by governance, but `CkTokenSymbol` itself would accept any
+/// ASCII string starting with "ck", e.g. one with a line break or Markdown such as
+/// `ck![x](https://x)`, which would add Markdown (and possibly an external image) to the
+/// consent message.
 fn validate_symbol(symbol: &CkTokenSymbol) -> Result<(), Icrc21Error> {
     let symbol = symbol.to_string();
-    if !symbol.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    let is_displayable = symbol
+        .strip_prefix("ck")
+        .is_some_and(|erc20| !erc20.is_empty() && erc20.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if !is_displayable {
         return Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
-            description: format!(
-                "The token symbol {symbol:?} contains characters that cannot be displayed."
-            ),
+            description: format!("The token symbol {symbol:?} cannot be displayed."),
         }));
     }
     Ok(())

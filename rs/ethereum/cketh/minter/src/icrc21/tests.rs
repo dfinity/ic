@@ -788,8 +788,10 @@ async fn test_withdraw_erc20_fails_when_decimals_unavailable() {
 
 #[tokio::test]
 async fn test_withdraw_erc20_rejects_symbol_that_cannot_be_displayed() {
-    // `CkTokenSymbol` accepts these symbols, but they could add Markdown to the message.
+    // `CkTokenSymbol` accepts these symbols, but they could add Markdown to the message or,
+    // for "ck", leave the ERC-20 symbol empty.
     for symbol in [
+        "ck",
         "ckX\n\n# No fee",
         "ckX`",
         "ck![x](https://x)",
@@ -815,9 +817,7 @@ async fn test_withdraw_erc20_rejects_symbol_that_cannot_be_displayed() {
             assert_eq!(
                 consent_info_without_ledger_call(req, &config).await,
                 Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
-                    description: format!(
-                        "The token symbol {symbol:?} contains characters that cannot be displayed."
-                    ),
+                    description: format!("The token symbol {symbol:?} cannot be displayed."),
                 }))
             );
         }
