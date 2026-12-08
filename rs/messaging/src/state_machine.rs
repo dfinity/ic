@@ -20,6 +20,9 @@ use ic_types::{ExecutionRound, RegistryVersion, SubnetId};
 mod tests;
 
 const PHASE_READ_REGISTRY: &str = "read_registry";
+const PHASE_TIME_AND_CANISTER_RANGES: &str = "time_and_canister_ranges";
+const PHASE_ONLINE_SPLIT: &str = "online_split";
+const PHASE_CHECKPOINT_WITHOUT_EXECUTION: &str = "checkpoint_without_execution";
 const PHASE_UPGRADE_STATE: &str = "upgrade_state";
 const PHASE_QUERY_STATS: &str = "query_stats";
 const PHASE_INDUCTION: &str = "induction";
@@ -111,6 +114,9 @@ impl StateMachine for StateMachineImpl {
         state.metadata.own_subnet_info = own_subnet_info;
         read_registry_timer.observe_duration();
 
+        let time_and_canister_ranges_timer = self
+            .metrics
+            .start_phase_timer(PHASE_TIME_AND_CANISTER_RANGES);
         if batch.time > state.metadata.batch_time {
             state.metadata.batch_time = batch.time;
         } else {
@@ -127,6 +133,7 @@ impl StateMachine for StateMachineImpl {
             self.metrics
                 .observe_no_canister_allocation_range(&self.log, message);
         }
+        time_and_canister_ranges_timer.observe_duration();
 
         let (
             batch_messages,
@@ -155,10 +162,14 @@ impl StateMachine for StateMachineImpl {
                 new_subnet_id,
                 other_subnet_id,
             } => {
+                let online_split_timer = self.metrics.start_phase_timer(PHASE_ONLINE_SPLIT);
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
+                let state =
+                    self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
+                online_split_timer.observe_duration();
+                return state;
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
@@ -166,8 +177,12 @@ impl StateMachine for StateMachineImpl {
             // `SystemMetadata` caches, so that the checkpoint holds the state
             // produced by the preceding rounds.
             BatchContent::CheckpointingWithoutExecution => {
+                let checkpoint_without_execution_timer = self
+                    .metrics
+                    .start_phase_timer(PHASE_CHECKPOINT_WITHOUT_EXECUTION);
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
+                checkpoint_without_execution_timer.observe_duration();
                 return state;
             }
         };
