@@ -2091,9 +2091,10 @@ fn should_provide_icrc21_consent_message_for_withdraw_erc20() {
              Authorize the ckETH minter to burn ckUSDC from your account and send the same \
              amount in USDC to the Ethereum address below.\n\n\
              The minter also burns ckETH from your account to pay for the Ethereum transaction \
-             fee. The fee is estimated by the minter when it processes the withdrawal and is \
-             limited by the ckETH allowance you granted to the minter. The ckETH is burned \
-             first: if burning the ckUSDC then fails, no withdrawal takes place and the fee is \
+             fee. The fee is the maximum fee estimated by the minter at current gas prices \
+             when this call is executed. If your ckETH allowance to the minter does not cover \
+             it, the call fails and nothing is burned. The ckETH is burned first: if burning \
+             the ckUSDC then fails, no withdrawal takes place and the fee is \
              reimbursed, possibly minus a small penalty. Once the transaction is sent to \
              Ethereum, any unused part of the fee is not refunded.\n\n\
              **Amount to convert:** `1.5 ckUSDC`\n\n\

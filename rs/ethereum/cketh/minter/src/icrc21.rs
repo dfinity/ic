@@ -367,8 +367,9 @@ fn build_withdraw_erc20_message(
                  Authorize the {cketh} minter to burn {ckerc20} from your account and \
                  send the same amount in {erc20} to the Ethereum address below.\n\n\
                  The minter also burns {cketh} from your account to pay for the Ethereum \
-                 transaction fee. The fee is estimated by the minter when it processes the \
-                 withdrawal and is limited by the {cketh} allowance you granted to the minter. \
+                 transaction fee. The fee is the maximum fee estimated by the minter at \
+                 current gas prices when this call is executed. If your {cketh} allowance to \
+                 the minter does not cover it, the call fails and nothing is burned. \
                  The {cketh} is burned first: if burning the {ckerc20} then fails, no withdrawal \
                  takes place and the fee is reimbursed, possibly minus a small penalty. Once \
                  the transaction is sent to Ethereum, any unused part of the fee is not \
