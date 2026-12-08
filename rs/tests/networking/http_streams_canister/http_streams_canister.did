@@ -1,0 +1,20 @@
+type report = record {
+  done : bool;
+  error : opt text;
+  bytes : nat64;
+  first_mismatch : opt nat64;
+  response : blob;
+  reads : nat64;
+  reads_with_data : nat64;
+  writes : nat64;
+  first_byte_ns : opt nat64;
+  elapsed_ns : nat64;
+  round_trip_ns : vec nat64;
+};
+
+service : {
+  start_download : (url : text, inbox : nat64) -> ();
+  start_upload : (url : text, size : nat64, outbox : nat64) -> ();
+  start_ping_pong : (url : text, round_trips : nat32) -> ();
+  report : () -> (report) query;
+}

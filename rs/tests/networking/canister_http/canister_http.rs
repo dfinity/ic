@@ -173,6 +173,39 @@ pub fn setup_with_app_subnets(env: TestEnv, app_subnets: &[CanisterCyclesCostSch
     start_httpbin_on_uvm(&env);
 }
 
+/// Sets up an IC with a 1-node system subnet and a 4-node application subnet
+/// with HTTP outcalls, and httpbin on a universal VM. Unlike [`setup`], it
+/// installs no canisters.
+pub fn setup_without_canisters(env: TestEnv) {
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let with_outcalls = SubnetFeatures {
+                http_requests: true,
+                ..SubnetFeatures::default()
+            };
+            InternetComputer::new()
+                .add_subnet(Subnet::new(SubnetType::System).add_nodes(1))
+                .add_subnet(
+                    Subnet::new(SubnetType::Application)
+                        .with_features(with_outcalls)
+                        .add_nodes(4),
+                )
+                .setup_and_start(&env)
+                .expect("failed to setup IC under test");
+            await_nodes_healthy(&env);
+        });
+        s.spawn(|| {
+            UniversalVm::new(String::from(UNIVERSAL_VM_NAME))
+                .with_config_img(get_dependency_path_from_env("HTTP_UVM_CONFIG_IMAGE_PATH"))
+                .enable_ipv4()
+                .start(&env)
+                .expect("failed to set up universal VM");
+        });
+    });
+
+    start_httpbin_on_uvm(&env);
+}
+
 pub fn stress_setup(env: TestEnv) {
     UniversalVm::new(String::from(UNIVERSAL_VM_NAME))
         .with_config_img(get_dependency_path_from_env("HTTP_UVM_CONFIG_IMAGE_PATH"))

@@ -20,7 +20,7 @@ use axum::{
     routing::{get, post},
 };
 use clap::Parser;
-use hyper::body::{Frame, Incoming};
+use hyper::body::{Body as _, Frame, Incoming, SizeHint};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto::Builder,
@@ -123,6 +123,72 @@ async fn drip_handler(Path((n, interval_ms)): Path<(usize, u64)>) -> Body {
         interval: Duration::from_millis(interval_ms),
         pause: None,
     })
+}
+
+/// Byte `i` of the test pattern. It has no short period, so a lost, repeated or
+/// reordered piece shows.
+fn pattern_byte(i: u64) -> u8 {
+    (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
+}
+
+/// A body of `size` bytes of the test pattern, made as it is sent.
+struct PatternBody {
+    sent: u64,
+    size: u64,
+}
+
+impl hyper::body::Body for PatternBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if self.sent == self.size {
+            return Poll::Ready(None);
+        }
+        let end = self.size.min(self.sent + 64 * 1024);
+        let chunk: Vec<u8> = (self.sent..end).map(pattern_byte).collect();
+        self.sent = end;
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from(chunk)))))
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.size - self.sent)
+    }
+}
+
+/// Returns `size` bytes of the test pattern.
+async fn pattern_handler(Path(size): Path<u64>) -> Body {
+    Body::new(PatternBody { sent: 0, size })
+}
+
+/// Checks a request body against the test pattern as it arrives, and returns
+/// its length and the offset of its first byte that differs, if any.
+async fn check_pattern_handler(mut body: Body) -> String {
+    let mut bytes = 0;
+    let mut first_mismatch = None;
+    while let Some(Ok(frame)) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await
+    {
+        if let Ok(data) = frame.into_data() {
+            if first_mismatch.is_none() {
+                first_mismatch = data
+                    .iter()
+                    .zip(bytes..)
+                    .find(|(byte, i)| **byte != pattern_byte(*i))
+                    .map(|(_, i)| i);
+            }
+            bytes += data.len() as u64;
+        }
+    }
+    json!({ "bytes": bytes, "first_mismatch": first_mismatch }).to_string()
+}
+
+/// Sends the request body back as the response body, each piece as soon as it
+/// arrives.
+async fn echo_handler(body: Body) -> Body {
+    body
 }
 
 /// Returns a redirect response based on the number specified in the path
@@ -282,6 +348,9 @@ fn router() -> Router {
         .route("/ascii/{body}", get(ascii_handler))
         .route("/delay/{d}", get(delay_handler))
         .route("/drip/{n}/{interval_ms}", get(drip_handler))
+        .route("/pattern/{size}", get(pattern_handler))
+        .route("/check_pattern", post(check_pattern_handler))
+        .route("/echo", post(echo_handler))
         .route("/redirect/{n}", get(redirect_handler))
         .route("/relative-redirect/{n}", get(redirect_handler))
         .route("/post", post(anything_handler))

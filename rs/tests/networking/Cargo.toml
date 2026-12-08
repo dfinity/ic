@@ -15,6 +15,7 @@ canister_http = { path = "./canister_http" }
 cloner-canister-types = { path = "./canisters" }
 dfn_candid = { path = "../../rust_canisters/dfn_candid" }
 futures = { workspace = true }
+http-streams-canister-types = { path = "./http_streams_canister" }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
 ic-canonical-state = { path = "../../canonical_state" }
@@ -92,6 +93,10 @@ path = "canister_http_soak_test.rs"
 [[bin]]
 name = "ic-systest-canister-http-streams"
 path = "canister_http_streams_test.rs"
+
+[[bin]]
+name = "ic-systest-canister-http-streams-bulk-duplex"
+path = "canister_http_streams_bulk_duplex_test.rs"
 
 [[bin]]
 name = "ic-systest-canister-http-flexible"

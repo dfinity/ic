@@ -18,22 +18,15 @@ Success::
 end::catalog[] */
 
 use anyhow::Result;
-use canister_http::{
-    UNIVERSAL_VM_NAME, await_nodes_healthy, get_node_snapshots, get_universal_vm_address,
-    start_httpbin_on_uvm,
-};
+use canister_http::{get_node_snapshots, get_universal_vm_address, setup_without_canisters};
 use ic_management_canister_types_private::{
     BoundedHttpHeaders, HttpMethod, HttpStreamArgs, HttpStreamHead, HttpStreamOpenArgs,
     HttpStreamOpenResult, HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus,
     HttpStreamWriteArgs, IC_00, Method, Payload,
 };
-use ic_registry_subnet_features::SubnetFeatures;
-use ic_registry_subnet_type::SubnetType;
 use ic_system_test_driver::driver::group::SystemTestGroup;
-use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::TestEnv;
-use ic_system_test_driver::driver::test_env_api::{HasPublicApiUrl, get_dependency_path_from_env};
-use ic_system_test_driver::driver::universal_vm::UniversalVm;
+use ic_system_test_driver::driver::test_env_api::HasPublicApiUrl;
 use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{UniversalCanister, block_on};
 use ic_types_cycles::Cycles;
@@ -47,41 +40,10 @@ const LINES: usize = 20;
 
 fn main() -> Result<()> {
     SystemTestGroup::new()
-        .with_setup(setup)
+        .with_setup(setup_without_canisters)
         .add_test(systest!(test))
         .execute_from_args()?;
     Ok(())
-}
-
-/// A system subnet, an application subnet with HTTP outcalls, and httpbin on a
-/// universal VM.
-fn setup(env: TestEnv) {
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            let with_outcalls = SubnetFeatures {
-                http_requests: true,
-                ..SubnetFeatures::default()
-            };
-            InternetComputer::new()
-                .add_subnet(Subnet::new(SubnetType::System).add_nodes(1))
-                .add_subnet(
-                    Subnet::new(SubnetType::Application)
-                        .with_features(with_outcalls)
-                        .add_nodes(4),
-                )
-                .setup_and_start(&env)
-                .expect("failed to set up the IC under test");
-            await_nodes_healthy(&env);
-        });
-        s.spawn(|| {
-            UniversalVm::new(UNIVERSAL_VM_NAME.to_string())
-                .with_config_img(get_dependency_path_from_env("HTTP_UVM_CONFIG_IMAGE_PATH"))
-                .enable_ipv4()
-                .start(&env)
-                .expect("failed to set up the universal VM");
-        });
-    });
-    start_httpbin_on_uvm(&env);
 }
 
 fn test(env: TestEnv) {

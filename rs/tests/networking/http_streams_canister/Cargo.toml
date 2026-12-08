@@ -1,0 +1,18 @@
+[package]
+name = "http-streams-canister-types"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+description.workspace = true
+documentation.workspace = true
+
+[lib]
+crate-type = ["lib"]
+path = "src/http_streams_canister.rs"
+
+[dependencies]
+candid = { workspace = true }
+futures = { workspace = true }
+ic-cdk = { workspace = true }
+ic-management-canister-types-private = { path = "../../../types/management_canister_types" }
+serde = { workspace = true }

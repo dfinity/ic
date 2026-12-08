@@ -1,0 +1,29 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//bazel:canisters.bzl", "rust_canister")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    # Keep sorted.
+    "//rs/types/management_canister_types",
+    "@crate_index//:candid",
+    "@crate_index//:futures",
+    "@crate_index//:ic-cdk",
+    "@crate_index//:serde",
+]
+
+rust_canister(
+    name = "http_streams_canister",
+    testonly = True,
+    srcs = ["src/http_streams_canister.rs"],
+    service_file = ":http_streams_canister.did",
+    deps = DEPS,
+)
+
+# The canister's types, for the tests that drive it.
+rust_library(
+    name = "http_streams_canister_types",
+    testonly = True,
+    srcs = ["src/http_streams_canister.rs"],
+    deps = DEPS,
+)

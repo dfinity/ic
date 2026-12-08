@@ -6421,6 +6421,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-streams-canister-types"
+version = "0.9.0"
+dependencies = [
+ "candid",
+ "futures",
+ "ic-cdk",
+ "ic-management-canister-types-private",
+ "serde",
+]
+
+[[package]]
 name = "http_counter"
 version = "0.9.0"
 dependencies = [
@@ -18718,6 +18729,7 @@ dependencies = [
  "cloner-canister-types",
  "dfn_candid",
  "futures",
+ "http-streams-canister-types",
  "ic-agent",
  "ic-base-types",
  "ic-canonical-state",
