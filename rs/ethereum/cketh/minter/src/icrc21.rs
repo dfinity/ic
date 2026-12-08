@@ -122,9 +122,13 @@ struct DecimalsLookupGuard(Principal);
 
 impl DecimalsLookupGuard {
     fn new(ckerc20_ledger_id: Principal) -> Option<Self> {
-        CKERC20_DECIMALS_LOOKUPS
-            .with(|lookups| lookups.borrow_mut().insert(ckerc20_ledger_id))
-            .then_some(Self(ckerc20_ledger_id))
+        // Only create a guard if this call marked the lookup as in flight: dropping a guard
+        // ends the lookup.
+        if CKERC20_DECIMALS_LOOKUPS.with(|lookups| lookups.borrow_mut().insert(ckerc20_ledger_id)) {
+            Some(Self(ckerc20_ledger_id))
+        } else {
+            None
+        }
     }
 }
 

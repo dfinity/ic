@@ -739,15 +739,18 @@ async fn test_at_most_one_ckerc20_decimals_lookup_in_flight_per_ledger() {
         Poll::Pending
     );
 
-    // While the first lookup is in flight, another one for the same ledger is rejected.
-    let second = cached_ckerc20_decimals(ledger_id, async |ledger_id| {
-        panic!("BUG: unexpected lookup for the ckERC20 ledger {ledger_id}")
-    })
-    .await;
-    let Err(Icrc21Error::ConsentMessageUnavailable(info)) = &second else {
-        panic!("unexpected result: {second:?}");
-    };
-    assert!(info.description.contains("Try again shortly"), "{info:?}");
+    // While the first lookup is in flight, other ones for the same ledger are rejected, also
+    // after a rejected one.
+    for _ in 0..2 {
+        let rejected = cached_ckerc20_decimals(ledger_id, async |ledger_id| {
+            panic!("BUG: unexpected lookup for the ckERC20 ledger {ledger_id}")
+        })
+        .await;
+        let Err(Icrc21Error::ConsentMessageUnavailable(info)) = &rejected else {
+            panic!("unexpected result: {rejected:?}");
+        };
+        assert!(info.description.contains("Try again shortly"), "{info:?}");
+    }
 
     // Once the first lookup has failed, the ledger can be looked up again.
     respond
