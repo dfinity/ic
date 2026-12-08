@@ -11,11 +11,8 @@ on the process that this file is part of, see
 
 ## Changed
 
-* When a neuron is refreshed by someone other than its controller, an increase
-  in its account's balance is only added to the neuron's stake once the
-  increase is at least the minimum stake (1 ICP). Smaller increases are kept in
-  the account, and added once they add up to the minimum stake, or when the
-  controller refreshes the neuron.
+* A refresh of a neuron by someone other than its controller only adds an
+  increase of at least the minimum stake (1 ICP) to the neuron's stake.
 
 ## Deprecated
 

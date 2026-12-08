@@ -187,7 +187,7 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
         .add_ledger_transform(Box::new(move |ledger| {
             Arc::new(InterleavingTestLedger::new(ledger, tx))
         }))
-        .set_economics(NetworkEconomics::default())
+        .set_economics(NetworkEconomics::with_default_values())
         .create();
 
     let neuron = nns
