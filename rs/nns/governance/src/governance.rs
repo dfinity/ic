@@ -5988,11 +5988,12 @@ impl Governance {
 
         let account = neuron_subaccount(subaccount);
 
-        // Anyone can refresh any neuron, so unless the caller is the
-        // controller, only take the lock if the stake would go down, or up by
-        // at least the minimum stake. Checking this without the lock is safe:
-        // either we return without changing anything, or the rest of this
-        // function runs as it would without the check.
+        // Anyone can refresh any neuron. So unless the caller is the
+        // controller, return early if the balance is at least the neuron's
+        // stake, but higher by less than the minimum stake. Checking this
+        // without the lock is safe: either we return without changing
+        // anything, or the rest of this function runs as it would without the
+        // check.
         if !self.with_neuron(&nid, |neuron| neuron.is_controlled_by(caller))? {
             tla_log_label!("RefreshNeuron_Unlocked");
             tla_log_locals! { neuron_id: nid.id };
@@ -6001,7 +6002,7 @@ impl Governance {
                 .get_e8s();
             let stake_e8s = self.with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)?;
             let min_stake_e8s = self.economics().neuron_minimum_stake_e8s;
-            if stake_e8s <= balance_e8s && balance_e8s - stake_e8s < min_stake_e8s {
+            if balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s {
                 return Ok(nid);
             }
         }
