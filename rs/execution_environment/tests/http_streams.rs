@@ -244,8 +244,8 @@ fn assert_no_stream(env: &StateMachine, canister: CanisterId, stream: u64) {
 }
 
 #[test]
-fn streams_are_disabled_by_default() {
-    let env = env_with(ExecutionConfig::default());
+fn open_is_rejected_while_streams_are_disabled() {
+    let env = env(FlagStatus::Disabled);
     let canister = universal_canister(&env);
     let err = call(
         &env,
