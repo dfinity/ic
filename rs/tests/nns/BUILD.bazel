@@ -202,7 +202,7 @@ system_test(
     name = "bitcoin_set_config_proposal_test",
     cpus = MIN_LOCAL_CPUS + DEFAULT_VCPUS_PER_VM,  # 1 System IC Node VM * 6 vCPUs.
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
     },
     deps = [
         # Keep sorted.
