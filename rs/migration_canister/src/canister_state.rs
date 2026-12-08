@@ -2,15 +2,21 @@
 //!
 //!
 
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    thread::LocalKey,
+};
 
 use candid::Principal;
 use ic_stable_structures::{
-    BTreeMap, Cell, DefaultMemoryImpl,
+    BTreeMap, Cell as StableCell, DefaultMemoryImpl,
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
 };
 
-use crate::{CanisterMigrationArgs, Event, MAX_ONGOING_VALIDATIONS, RequestState};
+use crate::{
+    AbortedControllerRecovery, CanisterMigrationArgs, Event, MAX_CONCURRENT_API_CALLS, RequestState,
+};
 
 type Memory = VirtualMemory<DefaultMemoryImpl>;
 
@@ -19,13 +25,14 @@ thread_local! {
 
     static LOCKS: RefCell<BTreeSet<Lock>> = const {RefCell::new(BTreeSet::new()) };
 
-    static ONGOING_VALIDATIONS: RefCell<u64> = const { RefCell::new(0)};
+    static ONGOING_VALIDATIONS: Cell<u64> = const { Cell::new(0) };
+    static ONGOING_RECOVERY_RETRIES: Cell<u64> = const { Cell::new(0) };
 
     static MEMORY_MANAGER: RefCell<MemoryManager<DefaultMemoryImpl>> =
         RefCell::new(MemoryManager::init(DefaultMemoryImpl::default()));
 
-    static DISABLED: RefCell<Cell<bool, Memory>> =
-        RefCell::new(Cell::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(0))), false));
+    static DISABLED: RefCell<StableCell<bool, Memory>> =
+        RefCell::new(StableCell::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(0))), false));
 
     static REQUESTS: RefCell<BTreeMap<RequestState, (), Memory>> =
         RefCell::new(BTreeMap::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(1)))));
@@ -55,6 +62,12 @@ thread_local! {
     /// Caches the index of the last event for a given pair of migrated and replaced canisters.
     static LAST_EVENT: RefCell<BTreeMap<CanisterMigrationArgs, u64, Memory>> =
         RefCell::new(BTreeMap::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(4)))));
+
+    /// Stores, for every canister whose controller recovery has been aborted
+    /// (see `ControllerRecoveryState::Failed`), the data needed to retry it
+    /// via `retry_controller_recovery`. An entry is removed once a retry succeeds.
+    static ABORTED_CONTROLLER_RECOVERIES: RefCell<BTreeMap<Principal, AbortedControllerRecovery, Memory>> =
+        RefCell::new(BTreeMap::init(MEMORY_MANAGER.with(|m| m.borrow().get(MemoryId::new(6)))));
 
     // TODO: consider a fail counter for active requests.
     // This way we see if a request never makes progress which would
@@ -92,7 +105,7 @@ pub fn caller_allowed(id: &Principal) -> bool {
 }
 
 pub fn num_validations() -> u64 {
-    ONGOING_VALIDATIONS.with_borrow(|num| *num)
+    ONGOING_VALIDATIONS.get()
 }
 
 // ============================== Privileged API ============================== //
@@ -179,16 +192,15 @@ pub mod requests {
 pub mod events {
     use crate::{
         CanisterMigrationArgs, Event, EventType,
-        canister_state::{ACCEPTED_TIME, HISTORY, LAST_EVENT, LIMITER},
+        canister_state::{ACCEPTED_TIME, HISTORY, LAST_EVENT, LIMITER, now},
     };
     use candid::Principal;
-    use ic_cdk::api::time;
 
     pub fn insert_event(event: EventType) {
         // Recording an event is the terminal step of a request, i.e., the request
         // has just left `REQUESTS` and thus is not in flight anymore.
         ACCEPTED_TIME.with_borrow_mut(|a| a.remove(&CanisterMigrationArgs::from(event.request())));
-        let time = time();
+        let time = now();
         if let EventType::Succeeded { .. } = event {
             LIMITER.with_borrow_mut(|l| {
                 if let Some(count) = l.remove(&time) {
@@ -236,6 +248,34 @@ pub mod events {
         } else {
             None
         }
+    }
+}
+
+// ============================== Aborted controller recoveries API ============================== //
+pub mod aborted_controller_recoveries {
+    use candid::Principal;
+
+    use crate::{AbortedControllerRecovery, canister_state::ABORTED_CONTROLLER_RECOVERIES};
+
+    pub fn insert_aborted_controller_recovery(
+        canister_id: Principal,
+        recovery: AbortedControllerRecovery,
+    ) {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow_mut(|r| r.insert(canister_id, recovery));
+    }
+
+    pub fn get_aborted_controller_recovery(
+        canister_id: Principal,
+    ) -> Option<AbortedControllerRecovery> {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow(|r| r.get(&canister_id))
+    }
+
+    pub fn remove_aborted_controller_recovery(canister_id: Principal) {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow_mut(|r| r.remove(&canister_id));
+    }
+
+    pub fn num_aborted_controller_recoveries() -> u64 {
+        ABORTED_CONTROLLER_RECOVERIES.with_borrow(|r| r.len())
     }
 }
 
@@ -335,25 +375,28 @@ impl Drop for MethodGuard {
     }
 }
 
-pub struct ValidationGuard;
+pub struct ApiCallGuard(&'static LocalKey<Cell<u64>>);
 
-impl ValidationGuard {
-    pub fn new() -> Result<Self, String> {
-        ONGOING_VALIDATIONS.with_borrow_mut(|num| {
-            // Rate limit validations:
-            // Validation requires many xnet calls, so we don't want too many validations at once.
-            if *num >= MAX_ONGOING_VALIDATIONS {
-                Err("Rate limited".to_string())
-            } else {
-                *num += 1;
-                Ok(Self)
-            }
-        })
+impl ApiCallGuard {
+    pub fn for_validation() -> Option<Self> {
+        Self::acquire(&ONGOING_VALIDATIONS)
+    }
+
+    pub fn for_recovery_retry() -> Option<Self> {
+        Self::acquire(&ONGOING_RECOVERY_RETRIES)
+    }
+
+    fn acquire(counter: &'static LocalKey<Cell<u64>>) -> Option<Self> {
+        if ONGOING_VALIDATIONS.get() + ONGOING_RECOVERY_RETRIES.get() >= MAX_CONCURRENT_API_CALLS {
+            return None;
+        }
+        counter.set(counter.get() + 1);
+        Some(Self(counter))
     }
 }
 
-impl Drop for ValidationGuard {
+impl Drop for ApiCallGuard {
     fn drop(&mut self) {
-        ONGOING_VALIDATIONS.with_borrow_mut(|num| *num -= 1)
+        self.0.set(self.0.get() - 1);
     }
 }

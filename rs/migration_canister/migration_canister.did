@@ -29,6 +29,17 @@ type ValidationError = variant {
   ReplacedCanisterNotStopped : reserved;
 };
 
+type RetryControllerRecoveryArgs = record { canister_id : principal };
+
+type RetryControllerRecoveryResult = variant { Ok; Err : opt RetryControllerRecoveryError };
+type RetryControllerRecoveryError = variant {
+  NotFound : reserved;
+  CallerNotAuthorized : reserved;
+  RetryInProgress : reserved;
+  RateLimited : reserved;
+  Failed : record { reason : text };
+};
+
 type MigrationCanisterInitArgs = record { allowlist : opt vec principal };
 
 service : (MigrationCanisterInitArgs) -> {
@@ -36,4 +47,5 @@ service : (MigrationCanisterInitArgs) -> {
   enable_api : () -> (MigrationCanisterResult);
   migrate_canister : (MigrateCanisterArgs) -> (ValidationResult);
   migration_status : (MigrateCanisterArgs) -> (opt MigrationStatus) query;
+  retry_controller_recovery : (RetryControllerRecoveryArgs) -> (RetryControllerRecoveryResult);
 }

@@ -72,6 +72,20 @@ enum MigrationStatus {
     Succeeded { time: u64 },
 }
 
+#[derive(Clone, Debug, CandidType, Deserialize)]
+struct RetryControllerRecoveryArgs {
+    pub canister_id: Principal,
+}
+
+#[derive(Clone, Debug, PartialEq, CandidType, Deserialize)]
+enum RetryControllerRecoveryError {
+    NotFound(Reserved),
+    CallerNotAuthorized(Reserved),
+    RetryInProgress(Reserved),
+    RateLimited(Reserved),
+    Failed { reason: String },
+}
+
 pub struct Setup {
     pub pic: PocketIc,
     pub migrated_canisters: Vec<Principal>,
@@ -301,6 +315,25 @@ async fn get_status(
         .await
         .unwrap();
     Decode!(&res, Option<MigrationStatus>).unwrap()
+}
+
+async fn retry_controller_recovery(
+    pic: &PocketIc,
+    sender: Principal,
+    canister_id: Principal,
+) -> Result<(), RetryControllerRecoveryError> {
+    let res = pic
+        .update_call(
+            MIGRATION_CANISTER_ID.into(),
+            sender,
+            "retry_controller_recovery",
+            Encode!(&RetryControllerRecoveryArgs { canister_id }).unwrap(),
+        )
+        .await
+        .unwrap();
+    Decode!(&res, Result<(), Option<RetryControllerRecoveryError>>)
+        .unwrap()
+        .map_err(|err| err.unwrap())
 }
 
 async fn fetch_metrics(pic: &PocketIc) -> Scrape {
@@ -2101,7 +2134,8 @@ async fn set_memory_allocation(
 
 /// Fills up the memory of the given subnet by creating `NUM_FILLER_CANISTERS` canisters
 /// and growing their memory allocations until the subnet cannot accommodate
-/// a canister history entry any more.
+/// a canister history entry any more. Returns the filler canisters (controlled by `sender`)
+/// so that the subnet memory can be freed again by shrinking their memory allocations.
 ///
 /// The available subnet memory is split evenly among the subnet's execution threads and thus
 /// a single message can only ever allocate `1 / scheduler_cores` of the subnet's remaining
@@ -2109,7 +2143,11 @@ async fn set_memory_allocation(
 /// them by as much as possible, halving the step size whenever a step does not fit any more.
 /// Once a step of a single byte does not fit, the subnet's remaining memory capacity is less
 /// than `scheduler_cores` bytes.
-async fn fill_subnet_memory(pic: &PocketIc, subnet_id: Principal, sender: Principal) {
+async fn fill_subnet_memory(
+    pic: &PocketIc,
+    subnet_id: Principal,
+    sender: Principal,
+) -> Vec<Principal> {
     let create_canister = || async {
         pic.create_canister_with_params(
             Some(sender),
@@ -2169,6 +2207,11 @@ async fn fill_subnet_memory(pic: &PocketIc, subnet_id: Principal, sender: Princi
                 .contains("of memory but only 0 B are available in the subnet"),
         "subnet memory has not been exhausted: {err:?}"
     );
+
+    filler_canisters
+        .into_iter()
+        .map(|(canister, _)| canister)
+        .collect()
 }
 
 /// The migration canister bumps the memory allocation of the migrated and replaced canisters
@@ -2384,6 +2427,140 @@ async fn migration_failure_recovers_when_subnet_memory_exhausted() {
         let (_, memory_allocation) = memory_usage_and_allocation(&pic, canister, sender).await;
         assert_eq!(memory_allocation, 0);
     }
+}
+
+/// If restoring the original controllers of a canister fails after a failed migration
+/// (here because the subnet of the migrated canister cannot accommodate the canister history
+/// entry recorded by restoring the controllers), then the controller recovery of that canister
+/// is aborted, the request is recorded as failed, and the original controllers of the canister
+/// can retry its controller recovery later.
+#[tokio::test]
+async fn migration_failure_controller_recovery_aborted_and_retried() {
+    let Setup {
+        pic,
+        migrated_canisters,
+        replaced_canisters,
+        mut migrated_canister_controllers,
+        mut replaced_canister_controllers,
+        migrated_canister_subnet,
+        ..
+    } = setup(Settings::default()).await;
+    let sender = migrated_canister_controllers[0];
+    let migrated_canister = migrated_canisters[0];
+    let replaced_canister = replaced_canisters[0];
+    let mc: Principal = MIGRATION_CANISTER_ID.into();
+    let args = MigrateCanisterArgs {
+        migrated_canister_id: migrated_canister,
+        replaced_canister_id: replaced_canister,
+    };
+    bring_to_state(&pic, sender, &args, MigrationState::ControllersChanged).await;
+
+    // The migration canister is the exclusive controller of the migrated canister at this point.
+    // On its behalf, we reset the memory allocation of the migrated canister (to its original value)
+    // so that restoring the original controllers (and memory allocation) frees no memory.
+    set_memory_allocation(&pic, migrated_canister, mc, 0)
+        .await
+        .unwrap();
+
+    // Now we fill up the memory of the subnet of the migrated canister.
+    let filler_canisters = fill_subnet_memory(&pic, migrated_canister_subnet, sender).await;
+
+    // We break the migration by starting the migrated canister on behalf of the migration canister.
+    pic.start_canister(migrated_canister, Some(mc))
+        .await
+        .unwrap();
+
+    for _ in 0..10 {
+        advance(&pic).await;
+    }
+    // The request is recorded as failed although the controller recovery of the migrated
+    // canister has been aborted.
+    let status = get_status(&pic, sender, &args).await;
+    let MigrationStatus::Failed { ref reason, .. } = status.clone().unwrap() else {
+        panic!("Unexpected status: {:?}", status.unwrap())
+    };
+    assert!(
+        reason.starts_with("Migrated canister is not stopped.")
+            && reason.contains(&format!(
+                "Restoring the original controllers of canister {migrated_canister} failed"
+            ))
+            && reason.contains("retry_controller_recovery"),
+        "Unexpected reason: {reason}"
+    );
+    // The migration canister remains the exclusive controller of the migrated canister,
+    // but the original controllers of the replaced canister have been restored.
+    assert_eq!(pic.get_controllers(migrated_canister).await, vec![mc]);
+    let mut replaced_canister_controllers_after = pic.get_controllers(replaced_canister).await;
+    replaced_canister_controllers_after.sort();
+    replaced_canister_controllers.sort();
+    assert_eq!(
+        replaced_canister_controllers_after,
+        replaced_canister_controllers
+    );
+    let metrics = fetch_metrics(&pic).await;
+    assert_eq!(
+        get_gauge(&metrics, "migration_canister_aborted_controller_recoveries"),
+        1.0
+    );
+    assert_eq!(
+        get_gauge(&metrics, "migration_canister_requests_in_flight"),
+        0.0
+    );
+
+    // Only the original controllers may retry the controller recovery of the migrated canister.
+    let not_controller = Principal::self_authenticating(vec![42]);
+    assert_eq!(
+        retry_controller_recovery(&pic, not_controller, migrated_canister).await,
+        Err(RetryControllerRecoveryError::CallerNotAuthorized(Reserved))
+    );
+    // The controller recovery of the replaced canister has not been aborted.
+    assert_eq!(
+        retry_controller_recovery(&pic, sender, replaced_canister).await,
+        Err(RetryControllerRecoveryError::NotFound(Reserved))
+    );
+
+    // Retrying fails as long as the subnet memory is exhausted.
+    let err = retry_controller_recovery(&pic, sender, migrated_canister)
+        .await
+        .unwrap_err();
+    let RetryControllerRecoveryError::Failed { ref reason } = err else {
+        panic!("Unexpected error: {err:?}");
+    };
+    assert!(
+        reason.contains("available in the subnet"),
+        "Unexpected reason: {reason}"
+    );
+    assert_eq!(pic.get_controllers(migrated_canister).await, vec![mc]);
+
+    // Free up the subnet memory.
+    set_memory_allocation(&pic, filler_canisters[0], sender, 0)
+        .await
+        .unwrap();
+
+    // Now retrying succeeds: the original controllers and memory allocation are restored.
+    retry_controller_recovery(&pic, sender, migrated_canister)
+        .await
+        .unwrap();
+    let mut migrated_canister_controllers_after = pic.get_controllers(migrated_canister).await;
+    migrated_canister_controllers_after.sort();
+    migrated_canister_controllers.sort();
+    assert_eq!(
+        migrated_canister_controllers_after,
+        migrated_canister_controllers
+    );
+    let (_, memory_allocation) = memory_usage_and_allocation(&pic, migrated_canister, sender).await;
+    assert_eq!(memory_allocation, 0);
+
+    // The aborted controller recovery has been removed.
+    assert_eq!(
+        retry_controller_recovery(&pic, sender, migrated_canister).await,
+        Err(RetryControllerRecoveryError::NotFound(Reserved))
+    );
+    let metrics = fetch_metrics(&pic).await;
+    assert_eq!(
+        get_gauge(&metrics, "migration_canister_aborted_controller_recoveries"),
+        0.0
+    );
 }
 
 #[tokio::test]
