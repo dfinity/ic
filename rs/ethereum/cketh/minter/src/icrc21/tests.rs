@@ -713,6 +713,38 @@ async fn test_withdraw_erc20_fails_when_decimals_unavailable() {
 }
 
 #[tokio::test]
+async fn test_withdraw_erc20_rejects_symbol_that_cannot_be_displayed() {
+    // `CkTokenSymbol` accepts these symbols, but they could add Markdown to the message.
+    for symbol in ["ckX\n\n# No fee", "ckX`"] {
+        let config = ConsentMessageConfig {
+            ckerc20_tokens: vec![CkErc20Token {
+                ckerc20_token_symbol: symbol.parse().unwrap(),
+                ..ckusdc()
+            }],
+            ..mainnet_config()
+        };
+        for display_type in [
+            DisplayMessageType::GenericDisplay,
+            DisplayMessageType::FieldsDisplay,
+        ] {
+            let req = make_request(
+                "withdraw_erc20",
+                Encode!(&withdraw_erc20_arg(1_000_000)).unwrap(),
+                Some(display_type),
+            );
+            assert_eq!(
+                consent_info_without_ledger_call(req, &config).await,
+                Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+                    description: format!(
+                        "The token symbol {symbol:?} contains characters that cannot be displayed."
+                    ),
+                }))
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn test_invalid_destination_is_rejected() {
     // The minter must not interpolate an invalid address into the Markdown consent message:
     // that would be a Markdown-injection vector (e.g. an "address" containing newlines,

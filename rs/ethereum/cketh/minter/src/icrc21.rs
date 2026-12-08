@@ -183,6 +183,7 @@ async fn build_consent_info(
                         ),
                     })
                 })?;
+            validate_symbol(&ckerc20_token.ckerc20_token_symbol)?;
             let destination = validate_destination(&args.recipient)?;
             let _: Erc20Value = validate_amount(&args.amount)?;
             let decimals = ckerc20_decimals(ckerc20_token.ckerc20_ledger_id).await?;
@@ -368,6 +369,26 @@ fn push_subaccount_field(
             },
         ));
     }
+}
+
+/// Verifies that a token symbol can be shown verbatim in a consent message: printable ASCII
+/// without backticks, the same rule `icrc-ledger-types` applies to memos shown as text in a
+/// GenericDisplay consent message. ckERC20 token symbols are set by governance, but
+/// `CkTokenSymbol` itself would accept e.g. a line break or a backtick, which could add
+/// Markdown to the consent message.
+fn validate_symbol(symbol: &CkTokenSymbol) -> Result<(), Icrc21Error> {
+    let symbol = symbol.to_string();
+    if !symbol
+        .bytes()
+        .all(|b| (b' '..=b'~').contains(&b) && b != b'`')
+    {
+        return Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+            description: format!(
+                "The token symbol {symbol:?} contains characters that cannot be displayed."
+            ),
+        }));
+    }
+    Ok(())
 }
 
 /// Verifies that `recipient` is a valid Ethereum destination address before it gets
