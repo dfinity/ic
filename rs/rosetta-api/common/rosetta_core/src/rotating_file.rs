@@ -75,8 +75,9 @@ impl RotatingFile {
     /// `max_bytes`. A relative `path` is resolved here against the path of the current working
     /// directory, so later changes to the working directory don't affect it. So this fails if the
     /// working directory was deleted or a directory above it can't be searched, even where the
-    /// relative `path` itself could be opened. It also fails if resolving the symlinks in `path`
-    /// fails for another reason than a missing file, for example because the result is too long.
+    /// relative `path` itself could be opened. It also fails if resolving the symlinks in `path`,
+    /// or looking up the file that the result names, fails for another reason than a missing
+    /// file, for example because the result is too long.
     ///
     /// # Panics
     ///
@@ -84,9 +85,11 @@ impl RotatingFile {
     pub fn new(path: impl Into<PathBuf>, max_bytes: u64, keep: usize) -> io::Result<Self> {
         assert!(keep > 0, "keep must be at least 1");
         let canonicalize: fn(&Path) -> io::Result<PathBuf> = |path| fs::canonicalize(path);
+        let symlink_metadata: fn(&Path) -> io::Result<fs::Metadata> =
+            |path| fs::symlink_metadata(path);
         let path = absolute(&path.into())?;
         let file = open_for_append(&path)?;
-        let opened = Opened::inspect(&path, &file, canonicalize)?;
+        let opened = Opened::inspect(&path, &file, canonicalize, symlink_metadata)?;
         Ok(Self {
             path,
             rotation_path: opened.rotation_path,
@@ -101,7 +104,7 @@ impl RotatingFile {
             open: open_for_append,
             write: write_once,
             metadata: File::metadata,
-            symlink_metadata: |path| fs::symlink_metadata(path),
+            symlink_metadata,
             canonicalize,
             warn: warn_on_stderr,
         })
@@ -186,7 +189,7 @@ impl RotatingFile {
     /// file it opened as `new` does.
     fn open_again(&mut self) -> io::Result<()> {
         let file = self.open_path()?;
-        let opened = Opened::inspect(&self.path, &file, self.canonicalize)?;
+        let opened = Opened::inspect(&self.path, &file, self.canonicalize, self.symlink_metadata)?;
         self.file = file;
         self.rotation_path = opened.rotation_path;
         self.len = opened.len;
@@ -322,15 +325,17 @@ struct Opened {
 }
 
 impl Opened {
-    /// Inspects `file`, which was just opened at `path`, resolving symlinks with `canonicalize`.
+    /// Inspects `file`, which was just opened at `path`, resolving symlinks with `canonicalize`
+    /// and looking up what they resolve to with `symlink_metadata`.
     fn inspect(
         path: &Path,
         file: &File,
         canonicalize: fn(&Path) -> io::Result<PathBuf>,
+        symlink_metadata: fn(&Path) -> io::Result<fs::Metadata>,
     ) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let resolved = if metadata.is_file() && !through_proc_link(path) {
-            resolve_by_name(path, &metadata, canonicalize)?
+            resolve_by_name(path, &metadata, canonicalize, symlink_metadata)?
         } else {
             None
         };
@@ -351,13 +356,18 @@ fn resolve_by_name(
     path: &Path,
     opened: &fs::Metadata,
     canonicalize: fn(&Path) -> io::Result<PathBuf>,
+    symlink_metadata: fn(&Path) -> io::Result<fs::Metadata>,
 ) -> io::Result<Option<PathBuf>> {
     let resolved = match canonicalize(path) {
         Ok(resolved) => resolved,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
-    let names_it = fs::symlink_metadata(&resolved).is_ok_and(|at| same_file(&at, opened));
+    let names_it = match symlink_metadata(&resolved) {
+        Ok(at) => same_file(&at, opened),
+        Err(err) if err.kind() == ErrorKind::NotFound => false,
+        Err(err) => return Err(err),
+    };
     Ok(names_it.then_some(resolved))
 }
 
@@ -366,6 +376,7 @@ fn resolve_by_name(
     path: &Path,
     _opened: &fs::Metadata,
     canonicalize: fn(&Path) -> io::Result<PathBuf>,
+    _symlink_metadata: fn(&Path) -> io::Result<fs::Metadata>,
 ) -> io::Result<Option<PathBuf>> {
     canonicalize(path).map(Some)
 }
@@ -968,6 +979,26 @@ mod tests {
         assert_eq!(OPENS.get(), 1);
         assert_eq!(contents(dir.path(), 1), vec![Some("ab".into()), None]);
         assert_eq!(WARNINGS.get(), 0);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn should_keep_rotating_if_the_resolved_path_cannot_be_looked_up_when_opening_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = flaky_file(dir.path(), 2, 1);
+        file.write_all(b"a").unwrap();
+
+        // The lookup fails for `moved`, so `b` opens the path again, and then for inspecting the
+        // file it opened. So `b` is appended to the current file...
+        FAILING_SYMLINK_METADATA_OF.set(("log", 2));
+        file.write_all(b"b").unwrap();
+        assert_eq!(WARNINGS.get(), 1);
+        assert!(file.rotates);
+
+        // ... which is still rotated once the lookup works again.
+        file.write_all(b"c").unwrap();
+        assert_eq!(contents(dir.path(), 1), some(&["c", "ab"]));
+        assert_eq!(WARNINGS.get(), 1);
     }
 
     #[test]
