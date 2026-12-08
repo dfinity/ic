@@ -5985,7 +5985,10 @@ impl Governance {
 
         let account = neuron_subaccount(subaccount);
 
-        // Return early if the balance has not changed.
+        // Return early, unless the balance is lower than the neuron's stake, or
+        // higher by at least the minimum stake. Smaller increases are not
+        // lost: once they add up to the minimum stake, a later refresh adds
+        // all of them to the neuron's stake.
         //
         // This check is made WITHOUT holding the neuron's lock. That is safe,
         // because it does not modify the neuron. If the balance it reads is
@@ -5994,15 +5997,21 @@ impl Governance {
         //
         // Not taking the lock here matters, because anyone can refresh any
         // neuron, and while the lock is held, the neuron's controller cannot
-        // manage it.
+        // manage it. For the same reason, small increases do not cause the
+        // lock to be taken.
         tla_log_label!("RefreshNeuron_Unlocked");
         tla_log_locals! { neuron_id: nid.id };
         let unlocked_balance =
             read_neuron_account_balance_without_lock(&*self.ledger, account).await?;
         self.validate_neuron_stake_amount(unlocked_balance)?;
+        let unlocked_balance_e8s = unlocked_balance.get_e8s();
         let cached_neuron_stake_e8s =
             self.with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)?;
-        if unlocked_balance.get_e8s() == cached_neuron_stake_e8s {
+        let minimum_stake_increase_e8s = self.economics().neuron_minimum_stake_e8s;
+        let is_balance_lower = unlocked_balance_e8s < cached_neuron_stake_e8s;
+        let is_balance_increase_large_enough = unlocked_balance_e8s > cached_neuron_stake_e8s
+            && unlocked_balance_e8s - cached_neuron_stake_e8s >= minimum_stake_increase_e8s;
+        if !is_balance_lower && !is_balance_increase_large_enough {
             return Ok(nid);
         }
 

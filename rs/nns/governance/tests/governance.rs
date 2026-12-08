@@ -5371,6 +5371,72 @@ fn test_refresh_neuron_by_subaccount_by_proxy() {
 
 #[test]
 #[cfg_attr(feature = "tla", with_tla_trace_check)]
+fn test_refresh_neuron_adds_increases_once_they_reach_minimum_stake() {
+    // Step 1: Prepare the world.
+    let owner = *TEST_NEURON_1_OWNER_PRINCIPAL;
+    let stake_e8s = 10 * E8;
+    let (mut driver, mut gov, nid, subaccount) = governance_with_staked_neuron(
+        INITIAL_NEURON_DISSOLVE_DELAY,
+        stake_e8s,
+        0,
+        owner,
+        /* nonce = */ 1234,
+    );
+    let minimum_stake_e8s = api::NetworkEconomics::with_default_values().neuron_minimum_stake_e8s;
+    let neuron_account = AccountIdentifier::new(GOVERNANCE_CANISTER_ID.get(), Some(subaccount));
+    let refresh = ManageNeuron {
+        neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(nid)),
+        command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
+            by: Some(By::NeuronIdOrSubaccount(Empty {})),
+        })),
+        id: None,
+    };
+
+    // Step 2: Run the code under test.
+
+    // Step 2.1: Refresh after an increase that is just below the minimum stake.
+    driver.add_funds_to_account(neuron_account, minimum_stake_e8s - 1);
+    let small_increase_response = gov.manage_neuron(&owner, &refresh).now_or_never().unwrap();
+    let stake_after_small_increase_e8s = gov
+        .neuron_store
+        .with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)
+        .unwrap();
+
+    // Step 2.2: Refresh after a further increase, so that the increases add up
+    // to the minimum stake.
+    driver.add_funds_to_account(neuron_account, 1);
+    let large_enough_increase_response =
+        gov.manage_neuron(&owner, &refresh).now_or_never().unwrap();
+    let stake_after_large_enough_increase_e8s = gov
+        .neuron_store
+        .with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)
+        .unwrap();
+
+    // Step 3: Verify results.
+
+    // Step 3.1: Both refreshes succeed.
+    assert_matches!(
+        small_increase_response.command,
+        Some(CommandResponse::ClaimOrRefresh(_)),
+        "{small_increase_response:?}"
+    );
+    assert_matches!(
+        large_enough_increase_response.command,
+        Some(CommandResponse::ClaimOrRefresh(_)),
+        "{large_enough_increase_response:?}"
+    );
+
+    // Step 3.2: Only the second refresh changes the stake, and it adds both
+    // increases.
+    assert_eq!(stake_after_small_increase_e8s, stake_e8s);
+    assert_eq!(
+        stake_after_large_enough_increase_e8s,
+        stake_e8s + minimum_stake_e8s
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "tla", with_tla_trace_check)]
 fn test_claim_or_refresh_neuron_does_not_overflow() {
     let (mut driver, mut gov, neuron) = create_mature_neuron(true);
     let nid = neuron.id.unwrap();

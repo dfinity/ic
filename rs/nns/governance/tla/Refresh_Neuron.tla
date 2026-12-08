@@ -59,17 +59,18 @@ process ( Refresh_Neuron \in Refresh_Neuron_Process_Ids )
         };
         };
     RefreshNeuron_Unlocked_WaitForBalanceQuery:
-        \* Only if the balance meets the minimum stake and differs from the cached stake, does
-        \* the process try to take the lock and query the balance again. If the neuron is
-        \* already locked, or no longer exists (another process may have removed it while
-        \* it was locked), the Rust code returns an error.
+        \* Only if the balance meets the minimum stake, and is either lower than the cached stake
+        \* or higher by at least the minimum stake (and by at least 1), does the process try to
+        \* take the lock and query the balance again. If the neuron is already locked, or no
+        \* longer exists (another process may have removed it while it was locked), the Rust
+        \* code returns an error.
         with(answer \in { resp \in ledger_to_governance : resp.caller = self };
              b = VariantGetOrElse("BalanceQueryOk", answer.response, 0)) {
             ledger_to_governance := ledger_to_governance \ {answer};
             if(answer.response /= Variant("Fail", UNIT)
                /\ b >= MIN_STAKE
                /\ neuron_id \in DOMAIN(neuron)
-               /\ b /= neuron[neuron_id].cached_stake
+               /\ (b < neuron[neuron_id].cached_stake \/ (b > neuron[neuron_id].cached_stake /\ b >= neuron[neuron_id].cached_stake + MIN_STAKE))
                /\ neuron_id \notin locks) {
                 locks := locks \union {neuron_id};
                 governance_to_ledger := Append(governance_to_ledger, request(self, account_balance(neuron[neuron_id].account)));
@@ -96,7 +97,7 @@ process ( Refresh_Neuron \in Refresh_Neuron_Process_Ids )
 
 }
 *)
-\* BEGIN TRANSLATION (chksum(pcal) = "97e07a6c" /\ chksum(tla) = "e44ee046")
+\* BEGIN TRANSLATION (chksum(pcal) = "d31cd45" /\ chksum(tla) = "9fb51481")
 VARIABLES pc, neuron, neuron_id_by_account, locks, governance_to_ledger,
           ledger_to_governance, spawning_neurons, neuron_id
 
@@ -133,7 +134,7 @@ RefreshNeuron_Unlocked_WaitForBalanceQuery(self) == /\ pc[self] = "RefreshNeuron
                                                            /\ IF answer.response /= Variant("Fail", UNIT)
                                                                  /\ b >= MIN_STAKE
                                                                  /\ neuron_id[self] \in DOMAIN(neuron)
-                                                                 /\ b /= neuron[neuron_id[self]].cached_stake
+                                                                 /\ (b < neuron[neuron_id[self]].cached_stake \/ (b > neuron[neuron_id[self]].cached_stake /\ b >= neuron[neuron_id[self]].cached_stake + MIN_STAKE))
                                                                  /\ neuron_id[self] \notin locks
                                                                  THEN /\ locks' = (locks \union {neuron_id[self]})
                                                                       /\ governance_to_ledger' = Append(governance_to_ledger, request(self, account_balance(neuron[neuron_id[self]].account)))

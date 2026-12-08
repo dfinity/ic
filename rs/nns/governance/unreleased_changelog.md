@@ -11,6 +11,11 @@ on the process that this file is part of, see
 
 ## Changed
 
+* Refreshing a neuron only adds an increase in its account's balance to the
+  neuron's stake once the increase is at least the minimum stake (1 ICP).
+  Smaller increases are kept in the account, and added once they add up to the
+  minimum stake.
+
 ## Deprecated
 
 ## Removed
