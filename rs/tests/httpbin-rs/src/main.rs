@@ -1,14 +1,18 @@
 use std::{
+    convert::Infallible,
+    future::Future,
     io::Write,
     net::{Ipv6Addr, SocketAddr},
     path::PathBuf,
+    pin::Pin,
     str::FromStr,
     sync::Arc,
+    task::{Context, Poll, ready},
 };
 
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{ConnectInfo, Path, Request},
     http::{HeaderMap, HeaderName, Method, StatusCode},
     middleware::map_response,
@@ -16,7 +20,7 @@ use axum::{
     routing::{get, post},
 };
 use clap::Parser;
-use hyper::body::Incoming;
+use hyper::body::{Frame, Incoming};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto::Builder,
@@ -78,6 +82,47 @@ async fn ascii_handler(Path(body): Path<String>) -> Vec<u8> {
 async fn delay_handler(Path(d): Path<u64>) -> Vec<u8> {
     sleep(Duration::from_secs(d)).await;
     "".as_bytes().to_vec()
+}
+
+/// A body of `n` lines `line <i>\n`, the first at once and then one every
+/// `interval`.
+struct DripBody {
+    next: usize,
+    n: usize,
+    interval: Duration,
+    pause: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl hyper::body::Body for DripBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if self.next == self.n {
+            return Poll::Ready(None);
+        }
+        if let Some(pause) = self.pause.as_mut() {
+            ready!(pause.as_mut().poll(cx));
+        }
+        let line = format!("line {}\n", self.next);
+        self.next += 1;
+        self.pause = Some(Box::pin(sleep(self.interval)));
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from(line)))))
+    }
+}
+
+/// Returns `n` lines, one every `interval_ms` milliseconds, each sent as it is
+/// made.
+async fn drip_handler(Path((n, interval_ms)): Path<(usize, u64)>) -> Body {
+    Body::new(DripBody {
+        next: 0,
+        n,
+        interval: Duration::from_millis(interval_ms),
+        pause: None,
+    })
 }
 
 /// Returns a redirect response based on the number specified in the path
@@ -236,6 +281,7 @@ fn router() -> Router {
         .route("/equal_bytes/{size}", get(bytes_or_equal_bytes_handler))
         .route("/ascii/{body}", get(ascii_handler))
         .route("/delay/{d}", get(delay_handler))
+        .route("/drip/{n}/{interval_ms}", get(drip_handler))
         .route("/redirect/{n}", get(redirect_handler))
         .route("/relative-redirect/{n}", get(redirect_handler))
         .route("/post", post(anything_handler))

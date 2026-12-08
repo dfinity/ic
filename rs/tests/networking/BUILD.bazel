@@ -236,6 +236,30 @@ system_test_nns(
     deps = CANISTER_HTTP_BASE_DEPS,
 )
 
+system_test(
+    name = "canister_http_streams_test",
+    cpus = MIN_LOCAL_CPUS + 5 * DEFAULT_VCPUS_PER_VM + 1 * DEFAULT_VCPUS_PER_VM,  # 5 IC Node VMs (1 system + 4 app) + 1 UVM (httpbin), 6 vCPUs each.
+    enable_uvm = True,
+    tags = [
+        "long_test",  # since it takes longer than 5 minutes.
+    ],
+    runtime_deps = CANISTER_HTTP_RUNTIME_DEPS | UNIVERSAL_CANISTER_RUNTIME_DEPS,
+    deps = [
+        # Keep sorted.
+        "//rs/registry/subnet_features",
+        "//rs/registry/subnet_type",
+        "//rs/tests/driver:ic-system-test-driver",
+        "//rs/tests/networking/canister_http",
+        "//rs/types/cycles",
+        "//rs/types/management_canister_types",
+        "//rs/universal_canister/lib",
+        "@crate_index//:anyhow",
+        "@crate_index//:serde_json",
+        "@crate_index//:slog",
+        "@crate_index//:tokio",
+    ],
+)
+
 system_test_nns(
     name = "read_state_test",
     cpus = MIN_LOCAL_CPUS + 4 * DEFAULT_VCPUS_PER_VM,  # 4 IC Node VMs (3 single-node subnets + 1 API BN), 6 vCPUs each.

@@ -90,6 +90,10 @@ name = "ic-systest-canister-http-soak"
 path = "canister_http_soak_test.rs"
 
 [[bin]]
+name = "ic-systest-canister-http-streams"
+path = "canister_http_streams_test.rs"
+
+[[bin]]
 name = "ic-systest-canister-http-flexible"
 path = "canister_http_flexible_test.rs"
 
