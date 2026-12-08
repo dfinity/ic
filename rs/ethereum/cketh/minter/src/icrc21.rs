@@ -25,6 +25,8 @@ use icrc_ledger_types::icrc21::requests::{
 use icrc_ledger_types::icrc21::responses::{ConsentInfo, ConsentMessage, FieldsDisplay, Value};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// The number of decimals of ckETH and ETH (1 ETH = 10^18 wei).
 const CKETH_DECIMALS: u8 = 18;
@@ -98,7 +100,30 @@ pub async fn icrc21_canister_call_consent_message(
     consent_msg_request: ConsentMessageRequest,
 ) -> Result<ConsentInfo, Icrc21Error> {
     let config = read_state(ConsentMessageConfig::from_state);
-    build_consent_info(consent_msg_request, &config, ckerc20_ledger_decimals).await
+    build_consent_info(consent_msg_request, &config, async |ckerc20_ledger_id| {
+        cached_ckerc20_decimals(ckerc20_ledger_id, ckerc20_ledger_decimals).await
+    })
+    .await
+}
+
+thread_local! {
+    /// The number of decimals of each ckERC20 ledger, cached after the first successful
+    /// lookup since it never changes. The cache is lost on upgrade.
+    static CKERC20_DECIMALS: RefCell<BTreeMap<Principal, u8>> = RefCell::default();
+}
+
+/// Returns the cached number of decimals of the given ckERC20 ledger, or looks it up with
+/// `lookup` and caches it if the lookup succeeds.
+async fn cached_ckerc20_decimals(
+    ckerc20_ledger_id: Principal,
+    lookup: impl AsyncFnOnce(Principal) -> Result<u8, Icrc21Error>,
+) -> Result<u8, Icrc21Error> {
+    if let Some(decimals) = CKERC20_DECIMALS.with(|c| c.borrow().get(&ckerc20_ledger_id).copied()) {
+        return Ok(decimals);
+    }
+    let decimals = lookup(ckerc20_ledger_id).await?;
+    CKERC20_DECIMALS.with(|c| c.borrow_mut().insert(ckerc20_ledger_id, decimals));
+    Ok(decimals)
 }
 
 /// The minter does not keep track of the number of decimals of ckERC20 tokens,

@@ -3,8 +3,8 @@ use crate::endpoints::WithdrawalArg;
 use crate::endpoints::ckerc20::WithdrawErc20Arg;
 use crate::erc20::CkErc20Token;
 use crate::icrc21::{
-    ConsentMessageConfig, TokenSymbols, build_consent_info, format_amount, token_amount,
-    validate_symbol,
+    ConsentMessageConfig, TokenSymbols, build_consent_info, cached_ckerc20_decimals, format_amount,
+    token_amount, validate_symbol,
 };
 use crate::lifecycle::EthereumNetwork;
 use crate::numeric::Wei;
@@ -16,6 +16,7 @@ use icrc_ledger_types::icrc21::requests::{
 };
 use icrc_ledger_types::icrc21::responses::{ConsentInfo, ConsentMessage, FieldsDisplay, Value};
 use num_bigint::BigUint;
+use std::cell::Cell;
 
 const DESTINATION: &str = "0x221E931fbFcb9bd54DdD26cE6f5e29E98AdD01C0";
 const USDC_DECIMALS: u8 = 6;
@@ -692,6 +693,35 @@ async fn test_withdraw_erc20_rejected_when_no_ckerc20_token_is_supported() {
     let description =
         expect_unsupported_canister_call(consent_info_without_ledger_call(req, &config).await);
     assert!(description.contains("is not supported by the minter"));
+}
+
+#[tokio::test]
+async fn test_ckerc20_decimals_are_cached_after_a_successful_lookup() {
+    let lookups = Cell::new(0);
+    let lookup_result = Cell::new(Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
+        description: "ledger unavailable".to_string(),
+    })));
+    let request_consent_info = async || {
+        let req = make_request(
+            "withdraw_erc20",
+            Encode!(&withdraw_erc20_arg(1_000_000)).unwrap(),
+            None,
+        );
+        build_consent_info(req, &mainnet_config(), async |ledger_id| {
+            cached_ckerc20_decimals(ledger_id, async |_ledger_id| {
+                lookups.set(lookups.get() + 1);
+                lookup_result.replace(Ok(USDC_DECIMALS))
+            })
+            .await
+        })
+        .await
+    };
+
+    // A failed lookup is not cached.
+    assert!(request_consent_info().await.is_err());
+    assert!(request_consent_info().await.is_ok());
+    assert!(request_consent_info().await.is_ok());
+    assert_eq!(lookups.get(), 2);
 }
 
 #[test]
