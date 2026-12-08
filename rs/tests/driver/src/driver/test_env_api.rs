@@ -229,6 +229,7 @@ const SCP_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const SCP_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 const FW_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const FW_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+const METRICS_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(30);
 // Be mindful when modifying this constant, as the event can be consumed by other parties.
 const IC_TOPOLOGY_EVENT_NAME: &str = "ic_topology_created_event";
 const INFRA_GROUP_CREATED_EVENT_NAME: &str = "infra_group_name_created_event";
@@ -1136,14 +1137,31 @@ impl IcNodeSnapshot {
                 metrics_to_check.keys().map(ToString::to_string).collect(),
                 port,
             );
-            let metrics = match metrics_fetcher.fetch::<u64>().await {
-                Ok(metrics) => metrics,
-                Err(e) => {
-                    info!(
-                        self.env.logger(),
-                        "Could not fetch replica metrics for node {}: {e:?}", self.node_id
-                    );
-                    return;
+            // The replica serves its metrics before it has registered the metrics to check, so
+            // a scrape right after the orchestrator (re)started it can contain none of them.
+            // Such a scrape is retried for a while.
+            let start = Instant::now();
+            let metrics = loop {
+                match metrics_fetcher.fetch::<u64>().await {
+                    Ok(metrics)
+                        if metrics.is_empty() && start.elapsed() < METRICS_REGISTRATION_TIMEOUT =>
+                    {
+                        info!(
+                            self.env.logger(),
+                            "None of the metrics to check is served by node {} on port {port} yet. \
+                            Retrying in {RETRY_BACKOFF:?}.",
+                            self.node_id
+                        );
+                        tokio::time::sleep(RETRY_BACKOFF).await;
+                    }
+                    Ok(metrics) => break metrics,
+                    Err(e) => {
+                        info!(
+                            self.env.logger(),
+                            "Could not fetch replica metrics for node {}: {e:?}", self.node_id
+                        );
+                        return;
+                    }
                 }
             };
             assert!(

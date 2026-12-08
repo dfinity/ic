@@ -830,7 +830,7 @@ pairing = "0.23"
 parking_lot = "0.12.3"
 pastey = "0.2.3"
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
-pin-project-lite = "^0.2"
+pin-project-lite = "^0.2.19"
 ping = "0.10.0"
 pprof = { git = "https://github.com/dfinity/pprof-rs", rev = "d153f32547d4a09085caf0987ac401183c53c446", default-features = false, features = [
     "criterion",
@@ -880,7 +880,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 rgb = "^0.8.37"
-rolling-file = "0.2.0"
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rstest = { version = "0.28.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["fallible_uint"] }
@@ -912,7 +911,7 @@ serde = { version = "1.0.203", features = ["derive"] }
 serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
 serde_cbor_2 = "0.13.0"
-serde_json = { version = "^1.0.107" }
+serde_json = { version = "^1.0.157" }
 serde_regex = "1.1.0"
 serde_with = "3.21.0"
 # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
@@ -1006,7 +1005,7 @@ wasm-smith = { version = "0.254.0", default-features = false, features = [
 ] }
 wasmparser = "0.254.0"
 wasmprinter = "0.254.0"
-wasmtime = { version = "48.0.7", default-features = false, features = [
+wasmtime = { version = "48.0.11", default-features = false, features = [
     "cranelift",
     "gc",
     "gc-null",
