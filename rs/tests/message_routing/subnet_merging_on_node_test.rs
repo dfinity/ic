@@ -379,14 +379,14 @@ fn run_tool_on_node(
     );
 
     let nns_url = nns_node.get_public_url();
-    // Runs `steps`, consecutive steps of the tool, skipping all others.
+    // Runs `steps`, consecutive steps of the tool: it resumes at the first of
+    // them and skips every step after the last.
     let run_tool = |steps: &[StepType]| {
         let (Some(first_step), Some(last_step)) = (steps.first(), steps.last()) else {
             return;
         };
         let skipped_steps = StepType::iter()
-            .filter(|step_type| !steps.contains(step_type))
-            .filter(|step_type| *step_type as usize > *first_step as usize)
+            .filter(|step_type| *step_type as usize > *last_step as usize)
             .map(|step_type| format!("--skip {}", cli_name(step_type)))
             .collect::<Vec<String>>()
             .join(" ");

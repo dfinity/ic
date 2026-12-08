@@ -52,10 +52,12 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-/// Reminds the operator, or the system test driving the tool, to vote for the
-/// proposal the documentation of the step names, as the merge has reached the
-/// point at which that proposal must be adopted. It does nothing else: the
-/// steps after it wait for the proposal to take effect.
+/// Reminds the operator, or the system test driving the tool, to vote for a
+/// proposal of the tool, as the merge has reached the point at which that
+/// proposal must be adopted. The documentation of the `VoteFor...` variant of
+/// `StepType` names the step that submitted the proposal; the tool prints it
+/// right before the description of this step. It does nothing else: the steps
+/// after it wait for the proposal to take effect.
 pub(crate) struct VoteForProposalStep {
     pub(crate) logger: Logger,
 }

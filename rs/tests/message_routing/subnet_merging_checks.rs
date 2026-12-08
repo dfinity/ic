@@ -57,7 +57,9 @@ pub(crate) fn voter_neuron() -> Neuron {
             id: VOTER_NEURON_ID,
         }),
         controller: Some(*TEST_NEURON_2_OWNER_PRINCIPAL),
-        // Any subaccount that no other neuron uses.
+        // A subaccount of its own: governance refuses two neurons with the same
+        // subaccount, and the test neurons, installed with the NNS too, hold
+        // theirs already.
         account: [0x5a; 32].to_vec(),
         dissolve_state: Some(DissolveState::DissolveDelaySeconds(
             VOTER_NEURON_DISSOLVE_DELAY.as_secs(),
