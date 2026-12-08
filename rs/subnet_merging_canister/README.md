@@ -84,6 +84,15 @@ the destination subnet at `merged_registry_version`, and checks:
    the root hash of the result of merging the manifests of the two subnets (see
    `ic_state_manifest::merge::merge_consistent_manifests`) is the state hash of
    `M`. `M` is above `S` and `D`, in height and in time.
+5. *No ingress message to the source subnet can be executed again.* The time
+   of `M` is more than 6 minutes after the time of `S`. The source subnet
+   accepted no ingress message expiring later than 5 minutes and 30 seconds
+   (`MAX_INGRESS_TTL` plus `PERMITTED_DRIFT_AT_VALIDATOR`) after that, and the
+   blocks of the destination subnet following `M` are no older than `M`, so
+   every ingress message the source subnet accepted (and possibly executed,
+   which the merged state does not remember) has expired by the time the
+   destination subnet, which hosts the canisters of the source subnet after
+   the merge, could execute it.
 
 If any check fails, `submit_merge` traps, recording nothing and keeping the
 artifacts staged. Otherwise, it records the merge in stable memory, keyed by
