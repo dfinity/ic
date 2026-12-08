@@ -684,10 +684,6 @@ crate.spec(
     version = "^0.15.1",
 )
 crate.spec(
-    package = "humantime",
-    version = "^2.4.0",
-)
-crate.spec(
     features = ["full"],
     package = "hyper",
     version = "^1.6.0",
@@ -1677,6 +1673,7 @@ crate.spec(
 crate.spec(
     features = [
         "formatting",
+        "macros",
     ],
     package = "time",
     version = "^0.3.47",

@@ -223,6 +223,7 @@ go.sum                    @dfinity/infra
 /rs/universal_canister/                                 @dfinity/core-protocol
 /rs/utils/                                              @dfinity/core-protocol
 /rs/utils/ensure/                                       @dfinity/defi
+/rs/utils/humantime-vendored/                           @dfinity/node
 /rs/utils/lru_cache/                                    @dfinity/core-protocol
 /rs/utils/thread/                                       @dfinity/core-protocol
 /rs/validator/                                          @dfinity/core-protocol

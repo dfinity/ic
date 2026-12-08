@@ -539,6 +539,7 @@ members = [
     "rs/universal_canister/lib",
     "rs/utils",
     "rs/utils/ensure",
+    "rs/utils/humantime-vendored",
     "rs/utils/lru_cache",
     "rs/utils/mem-lru",
     "rs/utils/rustfmt",
@@ -707,7 +708,6 @@ hmac = "^0.13"
 http = "1.5.0"
 http-body = "1.0.1"
 http-body-util = "0.1.5"
-humantime = "2.4"
 hyper = { version = "1.6.0", features = ["full"] }
 hyper-rustls = { version = "0.27.5", default-features = false, features = [
     "http1",
