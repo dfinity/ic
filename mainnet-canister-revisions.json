@@ -3,6 +3,10 @@
     "rev": "3ae3649a2366aaca83404b692fc58e4c6e604a25",
     "sha256": "5bf34cb029e437c4ccb990b1595876d4c869566d66b8b58059d0ee742891c219"
   },
+  "bitcoin_mainnet": {
+    "sha256": "b539b2cef300cf2f30ab7080c1fcb8319ad5de04a4c7a8790f6050af4e06e4e8",
+    "tag": "release/2026-11-02"
+  },
   "bitcoin_testnet": {
     "sha256": "38943988a0bf168efb236ce4b371eb558004b972cf9eacdd0bd470104131f5a8",
     "tag": "release/2026-04-15"
