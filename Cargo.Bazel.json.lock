@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "3a2665038d5736f39d2045b71ca6b2c9218a6f5b4bee652d4ff61ea8ebe5e4c1",
+  "checksum": "03c1f3e5b898490e13c610a4b27d9286df25aefe35e6428fb6a1025b5f24017f",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16446,10 +16446,6 @@
             "target": "futures_util"
           },
           {
-            "id": "getrandom 0.2.17",
-            "target": "getrandom"
-          },
-          {
             "id": "gpt 4.1.0",
             "target": "gpt"
           },
@@ -21456,7 +21452,6 @@
       "common_attrs": {
         "crate_features": {
           "common": [
-            "custom",
             "std"
           ],
           "selects": {
@@ -65342,7 +65337,6 @@
     "fs_extra 1.3.0",
     "futures 0.3.34",
     "futures-util 0.3.34",
-    "getrandom 0.2.17",
     "gpt 4.1.0",
     "group 0.14.0",
     "hashlink 0.12.2",

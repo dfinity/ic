@@ -485,19 +485,14 @@ crate.spec(
     package = "futures-util",
     version = "^0.3.33",
 )
-crate.spec(
-    features = [
-        "custom",
-    ],
-    package = "getrandom",
-    version = "^0.2",
-)
 
-# ring 0.17.x declares `wasm32_unknown_unknown_js = ["getrandom/js"]`, which causes
-# cargo-bazel to enable wasm-bindgen in getrandom 0.2.x for wasm32-unknown-unknown —
-# even for canister targets that never depend on ring.  We override the getrandom lib
-# target with an identical copy that simply omits the wasm-bindgen deps/features on
-# wasm32, bypassing the lock-file feature resolution entirely.
+# Canisters depend on getrandom 0.2 through rand_core 0.6 (e.g. via digest 0.10 -> crypto-common 0.1).
+# Features are unified per platform, so on wasm32 that getrandom gets the `js` feature (wasm-bindgen),
+# which vrl and ring's `wasm32_unknown_unknown_js` (enabled by quinn-proto) turn on. We override the
+# getrandom 0.2 lib target with a copy that omits wasm-bindgen and enables `custom`, without which
+# getrandom 0.2 does not compile for wasm32-unknown-unknown. No canister defines `__getrandom_custom`, so
+# a canister that calls getrandom 0.2 fails to link.
+# The copy below pins getrandom 0.2.17: update it when getrandom 0.2 is repinned.
 crate.annotation(
     additive_build_file_content = """\
 load("@rules_rust//rust:defs.bzl", "rust_library")
