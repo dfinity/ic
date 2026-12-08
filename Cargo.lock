@@ -20813,7 +20813,6 @@ dependencies = [
  "anyhow",
  "candid",
  "candid_parser",
- "getrandom 0.2.17",
  "ic-canister-log 0.2.0",
  "ic-cdk",
  "ic-cdk-timers",
