@@ -7,29 +7,51 @@ use ic_interfaces::{
 };
 use ic_interfaces_state_manager::StateReader;
 use ic_replicated_state::ReplicatedState;
-use ic_types::{
-    artifact::CanisterHttpResponseId, canister_http::MAX_HTTP_STREAMS_PER_SUBNET,
-    messages::CallbackId,
+use ic_types::{artifact::CanisterHttpResponseId, messages::CallbackId};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
-use std::{collections::BTreeSet, sync::Arc};
 
-// We are aiming for about 100 req/s for http outcalls. Assuming that the priority function gets
-// called about once every 3 seconds, we do not expect the number of requests to grow from one call
-// to another by more than 100 http outcalls + 15 other management canister calls per second, plus
-// the slots of HTTP streams: a stream opens at most one slot every two rounds, at up to about 3
-// rounds per second.
-const MAX_NUMBER_OF_REQUESTS_AHEAD: u64 =
-    3 * (100 + 15 + MAX_HTTP_STREAMS_PER_SUBNET as u64 * 3 / 2);
+/// The fewest new callback ids ahead of the next one whose shares are fetched:
+/// about 100 outcalls and 15 other management canister calls per second, for
+/// the 3 seconds between refreshes of the priority function.
+const MIN_REQUESTS_AHEAD: u64 = 3 * (100 + 15);
 
 /// The canonical implementation of [`BouncerFactory`]
 pub struct CanisterHttpGossipImpl {
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
+    /// The next callback id at the previous refresh of the priority function,
+    /// or `u64::MAX` before the first one.
+    previous_next_callback_id: AtomicU64,
 }
 
 impl CanisterHttpGossipImpl {
     /// Construcet a new CanisterHttpGossipImpl instance
     pub fn new(state_reader: Arc<dyn StateReader<State = ReplicatedState>>) -> Self {
-        CanisterHttpGossipImpl { state_reader }
+        CanisterHttpGossipImpl {
+            state_reader,
+            previous_next_callback_id: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    /// How many callback ids past `next_callback_id` the priority function
+    /// accepts until its next refresh: twice as many as were handed out since
+    /// the previous refresh, so that the window keeps up with any mix of
+    /// outcalls and slots of HTTP streams, and at least [`MIN_REQUESTS_AHEAD`].
+    fn requests_ahead(&self, next_callback_id: CallbackId) -> u64 {
+        let previous = self
+            .previous_next_callback_id
+            .swap(next_callback_id.get(), Ordering::Relaxed);
+        let handed_out = if previous == u64::MAX {
+            0
+        } else {
+            next_callback_id.get().saturating_sub(previous)
+        };
+        MIN_REQUESTS_AHEAD.max(handed_out.saturating_mul(2))
     }
 }
 
@@ -54,16 +76,18 @@ impl<Pool: CanisterHttpPool> BouncerFactory<CanisterHttpResponseId, Pool>
             let next_callback_id = subnet_call_context_manger.next_callback_id();
             (known_request_ids, next_callback_id)
         };
+        // We derive the highest accepted request id from the next expected request id, plus the
+        // number of new requests we expect until the next refresh.
+        let highest_accepted_request_id = CallbackId::from(
+            next_callback_id
+                .get()
+                .saturating_add(self.requests_ahead(next_callback_id)),
+        );
         Box::new(move |id: &'_ CanisterHttpResponseId| {
-            // We derive the highest accepted request id from the next expected request id, plus the
-            // number of maximal number of new requests we can get between the function calls.
-            let highest_accepted_request_id =
-                CallbackId::from(next_callback_id.get() + MAX_NUMBER_OF_REQUESTS_AHEAD);
-
             // The https outcalls share should be fetched in two cases:
             //  - The Id of the share is part of the state which means it is active.
             //  - The callback Id is higher than the next callback Id (the next callback Id is the Id used next in execution round), but
-            //    not higher that `MAX_NUMBER_OF_REQUESTS_AHEAD`.
+            //    not higher than `highest_accepted_request_id`.
             //    Receiving an callback Id higher is possible because the priority fn is updated periodically (every 3s) with the latest state
             //    and can therefore store stale `known_request_ids` and stale `next_callback_id`.
             if known_request_ids.contains(&id.content.id())
@@ -154,6 +178,36 @@ mod tests {
     /// The `next_callback_id` of the state [`test_bouncer`] builds.
     const NEXT_CALLBACK_ID: u64 = 3;
 
+    /// A state that has handed out callback ids up to `next_callback_id`, of
+    /// which 0 is still awaiting a response and 1 has been responded to.
+    fn state_with_next_callback_id(next_callback_id: u64) -> ReplicatedState {
+        let mut state = ReplicatedState::new(subnet_test_id(0), SubnetType::Application);
+        let contexts = &mut state.metadata.subnet_call_context_manager;
+        for _ in 0..next_callback_id {
+            contexts.push_context(SubnetCallContext::CanisterHttpRequest(request_context()));
+        }
+        contexts.canister_http_request_contexts.clear();
+        contexts
+            .canister_http_request_contexts
+            .insert(CallbackId::new(0), request_context());
+        contexts
+            .delivered_canister_http_request_contexts
+            .insert(CallbackId::new(1), request_context());
+        state
+    }
+
+    /// The gossip of a node whose latest state is the next of `states` each
+    /// time the priority function is refreshed.
+    fn gossip_over(states: Vec<ReplicatedState>) -> CanisterHttpGossipImpl {
+        let state_manager = Arc::new(RefMockStateManager::default());
+        let mut states = states.into_iter();
+        state_manager
+            .get_mut()
+            .expect_get_latest_state()
+            .returning(move || Labeled::new(Height::new(1), Arc::new(states.next().unwrap())));
+        CanisterHttpGossipImpl::new(state_manager)
+    }
+
     /// A bouncer over a state that has handed out callback ids 0, 1 and 2 — so
     /// `next_callback_id` is [`NEXT_CALLBACK_ID`] — of which 0 is still awaiting a
     /// response, 1 has been responded to, and 2 is gone for good.
@@ -208,7 +262,7 @@ mod tests {
         // ... and everything up to the far edge of the look-ahead window.
         assert_eq!(
             bouncer(&share_id(CallbackId::new(
-                NEXT_CALLBACK_ID + MAX_NUMBER_OF_REQUESTS_AHEAD
+                NEXT_CALLBACK_ID + MIN_REQUESTS_AHEAD
             ))),
             BouncerValue::Wants
         );
@@ -220,8 +274,47 @@ mod tests {
 
         assert_eq!(
             bouncer(&share_id(CallbackId::new(
-                NEXT_CALLBACK_ID + MAX_NUMBER_OF_REQUESTS_AHEAD + 1
+                NEXT_CALLBACK_ID + MIN_REQUESTS_AHEAD + 1
             ))),
+            BouncerValue::MaybeWantsLater
+        );
+    }
+
+    /// The window grows with the callback ids handed out between refreshes,
+    /// e.g. by many streams, each with a slot per round, and shrinks back.
+    #[test]
+    fn look_ahead_window_follows_the_ids_handed_out_between_refreshes() {
+        let pool = CanisterHttpPoolImpl::new(MetricsRegistry::new(), no_op_logger());
+        let gossip = gossip_over(vec![
+            state_with_next_callback_id(10),
+            state_with_next_callback_id(10_010),
+            state_with_next_callback_id(10_020),
+        ]);
+        // The first refresh has nothing to measure.
+        let bouncer = gossip.new_bouncer(&pool);
+        let window_end = 10 + MIN_REQUESTS_AHEAD;
+        assert_eq!(
+            bouncer(&share_id(CallbackId::new(window_end))),
+            BouncerValue::Wants
+        );
+        assert_eq!(
+            bouncer(&share_id(CallbackId::new(window_end + 1))),
+            BouncerValue::MaybeWantsLater
+        );
+        // 10,000 ids since the previous refresh: twice that many ahead.
+        let bouncer = gossip.new_bouncer(&pool);
+        assert_eq!(
+            bouncer(&share_id(CallbackId::new(10_010 + 20_000))),
+            BouncerValue::Wants
+        );
+        assert_eq!(
+            bouncer(&share_id(CallbackId::new(10_010 + 20_001))),
+            BouncerValue::MaybeWantsLater
+        );
+        // Few ids since: back to the minimum.
+        let bouncer = gossip.new_bouncer(&pool);
+        assert_eq!(
+            bouncer(&share_id(CallbackId::new(10_020 + MIN_REQUESTS_AHEAD + 1))),
             BouncerValue::MaybeWantsLater
         );
     }

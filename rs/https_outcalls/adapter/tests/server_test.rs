@@ -224,6 +224,13 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         }))
     }
 
+    /// A response of 1,000 bytes, each in a chunk of its own.
+    async fn handle_tiny() -> Body {
+        Body::from_stream(futures::stream::iter(
+            (0..1_000).map(|_| Ok::<_, std::io::Error>(Bytes::from_static(b"x"))),
+        ))
+    }
+
     /// Streams the request body back as it arrives.
     async fn handle_echo(body: Body) -> Body {
         Body::from_stream(body.into_data_stream())
@@ -237,6 +244,19 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             futures::stream::repeat(Bytes::from_static(&ZEROS))
                 .take(1280)
                 .map(Ok::<_, std::convert::Infallible>),
+        )
+    }
+
+    /// The bytes `/endless` responses have made so far.
+    static ENDLESS_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// A response that never ends, made in chunks of 16 KiB as it is read.
+    async fn handle_endless() -> Body {
+        Body::from_stream(
+            futures::stream::repeat(Bytes::from_static(&ZEROS)).map(|chunk| {
+                ENDLESS_BYTES.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                Ok::<_, std::convert::Infallible>(chunk)
+            }),
         )
     }
 
@@ -268,8 +288,10 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
     fn router() -> Router {
         Router::new()
             .route("/events", post(handle_events))
+            .route("/tiny", post(handle_tiny))
             .route("/echo", post(handle_echo))
             .route("/big", post(handle_big))
+            .route("/endless", post(handle_endless))
             .route("/upload/{id}", post(handle_upload))
             .route("/content_length", post(handle_content_length))
             .route("/post", post(handle_post))
@@ -415,6 +437,22 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         }
 
         Ok(())
+    }
+
+    /// Starts a server like [`start_server`] that offers only `alpn_protocols`.
+    async fn start_server_with_alpn(alpn_protocols: Vec<Vec<u8>>) -> String {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tls_config =
+            RustlsConfig::from_config(Arc::new(tls_server_config(alpn_protocols).await));
+        tokio::spawn(async move {
+            axum_server::from_tcp_rustls(listener, tls_config)
+                .unwrap()
+                .serve(router().into_make_service())
+                .await
+                .unwrap();
+        });
+        format!("localhost:{}", port)
     }
 
     fn start_server(cert_dir: &TempDir) -> String {
@@ -1469,6 +1507,99 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
         assert!(reported.end);
     }
 
+    /// Over HTTP/1.1, a body of unknown length goes out chunked, as the
+    /// owner writes it, and ends only with an explicit end.
+    #[tokio::test]
+    async fn test_stream_sends_request_body_as_it_is_written_over_http_1_1() {
+        let url = start_server_with_alpn(vec![b"http/1.1".to_vec()]).await;
+        let mut client = spawn_grpc_server(stream_config());
+        let (mut sender, messages) =
+            open_stream(&mut client, format!("https://{url}/echo"), b"hello", false).await;
+        for message in [
+            https_stream_client_message::Message::Body(b" world".to_vec()),
+            https_stream_client_message::Message::BodyEnd(true),
+        ] {
+            sender
+                .try_send(HttpsStreamClientMessage {
+                    message: Some(message),
+                })
+                .unwrap();
+        }
+        let reported = collect(messages).await;
+        assert_eq!(reported.status, Some(StatusCode::OK.as_u16() as u32));
+        assert_eq!(reported.data, b"hello world");
+        assert_eq!(reported.sent, 11);
+        assert!(reported.end);
+    }
+
+    #[tokio::test]
+    async fn test_stream_announces_the_length_of_a_complete_body_over_http_1_1() {
+        let url = start_server_with_alpn(vec![b"http/1.1".to_vec()]).await;
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, messages) = open_stream(
+            &mut client,
+            format!("https://{url}/content_length"),
+            b"abc",
+            true,
+        )
+        .await;
+        assert_eq!(collect(messages).await.data, b"3");
+    }
+
+    /// Frames that arrive together go to the replica in one message, so that a
+    /// response sent in tiny frames makes few messages.
+    #[tokio::test]
+    async fn test_stream_merges_frames_that_arrive_together() {
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, messages) =
+            open_stream(&mut client, format!("https://{url}/tiny"), b"", true).await;
+        let reported = collect(messages).await;
+        assert_eq!(reported.data, vec![b'x'; 1_000]);
+        assert!(reported.end);
+        assert!(
+            reported.data_messages < 500,
+            "{} messages for 1,000 frames",
+            reported.data_messages
+        );
+    }
+
+    /// A stream whose server cannot be reached directly goes through a SOCKS
+    /// proxy.
+    #[cfg(feature = "http")]
+    #[tokio::test]
+    async fn test_stream_falls_back_to_socks() {
+        let url = start_http_server("127.0.0.1".parse().unwrap());
+        let socks_addr = spawn_forward_socks5_server("[::1]:0", url)
+            .await
+            .expect("Failed to bind socks");
+        let mut client = spawn_grpc_server(stream_config());
+        let (mut sender, receiver) = futures::channel::mpsc::channel(16);
+        sender
+            .try_send(HttpsStreamClientMessage {
+                message: Some(https_stream_client_message::Message::Open(
+                    HttpsStreamOpen {
+                        url: "http://10.255.255.1:9999/events".to_string(),
+                        headers: vec![],
+                        method: HttpMethod::Post as i32,
+                        socks_proxy_addrs: vec![format!(
+                            "socks5://[{}]:{}",
+                            socks_addr.ip(),
+                            socks_addr.port()
+                        )],
+                        body_length: Some(1),
+                    },
+                )),
+            })
+            .unwrap();
+        sender.try_send(body_message(b"5".to_vec())).unwrap();
+        let messages = client.https_stream(receiver).await.unwrap().into_inner();
+        let reported = collect(messages).await;
+        assert_eq!(reported.status, Some(StatusCode::OK.as_u16() as u32));
+        assert_eq!(reported.data, b"data: 1\n\ndata: 2\n\ndata: 3\n\n");
+        assert!(reported.end);
+    }
+
     #[tokio::test]
     async fn test_stream_announces_the_length_of_a_complete_body() {
         let url = start_server(CERT_INIT.get_or_init(generate_certs));
@@ -1772,6 +1903,29 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgob29X4H4m2XOkSZE
             .expect("the stream was held up");
         assert_eq!(reported.data, b"hello");
         assert!(reported.end);
+    }
+
+    /// A stream whose replica does not read stops reading from the server: the
+    /// adapter holds a few messages, and the flow-control windows bound what
+    /// is on its way.
+    #[tokio::test]
+    async fn test_stream_stops_reading_a_response_the_replica_does_not_read() {
+        use https_stream_server_message::Message;
+        let url = start_server(CERT_INIT.get_or_init(generate_certs));
+        let mut client = spawn_grpc_server(stream_config());
+        let (_sender, mut messages) =
+            open_stream(&mut client, format!("https://{url}/endless"), b"", true).await;
+        while !matches!(
+            messages.message().await.unwrap().unwrap().message,
+            Some(Message::Head(_))
+        ) {}
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let made = ENDLESS_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(made > 0);
+        assert!(
+            made < 16 * 1024 * 1024,
+            "the server made {made} bytes of a response nobody reads"
+        );
     }
 
     /// A client on a new connection to the adapter that `config` sets up.

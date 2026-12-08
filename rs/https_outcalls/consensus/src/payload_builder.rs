@@ -52,7 +52,7 @@ use ic_types::{
         MAX_FLEXIBLE_CANISTER_HTTP_RESPONSES_SIZE, ValidationContext,
     },
     canister_http::{
-        CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK, CanisterHttpRequestContext,
+        CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK, CanisterHttpContextKind, CanisterHttpRequestContext,
         CanisterHttpResponseContent, CanisterHttpResponseDivergence, CanisterHttpResponseShare,
         Replication,
     },
@@ -242,15 +242,19 @@ impl CanisterHttpPayloadBuilderImpl {
                         }
                         (groups.len(), success, reject)
                     });
-                    warn!(
-                        self.log,
-                        "CanisterHttpPayloadBuilder: timeout for callback_id {callback_id} \
-                        with {groups} groups ({success} success, {reject} reject), pricing {:?}, \
-                        replication {:?}, refund status {:?}",
-                        request.pricing_version,
-                        request.replication,
-                        request.refund_status
-                    );
+                    // Slots of HTTP streams time out whenever a stream's node
+                    // is down, and the stream reports it to its owner.
+                    if request.kind == CanisterHttpContextKind::Outcall {
+                        warn!(
+                            self.log,
+                            "CanisterHttpPayloadBuilder: timeout for callback_id {callback_id} \
+                            with {groups} groups ({success} success, {reject} reject), pricing {:?}, \
+                            replication {:?}, refund status {:?}",
+                            request.pricing_version,
+                            request.replication,
+                            request.refund_status
+                        );
+                    }
                     continue;
                 }
                 if budget.responses_full() {

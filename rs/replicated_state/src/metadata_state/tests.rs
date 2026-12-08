@@ -874,7 +874,7 @@ fn split_off_subnet_continues_http_stream_ids() {
     assert!(
         metadata_b
             .subnet_call_context_manager
-            .http_streams
+            .http_streams()
             .is_empty()
     );
     let on_b = metadata_b
@@ -1111,8 +1111,7 @@ fn subnet_call_contexts_metric() {
     state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .remove(&stream);
+        .remove_http_stream(&stream);
     assert_eq!(
         MetricVec::new(),
         nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
@@ -1204,6 +1203,100 @@ fn subnet_call_contexts_metric() {
     assert_eq!(
         MetricVec::new(),
         nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
+    );
+}
+
+/// The streams, their slots, delivered or not, and the next stream id survive
+/// a checkpoint, and so does the index of the streams, which is rebuilt.
+#[test]
+fn http_streams_and_their_slots_round_trip_through_a_checkpoint() {
+    use ic_management_canister_types_private::{HttpHeader, HttpStreamHead};
+    use ic_types::canister_http::{CanisterHttpContextKind, HttpStreamUpdate};
+    let mut manager = SubnetCallContextManager::default();
+    let stream = |tag: Option<&[u8]>| {
+        HttpStream::new(
+            canister_test_id(1),
+            tag.map(<[u8]>::to_vec),
+            node_test_id(2),
+            Arc::new(HttpStreamRequest {
+                url: "https://example.com".to_string(),
+                method: CanisterHttpMethod::POST,
+                headers: Arc::new(vec![]),
+            }),
+            UNIX_EPOCH,
+            1 << 20,
+            100,
+            b"hello".to_vec(),
+            false,
+            Cycles::new(1_000),
+        )
+    };
+    let gone = manager.push_http_stream(stream(None));
+    manager.remove_http_stream(&gone);
+    let id = manager.push_http_stream(stream(Some(b"tag")));
+    let slot = |stream| CanisterHttpRequestContext {
+        kind: CanisterHttpContextKind::StreamSlot { stream },
+        request: RequestBuilder::default()
+            .sender(canister_test_id(1))
+            .receiver(IC_00)
+            .build_arc(),
+        url: String::new(),
+        max_response_bytes: Some(ic_types::NumBytes::from(1 << 20)),
+        headers: Arc::new(vec![]),
+        body: None,
+        http_method: CanisterHttpMethod::POST,
+        transform: None,
+        time: UNIX_EPOCH,
+        replication: Replication::NonReplicated(node_test_id(2)),
+        pricing_version: PricingVersion::PayAsYouGo,
+        refund_status: RefundStatus::default(),
+        registry_version: RegistryVersion::from(1),
+        subnet_size: NumberOfNodes::from(13),
+        cost_schedule: CanisterCyclesCostSchedule::Normal,
+    };
+    let open_slot = manager.push_context(SubnetCallContext::CanisterHttpRequest(slot(id)));
+    let delivered_slot = manager.push_context(SubnetCallContext::CanisterHttpRequest(slot(id)));
+    let delivered = manager
+        .canister_http_request_contexts
+        .remove(&delivered_slot)
+        .unwrap();
+    manager
+        .delivered_canister_http_request_contexts
+        .insert(delivered_slot, delivered);
+    let mut stream_mut = manager.http_stream_mut(&id).unwrap();
+    stream_mut
+        .apply(
+            HttpStreamUpdate {
+                head: Some(HttpStreamHead {
+                    status: 200,
+                    headers: vec![HttpHeader {
+                        name: "a".to_string(),
+                        value: "b".to_string(),
+                    }],
+                }),
+                offset: 0,
+                data: b"response".to_vec(),
+                sent: 2,
+                end: false,
+            },
+            UNIX_EPOCH,
+        )
+        .unwrap();
+    stream_mut.read(3, u64::MAX).unwrap();
+    stream_mut.slot = Some(open_slot);
+    drop(stream_mut);
+
+    let proto: pb_metadata::SubnetCallContextManager = (&manager).into();
+    let mut round_trip = SubnetCallContextManager::try_from((UNIX_EPOCH, proto)).unwrap();
+    assert_eq!(round_trip, manager);
+    assert_eq!(
+        round_trip.canister_http_request_contexts[&open_slot].kind,
+        CanisterHttpContextKind::StreamSlot { stream: id }
+    );
+    // Stream ids go on where they left off.
+    assert_eq!(
+        round_trip.push_http_stream(stream(None)),
+        manager.push_http_stream(stream(None))
     );
 }
 

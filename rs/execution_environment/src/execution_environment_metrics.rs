@@ -136,6 +136,9 @@ pub(crate) struct HttpOutcallMetrics {
     pub(crate) max_response_bytes: Histogram,
     pub(crate) payload_size: Histogram,
     pub(crate) delivered: IntCounterVec,
+    /// Answers to slots of HTTP streams, which consensus delivers like
+    /// outcall responses, by outcome: an update, a reject or a timeout.
+    pub(crate) stream_slot_answers: IntCounterVec,
 }
 
 impl ExecutionEnvironmentMetrics {
@@ -304,6 +307,18 @@ impl ExecutionEnvironmentMetrics {
                         }
                     }
                     delivered
+                },
+                stream_slot_answers: {
+                    let answers = metrics_registry.int_counter_vec(
+                        "execution_http_stream_slot_answers_total",
+                        "Answers to slots of HTTP streams, by outcome. Consensus counts them \
+                         among the HTTP outcall responses and timeouts it delivers.",
+                        &["outcome"],
+                    );
+                    for outcome in ["update", "reject", "timeout"] {
+                        answers.with_label_values(&[outcome]);
+                    }
+                    answers
                 },
             },
         }

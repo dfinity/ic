@@ -238,8 +238,114 @@ pub struct SubnetCallContextManager {
     pub raw_rand_contexts: VecDeque<RawRandContext>,
     pub pre_signature_stashes: BTreeMap<IDkgMasterPublicKeyId, PreSignatureStash>,
     /// The open HTTP streams. Their slots are among `canister_http_request_contexts`.
-    pub http_streams: BTreeMap<HttpStreamId, http_stream::HttpStream>,
+    http_streams: BTreeMap<HttpStreamId, http_stream::HttpStream>,
+    /// `http_streams` by owner and tag, and counted.
+    http_stream_index: HttpStreamIndex,
     next_http_stream_id: u64,
+}
+
+/// The HTTP streams of a subnet by owner and tag, and counted by what limits
+/// them, kept up to date as streams are added, finish and are removed, so that
+/// `http_stream_open` finds a tagged stream and checks the limits without
+/// going through all streams.
+#[derive(Clone, Eq, PartialEq, Debug, Default)]
+pub struct HttpStreamIndex {
+    by_tag: BTreeMap<(CanisterId, Vec<u8>), HttpStreamId>,
+    running_by_owner: BTreeMap<CanisterId, usize>,
+    running_by_node: BTreeMap<NodeId, usize>,
+    reserved_bytes: u64,
+}
+
+impl HttpStreamIndex {
+    /// The stream of `owner` with `tag`, if any.
+    pub fn tagged(&self, owner: CanisterId, tag: &[u8]) -> Option<HttpStreamId> {
+        self.by_tag.get(&(owner, tag.to_vec())).copied()
+    }
+
+    /// The running streams of `owner`.
+    pub fn running_of_owner(&self, owner: &CanisterId) -> usize {
+        self.running_by_owner.get(owner).copied().unwrap_or(0)
+    }
+
+    /// The running streams that `node` runs.
+    pub fn running_on_node(&self, node: &NodeId) -> usize {
+        self.running_by_node.get(node).copied().unwrap_or(0)
+    }
+
+    /// The bytes all streams reserve, see [`http_stream::HttpStream::reserved_bytes`].
+    pub fn reserved_bytes(&self) -> u64 {
+        self.reserved_bytes
+    }
+
+    fn add(&mut self, id: HttpStreamId, stream: &http_stream::HttpStream) {
+        if let Some(tag) = &stream.tag {
+            self.by_tag.insert((stream.owner, tag.clone()), id);
+        }
+        self.reserved_bytes += stream.reserved_bytes();
+        if stream.is_running() {
+            self.start(stream);
+        }
+    }
+
+    fn remove(&mut self, stream: &http_stream::HttpStream) {
+        if let Some(tag) = &stream.tag {
+            self.by_tag.remove(&(stream.owner, tag.clone()));
+        }
+        self.reserved_bytes -= stream.reserved_bytes();
+        if stream.is_running() {
+            self.stop(stream);
+        }
+    }
+
+    fn start(&mut self, stream: &http_stream::HttpStream) {
+        *self.running_by_owner.entry(stream.owner).or_default() += 1;
+        *self.running_by_node.entry(stream.node).or_default() += 1;
+    }
+
+    fn stop(&mut self, stream: &http_stream::HttpStream) {
+        fn decrement<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+            if let std::collections::btree_map::Entry::Occupied(mut entry) = counts.entry(key) {
+                *entry.get_mut() -= 1;
+                if *entry.get() == 0 {
+                    entry.remove();
+                }
+            }
+        }
+        decrement(&mut self.running_by_owner, stream.owner);
+        decrement(&mut self.running_by_node, stream.node);
+    }
+}
+
+/// An HTTP stream borrowed for changes. It updates the counts of the streams
+/// when it is dropped, should the changes have ended or failed the stream.
+pub struct HttpStreamMut<'a> {
+    stream: &'a mut http_stream::HttpStream,
+    counts: &'a mut HttpStreamIndex,
+    was_running: bool,
+}
+
+impl std::ops::Deref for HttpStreamMut<'_> {
+    type Target = http_stream::HttpStream;
+
+    fn deref(&self) -> &Self::Target {
+        self.stream
+    }
+}
+
+impl std::ops::DerefMut for HttpStreamMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.stream
+    }
+}
+
+impl Drop for HttpStreamMut<'_> {
+    fn drop(&mut self) {
+        match (self.was_running, self.stream.is_running()) {
+            (true, false) => self.counts.stop(self.stream),
+            (false, true) => self.counts.start(self.stream),
+            _ => {}
+        }
+    }
 }
 
 impl SubnetCallContextManager {
@@ -258,8 +364,36 @@ impl SubnetCallContextManager {
     pub fn push_http_stream(&mut self, stream: http_stream::HttpStream) -> HttpStreamId {
         let id = HttpStreamId::new(self.next_http_stream_id);
         self.next_http_stream_id += 1;
+        self.http_stream_index.add(id, &stream);
         self.http_streams.insert(id, stream);
         id
+    }
+
+    /// The HTTP streams of the subnet.
+    pub fn http_streams(&self) -> &BTreeMap<HttpStreamId, http_stream::HttpStream> {
+        &self.http_streams
+    }
+
+    pub fn http_stream_index(&self) -> &HttpStreamIndex {
+        &self.http_stream_index
+    }
+
+    /// HTTP stream `id`, to change it.
+    pub fn http_stream_mut(&mut self, id: &HttpStreamId) -> Option<HttpStreamMut<'_>> {
+        let stream = self.http_streams.get_mut(id)?;
+        let was_running = stream.is_running();
+        Some(HttpStreamMut {
+            stream,
+            counts: &mut self.http_stream_index,
+            was_running,
+        })
+    }
+
+    /// Removes HTTP stream `id` and returns it.
+    pub fn remove_http_stream(&mut self, id: &HttpStreamId) -> Option<http_stream::HttpStream> {
+        let stream = self.http_streams.remove(id)?;
+        self.http_stream_index.remove(&stream);
+        Some(stream)
     }
 
     pub fn next_callback_id(&self) -> CallbackId {
@@ -350,12 +484,15 @@ impl SubnetCallContextManager {
                 self.canister_http_request_contexts
                     .remove(&callback_id)
                     .map(|context| {
-                        info!(
-                            logger,
-                            "Received the response for HttpRequest with callback id {:?} from {:?}",
-                            context.request.sender_reply_callback,
-                            context.request.sender
-                        );
+                        // Slots of HTTP streams are answered many times per stream.
+                        if context.kind == CanisterHttpContextKind::Outcall {
+                            info!(
+                                logger,
+                                "Received the response for HttpRequest with callback id {:?} from {:?}",
+                                context.request.sender_reply_callback,
+                                context.request.sender
+                            );
+                        }
                         if context.pricing_version == PricingVersion::PayAsYouGo {
                             // If the pricing version is pay-as-you-go, move the context
                             // to the delivered contexts. This lets us keep accounting
@@ -522,6 +659,7 @@ impl SubnetCallContextManager {
             // Not a call context; exported separately, by key ID.
             pre_signature_stashes: _,
             http_streams,
+            http_stream_index: _,
             next_http_stream_id: _,
         } = self;
 
@@ -891,6 +1029,7 @@ mod testing {
             raw_rand_contexts: Default::default(),
             pre_signature_stashes: Default::default(),
             http_streams: Default::default(),
+            http_stream_index: Default::default(),
             next_http_stream_id: 0,
         };
     }

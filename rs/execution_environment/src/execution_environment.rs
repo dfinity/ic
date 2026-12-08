@@ -36,18 +36,19 @@ use ic_interfaces::execution_environment::{
 use ic_limits::MAX_PAIRED_PRE_SIGNATURES;
 use ic_logger::{ReplicaLogger, error, info, warn};
 use ic_management_canister_types_private::{
-    CanisterChangeOrigin, CanisterHttpRequestArgs, CanisterIdRecord, CanisterInfoRequest,
-    CanisterMetadataRequest, CanisterMetricsArgs, ClearChunkStoreArgs, CreateCanisterArgs,
-    DeleteCanisterSnapshotArgs, ECDSAPublicKeyArgs, ECDSAPublicKeyResponse, EmptyBlob,
-    FetchCanisterLogsRequest, FlexibleCanisterHttpRequestArgs, HttpStreamArgs, HttpStreamOpenArgs,
-    HttpStreamReadArgs, HttpStreamWriteArgs, IC_00, InstallChunkedCodeArgs, InstallCodeArgsV2,
-    ListCanisterSnapshotArgs, LoadCanisterSnapshotArgs, MasterPublicKeyId, Method as Ic00Method,
-    NodeMetricsHistoryArgs, Payload as Ic00Payload, ProvisionalCreateCanisterWithCyclesArgs,
-    ProvisionalTopUpCanisterArgs, ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotMetadataArgs,
-    RenameCanisterArgs, ReshareChainKeyArgs, SchnorrAlgorithm, SchnorrPublicKeyArgs,
-    SchnorrPublicKeyResponse, SetupInitialDKGArgs, SignWithECDSAArgs, SignWithSchnorrArgs,
-    SignWithSchnorrAux, StoredChunksArgs, SubnetInfoArgs, SubnetInfoResponse, SubnetMetricsArgs,
-    SubnetMetricsResponse, TakeCanisterSnapshotArgs, UninstallCodeArgs, UpdateSettingsArgs,
+    CanisterChangeDetails, CanisterChangeOrigin, CanisterHttpRequestArgs, CanisterIdRecord,
+    CanisterInfoRequest, CanisterInstallMode, CanisterMetadataRequest, CanisterMetricsArgs,
+    ClearChunkStoreArgs, CreateCanisterArgs, DeleteCanisterSnapshotArgs, ECDSAPublicKeyArgs,
+    ECDSAPublicKeyResponse, EmptyBlob, FetchCanisterLogsRequest, FlexibleCanisterHttpRequestArgs,
+    HttpStreamArgs, HttpStreamOpenArgs, HttpStreamReadArgs, HttpStreamWriteArgs, IC_00,
+    InstallChunkedCodeArgs, InstallCodeArgsV2, ListCanisterSnapshotArgs, LoadCanisterSnapshotArgs,
+    MasterPublicKeyId, Method as Ic00Method, NodeMetricsHistoryArgs, Payload as Ic00Payload,
+    ProvisionalCreateCanisterWithCyclesArgs, ProvisionalTopUpCanisterArgs,
+    ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotMetadataArgs, RenameCanisterArgs,
+    ReshareChainKeyArgs, SchnorrAlgorithm, SchnorrPublicKeyArgs, SchnorrPublicKeyResponse,
+    SetupInitialDKGArgs, SignWithECDSAArgs, SignWithSchnorrArgs, SignWithSchnorrAux,
+    StoredChunksArgs, SubnetInfoArgs, SubnetInfoResponse, SubnetMetricsArgs, SubnetMetricsResponse,
+    TakeCanisterSnapshotArgs, UninstallCodeArgs, UpdateSettingsArgs,
     UploadCanisterSnapshotDataArgs, UploadCanisterSnapshotMetadataArgs, UploadChunkArgs,
     VetKdDeriveKeyArgs, VetKdPublicKeyArgs, VetKdPublicKeyResult,
 };
@@ -69,8 +70,8 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::canister_http::{
-    CanisterHttpContextKind, CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES,
-    PricingVersion, RefundStatus,
+    CanisterHttpContextKind, CanisterHttpRequestContext, HTTP_STREAM_SLOT_TIMEOUT,
+    MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion, RefundStatus,
 };
 use ic_types::consensus::idkg::IDkgMasterPublicKeyId;
 use ic_types::crypto::{
@@ -790,6 +791,18 @@ impl ExecutionEnvironment {
                         registry_settings,
                         enabled: self.http_streams_enabled(&state),
                     };
+                    let outcome = match &response.response_payload {
+                        Payload::Data(_) => "update",
+                        Payload::Reject(_) if time >= context.time + HTTP_STREAM_SLOT_TIMEOUT => {
+                            "timeout"
+                        }
+                        Payload::Reject(_) => "reject",
+                    };
+                    self.metrics
+                        .http_outcalls_metrics
+                        .stream_slot_answers
+                        .with_label_values(&[outcome])
+                        .inc();
                     http_streams::apply_update(
                         &env,
                         &mut state,
@@ -3173,7 +3186,7 @@ impl ExecutionEnvironment {
         let time = state.time();
         let expected_compiled_wasms = Arc::clone(&state.metadata.expected_compiled_wasms);
         let network_topology = Arc::clone(&state.metadata.network_topology);
-        self.execute_mgmt_operation_on_canister(
+        let result = self.execute_mgmt_operation_on_canister(
             canister_id,
             |canister, _msg, round_limits, consumed_cycles| {
                 self.canister_manager.load_canister_snapshot(
@@ -3196,7 +3209,16 @@ impl ExecutionEnvironment {
             msg,
             round_limits,
             current_round,
-        )
+        );
+        // Loading a snapshot rolls back the canister's memory, so its code
+        // cannot know the streams it had.
+        if let ExecuteSubnetMessageResult::Finished {
+            response: Ok(_), ..
+        } = &result
+        {
+            http_streams::close_streams_of(&self.cycles_account_manager, state, canister_id);
+        }
+        result
     }
 
     /// Lists the snapshots belonging to the specified canister.
@@ -4466,7 +4488,28 @@ impl ExecutionEnvironment {
                         Err(err.into())
                     }
                 };
+                // An install or reinstall replaces the canister's memory, so its
+                // code cannot know the streams it had.
+                let memory_replaced = result.is_ok()
+                    && canister
+                        .system_state
+                        .get_canister_history()
+                        .get_changes(1)
+                        .any(|change| {
+                            matches!(
+                                change.details(),
+                                CanisterChangeDetails::CanisterCodeDeployment(deployment)
+                                    if deployment.mode() != CanisterInstallMode::Upgrade
+                            )
+                        });
                 state.put_canister_state(canister);
+                if memory_replaced {
+                    http_streams::close_streams_of(
+                        &self.cycles_account_manager,
+                        &mut state,
+                        canister_id,
+                    );
+                }
                 let refund = message.take_cycles();
                 // The message can be removed because a response was produced.
                 let install_code_call = state
@@ -5068,7 +5111,7 @@ impl ExecutionEnvironment {
             Ic00Method::HttpStreamClose => {
                 let args = decode!(HttpStreamArgs);
                 (
-                    Ok(http_streams::close(state, caller, args)),
+                    Ok(http_streams::close(&env, state, caller, args)),
                     msg.take_cycles(),
                 )
             }
@@ -5090,7 +5133,7 @@ impl ExecutionEnvironment {
         if state
             .metadata
             .subnet_call_context_manager
-            .http_streams
+            .http_streams()
             .is_empty()
         {
             return;

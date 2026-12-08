@@ -19,13 +19,17 @@
 
 use std::time::Duration;
 
-use ic_config::subnet_config::MAX_INSTRUCTIONS_PER_QUERY_MESSAGE;
+use ic_config::{
+    execution_environment::MAX_CANISTER_HTTP_REQUESTS_IN_FLIGHT,
+    subnet_config::MAX_INSTRUCTIONS_PER_QUERY_MESSAGE,
+};
 use ic_types::{
     NumBytes, NumInstructions, NumberOfNodes,
     canister_http::{
         CanisterHttpResponseMetadata, CanisterHttpResponseProof, CanisterHttpResponseShare,
         HTTP_STREAM_SLOT_TIMEOUT, MAX_CANISTER_HTTP_REJECT_BYTES, MAX_CANISTER_HTTP_RESPONSE_BYTES,
-        Replication, ReplicationKind, canister_http_threshold, max_http_outcall_response_size,
+        MAX_HTTP_STREAM_RESERVED_BYTES, MAX_RUNNING_HTTP_STREAMS_PER_NODE, Replication,
+        ReplicationKind, canister_http_threshold, max_http_outcall_response_size,
     },
 };
 use ic_types_cycles::{CompoundCycles, Cycles, CyclesAccountManagerSubnetConfig, HTTPOutcalls};
@@ -383,27 +387,56 @@ pub fn max_stream_slot_usage_fee(
     )
 }
 
-// ============================ Stream buffer fee ============================
+// ============================ Stream fees ============================
 
-/// What an HTTP stream pays per KiB of buffer it reserves and per second, on a
-/// subnet of the reference size; the fee scales with the subnet size. On 13
-/// nodes, reserving the 256 MiB that all streams of a subnet can reserve costs
-/// about 1.5T cycles an hour.
-const STREAM_BUFFER_FEE_PER_KIB_SECOND: u128 = 1_600;
+/// How long a one-shot outcall can hold one of the
+/// [`MAX_CANISTER_HTTP_REQUESTS_IN_FLIGHT`] outcall places of its subnet: the
+/// adapter's request timeout.
+const OUTCALL_PLACE_TIME: Duration = Duration::from_secs(30);
 
-/// The fee for reserving `reserved_bytes` of HTTP stream buffers for
-/// `duration`, on the subnet described by `subnet_cycles_config`.
-pub fn stream_buffer_fee(
+/// What non-replicated outcalls pay per second on a subnet of `subnet_size`
+/// nodes while they hold all its outcall places, each for
+/// [`OUTCALL_PLACE_TIME`]: the base fee once per place and timeout, and the
+/// per-millisecond fee all along.
+///
+/// HTTP streams pay for the places they hold and the bytes they reserve so that
+/// each of the two capacities, used in full, pays the same.
+fn outcall_capacity_fee_per_second(subnet_size: NumberOfNodes) -> u128 {
+    let base_fee = gossipping_base_fee(0, subnet_size, 1).get();
+    MAX_CANISTER_HTTP_REQUESTS_IN_FLIGHT as u128
+        * (base_fee / OUTCALL_PLACE_TIME.as_secs() as u128 + PER_RESPONSE_MS_FEE.get() * 1_000)
+}
+
+/// The fee an HTTP stream pays for `duration`, on the subnet described by
+/// `subnet_cycles_config`:
+///  - while it runs, for its place: each node of the subnet runs at most
+///    [`MAX_RUNNING_HTTP_STREAMS_PER_NODE`] streams;
+///  - for the `reserved_bytes` it reserves, of the
+///    [`MAX_HTTP_STREAM_RESERVED_BYTES`] that all streams of the subnet can
+///    reserve.
+pub fn stream_fee(
     reserved_bytes: NumBytes,
+    running: bool,
     duration: Duration,
     subnet_cycles_config: CyclesAccountManagerSubnetConfig,
 ) -> CompoundCycles<HTTPOutcalls> {
-    let amount = reserved_bytes.get() as u128
-        * STREAM_BUFFER_FEE_PER_KIB_SECOND
-        * duration.as_nanos()
-        * subnet_cycles_config.subnet_size as u128
-        / (1024 * 1_000_000_000 * subnet_cycles_config.reference_subnet_size.max(1) as u128);
-    CompoundCycles::new(Cycles::new(amount), subnet_cycles_config.cost_schedule)
+    let subnet_size = subnet_size_of(subnet_cycles_config);
+    let per_second = outcall_capacity_fee_per_second(subnet_size);
+    let nanos = duration.as_nanos();
+    let place_fee = if running {
+        per_second * nanos
+            / (1_000_000_000
+                * MAX_RUNNING_HTTP_STREAMS_PER_NODE as u128
+                * subnet_size.get().max(1) as u128)
+    } else {
+        0
+    };
+    let buffer_fee = per_second * reserved_bytes.get() as u128 * nanos
+        / (1_000_000_000 * MAX_HTTP_STREAM_RESERVED_BYTES as u128);
+    CompoundCycles::new(
+        Cycles::new(place_fee + buffer_fee),
+        subnet_cycles_config.cost_schedule,
+    )
 }
 
 // =============================== Initial spent ===============================
@@ -1711,33 +1744,76 @@ mod tests {
         }
     }
 
+    /// A slot's allowance is what its node may charge at most for the largest
+    /// update it can send: the network fee for the slot's bytes and its whole
+    /// lifetime of 5 minutes, and the gossip and consensus fees for an update
+    /// of the slot's size plus the 1,024 bytes a reject may take.
     #[test]
-    fn stream_buffer_fee_scales_with_bytes_time_and_subnet_size() {
+    fn stream_slot_allowance_covers_the_largest_update() {
+        let allowance = |bytes: u64, nodes: u32| {
+            max_stream_slot_usage_fee(NumBytes::from(bytes), NumberOfNodes::from(nodes)).get()
+        };
+        // 1 MiB on 13 nodes:
+        //   network:   50 * 1,048,576 + 300 * 300,000 ms     =    142,428,800
+        //   gossip:    50 * 1,049,600 * 13                   =    682,240,000
+        //   consensus: (10 * 13 + 600) * 13 * 1,049,600      =  9,960,704,000
+        assert_eq!(allowance(1 << 20, 13), 10_785_372_800);
+        // 2,000,000 bytes on 34 nodes:
+        //   network:   50 * 2,000,000 + 300 * 300,000 ms     =    190,000,000
+        //   gossip:    50 * 2,001,024 * 34                   =  3,401,740,800
+        //   consensus: (10 * 34 + 600) * 34 * 2,001,024      = 63,952,727,040
+        assert_eq!(allowance(2_000_000, 34), 67_544_467_840);
+    }
+
+    #[test]
+    fn stream_fee_makes_each_full_capacity_pay_what_outcalls_pay() {
         let config = |subnet_size, cost_schedule| {
             CyclesAccountManagerSubnetConfig::new(subnet_size, cost_schedule, 13)
         };
         let normal = CanisterCyclesCostSchedule::Normal;
-        let fee = |bytes: u64, secs: u64, subnet_size| {
-            stream_buffer_fee(
+        let fee = |bytes: u64, running: bool, secs: u64, subnet_size| {
+            stream_fee(
                 NumBytes::from(bytes),
+                running,
                 Duration::from_secs(secs),
                 config(subnet_size, normal),
             )
             .real()
         };
         let mib = 1024 * 1024;
-        // 1 MiB for an hour, and the whole 256 MiB a subnet can reserve.
-        assert_eq!(fee(mib, 3600, 13), Cycles::new(5_898_240_000));
-        assert_eq!(fee(256 * mib, 3600, 13), Cycles::new(1_509_949_440_000));
-        assert_eq!(fee(mib, 3600, 26), Cycles::new(2 * 5_898_240_000));
-        assert_eq!(fee(mib, 0, 13), Cycles::zero());
+        let hour = 3600;
+        // What 3,000 non-replicated outcalls pay per hour on 13 nodes, each
+        // holding its place for 30 s: the base fee of 29,848,000 per 30 s and
+        // 300 cycles per millisecond.
+        let outcalls_per_hour = 3_000 * (29_848_000 / 30 + 300_000) * hour as u128;
+        assert_eq!(outcalls_per_hour, 13_985_276_400_000);
+        // All bytes a subnet can reserve, held for an hour, pay the same.
+        assert_eq!(
+            fee(MAX_HTTP_STREAM_RESERVED_BYTES, false, hour, 13),
+            Cycles::new(outcalls_per_hour)
+        );
+        assert_eq!(fee(mib, false, hour, 13), Cycles::new(27_314_992_968));
+        // So do all places, up to rounding: 1,000 running streams per node.
+        let place = fee(0, true, hour, 13);
+        assert_eq!(place, Cycles::new(1_075_790_492));
+        assert!(outcalls_per_hour - place.get() * 13_000 < 13_000);
+        // A finished stream pays for its bytes only.
+        assert_eq!(
+            fee(mib, true, hour, 13),
+            fee(mib, false, hour, 13) + fee(0, true, hour, 13)
+        );
+        // Larger subnets pay what their outcalls pay.
+        assert_eq!(fee(mib, false, hour, 34), Cycles::new(107_403_742_968));
+        assert_eq!(fee(0, true, hour, 34), Cycles::new(1_617_374_011));
+        assert_eq!(fee(mib, true, 0, 13), Cycles::zero());
 
-        let free = stream_buffer_fee(
+        let free = stream_fee(
             NumBytes::from(mib),
-            Duration::from_secs(3600),
+            false,
+            Duration::from_secs(hour),
             config(13, CanisterCyclesCostSchedule::Free),
         );
         assert_eq!(free.real(), Cycles::zero());
-        assert_eq!(free.nominal().get(), 5_898_240_000);
+        assert_eq!(free.nominal().get(), 27_314_992_968);
     }
 }

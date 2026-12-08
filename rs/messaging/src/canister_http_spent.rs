@@ -463,17 +463,25 @@ fn apply_accounting(state: &mut ReplicatedState, accounting: BTreeMap<Payer, Can
     for (payer, accounting) in accounting {
         subnet_consumed += accounting.consumed;
         let sender = payer.canister();
-        let stream = match payer {
-            Payer::Canister(_) => None,
-            Payer::Stream { stream, .. } => state
-                .metadata
-                .subnet_call_context_manager
-                .http_streams
-                .get_mut(&stream),
+        // A slot's refund goes to its stream while the stream exists.
+        let refunded_to_stream = match payer {
+            Payer::Canister(_) => false,
+            Payer::Stream { stream, .. } => {
+                match state
+                    .metadata
+                    .subnet_call_context_manager
+                    .http_stream_mut(&stream)
+                {
+                    Some(mut stream) => {
+                        stream.budget += accounting.refund;
+                        true
+                    }
+                    None => false,
+                }
+            }
         };
-        match stream {
-            Some(stream) => stream.budget += accounting.refund,
-            None => state.add_refund(sender, accounting.refund),
+        if !refunded_to_stream {
+            state.add_refund(sender, accounting.refund);
         }
         if !accounting.consumed.is_zero()
             && let Some(canister) = state.canister_state_make_mut(&sender)
@@ -904,7 +912,7 @@ mod tests {
                 .unwrap()
                 .kind = CanisterHttpContextKind::StreamSlot { stream };
             if !stream_is_open {
-                manager.http_streams.remove(&stream);
+                manager.remove_http_stream(&stream);
             }
             let (metrics_registry, metrics) = metrics();
 
@@ -921,7 +929,7 @@ mod tests {
             let budget = state
                 .metadata
                 .subnet_call_context_manager
-                .http_streams
+                .http_streams()
                 .get(&stream)
                 .map(|stream| stream.budget);
             if stream_is_open {

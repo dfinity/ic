@@ -18,13 +18,16 @@ use crate::rpc_server::{
     MAX_SOCKS_PROXY_TRIES, add_fallback_user_agent_header, client_builder, http_connector,
     https_connector, validate_headers,
 };
-use futures::Stream;
+use futures::{FutureExt, Stream};
 use http::{HeaderMap, Method, Uri};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper_rustls::HttpsConnector;
 use hyper_socks2::SocksConnector;
-use hyper_util::client::legacy::{Client, connect::HttpConnector};
+use hyper_util::{
+    client::legacy::{Builder, Client, connect::HttpConnector},
+    rt::TokioTimer,
+};
 use ic_http_endpoints_async_utils::{AbortTasksOnDrop, TaskGroup};
 use ic_https_outcalls_service::{
     CanisterHttpError, CanisterHttpErrorKind, HttpHeader, HttpMethod, HttpsStreamClientMessage,
@@ -53,13 +56,58 @@ pub(crate) type Outbound =
 
 type OutboundSender = mpsc::Sender<Result<HttpsStreamServerMessage, Status>>;
 
-/// How many messages to the replica may wait to be sent. Once they are full,
-/// the response is no longer read, which slows the server down.
-const OUTBOUND_CAPACITY: usize = 16;
+/// How many messages to the replica may wait to be sent, which with
+/// [`MAX_DATA_MESSAGE_BYTES`] bounds the response bytes they hold. Once they
+/// are full, the response is no longer read, which slows the server down.
+const OUTBOUND_CAPACITY: usize = 4;
 
 /// The most response body bytes a message to the replica carries, which bounds
 /// what the messages waiting to be sent hold.
 const MAX_DATA_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// The HTTP/2 flow-control windows of a stream's connection to the server:
+/// how much of the response may be on its way beyond what the adapter read.
+/// 1 MiB carries the about 2.5 MB/s a stream delivers at round trips of up to
+/// 400 ms.
+const SERVER_WINDOW_BYTES: u32 = 1024 * 1024;
+
+/// How often a stream's connection to the server is checked while it is
+/// quiet, with TCP keepalive and HTTP/2 pings: a session has no request
+/// timeout, so a server that is gone without closing the connection would
+/// otherwise keep the stream open.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long an HTTP/2 ping may take to be answered.
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How many TCP keepalive probes may go unanswered.
+const KEEPALIVE_RETRIES: u32 = 3;
+
+/// The TCP connector of streams: [`http_connector`] with keepalive. Through a
+/// SOCKS proxy, it checks only the connection to the proxy.
+fn stream_http_connector(connect_timeout_secs: u64) -> HttpConnector {
+    let mut connector = http_connector(connect_timeout_secs);
+    connector.set_keepalive(Some(KEEPALIVE_INTERVAL));
+    connector.set_keepalive_interval(Some(KEEPALIVE_INTERVAL));
+    connector.set_keepalive_retries(Some(KEEPALIVE_RETRIES));
+    connector
+}
+
+/// The client settings of streams, with `connection` running a stream's
+/// connection: [`client_builder`], with smaller flow-control windows and
+/// HTTP/2 pings.
+fn stream_client_builder(connection: &TaskGroup) -> Builder {
+    let mut builder = client_builder(connection.clone());
+    builder
+        .http2_initial_stream_window_size(SERVER_WINDOW_BYTES)
+        .http2_initial_connection_window_size(SERVER_WINDOW_BYTES)
+        .http2_keep_alive_interval(Some(KEEPALIVE_INTERVAL))
+        .http2_keep_alive_timeout(KEEPALIVE_TIMEOUT)
+        .http2_keep_alive_while_idle(true)
+        // HTTP/2 pings need a timer.
+        .timer(TokioTimer::new());
+    builder
+}
 
 /// How many request body chunks may wait for the connection.
 const BODY_CHUNKS: usize = 16;
@@ -295,7 +343,7 @@ impl Streams {
     ) -> Self {
         Self {
             direct: ConnectDeadline {
-                inner: https_connector(http_connector(http_connect_timeout_secs)),
+                inner: https_connector(stream_http_connector(http_connect_timeout_secs)),
                 deadline: connect_deadline,
             },
             proxies: RwLock::new(BTreeMap::new()),
@@ -466,17 +514,57 @@ impl Streams {
             tokio::select! {
                 frame = body.frame() => match frame {
                     Some(Ok(frame)) => {
-                        if let Ok(data) = frame.into_data() {
-                            self.metrics
-                                .network_traffic
-                                .with_label_values(&[LABEL_DOWNLOAD])
-                                .inc_by(data.len() as u64);
-                            for piece in data.chunks(MAX_DATA_MESSAGE_BYTES) {
-                                let message = https_stream_server_message::Message::Data(piece.to_vec());
-                                if send(&outbound, server_message(message)).await.is_err() {
-                                    return;
+                        let Ok(first) = frame.into_data() else {
+                            continue;
+                        };
+                        // The frames that are there already go into the same
+                        // message, so that a response sent in tiny frames makes
+                        // few messages to the replica.
+                        let mut data = first.to_vec();
+                        let mut next = None;
+                        while data.len() < MAX_DATA_MESSAGE_BYTES {
+                            match body.frame().now_or_never() {
+                                Some(Some(Ok(frame))) => {
+                                    if let Ok(more) = frame.into_data() {
+                                        data.extend_from_slice(&more);
+                                    }
                                 }
+                                Some(end_or_error) => {
+                                    next = Some(end_or_error);
+                                    break;
+                                }
+                                None => break,
                             }
+                        }
+                        self.metrics
+                            .network_traffic
+                            .with_label_values(&[LABEL_DOWNLOAD])
+                            .inc_by(data.len() as u64);
+                        for piece in data.chunks(MAX_DATA_MESSAGE_BYTES) {
+                            let message = https_stream_server_message::Message::Data(piece.to_vec());
+                            if send(&outbound, server_message(message)).await.is_err() {
+                                return;
+                            }
+                        }
+                        match next {
+                            Some(Some(Err(err))) => {
+                                let _ = send(
+                                    &outbound,
+                                    error(
+                                        CanisterHttpErrorKind::Connection,
+                                        format!("Failed to fetch the response body: {err}"),
+                                    ),
+                                )
+                                .await;
+                                return;
+                            }
+                            Some(None) => {
+                                if self.report_sent(&sent_changes, &mut reported_sent, &outbound).await.is_ok() {
+                                    let _ = send(&outbound, server_message(https_stream_server_message::Message::End(true))).await;
+                                }
+                                return;
+                            }
+                            Some(Some(Ok(_))) | None => {}
                         }
                     }
                     Some(Err(err)) => {
@@ -601,7 +689,7 @@ impl Streams {
         mut socks_proxy_addrs: Vec<String>,
     ) -> Result<http::Response<Incoming>, String> {
         let client: Client<_, ChannelBody> =
-            client_builder(connection.clone()).build(self.direct.clone());
+            stream_client_builder(connection).build(self.direct.clone());
         let body = attach(feed, sent);
         let direct_err = match client.request(head.request(body)).await {
             Ok(response) => return Ok(response),
@@ -617,7 +705,7 @@ impl Streams {
             .take(MAX_SOCKS_PROXY_TRIES)
         {
             let client: Client<_, ChannelBody> =
-                client_builder(connection.clone()).build(self.proxy_connector(socks_proxy_addr));
+                stream_client_builder(connection).build(self.proxy_connector(socks_proxy_addr));
             let body = attach(feed, sent);
             match client.request(head.request(body)).await {
                 Ok(response) => return Ok(response),
@@ -642,7 +730,7 @@ impl Streams {
             inner: https_connector(SocksConnector {
                 proxy_addr: proxy_addr.clone(),
                 auth: None,
-                connector: http_connector(self.http_connect_timeout_secs),
+                connector: stream_http_connector(self.http_connect_timeout_secs),
             }),
             deadline: self.connect_deadline,
         };

@@ -82,8 +82,8 @@ mod stream;
 
 pub use stream::{
     HTTP_STREAM_HEADER_OVERHEAD_BYTES, HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamIdTag,
-    HttpStreamRequest, HttpStreamSync, HttpStreamUpdate, MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES,
-    MAX_HTTP_STREAMS_PER_SUBNET, head_bytes,
+    HttpStreamRequest, HttpStreamSync, HttpStreamUpdate, MAX_HTTP_STREAM_RESERVED_BYTES,
+    MAX_HTTP_STREAM_RESPONSE_HEADER_BYTES, MAX_RUNNING_HTTP_STREAMS_PER_NODE, head_bytes,
 };
 
 /// Time after which a response is considered timed out and a timeout error will be returned to execution
@@ -1860,10 +1860,19 @@ mod tests {
             },
         ];
 
-        for replication in replications {
+        let kinds = [
+            CanisterHttpContextKind::Outcall,
+            CanisterHttpContextKind::StreamSlot {
+                stream: HttpStreamId::from(7),
+            },
+        ];
+        for (replication, kind) in replications
+            .into_iter()
+            .flat_map(|replication| kinds.map(|kind| (replication.clone(), kind)))
+        {
             for pricing_version in [PricingVersion::Legacy, PricingVersion::PayAsYouGo] {
                 let initial = CanisterHttpRequestContext {
-                    kind: CanisterHttpContextKind::Outcall,
+                    kind,
                     url: "https://example.com".to_string(),
                     headers: Arc::new(vec![CanisterHttpHeader {
                         name: "Content-Type".to_string(),

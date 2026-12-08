@@ -87,9 +87,9 @@ pub enum WriteError {
 
 /// The most bytes a chunk of a buffer holds. Each chunk has an allocation of
 /// its own, so a partly consumed chunk keeps at most this many bytes alive.
-/// Bytes appended to a buffer are merged into its last chunk while that chunk
-/// stays within this size, so any two neighboring chunks hold more than this
-/// together, which bounds the number of chunks a buffer has.
+/// Bytes appended to a buffer fill up its last chunk first, so only the first
+/// chunk, once partly consumed, and the last one hold less: a buffer of `n`
+/// bytes has at most `n / CHUNK_BYTES + 2` chunks.
 const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Appends `data` to `buffer` in chunks of at most [`CHUNK_BYTES`], filling up
@@ -214,15 +214,15 @@ impl HttpStream {
         self.outbox.iter()
     }
 
-    /// The buffer bytes the stream reserves: its inbox and outbox capacity,
-    /// until it is removed.
+    /// The bytes the stream reserves until it is removed: its request head,
+    /// and its inbox and outbox capacity.
     pub fn reserved_bytes(&self) -> u64 {
-        self.inbox_capacity + self.outbox_capacity
+        self.request.head_bytes() + self.inbox_capacity + self.outbox_capacity
     }
 
-    /// Drops the response head and all buffered bytes.
+    /// Drops the buffered body bytes: the response bytes not acknowledged yet
+    /// and the request bytes not reported as sent. The response head stays.
     pub fn drop_buffers(&mut self) {
-        self.head = None;
         self.inbox.clear();
         self.acknowledged = self.received;
         self.outbox.clear();
@@ -798,18 +798,22 @@ mod tests {
     #[test]
     fn streams_reserve_their_capacity_until_they_are_removed() {
         let mut stream = stream();
-        assert_eq!(stream.reserved_bytes(), 100 + 50);
+        // The URL, and the header's name and value plus 32 bytes.
+        let request_head = 19 + 1 + 1 + 32;
+        assert_eq!(stream.request.head_bytes(), request_head);
+        assert_eq!(stream.reserved_bytes(), request_head + 100 + 50);
         stream
             .apply(update(Some(head()), 0, b"abc"), time(8))
             .unwrap();
         stream.write(5, b"!", true).unwrap();
         stream.finish(HttpStreamStatus::Ended, time(9));
-        assert_eq!(stream.reserved_bytes(), 100 + 50);
+        assert_eq!(stream.reserved_bytes(), request_head + 100 + 50);
 
         stream.drop_buffers();
-        assert_eq!(stream.reserved_bytes(), 100 + 50);
-        assert_eq!(stream.head(), None);
-        assert_eq!(stream.inbox_bytes(), 0);
+        assert_eq!(stream.reserved_bytes(), request_head + 100 + 50);
+        // The head stays, so the owner still learns the status.
+        assert_eq!(stream.head(), Some(&head()));
+        assert_eq!(stream.inbox_bytes(), HEAD_BYTES);
         assert_eq!(stream.outbox().count(), 0);
         // Repeats of written bytes are still recognized.
         stream.write(0, b"hello!", true).unwrap();

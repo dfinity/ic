@@ -8,9 +8,10 @@ use ic_error_types::{ErrorCode, RejectCode};
 use ic_management_canister_types_private::{
     BoundedHttpHeaders, CanisterHttpRequestArgs, HTTP_STREAM_TAG_MAX_SIZE, HttpHeader, HttpMethod,
     HttpStreamArgs, HttpStreamHead, HttpStreamInfo, HttpStreamOpenArgs, HttpStreamOpenResult,
-    HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, IC_00, Method,
-    Payload,
+    HttpStreamReadArgs, HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, IC_00,
+    LoadCanisterSnapshotArgs, Method, Payload, TakeCanisterSnapshotArgs,
 };
+use ic_registry_subnet_features::SubnetFeatures;
 use ic_registry_subnet_type::SubnetType;
 use ic_state_machine_tests::{
     PayloadBuilder, StateMachine, StateMachineBuilder, StateMachineConfig,
@@ -244,7 +245,7 @@ fn assert_no_stream(env: &StateMachine, canister: CanisterId, stream: u64) {
 
 #[test]
 fn streams_are_disabled_by_default() {
-    let env = env(FlagStatus::Disabled);
+    let env = env_with(ExecutionConfig::default());
     let canister = universal_canister(&env);
     let err = call(
         &env,
@@ -298,9 +299,10 @@ fn stream_delivers_response_and_sends_request_body() {
     assert_eq!(result.info.received, 9);
     assert_eq!(result.info.outbox_free, 100);
 
-    // More of the request body goes out, and the response ends.
+    // More of the request body goes out, and the response ends. Once the body
+    // is complete, a write can take nothing more.
     let info = write(&env, canister, stream, 5, b" world", true).unwrap();
-    assert_eq!((info.written, info.outbox_free), (11, 94));
+    assert_eq!((info.written, info.sent, info.outbox_free), (11, 5, 0));
     let err = write(&env, canister, stream, 11, b"!", false).unwrap_err();
     assert!(err.contains("already complete"), "{err}");
     answer(
@@ -807,8 +809,10 @@ fn streams_pay_for_their_buffers() {
     env.advance_time(Duration::from_secs(60));
     env.tick();
     let after = budget(&read(&env, canister, stream, 0).info);
-    // 1,600 cycles per KiB and second on 13 nodes.
-    assert_eq!(before - after, 1024 * 1_600 * 60);
+    // On 13 nodes, a running stream pays 1,075,790,492 cycles an hour for its
+    // place, and 27,314,992,968 an hour per MiB it reserves: here its 1 MiB
+    // inbox and its 81-byte request head. For 60 s, charged every 10 s:
+    assert_eq!(before - after, 473_214_890);
 }
 
 #[test]
@@ -829,12 +833,12 @@ fn stream_that_cannot_pay_for_its_buffers_fails() {
     assert_failed(
         result.info.status,
         RejectCode::SysTransient,
-        "could not pay for its buffers",
+        "could not pay its fees",
     );
 }
 
 #[test]
-fn the_subnet_reserves_at_most_256_mib_of_buffers() {
+fn the_subnet_reserves_at_most_512_mib() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
     let args = |body_complete| HttpStreamOpenArgs {
@@ -851,10 +855,11 @@ fn the_subnet_reserves_at_most_256_mib_of_buffers() {
             T,
         )
     };
-    // A stream reserves its inbox and outbox capacity, whether its body is
-    // complete or not: 12 streams of 10 MiB each take 240 MiB of the 256 MiB
-    // a subnet can reserve, and another one does not fit.
-    for body_complete in [false, true].into_iter().cycle().take(12) {
+    // A stream reserves its request head and its inbox and outbox capacity,
+    // whether its body is complete or not: 25 streams of 20 MiB each take
+    // 500 MiB of the 512 MiB a subnet can reserve, and another one does not
+    // fit.
+    for body_complete in [false, true].into_iter().cycle().take(25) {
         try_open(body_complete).unwrap();
     }
     let err = try_open(true).unwrap_err();
@@ -949,22 +954,40 @@ fn stopping_the_owner_closes_its_streams() {
     assert_no_stream(&env, canister, stream);
 }
 
+/// The code of a canister whose memory was replaced cannot know the streams
+/// it had, e.g. the tags it gave them, so they are closed. An upgrade keeps
+/// them, since stable memory can keep what the canister knows of them.
 #[test]
-fn uninstalling_the_owner_closes_its_streams_but_reinstalling_does_not() {
+fn replacing_the_owners_memory_closes_its_streams_but_upgrading_does_not() {
     let env = env(FlagStatus::Enabled);
     let canister = universal_canister(&env);
     let stream = open(&env, canister, open_args(None, true));
-
     env.upgrade_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
-        .unwrap();
-    env.reinstall_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
         .unwrap();
     env.tick();
     assert_eq!(
         read(&env, canister, stream, 0).info.status,
         HttpStreamStatus::Connecting
     );
+    env.reinstall_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
+        .unwrap();
+    assert_no_stream(&env, canister, stream);
 
+    // Loading a snapshot rolls the memory back.
+    let snapshot = env
+        .take_canister_snapshot(TakeCanisterSnapshotArgs::new(canister, None, None, None))
+        .unwrap();
+    let stream = open(&env, canister, open_args(None, true));
+    env.load_canister_snapshot(LoadCanisterSnapshotArgs::new(
+        canister,
+        snapshot.snapshot_id(),
+        None,
+    ))
+    .unwrap();
+    assert_no_stream(&env, canister, stream);
+
+    // So does uninstalling, which leaves no code.
+    let stream = open(&env, canister, open_args(None, true));
     env.uninstall_code(canister).unwrap();
     env.tick();
     env.reinstall_canister(canister, UNIVERSAL_CANISTER_WASM.to_vec(), vec![])
@@ -1118,12 +1141,47 @@ fn a_timed_out_slot_refunds_its_allowance_at_once() {
     let before = budget(&read(&env, canister, stream, 0).info);
     time_out_slot(&env, stream);
     // The next slot took its base fee and allowance, and the timed-out slot's
-    // allowance came back right away, not after the minute late receipts used
-    // to get: the budget lost about one base fee and 5 minutes of buffers.
+    // allowance came back right away: the budget lost about one base fee and
+    // the stream's fees for the 5 minutes the slot was open.
     let after = budget(&read(&env, canister, stream, 0).info);
     assert!(
-        before - after < allowance / 10,
+        before - after < allowance / 2,
         "{before} {after} {allowance}"
     );
     slot(&env, stream);
+    // The timed-out slot is not kept for late receipts, which would refund its
+    // allowance a second time once the slot times out for receipts too.
+    env.advance_time(Duration::from_secs(61));
+    env.tick();
+    env.tick();
+    let later = budget(&read(&env, canister, stream, 0).info);
+    assert!(later <= after, "{after} {later}");
+    assert!(
+        after - later < allowance / 10,
+        "{after} {later} {allowance}"
+    );
+}
+
+#[test]
+fn streams_need_outcalls_on_the_subnet() {
+    let env = StateMachineBuilder::new()
+        .with_config(Some(config(ExecutionConfig {
+            http_streams: FlagStatus::Enabled,
+            ..Default::default()
+        })))
+        .with_features(SubnetFeatures {
+            http_requests: false,
+            ..Default::default()
+        })
+        .build();
+    let canister = universal_canister(&env);
+    let err = call(
+        &env,
+        canister,
+        Method::HttpStreamOpen,
+        open_args(None, true).encode(),
+        50 * T,
+    )
+    .unwrap_err();
+    assert!(err.contains("not enabled"), "{err}");
 }

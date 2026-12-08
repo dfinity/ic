@@ -29,8 +29,15 @@ pub type HttpStreamId = Id<HttpStreamIdTag, u64>;
 /// keeps the slot of a quiet stream from timing out.
 pub const HTTP_STREAM_SLOT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-/// The most open HTTP streams a subnet can have.
-pub const MAX_HTTP_STREAMS_PER_SUBNET: usize = 1_000;
+/// The most running HTTP streams a node holds sessions for. A subnet can run
+/// this many streams per node.
+pub const MAX_RUNNING_HTTP_STREAMS_PER_NODE: usize = 1_000;
+
+/// The most bytes all HTTP streams of a subnet can reserve, see
+/// [`HttpStreamRequest::head_bytes`] and the stream's buffers. The buffers are
+/// written into the metadata file at every checkpoint, which takes about
+/// 2.7 ms of work per MiB, counting hashing and reading the file back.
+pub const MAX_HTTP_STREAM_RESERVED_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The most bytes a stream's response headers may take, as counted by
 /// [`head_bytes`].
@@ -106,6 +113,23 @@ pub struct HttpStreamRequest {
     pub headers: Arc<Vec<CanisterHttpHeader>>,
 }
 
+impl HttpStreamRequest {
+    /// The bytes the request head takes in the replicated state: the URL, and
+    /// the header names and values plus [`HTTP_STREAM_HEADER_OVERHEAD_BYTES`]
+    /// per header.
+    pub fn head_bytes(&self) -> u64 {
+        self.url.len() as u64
+            + self
+                .headers
+                .iter()
+                .map(|header| {
+                    (header.name.len() + header.value.len()) as u64
+                        + HTTP_STREAM_HEADER_OVERHEAD_BYTES
+                })
+                .sum::<u64>()
+    }
+}
+
 /// What the HTTP outcalls client needs to know about a stream that this node
 /// runs, as of the latest replicated state.
 #[derive(Clone, Eq, PartialEq, Debug)]
@@ -131,7 +155,7 @@ pub struct HttpStreamSync {
     pub inbox_capacity: u64,
     pub inbox_free: u64,
     /// The SOCKS proxies to try if connecting directly fails.
-    pub socks_proxy_addrs: Vec<String>,
+    pub socks_proxy_addrs: Arc<Vec<String>>,
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ use ic_types::{
         CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpMethod,
         CanisterHttpPaymentReceipt, CanisterHttpReject, CanisterHttpRequest,
         CanisterHttpRequestContext, CanisterHttpResponse, CanisterHttpResponseContent,
-        HttpStreamSync, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+        HttpStreamSync, MAX_CANISTER_HTTP_RESPONSE_BYTES, MAX_RUNNING_HTTP_STREAMS_PER_NODE,
         MAXIMUM_CANISTER_HTTP_ERROR_MESSAGE_BYTES, Replication, Transform,
         validate_http_headers_and_body,
     },
@@ -82,6 +82,10 @@ pub struct CanisterHttpAdapterClientImpl {
     grpc_channel: Channel,
     tx: Sender<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
     rx: Receiver<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
+    /// The answers of the sessions of HTTP streams to their slots. Outcalls
+    /// reserve all of `tx`'s capacity, so sessions answer on a channel of
+    /// their own.
+    stream_rx: Receiver<(CanisterHttpResponse, CanisterHttpPaymentReceipt)>,
     query_service: TransformExecutionService,
     metrics: Metrics,
     pricing_factory: PricingFactory,
@@ -93,22 +97,32 @@ pub struct CanisterHttpAdapterClientImpl {
 }
 
 impl CanisterHttpAdapterClientImpl {
+    /// A client that makes outcalls on `grpc_channel`, and gives the session
+    /// of each HTTP stream a channel from `session_channels`.
+    ///
+    /// HTTP/2 limits the bytes in flight per connection as well as per call,
+    /// and a session slows its stream down by not reading. If sessions shared a
+    /// connection, a few slow streams would hold up every outcall and stream,
+    /// so `session_channels` should give each a connection of its own.
     pub fn new(
         rt_handle: Handle,
         grpc_channel: Channel,
+        session_channels: ConnectToAdapter,
         query_service: TransformExecutionService,
         inflight_requests: usize,
         metrics_registry: MetricsRegistry,
         log: ReplicaLogger,
     ) -> Self {
         let (tx, rx) = channel(inflight_requests);
+        // A session holds at most one slot at a time, and answers a slot at
+        // most once, also when its stream is closed.
+        let (stream_tx, stream_rx) = channel(2 * MAX_RUNNING_HTTP_STREAMS_PER_NODE);
         let metrics = Metrics::new(&metrics_registry);
         let pricing_factory = PricingFactory::new(&metrics_registry, log.clone());
-        let shared = grpc_channel.clone();
         let streams = StreamSessions::new(
             rt_handle.clone(),
-            Arc::new(move |_| shared.clone()),
-            tx.clone(),
+            session_channels,
+            stream_tx,
             pricing_factory.clone(),
             log.clone(),
         );
@@ -118,6 +132,7 @@ impl CanisterHttpAdapterClientImpl {
             grpc_channel,
             tx,
             rx,
+            stream_rx,
             query_service,
             metrics,
             pricing_factory,
@@ -137,17 +152,6 @@ impl CanisterHttpAdapterClientImpl {
     pub fn without_response_time_charge(mut self) -> Self {
         self.charged_response_time = Some(Duration::ZERO);
         self.streams.charge_response_time(Duration::ZERO);
-        self
-    }
-
-    /// Gives the session of each HTTP stream a channel from `connect`, with a
-    /// connection of its own, instead of the channel that outcalls share.
-    ///
-    /// HTTP/2 limits the bytes in flight per connection as well as per call,
-    /// and a session slows its stream down by not reading. On a shared
-    /// connection, a few slow streams would hold up every outcall and stream.
-    pub fn with_session_channels(mut self, connect: ConnectToAdapter) -> Self {
-        self.streams.connect_with(connect);
         self
     }
 }
@@ -409,6 +413,13 @@ impl NonBlockingChannel<CanisterHttpRequest> for CanisterHttpAdapterClientImpl {
     /// Returns an available canister http response.
     #[instrument(skip_all)]
     fn try_receive(&mut self) -> Result<Self::Response, TryReceiveError> {
+        match self.stream_rx.try_recv() {
+            Ok(answer) => return Ok(answer),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                panic!("The channel of HTTP stream sessions should never be closed")
+            }
+        }
         self.rx.try_recv().map_err(|e| match e {
             TryRecvError::Empty => TryReceiveError::Empty,
             TryRecvError::Disconnected => {
@@ -709,6 +720,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// Gives sessions `channel`, which these tests do not use for streams.
+    fn sessions_share(channel: tonic::transport::Channel) -> super::ConnectToAdapter {
+        std::sync::Arc::new(move |_| channel.clone())
+    }
+
     use super::*;
     use ic_https_outcalls_pricing::CanisterCyclesCostSchedule;
     use ic_https_outcalls_service::{
@@ -958,6 +974,48 @@ mod tests {
         assert!(budget.network_usage.is_empty());
     }
 
+    /// Slots of streams are answered also while outcalls hold every place for
+    /// their responses, since sessions answer on a channel of their own.
+    #[tokio::test]
+    async fn slot_answers_get_through_while_outcalls_hold_every_response_place() {
+        let grpc_channel = setup_hanging_adapter_mock().await;
+        let (svc, _handle) = setup_system_query_mock();
+        let mut client = CanisterHttpAdapterClientImpl::new(
+            tokio::runtime::Handle::current(),
+            grpc_channel.clone(),
+            sessions_share(grpc_channel),
+            svc,
+            1,
+            MetricsRegistry::default(),
+            no_op_logger(),
+        );
+        // The only place for an outcall's response is held by one that hangs.
+        client
+            .send(build_mock_canister_http_request(1, None))
+            .unwrap();
+        // A slot of a stream that this node does not run is answered at once.
+        let mut slot = build_mock_canister_http_request(2, None);
+        slot.context.kind = CanisterHttpContextKind::StreamSlot {
+            stream: ic_types::canister_http::HttpStreamId::from(3),
+        };
+        client.send(slot).unwrap();
+        let (response, _) = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match client.try_receive() {
+                    Ok(answer) => break answer,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("the slot's answer did not get through");
+        assert_eq!(response.id, CallbackId::from(2));
+        assert!(matches!(
+            response.content,
+            CanisterHttpResponseContent::Reject(_)
+        ));
+    }
+
     fn build_mock_canister_http_request(
         request_id: u64,
         transform_method: Option<String>,
@@ -1102,7 +1160,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1155,7 +1214,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1194,7 +1254,8 @@ mod tests {
         let (svc, _handle) = setup_system_query_mock();
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1257,7 +1318,8 @@ mod tests {
         }));
         let client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             1,
             MetricsRegistry::default(),
@@ -1384,7 +1446,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1443,7 +1506,8 @@ mod tests {
 
             let mut client = CanisterHttpAdapterClientImpl::new(
                 tokio::runtime::Handle::current(),
-                mock_grpc_channel,
+                mock_grpc_channel.clone(),
+                sessions_share(mock_grpc_channel),
                 svc,
                 100,
                 MetricsRegistry::default(),
@@ -1505,7 +1569,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1594,7 +1659,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1664,7 +1730,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1723,7 +1790,8 @@ mod tests {
         let metrics_registry = MetricsRegistry::default();
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             metrics_registry.clone(),
@@ -1807,7 +1875,8 @@ mod tests {
 
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             100,
             MetricsRegistry::default(),
@@ -1879,7 +1948,8 @@ mod tests {
         // Create a client with a capacity of 2.
         let mut client = CanisterHttpAdapterClientImpl::new(
             tokio::runtime::Handle::current(),
-            mock_grpc_channel,
+            mock_grpc_channel.clone(),
+            sessions_share(mock_grpc_channel),
             svc,
             2,
             MetricsRegistry::default(),

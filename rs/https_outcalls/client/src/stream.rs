@@ -64,6 +64,10 @@ const MAX_BODY_MESSAGE_BYTES: usize = 64 * 1024;
 /// How long the adapter may take to accept a session's call.
 const ADAPTER_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What a session counts against the inbox for each response message it
+/// buffers, beyond the message's bytes.
+const MESSAGE_OVERHEAD_BYTES: u64 = 64;
+
 type Answer = (CanisterHttpResponse, CanisterHttpPaymentReceipt);
 
 /// The sessions of the streams this node runs.
@@ -101,10 +105,6 @@ impl StreamSessions {
 
     pub(crate) fn charge_response_time(&mut self, response_time: Duration) {
         self.charged_response_time = Some(response_time);
-    }
-
-    pub(crate) fn connect_with(&mut self, connect: ConnectToAdapter) {
-        self.connect = connect;
     }
 
     /// Opens sessions for new streams, passes the rest on to their sessions
@@ -248,6 +248,9 @@ struct Session {
     /// body offset `data_offset`.
     data: Vec<u8>,
     data_offset: u64,
+    /// The body offset at which each message buffered in `data` ends, oldest
+    /// first: buffering counts [`MESSAGE_OVERHEAD_BYTES`] for each.
+    message_ends: VecDeque<u64>,
     /// The request body bytes sent so far, as last reported by the adapter.
     sent: u64,
     /// Whether the server finished the response.
@@ -285,6 +288,7 @@ impl Session {
             head: None,
             data: Vec::new(),
             data_offset: stream.received,
+            message_ends: VecDeque::new(),
             sent: stream.sent,
             end: false,
             error: None,
@@ -332,6 +336,13 @@ impl Session {
                 let received = ((sync.received - self.data_offset) as usize).min(self.data.len());
                 self.data.drain(..received);
                 self.data_offset += received as u64;
+                while self
+                    .message_ends
+                    .front()
+                    .is_some_and(|end| *end <= self.data_offset)
+                {
+                    self.message_ends.pop_front();
+                }
             }
         }
         true
@@ -393,7 +404,7 @@ impl Session {
                     })
                     .collect(),
                 method: http_method(stream.request.method) as i32,
-                socks_proxy_addrs: stream.socks_proxy_addrs.clone(),
+                socks_proxy_addrs: stream.socks_proxy_addrs.to_vec(),
                 body_length: stream.body_complete.then_some(initial_body.len() as u64),
             },
         ));
@@ -497,9 +508,13 @@ impl Session {
     }
 
     /// Whether to read more from the adapter: at most an inbox worth of the
-    /// response is buffered.
+    /// response is buffered, counting [`MESSAGE_OVERHEAD_BYTES`] per message,
+    /// so that a response sent in tiny pieces makes no more messages to handle
+    /// than its bytes are worth.
     fn can_buffer(&self) -> bool {
-        !self.end && self.error.is_none() && (self.data.len() as u64) < self.inbox_capacity
+        let buffered =
+            self.data.len() as u64 + self.message_ends.len() as u64 * MESSAGE_OVERHEAD_BYTES;
+        !self.end && self.error.is_none() && buffered < self.inbox_capacity
     }
 
     fn receive(&mut self, message: HttpsStreamServerMessage) {
@@ -535,7 +550,11 @@ impl Session {
                     self.head = Some(head);
                 }
             }
-            Some(Message::Data(data)) => self.data.extend(data),
+            Some(Message::Data(data)) => {
+                self.data.extend(data);
+                self.message_ends
+                    .push_back(self.data_offset + self.data.len() as u64);
+            }
             Some(Message::Sent(sent)) => self.sent = self.sent.max(sent),
             Some(Message::End(_)) => self.end = true,
             Some(Message::Error(error)) => {
@@ -865,7 +884,10 @@ mod tests {
     /// Serves `adapter` on a new in-memory connection for every channel that
     /// the returned function opens, and counts the connections that are open
     /// in `connections`.
-    fn serve_counting(adapter: ScriptedAdapter, connections: Arc<AtomicUsize>) -> ConnectToAdapter {
+    fn serve_counting<A: HttpsOutcallsService + Clone>(
+        adapter: A,
+        connections: Arc<AtomicUsize>,
+    ) -> ConnectToAdapter {
         Arc::new(move |tasks: TaskGroup| {
             connections.fetch_add(1, Ordering::SeqCst);
             let (client, server) = tokio::io::duplex(1 << 16);
@@ -897,8 +919,107 @@ mod tests {
         })
     }
 
-    fn serve(adapter: ScriptedAdapter) -> ConnectToAdapter {
+    fn serve<A: HttpsOutcallsService + Clone>(adapter: A) -> ConnectToAdapter {
         serve_counting(adapter, Arc::new(AtomicUsize::new(0)))
+    }
+
+    /// An adapter whose streams send a head and then `messages` data messages
+    /// of one byte each, counting the messages taken.
+    #[derive(Clone)]
+    struct TricklingAdapter {
+        messages: usize,
+        taken: Arc<AtomicUsize>,
+    }
+
+    #[tonic::async_trait]
+    impl HttpsOutcallsService for TricklingAdapter {
+        async fn https_outcall(
+            &self,
+            _request: Request<HttpsOutcallRequest>,
+        ) -> Result<Response<HttpsOutcallResult>, Status> {
+            Err(Status::unimplemented(
+                "only streams are served by this mock",
+            ))
+        }
+
+        type HttpsStreamStream =
+            futures::stream::BoxStream<'static, Result<HttpsStreamServerMessage, Status>>;
+
+        async fn https_stream(
+            &self,
+            _request: Request<tonic::Streaming<HttpsStreamClientMessage>>,
+        ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+            use futures::StreamExt;
+            use https_stream_server_message::Message;
+            let head = futures::stream::iter(vec![Ok(message(Message::Head(HttpsStreamHead {
+                status: 200,
+                headers: vec![],
+            })))]);
+            let taken = Arc::clone(&self.taken);
+            let data = futures::stream::iter(0..self.messages).map(move |_| {
+                taken.fetch_add(1, Ordering::SeqCst);
+                Ok(message(Message::Data(vec![7])))
+            });
+            Ok(Response::new(
+                head.chain(data).chain(futures::stream::pending()).boxed(),
+            ))
+        }
+    }
+
+    /// An adapter that records the messages its streams get, sends nothing,
+    /// and, if `accepts` is false, never accepts a stream's call.
+    #[derive(Clone)]
+    struct RecordingAdapter {
+        received: Arc<Mutex<Vec<https_stream_client_message::Message>>>,
+        accepts: bool,
+    }
+
+    impl RecordingAdapter {
+        fn new() -> Self {
+            Self {
+                received: Arc::new(Mutex::new(Vec::new())),
+                accepts: true,
+            }
+        }
+
+        fn received(&self) -> Vec<https_stream_client_message::Message> {
+            self.received.lock().unwrap().clone()
+        }
+    }
+
+    #[tonic::async_trait]
+    impl HttpsOutcallsService for RecordingAdapter {
+        async fn https_outcall(
+            &self,
+            _request: Request<HttpsOutcallRequest>,
+        ) -> Result<Response<HttpsOutcallResult>, Status> {
+            Err(Status::unimplemented(
+                "only streams are served by this mock",
+            ))
+        }
+
+        type HttpsStreamStream =
+            futures::stream::BoxStream<'static, Result<HttpsStreamServerMessage, Status>>;
+
+        async fn https_stream(
+            &self,
+            request: Request<tonic::Streaming<HttpsStreamClientMessage>>,
+        ) -> Result<Response<Self::HttpsStreamStream>, Status> {
+            use futures::StreamExt;
+            if !self.accepts {
+                return std::future::pending().await;
+            }
+            let received = Arc::clone(&self.received);
+            let mut messages = request.into_inner();
+            tokio::spawn(async move {
+                while let Ok(Some(message)) = messages.message().await {
+                    if let Some(message) = message.message {
+                        received.lock().unwrap().push(message);
+                    }
+                }
+            });
+            Ok(Response::new(futures::stream::pending().boxed()))
+        }
     }
 
     fn sessions(connect: ConnectToAdapter) -> (StreamSessions, Receiver<Answer>) {
@@ -937,7 +1058,7 @@ mod tests {
             body_complete: true,
             inbox_capacity: 1 << 20,
             inbox_free: 1 << 20,
-            socks_proxy_addrs: vec![],
+            socks_proxy_addrs: Arc::new(vec![]),
         }
     }
 
@@ -1352,7 +1473,7 @@ mod tests {
     /// An update fits its slot both as consensus counts it, by its encoding,
     /// and as execution counts it against the inbox, with 32 bytes per
     /// response header.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn updates_fit_the_slot_as_execution_counts_them() {
         use https_stream_server_message::Message;
         let headers: Vec<_> = (0..20)
@@ -1378,7 +1499,8 @@ mod tests {
             inbox_free: max_bytes,
             ..sync(false)
         }]);
-        // Wait until the session holds the head and an inbox of data.
+        // Wait until the session holds the head and an inbox of data: with the
+        // clock paused, the sleep ends once all tasks are idle.
         tokio::time::sleep(Duration::from_millis(500)).await;
         sessions.slot(HttpStreamId::from(STREAM), slot(1));
         let (response, _) = responses.recv().await.unwrap();
@@ -1392,6 +1514,209 @@ mod tests {
             head_bytes(head) + update.data.len() as u64,
             max_bytes,
             "the update fills the slot exactly"
+        );
+    }
+
+    /// A slot too small for the data the session holds, because the inbox was
+    /// full when it was opened, is answered as soon as the owner made room, so
+    /// that execution opens a larger one, not only at the heartbeat.
+    #[tokio::test(start_paused = true)]
+    async fn a_slot_too_small_for_the_data_is_answered_once_the_inbox_has_room() {
+        use https_stream_server_message::Message;
+        let adapter = ScriptedAdapter {
+            messages: vec![
+                message(Message::Head(HttpsStreamHead {
+                    status: 200,
+                    headers: vec![],
+                })),
+                message(Message::Data(vec![1; 400])),
+                message(Message::Data(vec![2; 300])),
+            ],
+        };
+        let (sessions, mut responses) = sessions(serve(adapter));
+        let state = HttpStreamSync {
+            outbox: vec![],
+            inbox_capacity: 1_000,
+            inbox_free: 1_000,
+            ..sync(false)
+        };
+        sessions.sync(vec![state.clone()]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The first slot takes the head and part of the data.
+        let mut first = slot(1);
+        first.context.max_response_bytes = Some(NumBytes::from(500));
+        sessions.slot(HttpStreamId::from(STREAM), first);
+        let (response, _) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Success(content) = response.content else {
+            panic!("unexpected reject {:?}", response.content);
+        };
+        let reported = HttpStreamUpdate::decode(&content).unwrap().data.len() as u64;
+        assert!(0 < reported && reported < 700);
+
+        // The owner has not read, so the next slot takes nothing, and it waits.
+        let full = HttpStreamSync {
+            head_received: true,
+            received: reported,
+            inbox_free: 0,
+            ..state
+        };
+        sessions.sync(vec![full.clone()]);
+        let mut empty = slot(2);
+        empty.context.max_response_bytes = Some(NumBytes::from(0));
+        sessions.slot(HttpStreamId::from(STREAM), empty);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(60), responses.recv())
+                .await
+                .is_err()
+        );
+        // The owner read: the slot is answered at once, with nothing in it.
+        sessions.sync(vec![HttpStreamSync {
+            inbox_free: 1_000,
+            ..full
+        }]);
+        let (response, _) = tokio::time::timeout(Duration::from_secs(1), responses.recv())
+            .await
+            .expect("the slot waited for the heartbeat")
+            .unwrap();
+        assert_eq!(response.id, CallbackId::from(2));
+        let CanisterHttpResponseContent::Success(content) = response.content else {
+            panic!("unexpected reject {:?}", response.content);
+        };
+        assert!(HttpStreamUpdate::decode(&content).unwrap().data.is_empty());
+    }
+
+    /// A session stops reading from the adapter once it holds an inbox's worth
+    /// of the response, counting 64 bytes for each message, so that a response
+    /// sent in tiny pieces is held back by the server's flow control as soon.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_stops_reading_once_it_holds_an_inbox_counting_each_message() {
+        let taken = Arc::new(AtomicUsize::new(0));
+        let messages = 1_000_000;
+        let adapter = TricklingAdapter {
+            messages,
+            taken: Arc::clone(&taken),
+        };
+        let (sessions, mut responses) = sessions(serve(adapter));
+        let inbox = 64 * 1024;
+        sessions.sync(vec![HttpStreamSync {
+            outbox: vec![],
+            inbox_capacity: inbox,
+            inbox_free: inbox,
+            ..sync(false)
+        }]);
+        // With the clock paused, the sleep ends once all tasks are idle, i.e.
+        // once the session stopped reading and the adapter is held back.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(taken.load(Ordering::SeqCst) < messages / 2);
+
+        let mut slot = slot(1);
+        slot.context.max_response_bytes = Some(NumBytes::from(inbox));
+        sessions.slot(HttpStreamId::from(STREAM), slot);
+        let (response, _) = responses.recv().await.unwrap();
+        let CanisterHttpResponseContent::Success(content) = response.content else {
+            panic!("unexpected reject {:?}", response.content);
+        };
+        let data = HttpStreamUpdate::decode(&content).unwrap().data;
+        // Each one-byte message counts 65 bytes.
+        assert!(!data.is_empty());
+        assert!(data.len() as u64 <= inbox / 65 + 1, "{}", data.len());
+    }
+
+    fn open_message(received: &[https_stream_client_message::Message]) -> &HttpsStreamOpen {
+        match &received[0] {
+            https_stream_client_message::Message::Open(open) => open,
+            other => panic!("unexpected first message {other:?}"),
+        }
+    }
+
+    /// A body complete at the first sync goes out with its length, in pieces
+    /// of at most 64 KiB, and needs no end.
+    #[tokio::test(start_paused = true)]
+    async fn a_complete_body_goes_out_with_its_length_in_pieces() {
+        use https_stream_client_message::Message;
+        let adapter = RecordingAdapter::new();
+        let (sessions, _responses) = sessions(serve(adapter.clone()));
+        let body = vec![1; 3 * MAX_BODY_MESSAGE_BYTES + 5];
+        sessions.sync(vec![HttpStreamSync {
+            outbox: body.clone(),
+            body_complete: true,
+            ..sync(false)
+        }]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let received = adapter.received();
+        assert_eq!(open_message(&received).body_length, Some(body.len() as u64));
+        let pieces: Vec<_> = received[1..]
+            .iter()
+            .map(|message| match message {
+                Message::Body(piece) => piece.len(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            pieces,
+            vec![
+                MAX_BODY_MESSAGE_BYTES,
+                MAX_BODY_MESSAGE_BYTES,
+                MAX_BODY_MESSAGE_BYTES,
+                5
+            ]
+        );
+    }
+
+    /// A body completed by a later write goes out without a length, and ends
+    /// with an explicit end once the owner completed it.
+    #[tokio::test(start_paused = true)]
+    async fn a_body_completed_later_goes_out_without_a_length_and_ends_explicitly() {
+        use https_stream_client_message::Message;
+        let adapter = RecordingAdapter::new();
+        let (sessions, _responses) = sessions(serve(adapter.clone()));
+        let open = HttpStreamSync {
+            outbox: b"hello".to_vec(),
+            body_complete: false,
+            ..sync(false)
+        };
+        sessions.sync(vec![open.clone()]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        sessions.sync(vec![HttpStreamSync {
+            outbox: b" world".to_vec(),
+            outbox_offset: 5,
+            body_complete: true,
+            ..open
+        }]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let received = adapter.received();
+        assert_eq!(open_message(&received).body_length, None);
+        assert_eq!(
+            received[1..].to_vec(),
+            vec![
+                Message::Body(b"hello".to_vec()),
+                Message::Body(b" world".to_vec()),
+                Message::BodyEnd(true),
+            ]
+        );
+    }
+
+    /// A session whose call the adapter does not take within 10 s fails its
+    /// stream.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_the_adapter_does_not_take_fails_the_stream() {
+        let adapter = RecordingAdapter {
+            accepts: false,
+            ..RecordingAdapter::new()
+        };
+        let (sessions, mut responses) = sessions(serve(adapter));
+        sessions.sync(vec![sync(false)]);
+        sessions.slot(HttpStreamId::from(STREAM), slot(1));
+        let start = Instant::now();
+        let (response, _) = responses.recv().await.unwrap();
+        assert!(start.elapsed() >= ADAPTER_CALL_TIMEOUT);
+        let CanisterHttpResponseContent::Reject(reject) = response.content else {
+            panic!("expected a reject");
+        };
+        assert!(
+            reject.message.contains("did not accept"),
+            "{}",
+            reject.message
         );
     }
 }

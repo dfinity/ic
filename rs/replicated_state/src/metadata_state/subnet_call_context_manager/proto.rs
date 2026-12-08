@@ -216,8 +216,10 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
         }
 
         let mut http_streams = BTreeMap::new();
+        let mut http_stream_index = HttpStreamIndex::default();
         for stream in item.http_streams {
             let (id, stream) = http_stream::HttpStream::from_proto(stream)?;
+            http_stream_index.add(id, &stream);
             http_streams.insert(id, stream);
         }
 
@@ -305,6 +307,7 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
             reshare_chain_key_contexts,
             pre_signature_stashes,
             http_streams,
+            http_stream_index,
             next_http_stream_id: item.next_http_stream_id,
         })
     }

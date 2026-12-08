@@ -4064,9 +4064,13 @@ fn mock_canister_http_response_content(
 
             let grpc_channel = pic.runtime.block_on(setup_adapter_mock(Ok(result)));
 
+            // PocketIC does not run HTTP streams, so sessions would share the
+            // channel of outcalls.
+            let session_channel = grpc_channel.clone();
             let mut client = CanisterHttpAdapterClientImpl::new(
                 pic.runtime.handle().clone(),
                 grpc_channel,
+                Arc::new(move |_| session_channel.clone()),
                 subnet.transform_handler.lock().unwrap().clone(),
                 1,
                 MetricsRegistry::new(),

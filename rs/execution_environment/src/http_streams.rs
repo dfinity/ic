@@ -5,29 +5,35 @@
 //! an outcall context of kind [`CanisterHttpContextKind::StreamSlot`] that
 //! this module opens and funds from the stream's budget. See
 //! [`ic_types::canister_http::HttpStreamUpdate`].
+//!
+//! A stream pays for what it holds of the subnet's two capacities for streams
+//! (see [`ic_https_outcalls_pricing::fees::stream_fee`]): a place while it
+//! runs, of [`MAX_RUNNING_HTTP_STREAMS_PER_NODE`] per node, and the bytes it
+//! reserves, of [`MAX_HTTP_STREAM_RESERVED_BYTES`].
 use ic_cycles_account_manager::CyclesAccountManager;
 use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_interfaces::execution_environment::RegistryExecutionSettings;
 use ic_management_canister_types_private::{
-    CanisterStatusType, EmptyBlob, HttpStreamArgs, HttpStreamFailure, HttpStreamInfo,
-    HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs, HttpStreamReadResult,
-    HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
+    CanisterStatusType, EmptyBlob, HttpStreamArgs, HttpStreamFailure, HttpStreamHead,
+    HttpStreamInfo, HttpStreamOpenArgs, HttpStreamOpenResult, HttpStreamReadArgs,
+    HttpStreamReadResult, HttpStreamStatus, HttpStreamWriteArgs, Payload as _,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
     ReplicatedState,
     metadata_state::subnet_call_context_manager::{
-        SubnetCallContext,
+        HttpStreamMut, SubnetCallContext,
         http_stream::{HttpStream, WriteError},
     },
 };
 use ic_types::{
     CanisterId, NodeId, NumBytes, NumberOfNodes, Time,
     canister_http::{
-        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpRequestContext,
-        HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamRequest, HttpStreamUpdate,
-        MAX_CANISTER_HTTP_RESPONSE_BYTES, MAX_HTTP_STREAMS_PER_SUBNET, PricingVersion,
-        RefundStatus, Replication, validate_http_headers_and_body,
+        CanisterHttpContextKind, CanisterHttpHeader, CanisterHttpMethod,
+        CanisterHttpRequestContext, HTTP_STREAM_SLOT_TIMEOUT, HttpStreamId, HttpStreamRequest,
+        HttpStreamUpdate, MAX_CANISTER_HTTP_RESPONSE_BYTES, MAX_HTTP_STREAM_RESERVED_BYTES,
+        MAX_RUNNING_HTTP_STREAMS_PER_NODE, PricingVersion, RefundStatus, Replication,
+        validate_http_headers_and_body,
     },
     messages::{CallbackId, NO_DEADLINE, Payload, Request},
 };
@@ -49,10 +55,8 @@ pub(crate) const MAX_BUFFER_BYTES: u64 = 10 * MIB;
 pub(crate) const MIN_INBOX_BYTES: u64 = 64 * KIB;
 /// The most response bytes a single update can carry.
 pub(crate) const MAX_SLOT_BYTES: u64 = MAX_CANISTER_HTTP_RESPONSE_BYTES;
-pub(crate) const MAX_STREAMS_PER_CANISTER: usize = 100;
-pub(crate) const MAX_STREAMS_PER_NODE: usize = 200;
-/// The most buffer bytes all streams of a subnet can reserve.
-pub(crate) const MAX_RESERVED_BYTES_PER_SUBNET: u64 = 256 * MIB;
+/// The most running streams a canister can have.
+pub(crate) const MAX_RUNNING_STREAMS_PER_CANISTER: usize = 100;
 /// The most bytes a reply of the management canister can have.
 const MAX_REPLY_BYTES: u64 = 2 * MIB;
 /// How long a running stream may wait for its budget to fund a slot before it
@@ -64,11 +68,12 @@ pub(crate) const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long an ended or failed stream is kept after it finished, for its owner
 /// to read the rest of its data and to learn how it ended.
 pub(crate) const FINISHED_RETENTION: Duration = Duration::from_secs(5 * 60);
-/// How often streams pay for the buffers they reserve.
+/// How often streams pay their fees.
 pub(crate) const FEE_INTERVAL: Duration = Duration::from_secs(10);
-/// How long the budget of a new stream must be able to pay for its buffers,
-/// on top of its first slot.
-pub(crate) const OPEN_BUFFER_FEE_DURATION: Duration = Duration::from_secs(5 * 60);
+/// How long the budget must be able to pay the stream's fees beyond the slot
+/// it opens, the first one included. Below that, the stream waits for funds
+/// instead of failing at its next fee.
+pub(crate) const FEE_RESERVE: Duration = Duration::from_secs(5 * 60);
 /// How many slots in a row may time out before the stream fails.
 pub(crate) const MAX_SLOT_TIMEOUTS: u32 = 3;
 
@@ -97,20 +102,6 @@ impl Env<'_> {
         NumberOfNodes::from(self.registry_settings.node_ids.len() as u32)
     }
 
-    /// The fee for reserving `reserved_bytes` of buffers for `duration`.
-    fn buffer_fee(
-        &self,
-        state: &ReplicatedState,
-        reserved_bytes: u64,
-        duration: Duration,
-    ) -> CompoundCycles<HTTPOutcalls> {
-        self.cycles_account_manager.http_stream_buffer_fee(
-            NumBytes::from(reserved_bytes),
-            duration,
-            state.get_own_subnet_cycles_config(),
-        )
-    }
-
     /// What a slot of a stream run by `node` costs up front when its update
     /// carries at most `max_bytes`: the base fee of a non-replicated outcall
     /// without request bytes, and the allowance its node may spend.
@@ -130,19 +121,54 @@ impl Env<'_> {
             .max_http_stream_slot_usage_fee(NumBytes::from(max_bytes), self.subnet_size());
         (base_fee, allowance)
     }
+
+    /// What the budget of `stream` must hold to open its next slot: the slot's
+    /// cost, and [`FEE_RESERVE`] of the stream's fees.
+    fn next_slot_cost(&self, state: &ReplicatedState, stream: &HttpStream) -> Cycles {
+        let (base_fee, allowance) =
+            self.slot_cost(state, stream.node, MAX_SLOT_BYTES.min(stream.inbox_free()));
+        let reserve = fee(self.cycles_account_manager, state, stream, FEE_RESERVE);
+        base_fee.real() + allowance + reserve.real()
+    }
+}
+
+/// The fee `stream` pays for `duration`: for its place while it runs, and for
+/// the bytes it reserves.
+fn fee(
+    cycles_account_manager: &CyclesAccountManager,
+    state: &ReplicatedState,
+    stream: &HttpStream,
+    duration: Duration,
+) -> CompoundCycles<HTTPOutcalls> {
+    cycles_account_manager.http_stream_fee(
+        NumBytes::from(stream.reserved_bytes()),
+        stream.is_running(),
+        duration,
+        state.get_own_subnet_cycles_config(),
+    )
 }
 
 fn reject(message: impl ToString) -> UserError {
     UserError::new(ErrorCode::CanisterRejectedMessage, message)
 }
 
-fn info(stream: &HttpStream) -> HttpStreamInfo {
+fn info(env: &Env, state: &ReplicatedState, id: HttpStreamId) -> HttpStreamInfo {
+    let stream = &state.metadata.subnet_call_context_manager.http_streams()[&id];
+    let takes_writes = stream.is_running() && !stream.body_complete;
     HttpStreamInfo {
         status: stream.status.clone(),
         received: stream.received(),
         written: stream.written(),
-        outbox_free: stream.outbox_free(),
+        sent: stream.sent(),
+        outbox_free: if takes_writes {
+            stream.outbox_free()
+        } else {
+            0
+        },
         budget: candid::Nat::from(stream.budget.get()),
+        waiting_for_funds: stream.unfunded_since.is_some(),
+        next_slot_cost: (stream.is_running() && stream.slot.is_none())
+            .then(|| candid::Nat::from(env.next_slot_cost(state, stream).get())),
     }
 }
 
@@ -151,32 +177,20 @@ fn owned_stream(
     state: &mut ReplicatedState,
     caller: CanisterId,
     id: u64,
-) -> Result<&mut HttpStream, UserError> {
+) -> Result<HttpStreamMut<'_>, UserError> {
     state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .get_mut(&HttpStreamId::from(id))
+        .http_stream_mut(&HttpStreamId::from(id))
         .filter(|stream| stream.owner == caller)
         .ok_or_else(|| reject(format!("Canister {caller} has no HTTP stream {id}.")))
 }
 
-/// Returns the caller's stream with `tag`, if any.
-fn tagged_stream(state: &ReplicatedState, caller: CanisterId, tag: &[u8]) -> Option<HttpStreamId> {
-    state
-        .metadata
-        .subnet_call_context_manager
-        .http_streams
-        .iter()
-        .find(|(_, stream)| stream.owner == caller && stream.tag.as_deref() == Some(tag))
-        .map(|(id, _)| *id)
-}
-
 /// Executes `http_stream_open`, paid with `payment`. On success the payment
-/// becomes the stream's budget, which must fund the first slot and pay for the
-/// stream's buffers for [`OPEN_BUFFER_FEE_DURATION`]. If the caller already
-/// has a stream with the given tag, e.g. because the call is a retry, it gets
-/// that stream back, and the payment tops up its budget.
+/// becomes the stream's budget, which must fund the first slot and
+/// [`FEE_RESERVE`] of the stream's fees. If the caller already has a stream
+/// with the given tag, e.g. because the call is a retry, it gets that stream
+/// back, and the payment tops up its budget.
 pub(crate) fn open(
     env: &Env,
     state: &mut ReplicatedState,
@@ -186,19 +200,30 @@ pub(crate) fn open(
     rng: &mut dyn Rng,
 ) -> Result<Vec<u8>, UserError> {
     let time = state.time();
+    // Streams of an owner that is not on this subnet are closed as soon as
+    // they are seen, so such a caller cannot open one.
+    if state.canister_state(&caller).is_none() {
+        return Err(reject(format!(
+            "Canister {caller} is not on this subnet, so it cannot open HTTP streams here."
+        )));
+    }
+    let index = state
+        .metadata
+        .subnet_call_context_manager
+        .http_stream_index();
     if let Some(id) = args
         .tag
         .as_deref()
-        .and_then(|tag| tagged_stream(state, caller, tag))
+        .and_then(|tag| index.tagged(caller, tag))
     {
-        let stream = state
+        let mut stream = state
             .metadata
             .subnet_call_context_manager
-            .http_streams
-            .get_mut(&id)
+            .http_stream_mut(&id)
             .expect("the stream exists");
         stream.budget += payment;
         stream.last_owner_call = time;
+        drop(stream);
         open_slot(env, state, id);
         return Ok(HttpStreamOpenResult { stream: id.get() }.encode());
     }
@@ -206,6 +231,14 @@ pub(crate) fn open(
     if !env.outcalls_paid(state) {
         return Err(reject(
             "HTTP streams are offered only on subnets where HTTP outcalls are paid for.",
+        ));
+    }
+    let method = CanisterHttpMethod::from(args.method);
+    // Over HTTP/1.1, a GET or HEAD request whose body length is unknown goes
+    // out without a body.
+    if !args.body_complete && matches!(method, CanisterHttpMethod::GET | CanisterHttpMethod::HEAD) {
+        return Err(reject(
+            "The request body of a GET or HEAD stream must be complete at open.",
         ));
     }
     let headers = args.headers.get();
@@ -236,41 +269,27 @@ pub(crate) fn open(
         )));
     }
 
-    let streams = &state.metadata.subnet_call_context_manager.http_streams;
-    if streams.len() >= MAX_HTTP_STREAMS_PER_SUBNET {
+    let index = state
+        .metadata
+        .subnet_call_context_manager
+        .http_stream_index();
+    if index.running_of_owner(&caller) >= MAX_RUNNING_STREAMS_PER_CANISTER {
         return Err(reject(format!(
-            "The subnet already has the maximum of {MAX_HTTP_STREAMS_PER_SUBNET} HTTP streams."
+            "Canister {caller} already has the maximum of {MAX_RUNNING_STREAMS_PER_CANISTER} running HTTP streams."
         )));
     }
-    if streams
-        .values()
-        .filter(|stream| stream.owner == caller)
-        .count()
-        >= MAX_STREAMS_PER_CANISTER
-    {
-        return Err(reject(format!(
-            "Canister {caller} already has the maximum of {MAX_STREAMS_PER_CANISTER} HTTP streams."
-        )));
-    }
-    let reserved: u64 = streams.values().map(HttpStream::reserved_bytes).sum();
     let node = env
         .registry_settings
         .node_ids
         .iter()
         .copied()
-        .filter(|node| {
-            streams
-                .values()
-                .filter(|stream| stream.node == *node && stream.is_running())
-                .count()
-                < MAX_STREAMS_PER_NODE
-        })
+        .filter(|node| index.running_on_node(node) < MAX_RUNNING_HTTP_STREAMS_PER_NODE)
         .choose(rng)
         .ok_or_else(|| reject("No node can take another HTTP stream."))?;
 
     let request = Arc::new(HttpStreamRequest {
         url: args.url,
-        method: args.method.into(),
+        method,
         headers: Arc::new(
             headers
                 .iter()
@@ -291,16 +310,13 @@ pub(crate) fn open(
         args.body_complete,
         Cycles::zero(),
     );
-    if reserved + stream.reserved_bytes() > MAX_RESERVED_BYTES_PER_SUBNET {
+    if index.reserved_bytes() + stream.reserved_bytes() > MAX_HTTP_STREAM_RESERVED_BYTES {
         return Err(reject(
             "The subnet has no room for the buffers of another HTTP stream.",
         ));
     }
 
-    let (slot_base_fee, slot_allowance) =
-        env.slot_cost(state, node, MAX_SLOT_BYTES.min(inbox_capacity));
-    let buffer_fee = env.buffer_fee(state, stream.reserved_bytes(), OPEN_BUFFER_FEE_DURATION);
-    let required = slot_base_fee.real() + slot_allowance + buffer_fee.real();
+    let required = env.next_slot_cost(state, &stream);
     if payment < required {
         return Err(reject(format!(
             "http_stream_open was sent with {payment} cycles, but {required} cycles are required."
@@ -315,18 +331,88 @@ pub(crate) fn open(
     Ok(HttpStreamOpenResult { stream: id.get() }.encode())
 }
 
-/// Removes stream `id` and refunds its budget to its owner. A response can
-/// refund no more than its call carried, so the budget goes back separately.
-fn remove(state: &mut ReplicatedState, id: HttpStreamId) {
-    if let Some(stream) = state
+/// Removes stream `id` and refunds its budget to its owner, after charging
+/// the fees it owes since it last paid. A response can refund no more than its
+/// call carried, so the budget goes back separately.
+fn remove(
+    cycles_account_manager: &CyclesAccountManager,
+    state: &mut ReplicatedState,
+    id: HttpStreamId,
+) {
+    let time = state.time();
+    let cost_schedule = state.get_own_cost_schedule();
+    let Some(stream) = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .remove(&id)
-        && !stream.budget.is_zero()
-    {
-        state.add_refund(stream.owner, stream.budget);
+        .http_streams()
+        .get(&id)
+    else {
+        return;
+    };
+    let owed = fee(
+        cycles_account_manager,
+        state,
+        stream,
+        time.saturating_duration_since(stream.fees_paid_until),
+    );
+    let stream = state
+        .metadata
+        .subnet_call_context_manager
+        .remove_http_stream(&id)
+        .expect("the stream exists");
+    let paid = owed.real().min(stream.budget);
+    observe_consumed_cycles(
+        state,
+        stream.owner,
+        CompoundCycles::<HTTPOutcalls>::new(paid, cost_schedule).nominal(),
+    );
+    let refund = stream.budget - paid;
+    if !refund.is_zero() {
+        state.add_refund(stream.owner, refund);
     }
+}
+
+/// Closes the streams of `owner`, as when its memory was replaced and its code
+/// cannot know them. Each slot open at that time is answered later, and its
+/// unspent allowance goes to the owner.
+pub(crate) fn close_streams_of(
+    cycles_account_manager: &CyclesAccountManager,
+    state: &mut ReplicatedState,
+    owner: CanisterId,
+) {
+    let ids: Vec<_> = state
+        .metadata
+        .subnet_call_context_manager
+        .http_streams()
+        .iter()
+        .filter(|(_, stream)| stream.owner == owner)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in ids {
+        remove(cycles_account_manager, state, id);
+    }
+}
+
+/// The reply of a read with `head` and the largest values of `status`'s info,
+/// but no data, to size the data that fits.
+fn read_reply_without_data(head: Option<HttpStreamHead>, status: HttpStreamStatus) -> usize {
+    HttpStreamReadResult {
+        head,
+        offset: u64::MAX,
+        data: vec![],
+        info: HttpStreamInfo {
+            status,
+            received: u64::MAX,
+            written: u64::MAX,
+            sent: u64::MAX,
+            outbox_free: u64::MAX,
+            budget: candid::Nat::from(u128::MAX),
+            waiting_for_funds: false,
+            next_slot_cost: Some(candid::Nat::from(u128::MAX)),
+        },
+    }
+    .encode()
+    .len()
 }
 
 /// Executes `http_stream_read`. The payment tops up the stream's budget.
@@ -338,7 +424,8 @@ pub(crate) fn read(
     args: HttpStreamReadArgs,
 ) -> Result<Vec<u8>, UserError> {
     let time = state.time();
-    let stream = owned_stream(state, caller, args.stream)?;
+    let id = HttpStreamId::from(args.stream);
+    let mut stream = owned_stream(state, caller, args.stream)?;
     // The owner has the head once it acknowledges body bytes.
     let head = if args.ack == 0 {
         stream.head().cloned()
@@ -346,16 +433,8 @@ pub(crate) fn read(
         None
     };
     // The data has to fit into the reply next to the head and the rest.
-    let empty_reply = HttpStreamReadResult {
-        head: head.clone(),
-        offset: u64::MAX,
-        data: vec![],
-        info: HttpStreamInfo {
-            budget: candid::Nat::from(u128::MAX),
-            ..info(stream)
-        },
-    };
-    let max_data = MAX_REPLY_BYTES.saturating_sub(empty_reply.encode().len() as u64 + 16);
+    let max_data = MAX_REPLY_BYTES
+        .saturating_sub(read_reply_without_data(head.clone(), stream.status.clone()) as u64 + 16);
     let (offset, data) = stream
         .read(args.ack, args.max_bytes.unwrap_or(u64::MAX).min(max_data))
         .map_err(|received| {
@@ -366,13 +445,13 @@ pub(crate) fn read(
         })?;
     stream.budget += payment;
     stream.last_owner_call = time;
-    let info = info(stream);
-    open_slot(env, state, HttpStreamId::from(args.stream));
+    drop(stream);
+    open_slot(env, state, id);
     Ok(HttpStreamReadResult {
         head,
         offset,
         data,
-        info,
+        info: info(env, state, id),
     }
     .encode())
 }
@@ -386,7 +465,8 @@ pub(crate) fn write(
     args: HttpStreamWriteArgs,
 ) -> Result<Vec<u8>, UserError> {
     let time = state.time();
-    let stream = owned_stream(state, caller, args.stream)?;
+    let id = HttpStreamId::from(args.stream);
+    let mut stream = owned_stream(state, caller, args.stream)?;
     stream
         .write(args.offset, &args.data, args.complete)
         .map_err(|err| match err {
@@ -408,9 +488,9 @@ pub(crate) fn write(
         })?;
     stream.budget += payment;
     stream.last_owner_call = time;
-    let response = info(stream).encode();
-    open_slot(env, state, HttpStreamId::from(args.stream));
-    Ok(response)
+    drop(stream);
+    open_slot(env, state, id);
+    Ok(info(env, state, id).encode())
 }
 
 /// Executes `http_stream_close`, refunding the stream's budget. Closing a
@@ -418,6 +498,7 @@ pub(crate) fn write(
 /// open slot stays until its update or timeout arrives, which is then
 /// discarded; its unspent allowance goes to the owner.
 pub(crate) fn close(
+    env: &Env,
     state: &mut ReplicatedState,
     caller: CanisterId,
     args: HttpStreamArgs,
@@ -426,11 +507,11 @@ pub(crate) fn close(
     let owned = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
+        .http_streams()
         .get(&id)
         .is_some_and(|stream| stream.owner == caller);
     if owned {
-        remove(state, id);
+        remove(env.cycles_account_manager, state, id);
     }
     EmptyBlob.encode()
 }
@@ -452,11 +533,10 @@ pub(crate) fn apply_update(
     if timed_out {
         refund_timed_out_slot(state, id, callback);
     }
-    let Some(stream) = state
+    let Some(mut stream) = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .get_mut(&id)
+        .http_stream_mut(&id)
     else {
         // The stream was closed while the slot was open.
         return;
@@ -465,6 +545,8 @@ pub(crate) fn apply_update(
         return;
     }
     stream.slot = None;
+    // Nothing follows an end or a failure, e.g. when the node answered a slot
+    // that was open when the stream failed.
     if !stream.is_running() {
         return;
     }
@@ -504,6 +586,7 @@ pub(crate) fn apply_update(
             time,
         ),
     }
+    drop(stream);
     open_slot(env, state, id);
 }
 
@@ -521,7 +604,7 @@ fn refund_timed_out_slot(state: &mut ReplicatedState, id: HttpStreamId, callback
         return;
     };
     let refund = slot.refund_status.refundable_cycles - slot.refund_status.refunded_cycles;
-    if let Some(stream) = manager.http_streams.get_mut(&id) {
+    if let Some(mut stream) = manager.http_stream_mut(&id) {
         stream.budget += refund;
     } else {
         state.add_refund(slot.request.sender, refund);
@@ -529,10 +612,10 @@ fn refund_timed_out_slot(state: &mut ReplicatedState, id: HttpStreamId, callback
 }
 
 /// Opens a slot for stream `id` if it is running, has none and its budget
-/// can fund one; otherwise marks the stream as waiting for funds. A slot
-/// takes as many bytes as the inbox has room for, up to [`MAX_SLOT_BYTES`]:
-/// the node answers a slot early only when the inbox has grown since. While
-/// streams are turned off, no slot is opened.
+/// can fund one and [`FEE_RESERVE`] of its fees; otherwise marks the stream as
+/// waiting for funds. A slot takes as many bytes as the inbox has room for, up
+/// to [`MAX_SLOT_BYTES`]: the node answers a slot early only when the inbox
+/// has grown since. While streams are turned off, no slot is opened.
 fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     if !env.enabled {
         return;
@@ -542,7 +625,7 @@ fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     let Some(stream) = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
+        .http_streams()
         .get(&id)
     else {
         return;
@@ -553,14 +636,14 @@ fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
     let node = stream.node;
     let max_bytes = MAX_SLOT_BYTES.min(stream.inbox_free());
     let (base_fee, allowance) = env.slot_cost(state, node, max_bytes);
-    if base_fee.real() + allowance > stream.budget {
-        let stream = state
+    if env.next_slot_cost(state, stream) > stream.budget {
+        state
             .metadata
             .subnet_call_context_manager
-            .http_streams
-            .get_mut(&id)
-            .expect("the stream exists");
-        stream.unfunded_since.get_or_insert(time);
+            .http_stream_mut(&id)
+            .expect("the stream exists")
+            .unfunded_since
+            .get_or_insert(time);
         return;
     }
     let owner = stream.owner;
@@ -606,15 +689,15 @@ fn open_slot(env: &Env, state: &mut ReplicatedState, id: HttpStreamId) {
         .metadata
         .subnet_call_context_manager
         .push_context(SubnetCallContext::CanisterHttpRequest(context));
-    let stream = state
+    let mut stream = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .get_mut(&id)
+        .http_stream_mut(&id)
         .expect("the stream exists");
     stream.budget -= base_fee.real() + allowance;
     stream.slot = Some(callback);
     stream.unfunded_since = None;
+    drop(stream);
     observe_consumed_cycles(state, owner, base_fee.nominal());
 }
 
@@ -637,61 +720,68 @@ fn observe_consumed_cycles(
 
 /// Whether the owner of a stream is gone: deleted or moved to another subnet,
 /// stopping or stopped, or without code, e.g. because it was uninstalled or
-/// ran out of cycles. A reinstalled owner does not know its old streams; they
-/// close once they go without a read or write for [`INACTIVITY_TIMEOUT`].
+/// ran out of cycles. A reinstall, and loading a snapshot, close the owner's
+/// streams right away, see [`close_streams_of`].
 fn owner_gone(state: &ReplicatedState, owner: CanisterId) -> bool {
     state.canister_state(&owner).is_none_or(|canister| {
         canister.status() != CanisterStatusType::Running || canister.execution_state.is_none()
     })
 }
 
-/// Charges stream `id` for the buffers it reserved since it last paid. A
-/// stream whose budget cannot pay pays what it has, drops its buffers and
-/// fails if it has not failed yet.
-fn charge_buffer_fee(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: Time) {
-    let stream = &state.metadata.subnet_call_context_manager.http_streams[&id];
+/// Charges stream `id` the fees it owes since it last paid. A stream whose
+/// budget cannot pay pays what it has and drops its buffered body bytes. It
+/// fails if it was running, and an ended stream fails if the drop discarded
+/// response bytes its owner had not read, so that the owner does not take a
+/// cut-off response as complete. The head stays, so the owner still learns
+/// the response status.
+fn charge_fees(env: &Env, state: &mut ReplicatedState, id: HttpStreamId, time: Time) {
+    let stream = &state.metadata.subnet_call_context_manager.http_streams()[&id];
     let owner = stream.owner;
-    let fee = env.buffer_fee(
+    let owed = fee(
+        env.cycles_account_manager,
         state,
-        stream.reserved_bytes(),
+        stream,
         time.saturating_duration_since(stream.fees_paid_until),
     );
     let cost_schedule = state.get_own_cost_schedule();
-    let stream = state
+    let mut stream = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
-        .get_mut(&id)
+        .http_stream_mut(&id)
         .expect("the stream exists");
     stream.fees_paid_until = time;
-    if fee.real() > stream.budget {
-        let paid =
-            CompoundCycles::<HTTPOutcalls>::new(std::mem::take(&mut stream.budget), cost_schedule);
-        stream.drop_buffers();
-        if stream.is_running() {
-            stream.finish(
-                HttpStreamStatus::Failed(HttpStreamFailure {
-                    code: RejectCode::SysTransient as u32,
-                    message: "The stream's budget could not pay for its buffers.".to_string(),
-                }),
-                time,
-            );
-        }
-        observe_consumed_cycles(state, owner, paid.nominal());
+    if owed.real() <= stream.budget {
+        stream.budget -= owed.real();
+        drop(stream);
+        observe_consumed_cycles(state, owner, owed.nominal());
         return;
     }
-    stream.budget -= fee.real();
-    observe_consumed_cycles(state, owner, fee.nominal());
+    let paid =
+        CompoundCycles::<HTTPOutcalls>::new(std::mem::take(&mut stream.budget), cost_schedule);
+    let dropped_unread = stream.received() > stream.acknowledged();
+    stream.drop_buffers();
+    let failure = HttpStreamStatus::Failed(HttpStreamFailure {
+        code: RejectCode::SysTransient as u32,
+        message: "The stream's budget could not pay its fees.".to_string(),
+    });
+    if stream.is_running() {
+        stream.finish(failure, time);
+    } else if dropped_unread && stream.status == HttpStreamStatus::Ended {
+        // Keeps the time it finished, and with it when it is removed.
+        stream.status = failure;
+    }
+    drop(stream);
+    observe_consumed_cycles(state, owner, paid.nominal());
 }
 
 /// Upkeep of all streams, once per round:
 ///  - closes the streams of owners that are gone (see [`owner_gone`]) or did
-///    not read or write for [`INACTIVITY_TIMEOUT`], and of nodes that left
-///    the subnet;
+///    not read or write for [`INACTIVITY_TIMEOUT`];
 ///  - removes ended and failed streams [`FINISHED_RETENTION`] after they
 ///    finished;
-///  - fails running streams while streams are turned off;
-///  - every [`FEE_INTERVAL`], charges streams for their buffers;
+///  - fails running streams while streams are turned off, and those whose node
+///    left the subnet;
+///  - every [`FEE_INTERVAL`], charges streams their fees;
 ///  - opens slots for running streams that have none, e.g. after a refund
 ///    topped up their budget;
 ///  - fails streams that waited too long for their budget to fund a slot.
@@ -702,47 +792,55 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
     let ids: Vec<_> = state
         .metadata
         .subnet_call_context_manager
-        .http_streams
+        .http_streams()
         .keys()
         .copied()
         .collect();
     for id in ids {
-        let stream = &state.metadata.subnet_call_context_manager.http_streams[&id];
+        let stream = &state.metadata.subnet_call_context_manager.http_streams()[&id];
         let owner_gone = owner_gone(state, stream.owner);
         let inactive = time.saturating_duration_since(stream.last_owner_call) >= INACTIVITY_TIMEOUT;
-        let node_left = !env.registry_settings.node_ids.contains(&stream.node);
         let expired = stream
             .finished_at
             .is_some_and(|finished| time.saturating_duration_since(finished) >= FINISHED_RETENTION);
         let fee_due = time.saturating_duration_since(stream.fees_paid_until) >= FEE_INTERVAL;
-        if owner_gone || inactive || node_left || expired {
-            remove(state, id);
+        if owner_gone || inactive || expired {
+            remove(env.cycles_account_manager, state, id);
             continue;
         }
-        let stream = state
+        let mut stream = state
             .metadata
             .subnet_call_context_manager
-            .http_streams
-            .get_mut(&id)
+            .http_stream_mut(&id)
             .expect("the stream exists");
-        if !env.enabled && stream.is_running() {
-            stream.finish(
-                HttpStreamStatus::Failed(HttpStreamFailure {
-                    code: RejectCode::SysTransient as u32,
-                    message: "HTTP streams were turned off on this subnet.".to_string(),
-                }),
-                time,
-            );
+        if stream.is_running() {
+            let failure = if !env.enabled {
+                Some("HTTP streams were turned off on this subnet.")
+            } else if !env.registry_settings.node_ids.contains(&stream.node) {
+                // A finished stream needs no node: its owner can read the rest.
+                Some("The node of the stream left the subnet.")
+            } else {
+                None
+            };
+            if let Some(message) = failure {
+                stream.finish(
+                    HttpStreamStatus::Failed(HttpStreamFailure {
+                        code: RejectCode::SysTransient as u32,
+                        message: message.to_string(),
+                    }),
+                    time,
+                );
+            }
         }
+        drop(stream);
         if fee_due {
-            charge_buffer_fee(env, state, id, time);
+            charge_fees(env, state, id, time);
         }
         open_slot(env, state, id);
-        let stream = state
+        let mut stream = state
             .metadata
             .subnet_call_context_manager
-            .http_streams
-            .get_mut(&id)
+            .http_stream_mut(&id)
             .expect("the stream exists");
         if let Some(since) = stream.unfunded_since
             && time.saturating_duration_since(since) >= UNFUNDED_TIMEOUT
@@ -761,11 +859,21 @@ pub(crate) fn maintain(env: &Env, state: &mut ReplicatedState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ic_management_canister_types_private::{BoundedHttpHeaders, HttpHeader, HttpMethod};
     use ic_test_utilities_execution_environment::{ExecutionTestBuilder, test_registry_settings};
-    use ic_test_utilities_types::ids::node_test_id;
-    use ic_types::canister_http::CanisterHttpMethod;
+    use ic_test_utilities_types::ids::{canister_test_id, node_test_id};
+    use ic_types::canister_http::head_bytes;
+    use rand::SeedableRng;
 
     const BUDGET: Cycles = Cycles::new(1_000_000_000_000);
+
+    fn request(method: CanisterHttpMethod) -> Arc<HttpStreamRequest> {
+        Arc::new(HttpStreamRequest {
+            url: "https://example.com".to_string(),
+            method,
+            headers: Arc::new(vec![]),
+        })
+    }
 
     /// A state with a canister that has code, the canister's stream, which
     /// node 1 runs, and what execution charges with.
@@ -787,11 +895,7 @@ mod tests {
                 owner,
                 None,
                 node_test_id(1),
-                Arc::new(HttpStreamRequest {
-                    url: "https://example.com".to_string(),
-                    method: CanisterHttpMethod::GET,
-                    headers: Arc::new(vec![]),
-                }),
+                request(CanisterHttpMethod::GET),
                 time,
                 64 * KIB,
                 0,
@@ -802,14 +906,28 @@ mod tests {
         (state, owner, stream, cycles_account_manager)
     }
 
-    fn registry_settings(node_left: bool) -> RegistryExecutionSettings {
+    fn registry_settings(nodes: &[u64]) -> RegistryExecutionSettings {
         let mut registry_settings = test_registry_settings();
-        registry_settings.node_ids = if node_left {
-            BTreeSet::from([node_test_id(2)])
-        } else {
-            BTreeSet::from([node_test_id(1), node_test_id(2)])
-        };
+        registry_settings.node_ids = nodes.iter().map(|node| node_test_id(*node)).collect();
         registry_settings
+    }
+
+    /// The nodes of the subnet: nodes 1 and 2, or only node 2 once node 1 left.
+    fn nodes(node_left: bool) -> &'static [u64] {
+        if node_left { &[2] } else { &[1, 2] }
+    }
+
+    fn env<'a>(
+        cycles_account_manager: &'a CyclesAccountManager,
+        registry_settings: &'a RegistryExecutionSettings,
+        enabled: bool,
+    ) -> Env<'a> {
+        Env {
+            cycles_account_manager,
+            own_subnet_type: SubnetType::Application,
+            registry_settings,
+            enabled,
+        }
     }
 
     /// Runs the upkeep of streams, with node 1 in the subnet unless it left.
@@ -819,31 +937,93 @@ mod tests {
         node_left: bool,
         enabled: bool,
     ) {
-        let registry_settings = registry_settings(node_left);
-        let env = Env {
-            cycles_account_manager,
-            own_subnet_type: SubnetType::Application,
-            registry_settings: &registry_settings,
-            enabled,
-        };
-        maintain(&env, state);
+        let registry_settings = registry_settings(nodes(node_left));
+        maintain(
+            &env(cycles_account_manager, &registry_settings, enabled),
+            state,
+        );
     }
 
     fn stream(state: &ReplicatedState, stream: HttpStreamId) -> Option<&HttpStream> {
         state
             .metadata
             .subnet_call_context_manager
-            .http_streams
+            .http_streams()
             .get(&stream)
     }
 
-    fn stream_mut(state: &mut ReplicatedState, stream: HttpStreamId) -> &mut HttpStream {
+    fn stream_mut(state: &mut ReplicatedState, stream: HttpStreamId) -> HttpStreamMut<'_> {
         state
             .metadata
             .subnet_call_context_manager
-            .http_streams
-            .get_mut(&stream)
+            .http_stream_mut(&stream)
             .unwrap()
+    }
+
+    /// What stream `id` owes for `duration`, as it is now.
+    fn owed(
+        state: &ReplicatedState,
+        cycles_account_manager: &CyclesAccountManager,
+        id: HttpStreamId,
+        duration: Duration,
+    ) -> Cycles {
+        fee(
+            cycles_account_manager,
+            state,
+            stream(state, id).unwrap(),
+            duration,
+        )
+        .real()
+    }
+
+    fn failure(stream: &HttpStream) -> &str {
+        match &stream.status {
+            HttpStreamStatus::Failed(failure) => &failure.message,
+            status => panic!("unexpected status {status:?}"),
+        }
+    }
+
+    fn head() -> HttpStreamHead {
+        HttpStreamHead {
+            status: 200,
+            headers: vec![HttpHeader {
+                name: "content-type".to_string(),
+                value: "text/plain".to_string(),
+            }],
+        }
+    }
+
+    fn open_args(method: HttpMethod, body_complete: bool) -> HttpStreamOpenArgs {
+        HttpStreamOpenArgs {
+            url: "https://example.com".to_string(),
+            method,
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: None,
+            body_complete,
+            inbox_capacity: None,
+            outbox_capacity: None,
+            tag: None,
+        }
+    }
+
+    fn open_with(
+        state: &mut ReplicatedState,
+        cycles_account_manager: &CyclesAccountManager,
+        nodes: &[u64],
+        caller: CanisterId,
+        args: HttpStreamOpenArgs,
+    ) -> Result<HttpStreamId, UserError> {
+        let registry_settings = registry_settings(nodes);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        open(
+            &env(cycles_account_manager, &registry_settings, true),
+            state,
+            caller,
+            BUDGET,
+            args,
+            &mut rng,
+        )
+        .map(|reply| HttpStreamId::from(HttpStreamOpenResult::decode(&reply).unwrap().stream))
     }
 
     #[test]
@@ -854,11 +1034,17 @@ mod tests {
     }
 
     #[test]
-    fn streams_of_nodes_that_left_the_subnet_are_closed() {
+    fn running_streams_of_nodes_that_left_the_subnet_fail_and_finished_ones_stay() {
         let (mut state, _, id, cycles_account_manager) = state_with_stream();
         maintain_with(&mut state, &cycles_account_manager, true, true);
-        assert!(stream(&state, id).is_none());
-        assert_eq!(state.refunds().total(), BUDGET);
+        assert!(failure(stream(&state, id).unwrap()).contains("left the subnet"));
+
+        // Reading a finished stream needs no node.
+        let (mut state, _, id, cycles_account_manager) = state_with_stream();
+        let time = state.time();
+        stream_mut(&mut state, id).finish(HttpStreamStatus::Ended, time);
+        maintain_with(&mut state, &cycles_account_manager, true, true);
+        assert_eq!(stream(&state, id).unwrap().status, HttpStreamStatus::Ended);
     }
 
     #[test]
@@ -884,31 +1070,28 @@ mod tests {
     }
 
     #[test]
-    fn streams_survive_a_reinstall_until_they_go_unused() {
-        // The reinstalled code does not know the stream, so it is closed once it
-        // goes without a read or write for the inactivity timeout.
+    fn closing_the_streams_of_an_owner_leaves_those_of_others() {
         let (mut state, owner, id, cycles_account_manager) = state_with_stream();
         let time = state.time();
-        state
-            .canister_state_make_mut(&owner)
-            .unwrap()
-            .system_state
-            .add_canister_change(
+        let other = state
+            .metadata
+            .subnet_call_context_manager
+            .push_http_stream(HttpStream::new(
+                canister_test_id(1_000),
+                None,
+                node_test_id(1),
+                request(CanisterHttpMethod::GET),
                 time,
-                ic_management_canister_types_private::CanisterChangeOrigin::from_user(
-                    ic_test_utilities_types::ids::user_test_id(1).get(),
-                ),
-                ic_management_canister_types_private::CanisterChangeDetails::code_deployment(
-                    ic_management_canister_types_private::CanisterInstallMode::Reinstall,
-                    [0; 32],
-                    None,
-                ),
-            );
-        maintain_with(&mut state, &cycles_account_manager, false, true);
-        assert!(stream(&state, id).is_some());
-        state.metadata.batch_time += INACTIVITY_TIMEOUT;
-        maintain_with(&mut state, &cycles_account_manager, false, true);
+                64 * KIB,
+                0,
+                vec![],
+                true,
+                BUDGET,
+            ));
+        close_streams_of(&cycles_account_manager, &mut state, owner);
         assert!(stream(&state, id).is_none());
+        assert!(stream(&state, other).is_some());
+        assert_eq!(state.refunds().total(), BUDGET);
     }
 
     #[test]
@@ -916,12 +1099,7 @@ mod tests {
         let (mut state, _, id, cycles_account_manager) = state_with_stream();
         maintain_with(&mut state, &cycles_account_manager, false, false);
         let failed = stream(&state, id).unwrap();
-        match &failed.status {
-            HttpStreamStatus::Failed(failure) => {
-                assert!(failure.message.contains("turned off"), "{failure:?}")
-            }
-            status => panic!("unexpected status {status:?}"),
-        }
+        assert!(failure(failed).contains("turned off"));
         assert_eq!(failed.slot, None);
         assert!(
             state
@@ -942,28 +1120,455 @@ mod tests {
         let time = state.time();
         stream_mut(&mut state, id).last_owner_call = time;
         maintain_with(&mut state, &cycles_account_manager, false, true);
-        // What is left after paying for the buffers until now.
+        // What is left after paying the fees until now.
         let budget = stream(&state, id).unwrap().budget;
         assert!(budget < BUDGET);
+        let last_second = owed(&state, &cycles_account_manager, id, Duration::from_secs(1));
         state.metadata.batch_time += Duration::from_secs(1);
         maintain_with(&mut state, &cycles_account_manager, false, true);
         assert!(stream(&state, id).is_none());
-        assert_eq!(state.refunds().total(), budget);
+        assert_eq!(state.refunds().total(), budget - last_second);
     }
 
     #[test]
-    fn stream_that_cannot_pay_for_its_buffers_fails() {
+    fn removal_charges_the_fees_owed_since_the_last_charge() {
+        let (mut state, owner, id, cycles_account_manager) = state_with_stream();
+        let elapsed = FEE_INTERVAL - Duration::from_secs(1);
+        let owed = owed(&state, &cycles_account_manager, id, elapsed);
+        assert!(owed > Cycles::zero());
+        state.metadata.batch_time += elapsed;
+        let registry_settings = registry_settings(nodes(false));
+        close(
+            &env(&cycles_account_manager, &registry_settings, true),
+            &mut state,
+            owner,
+            HttpStreamArgs { stream: id.get() },
+        );
+        assert!(stream(&state, id).is_none());
+        assert_eq!(state.refunds().total(), BUDGET - owed);
+    }
+
+    #[test]
+    fn stream_that_cannot_pay_its_fees_fails() {
         let (mut state, _, id, cycles_account_manager) = state_with_stream();
         stream_mut(&mut state, id).budget = Cycles::new(1);
         state.metadata.batch_time += FEE_INTERVAL;
         maintain_with(&mut state, &cycles_account_manager, false, true);
         let failed = stream(&state, id).unwrap();
         assert_eq!(failed.budget, Cycles::zero());
-        match &failed.status {
-            HttpStreamStatus::Failed(failure) => {
-                assert!(failure.message.contains("buffers"), "{failure:?}")
-            }
-            status => panic!("unexpected status {status:?}"),
+        assert!(failure(failed).contains("fees"));
+    }
+
+    /// An ended stream whose owner has not read the response yet.
+    fn ended_with_unread_data() -> (
+        ReplicatedState,
+        CanisterId,
+        HttpStreamId,
+        CyclesAccountManager,
+    ) {
+        let (mut state, owner, id, cycles_account_manager) = state_with_stream();
+        let time = state.time();
+        stream_mut(&mut state, id)
+            .apply(
+                HttpStreamUpdate {
+                    head: Some(head()),
+                    offset: 0,
+                    data: vec![1; 1000],
+                    sent: 0,
+                    end: true,
+                },
+                time,
+            )
+            .unwrap();
+        (state, owner, id, cycles_account_manager)
+    }
+
+    #[test]
+    fn an_ended_stream_that_cannot_pay_fails_if_it_drops_unread_data() {
+        let (mut state, _, id, cycles_account_manager) = ended_with_unread_data();
+        stream_mut(&mut state, id).budget = Cycles::new(1);
+        state.metadata.batch_time += FEE_INTERVAL;
+        maintain_with(&mut state, &cycles_account_manager, false, true);
+        let stream = stream(&state, id).unwrap();
+        // The owner does not take the cut-off response as complete, and still
+        // learns its status.
+        assert!(failure(stream).contains("fees"));
+        assert_eq!(stream.head(), Some(&head()));
+        assert_eq!(stream.inbox_bytes(), head_bytes(&head()));
+    }
+
+    #[test]
+    fn an_ended_stream_read_in_full_stays_ended_when_it_cannot_pay() {
+        let (mut state, _, id, cycles_account_manager) = ended_with_unread_data();
+        let mut ended = stream_mut(&mut state, id);
+        ended.read(1000, u64::MAX).unwrap();
+        ended.budget = Cycles::new(1);
+        drop(ended);
+        state.metadata.batch_time += FEE_INTERVAL;
+        maintain_with(&mut state, &cycles_account_manager, false, true);
+        assert_eq!(stream(&state, id).unwrap().status, HttpStreamStatus::Ended);
+    }
+
+    #[test]
+    fn slots_open_only_with_a_reserve_for_the_fees() {
+        let (mut state, _, id, cycles_account_manager) = state_with_stream();
+        let registry_settings = registry_settings(nodes(false));
+        let env = env(&cycles_account_manager, &registry_settings, true);
+        let needed = env.next_slot_cost(&state, stream(&state, id).unwrap());
+        let reserve = owed(&state, &cycles_account_manager, id, FEE_RESERVE);
+        assert!(reserve > Cycles::zero());
+        // Without the reserve, the stream waits for funds instead of opening a
+        // slot that its next fee would then fail.
+        stream_mut(&mut state, id).budget = needed - Cycles::new(1);
+        maintain(&env, &mut state);
+        let waiting = stream(&state, id).unwrap();
+        assert_eq!(waiting.slot, None);
+        assert!(waiting.unfunded_since.is_some());
+        assert!(waiting.is_running());
+
+        stream_mut(&mut state, id).budget = needed;
+        maintain(&env, &mut state);
+        let funded = stream(&state, id).unwrap();
+        assert!(funded.slot.is_some());
+        assert_eq!(funded.unfunded_since, None);
+        assert!(funded.budget >= reserve);
+    }
+
+    #[test]
+    fn an_answer_to_a_slot_open_when_the_stream_failed_is_ignored() {
+        let (mut state, _, id, cycles_account_manager) = state_with_stream();
+        maintain_with(&mut state, &cycles_account_manager, false, true);
+        let slot = stream(&state, id).unwrap().slot.unwrap();
+        let slot_opened = state.time();
+        maintain_with(&mut state, &cycles_account_manager, false, false);
+        assert!(failure(stream(&state, id).unwrap()).contains("turned off"));
+
+        let update = HttpStreamUpdate {
+            head: Some(head()),
+            offset: 0,
+            data: b"late".to_vec(),
+            sent: 0,
+            end: true,
+        };
+        let registry_settings = registry_settings(nodes(false));
+        apply_update(
+            &env(&cycles_account_manager, &registry_settings, false),
+            &mut state,
+            id,
+            slot,
+            slot_opened,
+            &Payload::Data(update.encode()),
+        );
+        let failed = stream(&state, id).unwrap();
+        assert!(failure(failed).contains("turned off"));
+        assert_eq!(failed.received(), 0);
+        assert_eq!(failed.head(), None);
+        assert_eq!(failed.slot, None);
+    }
+
+    #[test]
+    fn the_index_follows_streams_as_they_are_added_finish_and_are_removed() {
+        let (mut state, owner, first, cycles_account_manager) = state_with_stream();
+        let time = state.time();
+        let manager = &mut state.metadata.subnet_call_context_manager;
+        let tagged = manager.push_http_stream(HttpStream::new(
+            owner,
+            Some(b"tag".to_vec()),
+            node_test_id(2),
+            request(CanisterHttpMethod::POST),
+            time,
+            MIB,
+            MIB,
+            vec![],
+            false,
+            BUDGET,
+        ));
+        let index = manager.http_stream_index();
+        assert_eq!(index.tagged(owner, b"tag"), Some(tagged));
+        assert_eq!(index.running_of_owner(&owner), 2);
+        assert_eq!(index.running_on_node(&node_test_id(1)), 1);
+        assert_eq!(index.running_on_node(&node_test_id(2)), 1);
+        let reserved = |manager: &ic_replicated_state::metadata_state::subnet_call_context_manager::SubnetCallContextManager| {
+            manager
+                .http_streams()
+                .values()
+                .map(HttpStream::reserved_bytes)
+                .sum::<u64>()
+        };
+        assert_eq!(index.reserved_bytes(), reserved(manager));
+
+        stream_mut(&mut state, tagged).finish(HttpStreamStatus::Ended, time);
+        let index = state
+            .metadata
+            .subnet_call_context_manager
+            .http_stream_index();
+        assert_eq!(index.running_of_owner(&owner), 1);
+        assert_eq!(index.running_on_node(&node_test_id(2)), 0);
+        // A finished stream still reserves its bytes, and its tag.
+        assert_eq!(
+            index.reserved_bytes(),
+            reserved(&state.metadata.subnet_call_context_manager)
+        );
+        assert_eq!(index.tagged(owner, b"tag"), Some(tagged));
+
+        close_streams_of(&cycles_account_manager, &mut state, owner);
+        let manager = &state.metadata.subnet_call_context_manager;
+        assert!(manager.http_streams().is_empty());
+        assert_eq!(manager.http_stream_index(), &Default::default());
+        let _ = first;
+    }
+
+    #[test]
+    fn open_requires_the_body_of_a_get_or_head_stream_at_open() {
+        let (mut state, owner, _, cycles_account_manager) = state_with_stream();
+        for method in [HttpMethod::GET, HttpMethod::HEAD] {
+            let err = open_with(
+                &mut state,
+                &cycles_account_manager,
+                &[1, 2],
+                owner,
+                open_args(method, false),
+            )
+            .unwrap_err();
+            assert!(
+                err.description().contains("must be complete at open"),
+                "{err}"
+            );
         }
+        assert!(
+            open_with(
+                &mut state,
+                &cycles_account_manager,
+                &[1, 2],
+                owner,
+                open_args(HttpMethod::GET, true),
+            )
+            .is_ok()
+        );
+        assert!(
+            open_with(
+                &mut state,
+                &cycles_account_manager,
+                &[1, 2],
+                owner,
+                open_args(HttpMethod::POST, false),
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn open_rejects_callers_on_other_subnets() {
+        let (mut state, _, _, cycles_account_manager) = state_with_stream();
+        let err = open_with(
+            &mut state,
+            &cycles_account_manager,
+            &[1, 2],
+            canister_test_id(1_000),
+            open_args(HttpMethod::GET, true),
+        )
+        .unwrap_err();
+        assert!(err.description().contains("not on this subnet"), "{err}");
+    }
+
+    /// Pushes `count` running streams of `owner` that `node` runs.
+    fn push_running(state: &mut ReplicatedState, owner: CanisterId, node: u64, count: usize) {
+        let time = state.time();
+        for _ in 0..count {
+            state
+                .metadata
+                .subnet_call_context_manager
+                .push_http_stream(HttpStream::new(
+                    owner,
+                    None,
+                    node_test_id(node),
+                    request(CanisterHttpMethod::GET),
+                    time,
+                    MIN_INBOX_BYTES,
+                    0,
+                    vec![],
+                    true,
+                    Cycles::zero(),
+                ));
+        }
+    }
+
+    #[test]
+    fn open_limits_the_running_streams_of_a_node() {
+        let (mut state, owner, first, cycles_account_manager) = state_with_stream();
+        // Node 1 runs the first stream; others' streams fill it up.
+        for owner in 0..(MAX_RUNNING_HTTP_STREAMS_PER_NODE as u64 - 1) / 50 + 1 {
+            push_running(&mut state, canister_test_id(2_000 + owner), 1, 50);
+        }
+        let running = state
+            .metadata
+            .subnet_call_context_manager
+            .http_stream_index()
+            .running_on_node(&node_test_id(1));
+        assert!(running >= MAX_RUNNING_HTTP_STREAMS_PER_NODE);
+        let err = open_with(
+            &mut state,
+            &cycles_account_manager,
+            &[1],
+            owner,
+            open_args(HttpMethod::GET, true),
+        )
+        .unwrap_err();
+        assert!(err.description().contains("No node can take"), "{err}");
+
+        // Finished streams hold no place.
+        let time = state.time();
+        let surplus = running + 1 - MAX_RUNNING_HTTP_STREAMS_PER_NODE;
+        let ids: Vec<_> = state
+            .metadata
+            .subnet_call_context_manager
+            .http_streams()
+            .keys()
+            .copied()
+            .filter(|id| *id != first)
+            .take(surplus)
+            .collect();
+        for id in ids {
+            stream_mut(&mut state, id).finish(HttpStreamStatus::Ended, time);
+        }
+        assert!(
+            open_with(
+                &mut state,
+                &cycles_account_manager,
+                &[1],
+                owner,
+                open_args(HttpMethod::GET, true),
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn open_limits_the_running_streams_of_a_canister() {
+        let (mut state, owner, first, cycles_account_manager) = state_with_stream();
+        push_running(&mut state, owner, 2, MAX_RUNNING_STREAMS_PER_CANISTER - 1);
+        let err = open_with(
+            &mut state,
+            &cycles_account_manager,
+            &[1, 2],
+            owner,
+            open_args(HttpMethod::GET, true),
+        )
+        .unwrap_err();
+        assert!(err.description().contains("running HTTP streams"), "{err}");
+
+        let time = state.time();
+        stream_mut(&mut state, first).finish(HttpStreamStatus::Ended, time);
+        assert!(
+            open_with(
+                &mut state,
+                &cycles_account_manager,
+                &[1, 2],
+                owner,
+                open_args(HttpMethod::GET, true),
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn open_limits_the_bytes_streams_reserve() {
+        let (mut state, owner, _, cycles_account_manager) = state_with_stream();
+        let time = state.time();
+        let reserved = state
+            .metadata
+            .subnet_call_context_manager
+            .http_stream_index()
+            .reserved_bytes();
+        // A stream that reserves all but less than a new stream needs.
+        state
+            .metadata
+            .subnet_call_context_manager
+            .push_http_stream(HttpStream::new(
+                canister_test_id(1_000),
+                None,
+                node_test_id(2),
+                request(CanisterHttpMethod::GET),
+                time,
+                MAX_HTTP_STREAM_RESERVED_BYTES - reserved - DEFAULT_BUFFER_BYTES,
+                0,
+                vec![],
+                true,
+                Cycles::zero(),
+            ));
+        let err = open_with(
+            &mut state,
+            &cycles_account_manager,
+            &[1, 2],
+            owner,
+            open_args(HttpMethod::GET, true),
+        )
+        .unwrap_err();
+        assert!(
+            err.description().contains("no room for the buffers"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn open_checks_the_buffers_it_is_asked_for() {
+        let (mut state, owner, _, cycles_account_manager) = state_with_stream();
+        let mut open = |args: HttpStreamOpenArgs| {
+            open_with(&mut state, &cycles_account_manager, &[1, 2], owner, args)
+        };
+        let base = || open_args(HttpMethod::POST, false);
+        let err = open(HttpStreamOpenArgs {
+            body: Some(vec![0; 5]),
+            outbox_capacity: Some(4),
+            ..base()
+        })
+        .unwrap_err();
+        assert!(
+            err.description().contains("exceeds the outbox capacity"),
+            "{err}"
+        );
+        for inbox_capacity in [MIN_INBOX_BYTES - 1, MAX_BUFFER_BYTES + 1] {
+            let err = open(HttpStreamOpenArgs {
+                inbox_capacity: Some(inbox_capacity),
+                ..base()
+            })
+            .unwrap_err();
+            assert!(err.description().contains("inbox capacity"), "{err}");
+        }
+        let err = open(HttpStreamOpenArgs {
+            outbox_capacity: Some(MAX_BUFFER_BYTES + 1),
+            ..base()
+        })
+        .unwrap_err();
+        assert!(err.description().contains("outbox capacity"), "{err}");
+    }
+
+    #[test]
+    fn replies_report_the_stream_after_the_slot_the_call_opened() {
+        let (mut state, owner, id, cycles_account_manager) = state_with_stream();
+        let registry_settings = registry_settings(nodes(false));
+        let env = env(&cycles_account_manager, &registry_settings, true);
+        stream_mut(&mut state, id).budget = Cycles::zero();
+        maintain(&env, &mut state);
+        let read_args = HttpStreamReadArgs {
+            stream: id.get(),
+            ack: 0,
+            max_bytes: None,
+        };
+        let reply = read(&env, &mut state, owner, Cycles::zero(), read_args).unwrap();
+        let info = HttpStreamReadResult::decode(&reply).unwrap().info;
+        let needed = env.next_slot_cost(&state, stream(&state, id).unwrap());
+        assert!(info.waiting_for_funds);
+        assert_eq!(info.next_slot_cost, Some(candid::Nat::from(needed.get())));
+        // The body is complete: no write can take anything.
+        assert_eq!(info.outbox_free, 0);
+
+        let reply = read(&env, &mut state, owner, needed, read_args).unwrap();
+        let info = HttpStreamReadResult::decode(&reply).unwrap().info;
+        let stream = stream(&state, id).unwrap();
+        assert!(stream.slot.is_some());
+        assert_eq!(info.budget, candid::Nat::from(stream.budget.get()));
+        assert!(!info.waiting_for_funds);
+        assert_eq!(info.next_slot_cost, None);
     }
 }

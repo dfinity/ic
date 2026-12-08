@@ -162,8 +162,11 @@ pub enum HttpStreamStatus {
 ///   status : http_stream_status;
 ///   received : nat64;
 ///   written : nat64;
+///   sent : nat64;
 ///   outbox_free : nat64;
 ///   budget : nat;
+///   waiting_for_funds : bool;
+///   next_slot_cost : opt nat;
 /// }
 /// ```
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
@@ -173,10 +176,22 @@ pub struct HttpStreamInfo {
     pub received: u64,
     /// The request body bytes accepted so far.
     pub written: u64,
-    /// The bytes a write can take now.
+    /// The request body bytes the node handed to the connection so far. Once
+    /// the stream ended, fewer than `written` means that the server answered
+    /// before it took the whole body.
+    pub sent: u64,
+    /// The bytes a write can take now: 0 once the body is complete or the
+    /// stream finished.
     pub outbox_free: u64,
-    /// The cycles left in the stream's budget.
+    /// The cycles left in the stream's budget, beyond what its open slot holds.
     pub budget: candid::Nat,
+    /// Whether the budget is too small for the stream's next slot. A stream
+    /// that waits for 5 minutes fails.
+    pub waiting_for_funds: bool,
+    /// What the budget must hold to open the stream's next slot: the slot's
+    /// cost and 5 minutes of the stream's fees. Absent while a slot is open or
+    /// once the stream finished.
+    pub next_slot_cost: Option<candid::Nat>,
 }
 
 impl PayloadCandid<'_> for HttpStreamInfo {}
@@ -271,8 +286,11 @@ mod tests {
                 }),
                 received: 26,
                 written: 3,
+                sent: 2,
                 outbox_free: 7,
                 budget: candid::Nat::from(1_000_000_u64),
+                waiting_for_funds: true,
+                next_slot_cost: Some(candid::Nat::from(20_500_000_000_u64)),
             },
         };
         assert_eq!(
