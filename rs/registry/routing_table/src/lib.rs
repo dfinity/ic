@@ -260,9 +260,9 @@ pub fn routing_table_insert_subnet(
     Ok(end + 1)
 }
 
-/// Updates the routing table to reflect `source_subnet_id` being split into itself and the newly
-/// created `destination_subnet_id`:
-///  * the given ranges are rerouted from the source subnet to the destination subnet
+/// Updates the routing table to reflect `source_subnet_id` being split into `source_subnet_id` and
+/// the new `destination_subnet_id`:
+///  * the given ranges are rerouted from source to destination
 ///  * each of the two subnets is assigned a fresh range to allocate new canister IDs from
 ///
 /// The source subnet gets a fresh range too, because the range that it allocated canister IDs
@@ -281,16 +281,16 @@ pub fn routing_table_split_subnet_or_panic(
         .assign_ranges(migrated_canister_id_ranges, destination_subnet_id)
         .expect("Failed to reroute canisters in the routing table");
 
-    // The destination subnet owns the last entry iff the migrated ranges include the end of the
-    // routing table. Otherwise, the source subnet or some other subnet owns it, both of which are
-    // handled by inserting the destination subnet's fresh range first.
     let last_entry_subnet_id = routing_table
         .iter()
         .next_back()
         .map(|(_range, subnet_id)| *subnet_id);
     let subnet_ids_in_fresh_range_order = if last_entry_subnet_id == Some(destination_subnet_id) {
+        // If the destination now owns the last range in the routing table, we should first allocate
+        // a fresh range for the source, as it would otherwise merge with the last range
         [source_subnet_id, destination_subnet_id]
     } else {
+        // Otherwise, it is safe to allocate for the destination first
         [destination_subnet_id, source_subnet_id]
     };
 
