@@ -560,7 +560,7 @@ rust_library(
 # `wasm_js` still enabled, getrandom 0.4.3 refers to `Error::WEB_CRYPTO`, which only its wasm_js
 # backend defines. TODO: replace this copy with such an annotation_select once we upgrade to a
 # getrandom that includes https://github.com/rust-random/getrandom/pull/876.
-# The labels below pin getrandom 0.4.3 and rand_core 0.10.1: update them when either is repinned.
+# The labels below pin getrandom 0.4.4 and rand_core 0.10.1: update them when either is repinned.
 crate.annotation(
     additive_build_file_content = """\
 load("@rules_rust//rust:defs.bzl", "rust_library")
@@ -613,12 +613,12 @@ rust_library(
         "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
-    version = "0.4.3",
+    version = "0.4.4",
     visibility = ["//visibility:public"],
 )
 """,
     crate = "getrandom",
-    override_target_lib = "@@rules_rust++crate+crate_index__getrandom-0.4.3//:getrandom_no_wasm_bindgen",
+    override_target_lib = "@@rules_rust++crate+crate_index__getrandom-0.4.4//:getrandom_no_wasm_bindgen",
     version = "^0.4",
 )
 crate.spec(
