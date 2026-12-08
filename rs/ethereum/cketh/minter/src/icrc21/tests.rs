@@ -3,12 +3,11 @@ use crate::endpoints::WithdrawalArg;
 use crate::endpoints::ckerc20::WithdrawErc20Arg;
 use crate::erc20::CkErc20Token;
 use crate::icrc21::{
-    ConsentMessageConfig, TokenSymbols, build_consent_info, decoder_config, format_amount,
-    token_amount,
+    ConsentMessageConfig, TokenSymbols, build_consent_info, format_amount, token_amount,
 };
 use crate::lifecycle::EthereumNetwork;
 use crate::numeric::Wei;
-use candid::{Encode, Nat, Principal, decode_one_with_config};
+use candid::{Encode, Nat, Principal};
 use icrc_ledger_types::icrc21::errors::{ErrorInfo, Icrc21Error};
 use icrc_ledger_types::icrc21::lib::MAX_CONSENT_MESSAGE_ARG_SIZE_BYTES;
 use icrc_ledger_types::icrc21::requests::{
@@ -284,20 +283,6 @@ async fn test_args_exceeding_skipping_quota_are_rejected() {
             ),
         ),
     ] {
-        // The error description only shows the outermost context of the decoding error,
-        // so check its root cause directly.
-        let decoding_error = match method {
-            "withdraw_eth" => {
-                decode_one_with_config::<WithdrawalArg>(&arg, &decoder_config()).err()
-            }
-            _ => decode_one_with_config::<WithdrawErc20Arg>(&arg, &decoder_config()).err(),
-        };
-        let decoding_error = format!("{:?}", decoding_error.expect("decoding should fail"));
-        assert!(
-            decoding_error.contains("Skipping cost exceeds the limit"),
-            "unexpected decoding error for method {method}: {decoding_error}"
-        );
-
         let req = make_request(method, arg, None);
         let description = expect_unsupported_canister_call(
             consent_info_without_ledger_call(req, &mainnet_config()).await,

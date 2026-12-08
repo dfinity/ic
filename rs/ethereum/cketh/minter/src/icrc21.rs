@@ -11,12 +11,14 @@ use crate::erc20::{CkErc20Token, CkTokenSymbol};
 use crate::lifecycle::EthereumNetwork;
 use crate::numeric::{Erc20Value, Wei};
 use crate::state::{State, read_state};
-use candid::{CandidType, DecoderConfig, Deserialize, Nat, Principal, decode_one_with_config};
+use candid::{CandidType, Deserialize, Nat, Principal};
 use ic_cdk::call::{Call, Error as CallError};
 use ic_ethereum_types::Address;
 use icrc_ledger_types::icrc1::account::Subaccount;
 use icrc_ledger_types::icrc21::errors::{ErrorInfo, Icrc21Error};
-use icrc_ledger_types::icrc21::lib::MAX_CONSENT_MESSAGE_ARG_SIZE_BYTES;
+use icrc_ledger_types::icrc21::lib::{
+    decode_consent_message_arg, validate_consent_message_arg_size,
+};
 use icrc_ledger_types::icrc21::requests::{
     ConsentMessageMetadata, ConsentMessageRequest, DisplayMessageType,
 };
@@ -128,14 +130,7 @@ async fn build_consent_info(
     config: &ConsentMessageConfig,
     ckerc20_decimals: impl AsyncFnOnce(Principal) -> Result<u8, Icrc21Error>,
 ) -> Result<ConsentInfo, Icrc21Error> {
-    if consent_msg_request.arg.len() > MAX_CONSENT_MESSAGE_ARG_SIZE_BYTES as usize {
-        return Err(Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
-            description: format!(
-                "The argument size is too large. The maximum allowed size is \
-                 {MAX_CONSENT_MESSAGE_ARG_SIZE_BYTES} bytes."
-            ),
-        }));
-    }
+    validate_consent_message_arg_size(&consent_msg_request.arg)?;
 
     let display_type = consent_msg_request
         .user_preferences
@@ -147,15 +142,12 @@ async fn build_consent_info(
 
     let consent_message = match consent_msg_request.method.as_str() {
         "withdraw_eth" => {
-            let args = decode_one_with_config::<WithdrawalArg>(
-                consent_msg_request.arg.as_slice(),
-                &decoder_config(),
-            )
-            .map_err(|e| {
-                Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
-                    description: format!("Failed to decode WithdrawalArg: {e}"),
-                })
-            })?;
+            let args = decode_consent_message_arg::<WithdrawalArg>(&consent_msg_request.arg)
+                .map_err(|e| {
+                    Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
+                        description: format!("Failed to decode WithdrawalArg: {e}"),
+                    })
+                })?;
             let destination = validate_destination(&args.recipient)?;
             let amount: Wei = validate_amount(&args.amount)?;
             if amount < config.cketh_minimum_withdrawal_amount {
@@ -173,15 +165,12 @@ async fn build_consent_info(
             build_withdraw_eth_message(&args, destination, &display_type, &symbols)
         }
         "withdraw_erc20" => {
-            let args = decode_one_with_config::<WithdrawErc20Arg>(
-                consent_msg_request.arg.as_slice(),
-                &decoder_config(),
-            )
-            .map_err(|e| {
-                Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
-                    description: format!("Failed to decode WithdrawErc20Arg: {e}"),
-                })
-            })?;
+            let args = decode_consent_message_arg::<WithdrawErc20Arg>(&consent_msg_request.arg)
+                .map_err(|e| {
+                    Icrc21Error::UnsupportedCanisterCall(ErrorInfo {
+                        description: format!("Failed to decode WithdrawErc20Arg: {e}"),
+                    })
+                })?;
             let ckerc20_token = config
                 .ckerc20_tokens
                 .iter()
@@ -364,17 +353,6 @@ fn build_withdraw_erc20_message(
             })
         }
     }
-}
-
-/// The Candid decoder configuration for the arguments of the call to describe.
-///
-/// The argument size limit alone does not bound the decoding work, since a few bytes can
-/// declare a vector of billions of `null` values. Use the same skipping quota as the `ic_cdk`
-/// endpoint macros apply to the arguments of `withdraw_eth` and `withdraw_erc20` themselves.
-fn decoder_config() -> DecoderConfig {
-    let mut config = DecoderConfig::new();
-    config.set_skipping_quota(10_000);
-    config
 }
 
 fn push_subaccount_field(
