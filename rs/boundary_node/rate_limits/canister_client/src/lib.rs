@@ -99,10 +99,12 @@ fn parse_yaml_rules(yaml_str: &str) -> Result<Vec<InputRule>, Error> {
         null_as_string: true,
         // The fields of the flattened rule are buffered before they are deserialized, so
         // their types are inferred. Infer only the YAML 1.2 spellings of `true` and `false`
-        // as booleans, and numbers with leading zeros or underscores as strings.
+        // as booleans, and numbers with leading zeros, underscores or an uppercase radix
+        // prefix, such as `0X1F`, as strings.
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         // Pass repeated keys on to the rule, which ignores unknown fields and rejects repeated
         // ones.
         duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
@@ -184,6 +186,11 @@ mod tests {
   limit: 2/1s
   incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
   description:
+- canister_id: aaaaa-aa
+  methods_regex: 0X1F
+  limit: 3/1s
+  incident_id: 66485a09-f034-4781-972f-42b798c3f3c6
+  description: 0x1F
 ",
         )
         .unwrap();
@@ -194,6 +201,7 @@ mod tests {
                 r#"66485a09-f034-4781-972f-42b798c3f3c6 "1.5" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"0755","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"pass"}"#,
                 r#"66485a09-f034-4781-972f-42b798c3f3c6 "~" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"1_000","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"1/1s"}"#,
                 r#"66485a09-f034-4781-972f-42b798c3f3c6 "" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"N","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"2/1s"}"#,
+                r#"66485a09-f034-4781-972f-42b798c3f3c6 "0x1F" {"canister_id":"aaaaa-aa","subnet_id":null,"sender_id":null,"methods_regex":"0X1F","ip":null,"request_types":null,"ip_prefix_group":null,"limit":"3/1s"}"#,
             ]
         );
     }

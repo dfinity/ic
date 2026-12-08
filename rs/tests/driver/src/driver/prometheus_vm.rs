@@ -384,11 +384,13 @@ chown -R {SSH_USERNAME}:users {PROMETHEUS_SCRAPING_TARGETS_DIR}
 /// `kustomization.yaml` file.
 fn kustomization_target_directory(kustomization: &str) -> Result<String> {
     let options = serde_saphyr::options! {
-        // Read words such as `yes` and `on`, and numbers with leading zeros or
-        // underscores, such as `0123` and `1_000`, as strings.
+        // Read words such as `yes` and `on`, and numbers with leading zeros,
+        // underscores or an uppercase radix prefix, such as `0123`, `1_000` and
+        // `0X1F`, as strings.
         strict_booleans: true,
         leading_zero_numbers_as_strings: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         // Accept null keys and non-finite numbers, such as `.inf`.
         null_as_string: true,
         non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
@@ -1006,6 +1008,9 @@ mod tests {
             "0123",
             "00",
             "1_000",
+            "0X1F",
+            "0O17",
+            "0B101",
             "1:20",
             "2001-12-14",
             "nan",
