@@ -14,7 +14,7 @@ use ic_logger::{ReplicaLogger, error, fatal};
 use ic_query_stats::deliver_query_stats;
 use ic_replicated_state::ReplicatedState;
 use ic_types::batch::{Batch, BatchContent};
-use ic_types::{ExecutionRound, SubnetId};
+use ic_types::{ExecutionRound, RegistryVersion, SubnetId};
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +61,9 @@ impl StateMachineImpl {
     /// Runs a special round during which the state is split (and no messages are
     /// inducted, executed or routed).
     ///
+    /// The network topology and own subnet info are read from the registry a second
+    /// time, according to `new_subnet_id`.
+    ///
     /// Retains the canisters mapped to `new_subnet_id` in the routing table.
     /// Validates that all other canisters are mapped to and will be retained by
     /// `other_subnet_id`.
@@ -70,10 +73,19 @@ impl StateMachineImpl {
     /// original `own_subnet_id`).
     fn online_split(
         &self,
-        state: ReplicatedState,
+        mut state: ReplicatedState,
         new_subnet_id: SubnetId,
         other_subnet_id: SubnetId,
+        registry_version: RegistryVersion,
     ) -> ReplicatedState {
+        // The registry was just read with the old subnet ID. Re-read it with the
+        // new subnet ID, and re-apply the network topology and own subnet info.
+        let (network_topology, own_subnet_info, _) = self
+            .registry_reader
+            .read_registry(registry_version, new_subnet_id);
+        state.metadata.network_topology = network_topology;
+        state.metadata.own_subnet_info = own_subnet_info;
+
         let old_subnet_id = state.metadata.own_subnet_id;
         state
             .online_split(new_subnet_id, other_subnet_id)
@@ -89,9 +101,10 @@ impl StateMachineImpl {
 impl StateMachine for StateMachineImpl {
     fn execute_round(&self, mut state: ReplicatedState, batch: Batch) -> ReplicatedState {
         let read_registry_timer = self.metrics.start_phase_timer(PHASE_READ_REGISTRY);
+        let registry_version = batch.registry_version;
         let (network_topology, own_subnet_info, registry_settings) = self
             .registry_reader
-            .read_registry(batch.registry_version, state.metadata.own_subnet_id);
+            .read_registry(registry_version, state.metadata.own_subnet_id);
         read_registry_timer.observe_duration();
 
         let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
@@ -145,7 +158,7 @@ impl StateMachine for StateMachineImpl {
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(state, new_subnet_id, other_subnet_id);
+                return self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
