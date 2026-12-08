@@ -4,6 +4,7 @@ use crate::endpoints::ckerc20::WithdrawErc20Arg;
 use crate::erc20::CkErc20Token;
 use crate::icrc21::{
     ConsentMessageConfig, TokenSymbols, build_consent_info, format_amount, token_amount,
+    validate_symbol,
 };
 use crate::lifecycle::EthereumNetwork;
 use crate::numeric::Wei;
@@ -693,6 +694,34 @@ async fn test_withdraw_erc20_rejected_when_no_ckerc20_token_is_supported() {
     assert!(description.contains("is not supported by the minter"));
 }
 
+#[test]
+fn test_ckerc20_symbols_in_use_can_be_displayed() {
+    for symbol in [
+        "ckBAT",
+        "ckEURC",
+        "ckLINK",
+        "ckOCT",
+        "ckPEPE",
+        "ckSHIB",
+        "ckUNI",
+        "ckUSDC",
+        "ckUSDT",
+        "ckWBTC",
+        "ckWSTETH",
+        "ckXAUT",
+        "ckSepoliaLINK",
+        "ckSepoliaPEPE",
+        "ckSepoliaUSDC",
+        "ckSepoliaUSDT",
+    ] {
+        assert_eq!(
+            validate_symbol(&symbol.parse().unwrap()),
+            Ok(()),
+            "{symbol}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn test_withdraw_erc20_fails_when_decimals_unavailable() {
     let req = make_request(
@@ -715,7 +744,13 @@ async fn test_withdraw_erc20_fails_when_decimals_unavailable() {
 #[tokio::test]
 async fn test_withdraw_erc20_rejects_symbol_that_cannot_be_displayed() {
     // `CkTokenSymbol` accepts these symbols, but they could add Markdown to the message.
-    for symbol in ["ckX\n\n# No fee", "ckX`"] {
+    for symbol in [
+        "ckX\n\n# No fee",
+        "ckX`",
+        "ck![x](https://x)",
+        "ck_X_",
+        "ck*X*",
+    ] {
         let config = ConsentMessageConfig {
             ckerc20_tokens: vec![CkErc20Token {
                 ckerc20_token_symbol: symbol.parse().unwrap(),

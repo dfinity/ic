@@ -371,17 +371,14 @@ fn push_subaccount_field(
     }
 }
 
-/// Verifies that a token symbol can be shown verbatim in a consent message: printable ASCII
-/// without backticks, the same rule `icrc-ledger-types` applies to memos shown as text in a
-/// GenericDisplay consent message. ckERC20 token symbols are set by governance, but
-/// `CkTokenSymbol` itself would accept e.g. a line break or a backtick, which could add
-/// Markdown to the consent message.
+/// Verifies that a token symbol can be shown verbatim in a consent message, where it appears
+/// unquoted in the heading and the text: ASCII letters and digits only. ckERC20 token symbols
+/// are set by governance, but `CkTokenSymbol` itself would accept any ASCII string starting
+/// with "ck", e.g. one with a line break or Markdown such as `ck![x](https://x)`, which would
+/// add Markdown (and possibly an external image) to the consent message.
 fn validate_symbol(symbol: &CkTokenSymbol) -> Result<(), Icrc21Error> {
     let symbol = symbol.to_string();
-    if !symbol
-        .bytes()
-        .all(|b| (b' '..=b'~').contains(&b) && b != b'`')
-    {
+    if !symbol.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(Icrc21Error::ConsentMessageUnavailable(ErrorInfo {
             description: format!(
                 "The token symbol {symbol:?} contains characters that cannot be displayed."
