@@ -1817,13 +1817,13 @@ impl CanisterManager {
 
     /// Runs the following checks on cycles and memory usage and performs the corresponding updates:
     /// 1. There is enough subnet available memory for the new memory usage and allocation.
-    /// 2. Cycles for instructions can be withdrawn w.r.t. the old memory usage
+    /// 2. Cycles for instructions (if any) can be withdrawn w.r.t. the old memory usage
     ///    (in particular, the canister is not frozen afterwards). The instructions
     ///    are also accounted for in the round limits.
-    /// 3. The canister is not frozen due to increased memory usage, memory allocation,
-    ///    and compute allocation. (In case none of them increased, the
-    ///    canister may still get frozen afterwards, in particular by an operation
-    ///    that raises the freezing threshold.)
+    /// 3. The canister is not frozen due to increased memory allocated bytes
+    ///    (the maximum of memory usage and memory allocation) or compute allocation.
+    ///    (In case none of them increased, the canister may still get frozen afterwards,
+    ///    in particular by an operation that raises the freezing threshold.)
     /// 4. Storage reservation cycles can be reserved.
     ///
     /// The old and new memory usage, memory allocation, and compute allocation are
@@ -1879,6 +1879,8 @@ impl CanisterManager {
         // Consume cycles for instructions w.r.t. the old memory usage,
         // i.e., the memory usage for which the instructions were executed,
         // and account for the instructions in the round limits.
+        // This is skipped (including the freezing threshold check) if no instructions
+        // are charged.
         // Use the controllers before the operation so that the sender still sees
         // verbose errors if the operation removed the sender from the controllers.
         let reveal_top_up = old_canister.controllers().contains(&sender);
@@ -1886,24 +1888,26 @@ impl CanisterManager {
             .cycles_account_manager
             .management_canister_cost(instructions_to_charge_on_success, subnet_cycles_config);
         let message_memory_usage = canister.message_memory_usage();
-        self.cycles_account_manager
-            .consume_cycles_for_final_instructions(
-                &mut canister.system_state,
-                old_memory_usage,
-                message_memory_usage,
-                cycles_for_instructions,
-                subnet_cycles_config,
-                reveal_top_up,
-            )
-            .map_err(CanisterManagerError::NotEnoughCycles)?;
-        round_limits.deduct_instructions(as_round_instructions(instructions_to_charge_on_success));
+        if instructions_to_charge_on_success.get() > 0 {
+            self.cycles_account_manager
+                .consume_cycles_for_final_instructions(
+                    &mut canister.system_state,
+                    old_memory_usage,
+                    message_memory_usage,
+                    cycles_for_instructions,
+                    subnet_cycles_config,
+                    reveal_top_up,
+                )
+                .map_err(CanisterManagerError::NotEnoughCycles)?;
+            round_limits
+                .deduct_instructions(as_round_instructions(instructions_to_charge_on_success));
+        }
 
-        // Check that the canister is not frozen due to its new memory usage, memory
-        // allocation, and compute allocation (no cycles are withdrawn by this check).
-        // The check is skipped unless one of them increased so that, e.g., raising the
-        // freezing threshold may freeze the canister.
-        if (new_memory_usage > old_memory_usage
-            || new_memory_allocation > old_memory_allocation
+        // Check that the canister is not frozen due to its new memory allocated bytes
+        // (the maximum of memory usage and memory allocation) and compute allocation
+        // (no cycles are withdrawn by this check). The check is skipped unless one of
+        // them increased so that, e.g., raising the freezing threshold may freeze the canister.
+        if (new_memory_allocated_bytes > old_memory_allocated_bytes
             || new_compute_allocation > old_compute_allocation)
             && let Err(err) = self
                 .cycles_account_manager
