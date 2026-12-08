@@ -14492,7 +14492,6 @@ dependencies = [
  "mockall",
  "prometheus",
  "prost",
- "rand 0.10.4",
  "thiserror 2.0.21",
  "tokio",
  "tokio-metrics",

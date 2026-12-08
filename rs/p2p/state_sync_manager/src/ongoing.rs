@@ -5,9 +5,9 @@
 //!  - Ask State sync for which chunks to download
 //!  - Download this batch of chunk in parallel with a concurrency limiter per peer.
 //!    Note:
-//!      - We randomly chose a peer from the set of peers advertised this state.
-//!      - We don't retry failed downloads immediately. Failed downloads are retried
-//!        in the next batch download.
+//!      - Each peer that advertised this state gets a fixed number of download slots, refilled
+//!        as soon as one of its downloads finishes. Faster peers thus serve more chunks.
+//!      - Failed downloads are retried first, from another peer if possible.
 //!  - Add downloaded chunk to state.
 //!  - Repeat until state sync reports completed or we hit the state sync timeout or
 //!    this object is dropped.
@@ -25,10 +25,6 @@ use ic_http_endpoints_async_utils::JoinMap;
 use ic_interfaces::p2p::state_sync::{ChunkId, Chunkable, StateSyncArtifactId};
 use ic_logger::{ReplicaLogger, error, info};
 use ic_quic_transport::{Shutdown, Transport};
-use rand::{
-    distr::{Distribution, weighted::WeightedIndex},
-    rngs::SmallRng,
-};
 use thiserror::Error;
 use tokio::{
     runtime::Handle,
@@ -53,9 +49,8 @@ struct OngoingStateSync {
     // Peer management
     new_peers_rx: Receiver<NodeId>,
     // Peers that advertised state and the number of outstanding chunk downloads to that peer.
-    active_downloads: HashMap<NodeId, u64>,
+    active_downloads: HashMap<NodeId, usize>,
     // Download management
-    allowed_downloads: usize,
     chunks_to_download: ChunksToDownload,
     // Event tasks
     downloading_chunks: JoinMap<ChunkId, DownloadResult>,
@@ -89,7 +84,6 @@ pub(crate) fn start_ongoing_state_sync<T: Send + 'static>(
         transport,
         new_peers_rx,
         active_downloads: HashMap::new(),
-        allowed_downloads: 0,
         chunks_to_download: ChunksToDownload::new(),
         downloading_chunks: JoinMap::new(),
     };
@@ -152,20 +146,12 @@ impl OngoingStateSync {
                             self.artifact_id.height
                         );
                         e.insert(0);
-                        self.allowed_downloads += PARALLEL_CHUNK_DOWNLOADS;
                         self.spawn_chunk_downloads(cancellation.clone(), tracker.clone());
                     }
                 }
             }
 
-            debug_assert!(
-                self.active_downloads.len() * PARALLEL_CHUNK_DOWNLOADS == self.allowed_downloads
-            );
-
             // Collect metrics
-            self.metrics
-                .allowed_parallel_downloads
-                .set(self.allowed_downloads as i64);
             self.metrics
                 .peers_serving_state
                 .set(self.active_downloads.len() as i64);
@@ -189,23 +175,19 @@ impl OngoingStateSync {
         self.metrics.record_chunk_download_result(&result);
         match result {
             // Received chunk
-            Ok(()) => {}
+            Ok(()) => self.chunks_to_download.download_succeeded(chunk_id),
             Err(DownloadChunkError::NoContent) => {
-                if self.active_downloads.remove(&peer_id).is_some() {
-                    self.allowed_downloads -= PARALLEL_CHUNK_DOWNLOADS;
-                }
+                self.active_downloads.remove(&peer_id);
 
-                self.chunks_to_download.download_failed(chunk_id);
+                self.chunks_to_download.download_failed(chunk_id, peer_id);
             }
             Err(DownloadChunkError::RequestError { chunk_id, err }) => {
                 info!(
                     self.log,
                     "Failed to download chunk {} from {}: {} ", chunk_id, peer_id, err
                 );
-                if self.active_downloads.remove(&peer_id).is_some() {
-                    self.allowed_downloads -= PARALLEL_CHUNK_DOWNLOADS;
-                }
-                self.chunks_to_download.download_failed(chunk_id);
+                self.active_downloads.remove(&peer_id);
+                self.chunks_to_download.download_failed(chunk_id, peer_id);
             }
             Err(
                 err @ (DownloadChunkError::Overloaded
@@ -217,7 +199,7 @@ impl OngoingStateSync {
                     self.log,
                     "Failed to download chunk from {}: {} ", peer_id, err
                 );
-                self.chunks_to_download.download_failed(chunk_id);
+                self.chunks_to_download.download_failed(chunk_id, peer_id);
             }
         }
     }
@@ -235,50 +217,31 @@ impl OngoingStateSync {
             self.update_chunks_to_download(&tracker);
         }
 
-        let available_download_capacity = self
-            .allowed_downloads
-            .saturating_sub(self.downloading_chunks.len());
-
-        let mut small_rng = rand::make_rng::<SmallRng>();
-        let max_active_downloads = self
-            .active_downloads
-            .values()
-            .max()
-            .expect("Peers not empty");
-        let mut peers = Vec::with_capacity(self.active_downloads.len());
-        let mut weights = Vec::with_capacity(self.active_downloads.len());
-        for (peer, active_downloads) in &self.active_downloads {
-            peers.push(*peer);
-            // Add one such that all peers can get selected.
-            weights.push(max_active_downloads - active_downloads + 1);
-        }
-        let dist = WeightedIndex::new(weights).expect("weights>=0, sum(weights)>0, len(weigths)>0");
-
-        for _ in 0..available_download_capacity {
-            match self.chunks_to_download.next_chunk_to_download() {
-                Some(chunk) => {
-                    // Select random peer weighted proportional to active downloads.
-                    // Peers with less active downloads are more likely to be selected.
-                    let peer_id = *peers.get(dist.sample(&mut small_rng)).expect("Is present");
-
-                    self.active_downloads.entry(peer_id).and_modify(|v| *v += 1);
-                    self.downloading_chunks.spawn_on(
-                        chunk,
-                        self.metrics
-                            .download_task_monitor
-                            .instrument(Self::download_chunk_task(
-                                peer_id,
-                                self.transport.clone(),
-                                tracker.clone(),
-                                self.artifact_id.clone(),
-                                chunk,
-                                cancellation.child_token(),
-                                self.metrics.clone(),
-                            )),
-                        &self.rt,
-                    );
-                }
-                None => break,
+        let peers: Vec<NodeId> = self.active_downloads.keys().copied().collect();
+        for (peer_id, active) in self.active_downloads.iter_mut() {
+            while *active < PARALLEL_CHUNK_DOWNLOADS {
+                let Some(chunk) = self
+                    .chunks_to_download
+                    .next_chunk_to_download(peer_id, &peers)
+                else {
+                    break;
+                };
+                *active += 1;
+                self.downloading_chunks.spawn_on(
+                    chunk,
+                    self.metrics
+                        .download_task_monitor
+                        .instrument(Self::download_chunk_task(
+                            *peer_id,
+                            self.transport.clone(),
+                            tracker.clone(),
+                            self.artifact_id.clone(),
+                            chunk,
+                            cancellation.child_token(),
+                            self.metrics.clone(),
+                        )),
+                    &self.rt,
+                );
             }
         }
     }
@@ -408,7 +371,7 @@ mod tests {
     use ic_p2p_test_utils::mocks::{MockChunkable, MockTransport};
     use ic_test_utilities_logger::with_test_replica_logger;
     use ic_types::{Height, crypto::CryptoHash};
-    use ic_types_test_utils::ids::NODE_1;
+    use ic_types_test_utils::ids::{NODE_1, NODE_2};
     use prost::Message;
     use tokio::runtime::Runtime;
 
@@ -497,8 +460,7 @@ mod tests {
         });
     }
 
-    /// Add peer multiple times to ongoing sync. Debug assertion in event loop verifies
-    /// that download budget is correct.
+    /// Add peer multiple times to ongoing sync.
     #[test]
     fn test_add_peer_multiple_times_to_ongoing_state_sync() {
         with_test_replica_logger(|log| {
@@ -533,6 +495,62 @@ mod tests {
                 ongoing.sender.send(NODE_1).await.unwrap();
                 ongoing.sender.send(NODE_1).await.unwrap();
                 // State sync should exit because NODE_1 got removed.
+                ongoing.shutdown.shutdown().await.unwrap();
+            });
+        });
+    }
+
+    /// Verify that chunks that keep failing from a peer that does not get removed are
+    /// downloaded from another peer.
+    #[test]
+    fn test_chunks_failing_from_peer_are_downloaded_from_another_peer() {
+        with_test_replica_logger(|log| {
+            let mut t = MockTransport::default();
+            t.expect_rpc().returning(|peer, _| {
+                let status = if *peer == NODE_1 {
+                    StatusCode::TOO_MANY_REQUESTS
+                } else {
+                    StatusCode::OK
+                };
+                Ok(Response::builder()
+                    .status(status)
+                    .body(compress_empty_bytes())
+                    .unwrap())
+            });
+            let missing = Arc::new(Mutex::new((0..100).map(ChunkId::from).collect::<Vec<_>>()));
+            let mut c = MockChunkable::<TestMessage>::default();
+            let m = missing.clone();
+            c.expect_chunks_to_download()
+                .returning(move || Box::new(m.lock().unwrap().clone().into_iter()));
+            let m = missing.clone();
+            c.expect_add_chunk().returning(move |chunk_id, _| {
+                m.lock().unwrap().retain(|c| *c != chunk_id);
+                Ok(())
+            });
+
+            let rt = Runtime::new().unwrap();
+            let ongoing = start_ongoing_state_sync(
+                log,
+                rt.handle(),
+                OngoingStateSyncMetrics::new(&MetricsRegistry::default()),
+                Arc::new(Mutex::new(Box::new(c))),
+                StateSyncArtifactId {
+                    height: Height::from(1),
+                    hash: CryptoHash::for_test(),
+                },
+                Arc::new(t),
+            );
+
+            rt.block_on(async move {
+                ongoing.sender.send(NODE_1).await.unwrap();
+                ongoing.sender.send(NODE_2).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while !missing.lock().unwrap().is_empty() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("All chunks are downloaded");
                 ongoing.shutdown.shutdown().await.unwrap();
             });
         });
