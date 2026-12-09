@@ -77,7 +77,10 @@ use crate::{
         fulfill_subnet_rental_request::ValidFulfillSubnetRentalRequest,
         sum_weighted_voting_power,
     },
-    storage::{VOTING_POWER_SNAPSHOTS, with_voting_history_store, with_voting_history_store_mut},
+    storage::{
+        VOTING_POWER_SNAPSHOTS, neurons::NeuronSections, with_voting_history_store,
+        with_voting_history_store_mut,
+    },
     timer_tasks::{
         MATURITY_MODULATION_MAX_PERMYRIAD_MISSION_70, MATURITY_MODULATION_MIN_PERMYRIAD_MISSION_70,
     },
@@ -5989,18 +5992,31 @@ impl Governance {
         let account = neuron_subaccount(subaccount);
 
         // Anyone can refresh any neuron. So unless the caller is the
-        // controller, return early if the balance is at least the neuron's
-        // stake, but higher by less than the minimum stake. Checking this
-        // without the lock is safe: either we return without changing
-        // anything, or the rest of this function runs as it would without the
-        // check.
-        if !self.with_neuron(&nid, |neuron| neuron.is_controlled_by(caller))? {
+        // controller, return early if the balance has not changed
+        // sufficiently. Proceed only when the balance either
+        //     1. is below the neuron's stake, or
+        //     2. exceeds it by at least the minimum stake (1 ICP).
+        // Checking this without the lock is safe: either we return without
+        // changing anything, or the rest of this function runs as it would
+        // without the check.
+        let is_controller =
+            self.neuron_store
+                .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                    neuron.is_controlled_by(caller)
+                })?;
+        if !is_controller {
             tla_log_label!("RefreshNeuron_Unlocked");
             tla_log_locals! { neuron_id: nid.id };
             let balance_e8s = read_neuron_account_balance_without_lock(&*self.ledger, account)
                 .await?
                 .get_e8s();
-            let stake_e8s = self.with_neuron(&nid, |neuron| neuron.cached_neuron_stake_e8s)?;
+            // Read the stake only now, as it may have changed during the
+            // ledger call.
+            let stake_e8s =
+                self.neuron_store
+                    .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                        neuron.cached_neuron_stake_e8s
+                    })?;
             let min_stake_e8s = self.economics().neuron_minimum_stake_e8s;
             if balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s {
                 return Ok(nid);

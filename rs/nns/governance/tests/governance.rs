@@ -5385,10 +5385,10 @@ fn test_refresh_neuron_with_increase_below_minimum_stake() {
     );
     let refresh = ManageNeuron {
         neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(nid)),
-        id: None,
         command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
             by: Some(By::NeuronIdOrSubaccount(Empty {})),
         })),
+        id: None,
     };
     let get_stake_e8s = |gov: &Governance| {
         gov.neuron_store

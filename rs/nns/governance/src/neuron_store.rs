@@ -780,7 +780,7 @@ impl NeuronStore {
     }
 
     /// Reads a neuron with specific sections.
-    fn with_neuron_sections<R>(
+    pub(crate) fn with_neuron_sections<R>(
         &self,
         neuron_id: &NeuronId,
         sections: NeuronSections,
