@@ -251,3 +251,22 @@ fn artifact_files_are_named_as_in_the_recovery_directory() {
         PathBuf::from(format!("/dir/halting_cup_{s}.pb"))
     );
 }
+
+#[test]
+fn hsm_errors_do_not_reveal_the_pin() {
+    let identity = HsmIdentity {
+        slot: "0".to_string(),
+        key_id: "01".to_string(),
+        pin: "246813".to_string(),
+        public_key: vec![],
+    };
+    let command = UtilityCommand::sign_message(vec![], Some("0"), Some("246813"), Some("01"));
+    let err = format!("Error while running '{command}': CKR_PIN_INCORRECT");
+    assert!(err.contains("246813"));
+
+    let redacted = identity.redact_pin(err);
+
+    assert!(!redacted.contains("246813"), "{redacted}");
+    assert!(redacted.contains("--pin <redacted>"), "{redacted}");
+    assert!(redacted.contains("CKR_PIN_INCORRECT"), "{redacted}");
+}

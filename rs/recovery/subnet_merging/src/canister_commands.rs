@@ -265,7 +265,7 @@ pub fn upload_artifacts_and_submit_merge(
             .update("submit_merge", encode(&submit_args)?)
             .await?;
         let reply = canister
-            .query("get_merge", encode(&submit_args.source_subnet_id)?)
+            .replicated_query("get_merge", encode(&submit_args.source_subnet_id)?)
             .await?;
         let merge = Decode!(&reply, Option<Merge>)
             .map_err(|err| format!("failed to decode the reply of get_merge: {err}"))?
@@ -423,19 +423,20 @@ impl CanisterClient {
             .map_err(|err| format!("the call of {method} failed: {err}"))
     }
 
-    async fn query(&self, method: &str, arg: Vec<u8>) -> Result<Vec<u8>, String> {
-        self.agent
-            .query(&self.canister_id, method)
-            .with_arg(arg)
-            .call()
-            .await
-            .map_err(|err| format!("the query of {method} failed: {err}"))
+    /// Calls the query `method` as an update, so that it reads the state that
+    /// the subnet agreed on, which reflects every update that completed
+    /// before. A query may be answered by a replica that lags behind, e.g.
+    /// one that has not executed the last chunk appended yet.
+    async fn replicated_query(&self, method: &str, arg: Vec<u8>) -> Result<Vec<u8>, String> {
+        self.update(method, arg).await
     }
 }
 
 impl Staging for CanisterClient {
     async fn staged_size(&self, artifact: Artifact) -> Result<usize, String> {
-        let reply = self.query("get_staged_sizes", encode(&())?).await?;
+        let reply = self
+            .replicated_query("get_staged_sizes", encode(&())?)
+            .await?;
         let sizes = Decode!(&reply, Vec<(Artifact, u64)>)
             .map_err(|err| format!("failed to decode the reply of get_staged_sizes: {err}"))?;
         Ok(sizes
@@ -509,6 +510,13 @@ impl HsmIdentity {
             public_key,
         })
     }
+
+    /// The message of `err`, a failure of a command signing with the HSM, which
+    /// spells out the command line, without the PIN on it.
+    fn redact_pin(&self, err: impl std::fmt::Display) -> String {
+        err.to_string()
+            .replace(&format!("--pin {}", self.pin), "--pin <redacted>")
+    }
 }
 
 impl Identity for HsmIdentity {
@@ -538,7 +546,7 @@ impl Identity for HsmIdentity {
             Some(&self.key_id),
         )
         .execute()
-        .map_err(|err| format!("failed to sign with the HSM: {err}"))?;
+        .map_err(|err| format!("failed to sign with the HSM: {}", self.redact_pin(err)))?;
         Ok(Signature {
             public_key: self.public_key(),
             signature: Some(signature),
