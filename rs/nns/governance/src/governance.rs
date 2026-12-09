@@ -6018,7 +6018,9 @@ impl Governance {
                         neuron.cached_neuron_stake_e8s
                     })?;
             let min_stake_e8s = self.economics().neuron_minimum_stake_e8s;
-            if balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s {
+            let is_increase_small =
+                balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s;
+            if is_increase_small {
                 return Ok(nid);
             }
         }
