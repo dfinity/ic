@@ -1,0 +1,19 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = [
+    "//rs/boundary_node/ic_boundary:__pkg__",
+    "//rs/boundary_node/rate_limits/api:__pkg__",
+    "//rs/nervous_system/humanize:__pkg__",
+])
+
+rust_library(
+    name = "humantime-vendored",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "humantime_vendored",
+    version = "2.4.0",
+)
+
+rust_test(
+    name = "humantime-vendored_test",
+    crate = ":humantime-vendored",
+)

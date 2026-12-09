@@ -617,10 +617,6 @@ crate.spec(
     version = "^0.15.1",
 )
 crate.spec(
-    package = "humantime",
-    version = "^2.4.0",
-)
-crate.spec(
     features = ["full"],
     package = "hyper",
     version = "^1.6.0",
@@ -1092,7 +1088,7 @@ crate.spec(
 )
 crate.spec(
     package = "pin-project-lite",
-    version = "^0.2",
+    version = "^0.2.19",
 )
 crate.spec(
     package = "ping",
@@ -1282,10 +1278,6 @@ crate.spec(
     version = "^0.25.0",
 )
 crate.spec(
-    package = "rolling-file",
-    version = "^0.2.0",
-)
-crate.spec(
     default_features = False,
     features = [
         "encoding",
@@ -1415,7 +1407,7 @@ crate.spec(
 )
 crate.spec(
     package = "serde_json",
-    version = "^1.0.107",
+    version = "^1.0.157",
 )
 crate.spec(
     package = "serde_regex",
@@ -1614,6 +1606,7 @@ crate.spec(
 crate.spec(
     features = [
         "formatting",
+        "macros",
     ],
     package = "time",
     version = "^0.3.47",
@@ -1823,7 +1816,7 @@ crate.spec(
         "runtime",
     ],
     package = "wasmtime",
-    version = "^48.0.7",
+    version = "^48.0.11",
 )
 crate.spec(
     package = "wast",

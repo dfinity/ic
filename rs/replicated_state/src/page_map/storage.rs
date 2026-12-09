@@ -1632,17 +1632,20 @@ fn group_pages_into_ranges(page_indices: &[PageIndex]) -> Vec<PageIndexRange> {
         .collect()
 }
 
-/// Create a new file to write `PageMap` data to. Because we write asynchonously with execution we
-/// open file with `O_DIRECT | O_DSYNC`, otherwise it tends to cause lock congestion in Qemu.
+/// Creates a new file to write `PageMap` data to, opened with `O_DSYNC`.
+///
+/// The writes run concurrently with execution, and syncing each one keeps them
+/// from building up a backlog of dirty pages, which tends to cause lock
+/// congestion in QEMU. They still go through the page cache, so the pages just
+/// written stay cached for execution to read after the checkpoint: with
+/// `O_DIRECT`, execution would fault them back in from disk.
 fn create_file_for_write(path: &Path) -> Result<File, PersistenceError> {
     let mut open_options = OpenOptions::new();
     open_options.write(true).create_new(true);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        open_options
-            .custom_flags(libc::O_DIRECT)
-            .custom_flags(libc::O_DSYNC);
+        open_options.custom_flags(libc::O_DSYNC);
     }
     open_options
         .open(path)
