@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- Every round (executed by `/instances/<instance_id>/update/tick` or automatically on a live instance) certifies the state it produces,
+  so that a synchronous update call (`/api/v3` or `/api/v4` call endpoint) processed in that round completes without another round.
 - In queries made through `/instances/<instance_id>/read/query`, the NNS delegation in the data certificate available
   to the canister only contains the canister ranges at `/subnet/<subnet_id>/canister_ranges` (the `/canister_ranges`
   subtree is pruned), as on the `/api/v2` query endpoint.

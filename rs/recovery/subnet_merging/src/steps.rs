@@ -14,7 +14,7 @@ use ic_interfaces_registry::RegistryClient;
 use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT};
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
+    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery,
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
@@ -278,8 +278,8 @@ impl WaitForHaltingCupStep {
 ///
 /// Nor does a finished checkpoint imply a persisted manifest: the state manager
 /// computes the manifest of a checkpoint only after verifying it, and persists
-/// it to `states_metadata.pbuf` once computed. [ValidateCupStep] reads the
-/// manifest from there, and a replica stopped before persisting it does not
+/// it once computed (see `StateLayout::manifest_file`). [ValidateCupStep] reads
+/// the persisted manifest, and a replica stopped before persisting it does not
 /// persist it until it is restarted.
 pub(crate) struct StopReplicaAtHaltingCheckpointStep {
     pub(crate) subnet_id: SubnetId,
@@ -376,22 +376,36 @@ impl StopReplicaAtHaltingCheckpointStep {
         }
     }
 
-    /// Succeeds if the `states_metadata.pbuf` of the node holds the manifest of
-    /// the checkpoint at `height`. A remote node's file is copied to read it.
+    /// Succeeds if the node has persisted the manifest of the checkpoint at
+    /// `height`. A remote node's files that may hold it are copied to read them.
     fn check_manifest_persisted(&self, height: Height) -> RecoveryResult<()> {
-        let states_metadata = PathBuf::from(IC_DATA_PATH)
-            .join(IC_STATE)
-            .join(STATES_METADATA);
-        let readable_states_metadata = match &self.node {
-            ExecutionMode::Local => states_metadata,
+        let ic_state = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
+        let readable_ic_state = match &self.node {
+            ExecutionMode::Local => ic_state,
             ExecutionMode::Remote(ssh_helper) => {
-                let copy = self.layout.node_states_metadata_file(self.subnet_id);
-                ssh_helper.rsync(ssh_helper.remote_path(&states_metadata), &copy)?;
+                let copy = self.layout.node_ic_state_dir(self.subnet_id);
+                remove_dir(&copy)?;
+                for path in Recovery::get_state_includes_with_given_checkpoint(
+                    &StateLayout::checkpoint_name(height),
+                )
+                .into_iter()
+                .filter(|path| Recovery::is_manifest_path(path))
+                {
+                    let remote = ic_state.join(&path);
+                    if !self.node.path_exists(&remote)? {
+                        continue;
+                    }
+                    let local = copy.join(&path);
+                    if let Some(parent) = local.parent() {
+                        create_dir(parent)?;
+                    }
+                    ssh_helper.rsync(ssh_helper.remote_path(&remote), &local)?;
+                }
                 copy
             }
         };
 
-        if state_tool_helper::has_persisted_manifest(&readable_states_metadata, height)? {
+        if state_tool_helper::has_persisted_manifest(&readable_ic_state, height)? {
             Ok(())
         } else {
             Err(RecoveryError::UnexpectedError(format!(
@@ -534,7 +548,7 @@ impl Step for ValidateCupStep {
         let manifest_path = self.layout.actual_manifest_file(self.subnet_id);
 
         state_tool_helper::read_persisted_manifest(
-            &self.layout.states_metadata_file(self.target_subnet),
+            &self.layout.ic_state_dir(self.target_subnet),
             height,
             &manifest_path,
         )?;
