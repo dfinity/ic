@@ -30,7 +30,7 @@ use ic_registry_routing_table::RoutingTable;
 use ic_registry_subnet_features::SubnetFeatures;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{
-    CanisterId, NumBytes, SubnetId, Time,
+    CanisterId, ExecutionRound, NumBytes, SubnetId, Time,
     batch::{ConsensusResponse, RawQueryStats},
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
@@ -1627,6 +1627,7 @@ impl ReplicatedState {
     ///
     ///  * Resets the "subnet was merged" marker.
     ///  * Updates canisters' input schedules, based on `self.canister_states`.
+    ///  * Initializes missing start rounds for long executions in the subnet schedule.
     ///  * Records all in-progress ingress messages as `Processing` in the ingress
     ///    history: those with a not yet responded call context, and those whose
     ///    execution is paused or aborted.
@@ -1654,6 +1655,7 @@ impl ReplicatedState {
     /// `on_unexpected_ingress_status()` (as it indicates a bug).
     pub fn after_merge(
         &mut self,
+        checkpoint_round: ExecutionRound,
         batch_time: Time,
         ingress_memory_capacity: NumBytes,
         on_unexpected_ingress_status: impl Fn(&MessageId, &IngressStatus),
@@ -1680,6 +1682,19 @@ impl ReplicatedState {
         // Adjust `CanisterQueues::(local|remote)_subnet_input_schedule` based on which
         // canisters are present in `canister_states`.
         repartition_input_schedules(canister_states);
+
+        // The checkpoint contains the destination's subnet schedule. A long execution
+        // imported with a canister was already in progress at the checkpoint, so use
+        // that round as its start round for scheduling on the destination.
+        for (canister_id, canister) in canister_states.hot_iter() {
+            if canister.has_long_execution() {
+                metadata
+                    .subnet_schedule
+                    .get_mut(*canister_id)
+                    .long_execution_start_round
+                    .get_or_insert(checkpoint_round);
+            }
+        }
 
         // Record all in-progress ingress messages as `Processing` in the ingress
         // history: those with a not yet responded call context, and those whose
