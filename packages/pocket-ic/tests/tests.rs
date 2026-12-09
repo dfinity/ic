@@ -3860,11 +3860,14 @@ fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
         }));
 
     // create a PocketIC instance (not live) with an application subnet
-    // logging at the debug level so that the submission of ingress messages is logged
+    // logging at the debug level so that the submission of ingress messages is logged;
+    // the initial time is the current time so that the update call does not expire
+    // if the closure `execute_single_round` sets the time to the current time (e.g., in live mode)
     let pic = PocketIcBuilder::new()
         .with_server_url(server_url)
         .with_application_subnet()
         .with_log_level(slog::Level::Debug)
+        .with_initial_time(SystemTime::now().into())
         .build();
 
     // deploy the test canister to the application subnet
