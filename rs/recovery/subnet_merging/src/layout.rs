@@ -3,7 +3,7 @@ use crate::subnet_merging::TargetSubnet;
 use ic_base_types::SubnetId;
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    CHECKPOINTS, IC_STATE, Recovery, STATES_METADATA,
+    CHECKPOINTS, IC_STATE, Recovery,
     error::{RecoveryError, RecoveryResult},
     file_sync_helper::{create_dir, read_file, remove_dir, write_bytes, write_file},
 };
@@ -50,20 +50,22 @@ struct RecordedRegistryVersion {
 /// |  |-- merge_registry_version.json
 /// |  |-- merged.manifest
 /// |  |-- nns.pem
-/// |  |-- node_states_metadata_${source_subnet_id}.pbuf
-/// |  |-- node_states_metadata_${destination_subnet_id}.pbuf
+/// |  |-- node_ic_state_${source_subnet_id}/
+/// |  |-- node_ic_state_${destination_subnet_id}/
 /// |  |-- ${source_subnet_id}.pruned_state_tree.cbor
 /// |  |-- ${destination_subnet_id}.pruned_state_tree.cbor
 /// |  |-- halting_cup_${source_subnet_id}.pb
 /// |  |-- halting_cup_${destination_subnet_id}.pb
 /// |  |-- source_working_dir/           (the source subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/states_metadata.pbuf
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
+/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
 /// |  |-- destination_working_dir/      (the destination subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/states_metadata.pbuf
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
+/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
 /// |  |-- merged_working_dir/           (the merged state)
@@ -131,12 +133,12 @@ impl Layout {
         self.root.join(format!("{subnet_id}.manifest"))
     }
 
-    /// A copy of the `states_metadata.pbuf` of the node of `subnet_id`, taken
-    /// while its replica may still be running, to check whether the replica
-    /// has persisted the manifest of the checkpoint to download yet.
-    pub(crate) fn node_states_metadata_file(&self, subnet_id: SubnetId) -> PathBuf {
-        self.root
-            .join(format!("node_states_metadata_{subnet_id}.pbuf"))
+    /// Copies of the files of the node of `subnet_id` that may hold the
+    /// persisted manifest of the checkpoint to download, at their paths in its
+    /// `ic_state` directory. Taken while its replica may still be running, to
+    /// check whether the replica has persisted that manifest yet.
+    pub(crate) fn node_ic_state_dir(&self, subnet_id: SubnetId) -> PathBuf {
+        self.root.join(format!("node_ic_state_{subnet_id}"))
     }
 
     pub(crate) fn subnet_public_key_file(&self, subnet_id: SubnetId) -> PathBuf {
@@ -161,12 +163,6 @@ impl Layout {
 
     pub(crate) fn ic_state_dir(&self, target_subnet: TargetSubnet) -> PathBuf {
         self.data_dir(target_subnet).join(IC_STATE)
-    }
-
-    /// The downloaded `states_metadata.pbuf`, in which the state manager of
-    /// the node persisted the manifests of its checkpoints.
-    pub(crate) fn states_metadata_file(&self, target_subnet: TargetSubnet) -> PathBuf {
-        self.ic_state_dir(target_subnet).join(STATES_METADATA)
     }
 
     pub(crate) fn checkpoints_dir(&self, target_subnet: TargetSubnet) -> PathBuf {
