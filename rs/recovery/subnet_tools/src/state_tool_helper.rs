@@ -21,29 +21,28 @@ pub fn compute_manifest(dir: &Path, output_path: &Path) -> RecoveryResult<()> {
         .and_then(|manifest| write_file(output_path, manifest))
 }
 
-/// Reads the manifest of the checkpoint at `height` that the state manager
-/// persisted to the `states_metadata.pbuf` file at `states_metadata_path`, and
-/// writes it to `output_path` in the format of [compute_manifest].
+/// Reads the manifest that the state manager persisted for the checkpoint at
+/// `height` of the state at `state_root` (an `ic_state` directory), and writes
+/// it to `output_path` in the format of [compute_manifest].
 pub fn read_persisted_manifest(
-    states_metadata_path: &Path,
+    state_root: &Path,
     height: Height,
     output_path: &Path,
 ) -> RecoveryResult<()> {
-    ic_state_tool::commands::manifest::manifest_from_states_metadata(states_metadata_path, height)
+    ic_state_tool::commands::manifest::persisted_manifest(state_root, height)
         .map_err(|err| {
             RecoveryError::StateToolError(format!("Failed to read the state manifest: {err}"))
         })
         .and_then(|manifest| write_file(output_path, manifest))
 }
 
-/// Whether the `states_metadata.pbuf` file at `states_metadata_path` holds a
-/// manifest of the checkpoint at `height`, i.e. whether the state manager has
-/// persisted it yet.
-pub fn has_persisted_manifest(states_metadata_path: &Path, height: Height) -> RecoveryResult<bool> {
-    ic_state_tool::commands::manifest::states_metadata_has_manifest(states_metadata_path, height)
-        .map_err(|err| {
-            RecoveryError::StateToolError(format!("Failed to read the states metadata: {err}"))
-        })
+/// Whether the state at `state_root` (an `ic_state` directory) holds a
+/// persisted manifest of the checkpoint at `height`, i.e. whether the state
+/// manager has persisted it yet.
+pub fn has_persisted_manifest(state_root: &Path, height: Height) -> RecoveryResult<bool> {
+    ic_state_tool::commands::manifest::has_persisted_manifest(state_root, height).map_err(|err| {
+        RecoveryError::StateToolError(format!("Failed to read the persisted manifests: {err}"))
+    })
 }
 
 /// Verifies whether the textual representation of a manifest matches its root hash, and
