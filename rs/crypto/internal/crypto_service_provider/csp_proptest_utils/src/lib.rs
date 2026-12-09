@@ -156,7 +156,7 @@ mod common {
     }
 
     prop_compose! {
-        pub fn arb_algorithm_id()(id in 0..MAX_ALGORITHM_ID_INDEX) -> AlgorithmId {
+        pub fn arb_algorithm_id()(id in 0..=MAX_ALGORITHM_ID_INDEX) -> AlgorithmId {
             AlgorithmId::from(id)
         }
     }
