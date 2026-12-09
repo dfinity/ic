@@ -1,12 +1,15 @@
-//! The commands uploading the artifacts of a subnet merge to the subnet merging
-//! canister (`rs/subnet_merging_canister`) and submitting the merge to it, so
-//! that the canister records the merge (see the README of the canister).
+//! The commands downloading the artifacts of a subnet merge from the recovery
+//! directory of the `merge` command on a node, uploading them to the subnet
+//! merging canister (`rs/subnet_merging_canister`) and submitting the merge to
+//! it, so that the canister records the merge (see the README of the canister).
 //!
 //! Calls are signed with the key in a PEM file or with an HSM, selected by the
 //! same arguments as for `ic-admin`.
 
+use crate::layout::Layout;
+
 use candid::{Decode, Encode, Principal};
-use clap::{Args, ValueEnum};
+use clap::Args;
 use ic_agent::{
     Agent, Identity, Signature,
     agent::EnvelopeContent,
@@ -15,7 +18,12 @@ use ic_agent::{
 use ic_base_types::SubnetId;
 use ic_crypto_utils_threshold_sig_der::{parse_threshold_sig_key_from_pem_file, public_key_to_der};
 use ic_protobuf::types::v1 as pb;
-use ic_recovery::util::{block_on, subnet_id_from_str};
+use ic_recovery::{
+    RECOVERY_DIRECTORY_NAME,
+    file_sync_helper::create_dir,
+    ssh_helper::SshHelper,
+    util::{SshUser, block_on, subnet_id_from_str},
+};
 use ic_state_manifest::{Manifest, encode_manifest};
 use ic_state_tool::commands::verify_manifest::parse_manifest;
 use ic_subnet_merging_canister::{AppendChunkArgs, Artifact, Merge, SubmitMergeArgs};
@@ -26,6 +34,7 @@ use url::Url;
 
 use std::{
     fs::File,
+    net::IpAddr,
     path::{Path, PathBuf},
 };
 
@@ -75,49 +84,9 @@ pub struct CanisterArgs {
     pub hsm_pin: Option<String>,
 }
 
-/// An artifact of a subnet merge, as named on the command line.
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum ArtifactArg {
-    SourceCup,
-    SourceManifest,
-    DestinationCup,
-    DestinationManifest,
-}
-
-impl From<ArtifactArg> for Artifact {
-    fn from(artifact: ArtifactArg) -> Self {
-        match artifact {
-            ArtifactArg::SourceCup => Artifact::SourceCup,
-            ArtifactArg::SourceManifest => Artifact::SourceManifest,
-            ArtifactArg::DestinationCup => Artifact::DestinationCup,
-            ArtifactArg::DestinationManifest => Artifact::DestinationManifest,
-        }
-    }
-}
-
+/// The two subnets of a merge.
 #[derive(Clone, Debug, Args)]
-pub struct UploadArtifactArgs {
-    #[clap(flatten)]
-    pub canister: CanisterArgs,
-
-    /// The artifact to upload.
-    #[clap(long, value_enum)]
-    pub artifact: ArtifactArg,
-
-    /// The file holding the artifact, as the `merge` command leaves it in its
-    /// recovery directory: for a CUP, the protobuf encoded CUP the subnet
-    /// halted at (`halting_cup_<subnet ID>.pb`); for a manifest, the manifest
-    /// of the state the subnet halted at, in the text format of `state-tool
-    /// manifest` (`<subnet ID>.manifest`).
-    #[clap(long)]
-    pub file: PathBuf,
-}
-
-#[derive(Clone, Debug, Args)]
-pub struct SubmitMergeCommandArgs {
-    #[clap(flatten)]
-    pub canister: CanisterArgs,
-
+pub struct SubnetArgs {
     /// The ID of the subnet that was merged away and deleted.
     #[clap(long, value_parser = subnet_id_from_str)]
     pub source_subnet_id: SubnetId,
@@ -125,6 +94,47 @@ pub struct SubmitMergeCommandArgs {
     /// The ID of the subnet that was recovered from the merged state.
     #[clap(long, value_parser = subnet_id_from_str)]
     pub destination_subnet_id: SubnetId,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct DownloadArtifactsArgs {
+    #[clap(flatten)]
+    pub subnets: SubnetArgs,
+
+    /// The IP address of the node the `merge` command ran on, which is
+    /// accessed over SSH as `admin`.
+    #[clap(long)]
+    pub node_ip: IpAddr,
+
+    /// The directory the `merge` command ran in on the node, i.e. the `--dir`
+    /// it was run with. The artifacts are in its `recovery` subdirectory.
+    #[clap(long)]
+    pub dir: PathBuf,
+
+    /// The path to a private key to be considered for admin SSH connections.
+    #[clap(long)]
+    pub admin_key_file: Option<PathBuf>,
+
+    /// The local directory to download the artifacts to, under the names they
+    /// have on the node. Created if it does not exist.
+    #[clap(long)]
+    pub target_dir: PathBuf,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct UploadArtifactAndSubmitMergeArgs {
+    #[clap(flatten)]
+    pub canister: CanisterArgs,
+
+    #[clap(flatten)]
+    pub subnets: SubnetArgs,
+
+    /// The directory holding the artifacts of the merge, under the names the
+    /// `merge` command gives them in its recovery directory: that recovery
+    /// directory itself (the `recovery` subdirectory of the `--dir` of
+    /// `merge`), or the target directory of `download-artifacts`.
+    #[clap(long)]
+    pub artifacts_dir: PathBuf,
 
     /// The registry version at which the destination subnet was recovered from
     /// the merged state, i.e. at which its `catch_up_package_contents` registry
@@ -137,26 +147,141 @@ pub struct SubmitMergeCommandArgs {
     pub source_deletion_registry_version: u64,
 }
 
-/// Uploads an artifact to the subnet merging canister, in chunks.
+/// The artifacts of the merge of `subnets` and the files holding them in
+/// `dir`, which is laid out like the recovery directory of the `merge` command:
 ///
-/// If bytes of the artifact are staged already, e.g. by an earlier upload that
-/// failed midway, only the rest of the file is uploaded. If the staged bytes
-/// are not a prefix of the file, the canister rejects the merge on submission
-/// (`clear_staged` discards all staged artifacts).
-pub fn upload_artifact(args: UploadArtifactArgs, logger: &Logger) -> Result<(), String> {
-    let artifact = Artifact::from(args.artifact);
-    let bytes = read_artifact(artifact, &args.file)?;
-    let canister = CanisterClient::new(&args.canister)?;
+/// - for a CUP, the protobuf encoded CUP the subnet halted at
+///   (`halting_cup_<subnet ID>.pb`);
+/// - for a manifest, the manifest of the state the subnet halted at, in the
+///   text format of `state-tool manifest` (`<subnet ID>.manifest`).
+fn artifact_files(dir: &Path, subnets: &SubnetArgs) -> [(Artifact, PathBuf); 4] {
+    let layout = Layout::at(dir.to_path_buf());
+    let (s, d) = (subnets.source_subnet_id, subnets.destination_subnet_id);
+    [
+        (Artifact::SourceCup, layout.halting_cup_file(s)),
+        (Artifact::SourceManifest, layout.actual_manifest_file(s)),
+        (Artifact::DestinationCup, layout.halting_cup_file(d)),
+        (
+            Artifact::DestinationManifest,
+            layout.actual_manifest_file(d),
+        ),
+    ]
+}
+
+/// Downloads the artifacts of a merge from the recovery directory of the
+/// `merge` command on a node, over SSH, and checks that they can be read.
+pub fn download_artifacts(args: DownloadArtifactsArgs, logger: &Logger) -> Result<(), String> {
+    let recovery_dir = args.dir.join(RECOVERY_DIRECTORY_NAME);
+    let ssh_helper = SshHelper::new(
+        logger.clone(),
+        SshUser::Admin,
+        args.node_ip,
+        false,
+        args.admin_key_file.clone(),
+    );
+    // The files relative to the recovery directory.
+    let includes = artifact_files(Path::new(""), &args.subnets).map(|(_, file)| file);
     info!(
         logger,
-        "Uploading {artifact:?} ({} bytes, from {}) to the subnet merging canister {} as {}",
-        bytes.len(),
-        args.file.display(),
-        canister.canister_id,
-        canister.sender()?,
+        "Downloading the artifacts of the merge of subnet {} into subnet {} from {} on node {} \
+         to {}",
+        args.subnets.source_subnet_id,
+        args.subnets.destination_subnet_id,
+        recovery_dir.display(),
+        args.node_ip,
+        args.target_dir.display(),
     );
 
-    block_on(upload(&canister, artifact, &bytes, logger))
+    create_dir(&args.target_dir).map_err(|err| err.to_string())?;
+    ssh_helper
+        .rsync_includes(
+            &includes,
+            ssh_helper.remote_path(&recovery_dir),
+            &args.target_dir,
+        )
+        .map_err(|err| format!("failed to download the artifacts: {err}"))?;
+
+    for (artifact, file) in artifact_files(&args.target_dir, &args.subnets) {
+        let bytes = read_artifact(artifact, &file)?;
+        info!(
+            logger,
+            "Downloaded {artifact:?} to {} ({} bytes as uploaded)",
+            file.display(),
+            bytes.len()
+        );
+    }
+    Ok(())
+}
+
+/// Uploads the artifacts of a merge to the subnet merging canister, then
+/// submits the merge and logs the merge that the canister records.
+///
+/// All artifacts are read before any is uploaded, so that a missing or
+/// malformed one fails the command before it stages anything.
+pub fn upload_artifacts_and_submit_merge(
+    args: UploadArtifactAndSubmitMergeArgs,
+    logger: &Logger,
+) -> Result<(), String> {
+    let artifacts = artifact_files(&args.artifacts_dir, &args.subnets)
+        .into_iter()
+        .map(|(artifact, file)| {
+            let bytes = read_artifact(artifact, &file)?;
+            Ok((artifact, file, bytes))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let canister = CanisterClient::new(&args.canister)?;
+    let sender = canister.sender()?;
+    let submit_args = SubmitMergeArgs {
+        source_subnet_id: args.subnets.source_subnet_id.get().0,
+        destination_subnet_id: args.subnets.destination_subnet_id.get().0,
+        merged_registry_version: args.merged_registry_version,
+        source_deletion_registry_version: args.source_deletion_registry_version,
+    };
+
+    block_on(async {
+        for (artifact, file, bytes) in &artifacts {
+            info!(
+                logger,
+                "Uploading {artifact:?} ({} bytes, from {}) to the subnet merging canister {} as \
+                 {sender}",
+                bytes.len(),
+                file.display(),
+                canister.canister_id,
+            );
+            upload(&canister, *artifact, bytes, logger).await?;
+        }
+
+        info!(
+            logger,
+            "Submitting the merge of subnet {} into subnet {} (merged registry version {}, source \
+             deletion registry version {}) to the subnet merging canister {} as {sender}",
+            args.subnets.source_subnet_id,
+            args.subnets.destination_subnet_id,
+            args.merged_registry_version,
+            args.source_deletion_registry_version,
+            canister.canister_id,
+        );
+        canister
+            .update("submit_merge", encode(&submit_args)?)
+            .await?;
+        let reply = canister
+            .query("get_merge", encode(&submit_args.source_subnet_id)?)
+            .await?;
+        let merge = Decode!(&reply, Option<Merge>)
+            .map_err(|err| format!("failed to decode the reply of get_merge: {err}"))?
+            .ok_or_else(|| {
+                format!(
+                    "the subnet merging canister accepted the merge, but holds no merge of \
+                     subnet {}",
+                    args.subnets.source_subnet_id
+                )
+            })?;
+        info!(
+            logger,
+            "The subnet merging canister recorded the merge: {merge:#?}"
+        );
+        Ok(())
+    })
 }
 
 /// The calls to the subnet merging canister that uploading an artifact makes.
@@ -169,6 +294,11 @@ trait Staging {
 
 /// Uploads `bytes` as `artifact`, in chunks of `CHUNK_SIZE`, starting after
 /// the bytes of `artifact` staged already.
+///
+/// If bytes of the artifact are staged already, e.g. by an earlier upload that
+/// failed midway, only the rest of the artifact is uploaded. If the staged
+/// bytes are not a prefix of the artifact, the canister rejects the merge on
+/// submission (`clear_staged` discards all staged artifacts).
 async fn upload(
     canister: &impl Staging,
     artifact: Artifact,
@@ -216,52 +346,6 @@ async fn upload(
     }
     info!(logger, "{artifact:?} is staged");
     Ok(())
-}
-
-/// Submits the merge whose artifacts are staged to the subnet merging canister,
-/// and logs the merge that the canister then records.
-pub fn submit_merge(args: SubmitMergeCommandArgs, logger: &Logger) -> Result<(), String> {
-    let canister = CanisterClient::new(&args.canister)?;
-    let submit_args = SubmitMergeArgs {
-        source_subnet_id: args.source_subnet_id.get().0,
-        destination_subnet_id: args.destination_subnet_id.get().0,
-        merged_registry_version: args.merged_registry_version,
-        source_deletion_registry_version: args.source_deletion_registry_version,
-    };
-    info!(
-        logger,
-        "Submitting the merge of subnet {} into subnet {} (merged registry version {}, source \
-         deletion registry version {}) to the subnet merging canister {} as {}",
-        args.source_subnet_id,
-        args.destination_subnet_id,
-        args.merged_registry_version,
-        args.source_deletion_registry_version,
-        canister.canister_id,
-        canister.sender()?,
-    );
-
-    block_on(async {
-        canister
-            .update("submit_merge", encode(&submit_args)?)
-            .await?;
-        let reply = canister
-            .query("get_merge", encode(&submit_args.source_subnet_id)?)
-            .await?;
-        let merge = Decode!(&reply, Option<Merge>)
-            .map_err(|err| format!("failed to decode the reply of get_merge: {err}"))?
-            .ok_or_else(|| {
-                format!(
-                    "the subnet merging canister accepted the merge, but holds no merge of \
-                     subnet {}",
-                    args.source_subnet_id
-                )
-            })?;
-        info!(
-            logger,
-            "The subnet merging canister recorded the merge: {merge:#?}"
-        );
-        Ok(())
-    })
 }
 
 /// Reads the artifact from `file`, encoded as the canister takes it.

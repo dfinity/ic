@@ -1,7 +1,7 @@
 use clap::Parser;
 use ic_recovery::{NeuronArgs, RecoveryArgs, cli, util};
 use ic_subnet_merging::{
-    canister_commands::{self, SubmitMergeCommandArgs, UploadArtifactArgs},
+    canister_commands::{self, DownloadArtifactsArgs, UploadArtifactAndSubmitMergeArgs},
     subnet_merging::{SubnetMerging, SubnetMergingArgs},
 };
 use ic_types::ReplicaVersion;
@@ -50,14 +50,15 @@ struct MergeArgs {
 enum Subcommand {
     /// Perform Subnet Merging
     Merge(MergeArgs),
-    /// Upload an artifact of a merge, as the `merge` command leaves it in its
-    /// recovery directory, to the subnet merging canister. Run once per
-    /// artifact.
-    UploadArtifact(UploadArtifactArgs),
-    /// Submit a merge, whose artifacts are uploaded, to the subnet merging
-    /// canister, which records the merge if the artifacts and the registry
+    /// Download the artifacts of a merge, i.e. the CUPs the two subnets halted
+    /// at and the manifests of their states, from the recovery directory of the
+    /// `merge` command on a node to a local directory, over SSH.
+    DownloadArtifacts(DownloadArtifactsArgs),
+    /// Upload the artifacts of a merge, as the `merge` command leaves them in
+    /// its recovery directory, to the subnet merging canister and submit the
+    /// merge, which the canister records if the artifacts and the registry
     /// show that the destination subnet was recovered from the merged state.
-    SubmitMerge(SubmitMergeCommandArgs),
+    UploadArtifactAndSubmitMerge(UploadArtifactAndSubmitMergeArgs),
 }
 
 #[derive(Parser)]
@@ -136,11 +137,11 @@ fn main() {
             do_merge(merge_args, logger.clone());
             Ok(())
         }
-        Subcommand::UploadArtifact(upload_args) => {
-            canister_commands::upload_artifact(upload_args, &logger)
+        Subcommand::DownloadArtifacts(download_args) => {
+            canister_commands::download_artifacts(download_args, &logger)
         }
-        Subcommand::SubmitMerge(submit_args) => {
-            canister_commands::submit_merge(submit_args, &logger)
+        Subcommand::UploadArtifactAndSubmitMerge(upload_args) => {
+            canister_commands::upload_artifacts_and_submit_merge(upload_args, &logger)
         }
     };
     if let Err(err) = result {

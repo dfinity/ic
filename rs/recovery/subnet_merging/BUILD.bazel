@@ -54,7 +54,10 @@ rust_library(
 rust_binary(
     name = "subnet-merging-tool",
     srcs = ["src/main.rs"],
-    visibility = ["//rs:release-pkg"],
+    visibility = [
+        "//rs:release-pkg",
+        "//rs:system-tests-pkg",
+    ],
     deps = DEPENDENCIES + [
         # Keep sorted.
         ":subnet_merging",

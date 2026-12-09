@@ -214,3 +214,40 @@ fn uploads_only_the_given_artifact() {
     assert!(canister.staged(Artifact::SourceManifest) == bytes);
     assert_eq!(canister.staged(Artifact::SourceCup), staged_cup);
 }
+
+#[test]
+fn artifact_files_are_named_as_in_the_recovery_directory() {
+    let s = SubnetId::from(ic_base_types::PrincipalId::new_subnet_test_id(1));
+    let d = SubnetId::from(ic_base_types::PrincipalId::new_subnet_test_id(2));
+    let subnets = SubnetArgs {
+        source_subnet_id: s,
+        destination_subnet_id: d,
+    };
+
+    // `download_artifacts` relies on these being relative to the directory.
+    assert_eq!(
+        artifact_files(Path::new(""), &subnets),
+        [
+            (
+                Artifact::SourceCup,
+                PathBuf::from(format!("halting_cup_{s}.pb"))
+            ),
+            (
+                Artifact::SourceManifest,
+                PathBuf::from(format!("{s}.manifest"))
+            ),
+            (
+                Artifact::DestinationCup,
+                PathBuf::from(format!("halting_cup_{d}.pb"))
+            ),
+            (
+                Artifact::DestinationManifest,
+                PathBuf::from(format!("{d}.manifest"))
+            ),
+        ]
+    );
+    assert_eq!(
+        artifact_files(Path::new("/dir"), &subnets)[0].1,
+        PathBuf::from(format!("/dir/halting_cup_{s}.pb"))
+    );
+}

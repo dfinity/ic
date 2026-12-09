@@ -107,7 +107,7 @@ fn write_manifest(tmp: &Path, name: &str, contents: &str, manifest_path: &Path) 
 #[test]
 fn merged_state_hash_is_the_root_hash_of_the_expected_manifest() {
     let tmp = tempfile::tempdir().unwrap();
-    let layout = Layout::for_test(tmp.path().join("recovery"));
+    let layout = Layout::at(tmp.path().join("recovery"));
     std::fs::create_dir(tmp.path().join("recovery")).unwrap();
     let manifest = layout.merged_state_manifest_file();
     let expected_manifest = layout.expected_merged_state_manifest_file();
@@ -174,7 +174,7 @@ fn copy_of_merged_state_shares_no_files() {
     use std::os::unix::fs::MetadataExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let layout = Layout::for_test(tmp.path().to_path_buf());
+    let layout = Layout::at(tmp.path().to_path_buf());
     let downloaded = layout.checkpoint_dir(TargetSubnet::Destination, Height::new(100));
     let merged = layout.merged_checkpoint_dir(Height::new(101));
     std::fs::create_dir_all(&downloaded).unwrap();

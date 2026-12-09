@@ -111,8 +111,7 @@ impl Layout {
     }
 
     /// A layout rooted at `root`, none of whose directories are created.
-    #[cfg(test)]
-    pub(crate) fn for_test(root: PathBuf) -> Self {
+    pub(crate) fn at(root: PathBuf) -> Self {
         Self { root }
     }
 
