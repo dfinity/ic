@@ -7,7 +7,7 @@
 //!    Note:
 //!      - Each peer that advertised this state gets a fixed number of download slots, refilled
 //!        as soon as one of its downloads finishes. Faster peers thus serve more chunks.
-//!      - Failed downloads are retried first, from another peer if possible.
+//!      - The most recently failed download is retried first, from another peer if possible.
 //!  - Add downloaded chunk to state.
 //!  - Repeat until state sync reports completed or we hit the state sync timeout or
 //!    this object is dropped.
