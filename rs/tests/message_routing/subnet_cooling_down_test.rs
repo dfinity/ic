@@ -22,9 +22,9 @@ deletes the cooling down subnet. The cooling down subnet also holds calls
 waiting for responses that never arrive: they are not drained, but make it
 possible to assert that a subnet merge populates the ingress history properly.
 Finally, the cooling down subnet is in the middle of executing ingress
-messages when it starts cooling down: these executions are aborted at the
-checkpoint the subnet halts at, and the subnet it is merged into has to finish
-them.
+messages when it starts cooling down: it holds these executions as paused or
+aborted ones (the checkpoint it halts at aborts the former), and the subnet it
+is merged into has to finish them.
 
 The subnet that is cooled down, i.e. the one that is merged away, is
 called `S`, and the Application subnet the tool is told to merge `S` into is
@@ -116,11 +116,11 @@ Runbook::
    via queries to `D` and `O`. The counters of `USD` and `USO` cannot be read,
    as `S` rejects query calls. Then stop recording the rejects of the update
    calls of step 8, and check that `S` reports the ingress message of each of
-   them as either `processing`, i.e. its execution is paused and is aborted at
-   the checkpoint `S` halts at, or unknown, but only if a reject of it for
-   exceeding the instruction limit was recorded, i.e. `S` finished it and the
-   status was pruned (merge readiness allows no other status); and that at
-   least one of them is `processing`. These statuses no longer change, as a
+   them as either `processing`, i.e. its execution is paused or aborted (the
+   checkpoint `S` halts at aborts the paused ones), or unknown, but only if a
+   reject of it for exceeding the instruction limit was recorded, i.e. `S`
+   finished it and the status was pruned (merge readiness allows no other
+   status); and that at least one of them is `processing`. These statuses no longer change, as a
    cooling down subnet executes no canister messages.
 12. The following steps of the tool are executed: `HaltSourceSubnetAtCupHeight`
    and `HaltDestinationSubnetAtCupHeight`, which set the `halt_at_cup_height`
@@ -401,9 +401,11 @@ const LOOPS_RESUMED_TIMEOUT: Duration = Duration::from_secs(180);
 /// Timeout for `D` to finish one of the executions of step 8 that `S` aborted
 /// (step 25). By the time it is waited for, `D` executes again (the call loops
 /// of `UDS` and `UOS` advance). An aborted execution starts over from the
-/// beginning, and the scheduler keeps one long execution going until it
-/// finishes, i.e. for about 20 rounds (`burn_instructions()`, 40B, at 2B
-/// instructions per round); the rest is slack.
+/// beginning, and the scheduler runs the long executions with the most executed
+/// rounds first (up to `scheduler_cores` of them at once), so it keeps the one
+/// furthest along going until it finishes, i.e. for about 20 rounds
+/// (`burn_instructions()`, 40B, at 2B instructions per round); the rest is
+/// slack.
 const ABORTED_EXECUTION_FINISHED_TIMEOUT: Duration = Duration::from_millis(120 * ROUND_MILLIS);
 
 /// How long the loops of `UDS` and `UOS` are observed to be stalled (step 11).
@@ -869,7 +871,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
                 // The task is cancelled, so this only waits for it to stop.
                 let _ = runtime.block_on(&mut rejects_recorder);
                 let seen_rejects = seen_rejects.lock().unwrap().clone();
-                aborted_messages = runtime.block_on(check_executions_paused(
+                aborted_messages = runtime.block_on(check_executions_in_progress(
                     context,
                     &burn_messages,
                     &seen_rejects,
@@ -1596,28 +1598,30 @@ async fn check_loops_resumed(context: &Context<'_>, stalled_iterations: &[u64]) 
 /// exceeding the instruction limit; and that at least one of them is
 /// `processing`.
 ///
-/// `S` executes no canister messages while cooling down, so the executions of
-/// the `processing` ones stay paused until the checkpoint `S` halts at aborts
-/// them. Unknown ones were finished by `S`, their statuses pruned, as merge
-/// readiness requires. The status of a finished call is only pruned
-/// `MAX_INGRESS_TTL` after it finishes, so its reject has been seen by then.
+/// The executions of the `processing` ones are paused or aborted: at the end
+/// of every round, the scheduler aborts the paused executions beyond
+/// `max_paused_executions`, and the checkpoint `S` halts at aborts the paused
+/// ones, as `S` executes no canister messages while cooling down. Unknown
+/// ones were finished by `S`, their statuses pruned, as merge readiness
+/// requires. The status of a finished call is only pruned `MAX_INGRESS_TTL`
+/// after it finishes, so its reject has been seen by then.
 ///
 /// Returns the IDs of the `processing` ones, i.e. of the ingress messages of
 /// the executions that `S` aborts.
-async fn check_executions_paused(
+async fn check_executions_in_progress(
     context: &Context<'_>,
     burn_messages: &[IngressMessage],
     seen_rejects: &BTreeMap<RequestId, RejectResponse>,
 ) -> BTreeSet<RequestId> {
     let logger = &context.logger;
-    let mut paused = BTreeSet::new();
+    let mut in_progress = BTreeSet::new();
     for message in burn_messages {
         let status = request_status(context.s_agent, message.receiver, &message.message_id)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         match status {
             RequestStatusResponse::Processing => {
-                paused.insert(message.message_id);
+                in_progress.insert(message.message_id);
             }
             RequestStatusResponse::Unknown => match seen_rejects.get(&message.message_id) {
                 Some(reject) if is_instruction_limit_reject(reject) => {}
@@ -1639,16 +1643,16 @@ async fn check_executions_paused(
         }
     }
     assert!(
-        !paused.is_empty(),
+        !in_progress.is_empty(),
         "S finished all executions of the U12_i before cooling down, so it aborts none of them"
     );
     info!(
         logger,
         "Step 11 done: the call loops of UDS and UOS are stalled, and S reports {} of the \
          {BURN_MESSAGES} ingress messages of the U12_i as processing and the others as unknown",
-        paused.len()
+        in_progress.len()
     );
-    paused
+    in_progress
 }
 
 /// Step 25, after `check_loops_resumed`: wait until `D` finishes one of the
@@ -1804,11 +1808,12 @@ async fn start_burn_messages(
     }
 
     // Each call is waited for to have been `processing` rather than for all of
-    // them to be `processing` at the same time: the scheduler keeps one long
-    // execution going until it finishes, which may be before the last call
-    // starts executing. A call that has finished has been `processing`, as it
-    // pauses before reaching the instruction limit, but it may finish between
-    // two status reads, so its final status is accepted too.
+    // them to be `processing` at the same time: the scheduler runs the long
+    // executions with the most executed rounds first, so it may finish some of
+    // them before the last call starts executing. A call that has finished
+    // has been `processing`, as it pauses before reaching the instruction
+    // limit, but it may finish between two status reads, so its final status
+    // is accepted too.
     let seen_processing = RefCell::new(BTreeSet::new());
     retry_with_msg_async!(
         "waiting until the update calls on the U12_i have all been processing",
