@@ -3844,7 +3844,7 @@ fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
         && let Ok(level) = rust_log.parse::<slog::Level>()
     {
         assert!(
-            level.is_at_least(slog::Level::Debug),
+            slog::Level::Debug.is_at_least(level),
             "This test requires the environment variable `RUST_LOG` to be unset or to be at least as verbose as `debug`; got `{rust_log}`."
         );
     }
