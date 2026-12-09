@@ -411,7 +411,7 @@ fn includes_checkpoint(data_includes: &[PathBuf]) -> bool {
         .any(|path| path.starts_with(&checkpoints))
 }
 
-/// Removes the persisted manifests (see `Recovery::is_optional_state_include`)
+/// Removes the persisted manifests (see `Recovery::is_manifest_path`)
 /// that an earlier download or copy of the state left under `data_dir`: only
 /// those that the node has are transferred again, and a stale one would be
 /// used.
@@ -770,8 +770,7 @@ impl UploadStateAndRestartStep {
                 Recovery::get_state_includes_with_given_checkpoint(max_checkpoint)
                     .into_iter()
                     .partition(|path| {
-                        !Recovery::is_optional_state_include(path)
-                            || self.data_src.join(path).exists()
+                        !Recovery::is_manifest_path(path) || self.data_src.join(path).exists()
                     });
             if !absent.is_empty() {
                 info!(

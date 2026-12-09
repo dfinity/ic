@@ -387,7 +387,7 @@ impl StopReplicaAtHaltingCheckpointStep {
                     &StateLayout::checkpoint_name(height),
                 )
                 .into_iter()
-                .filter(|path| Recovery::is_optional_state_include(path))
+                .filter(|path| Recovery::is_manifest_path(path))
                 {
                     let remote = ic_state.join(&path);
                     if !self.node.path_exists(&remote)? {

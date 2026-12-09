@@ -38,19 +38,27 @@ pub fn compute_manifest(path: &Path) -> Result<String, String> {
 /// it like [compute_manifest] does. Fails if there is none (see
 /// [has_persisted_manifest]).
 pub fn persisted_manifest(state_root: &Path, height: Height) -> Result<String, String> {
-    let manifest = find_persisted_manifest(state_root, height)?.ok_or_else(|| {
+    let (manifest, path) = find_persisted_manifest(state_root, height)?;
+    let manifest = manifest.ok_or_else(|| {
         format!(
-            "The state at {} holds no persisted manifest of the checkpoint at height {}",
+            "The state at {} holds no persisted manifest of the checkpoint at height {}: {} {}",
             state_root.display(),
-            height
+            height,
+            path.display(),
+            if path.exists() {
+                "has none for that height"
+            } else {
+                "is missing"
+            }
         )
     })?;
     let manifest = Manifest::try_from(manifest).map_err(|e| {
         format!(
             "Failed to decode the persisted manifest of the checkpoint at height {} of the state \
-             at {}: {}",
+             at {} (from {}): {}",
             height,
             state_root.display(),
+            path.display(),
             e
         )
     })?;
@@ -67,24 +75,24 @@ pub fn persisted_manifest(state_root: &Path, height: Height) -> Result<String, S
 /// the checkpoint is verified, so a verified checkpoint may have no persisted
 /// manifest yet.
 pub fn has_persisted_manifest(state_root: &Path, height: Height) -> Result<bool, String> {
-    Ok(find_persisted_manifest(state_root, height)?.is_some())
+    Ok(find_persisted_manifest(state_root, height)?.0.is_some())
 }
 
 /// Returns the manifest persisted for the checkpoint at `height` of the state at
-/// `state_root`, if any (see [has_persisted_manifest]).
+/// `state_root`, if any (see [has_persisted_manifest]), and the file it was
+/// looked up in.
 fn find_persisted_manifest(
     state_root: &Path,
     height: Height,
-) -> Result<Option<pb_sync::Manifest>, String> {
+) -> Result<(Option<pb_sync::Manifest>, PathBuf), String> {
     let layout = StateLayout::new_no_init(
         no_op_logger(),
         state_root.to_path_buf(),
         &MetricsRegistry::new(),
     );
-    Ok(
-        read_proto::<pb::StateMetadata>(&layout.manifest_file(height))?
-            .and_then(|metadata| metadata.manifest),
-    )
+    let path = layout.manifest_file(height);
+    let manifest = read_proto::<pb::StateMetadata>(&path)?.and_then(|metadata| metadata.manifest);
+    Ok((manifest, path))
 }
 
 /// Decodes the protobuf message in the file at `path`, or returns `None` if
@@ -129,6 +137,11 @@ mod tests {
 
         let err = persisted_manifest(state_layout.raw_path(), Height::new(2)).unwrap_err();
         assert!(err.contains("holds no persisted manifest"), "{err}");
+        let missing = state_layout.manifest_file(Height::new(2));
+        assert!(
+            err.contains(&format!("{} is missing", missing.display())),
+            "{err}"
+        );
     }
 
     #[test]

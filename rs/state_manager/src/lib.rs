@@ -302,6 +302,8 @@ pub struct StateManagerMetrics {
     unfiltered_checkpoint_heights_count: IntGauge,
     state_sync_metrics: StateSyncMetrics,
     state_size: IntGauge,
+    /// Size of the last persisted manifest file (see `persist_manifest`).
+    manifest_file_size: IntGauge,
     hot_canisters_count: Histogram,
     checkpoint_metrics: CheckpointMetrics,
     manifest_metrics: ManifestMetrics,
@@ -579,6 +581,11 @@ impl StateManagerMetrics {
             "Total size of the state on disk in bytes.",
         );
 
+        let manifest_file_size = metrics_registry.int_gauge(
+            "state_manager_manifest_file_size_bytes",
+            "Size of the last persisted manifest file in bytes.",
+        );
+
         let hot_canisters_count = metrics_registry.histogram(
             "state_manager_hot_canisters_count",
             "Number of canisters in the hot pool before repartitioning.",
@@ -678,6 +685,7 @@ impl StateManagerMetrics {
             unfiltered_checkpoint_heights_count,
             state_sync_metrics: StateSyncMetrics::new(metrics_registry),
             state_size,
+            manifest_file_size,
             hot_canisters_count,
             checkpoint_metrics: CheckpointMetrics::new(metrics_registry, log),
             manifest_metrics: ManifestMetrics::new(metrics_registry),
@@ -1436,25 +1444,29 @@ fn persist_manifest(
         .start_timer();
     let path = state_layout.manifest_file(height);
     let tmp = state_layout.tmp().join(format!("tmp_manifest_{height}.pb"));
+    let bytes = pb::StateMetadata {
+        manifest: Some(manifest.clone().into()),
+    }
+    .encode_to_vec();
     let result = ic_sys::fs::write_atomically_using_tmp_file(&path, &tmp, Clobber::Yes, |w| {
-        let proto = pb::StateMetadata {
-            manifest: Some(manifest.clone().into()),
-        };
-        w.write_all(&proto.encode_to_vec())
+        w.write_all(&bytes)
     });
-    if let Err(err) = result {
-        error!(
-            log,
-            "{}: Failed to persist the manifest of checkpoint @{} to {}: {}",
-            CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED,
-            height,
-            path.display(),
-            err
-        );
-        metrics
-            .checkpoint_metrics
-            .checkpoint_manifest_not_persisted
-            .inc();
+    match result {
+        Ok(()) => metrics.manifest_file_size.set(bytes.len() as i64),
+        Err(err) => {
+            error!(
+                log,
+                "{}: Failed to persist the manifest of checkpoint @{} to {}: {}",
+                CRITICAL_ERROR_CHECKPOINT_MANIFEST_NOT_PERSISTED,
+                height,
+                path.display(),
+                err
+            );
+            metrics
+                .checkpoint_metrics
+                .checkpoint_manifest_not_persisted
+                .inc();
+        }
     }
 }
 
@@ -3824,6 +3836,9 @@ impl StateManager for StateManagerImpl {
     }
 
     fn report_diverged_checkpoint(&self, height: Height) {
+        // Held until the panic below, so that no other thread updates the shared state for
+        // the heights being removed: e.g. registers a checkpoint, or reads a manifest to
+        // persist (see `release_lock_and_persist_manifest`).
         let _states = self.states.write();
         // Unverified checkpoints should also be considered when removing checkpoints higher than the diverged height.
         let heights = self
