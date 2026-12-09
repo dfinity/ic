@@ -4987,8 +4987,8 @@ impl Operation for Query {
                     self.0.canister_id,
                     self.0.method.clone(),
                     self.0.payload.clone(),
-                    // Only verify the subnet public key matches the delegation and serve canister
-                    // ranges like the legacy `/api/v2` endpoint does.
+                    // Only verify the subnet public key matches the delegation and serve the latter
+                    // with flat canister ranges.
                     delegation_reader
                         .snapshot(CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat)),
                     self.0.sender_info.clone(),
