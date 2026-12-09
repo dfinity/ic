@@ -816,6 +816,23 @@ impl PocketIc {
         runtime.block_on(async { self.pocket_ic.auto_progress().await })
     }
 
+    /// Configures the IC to make progress automatically (see `PocketIc::auto_progress`)
+    /// with an additional artificial delay between subsequent rounds
+    /// (the actual delay between subsequent rounds is at least 100ms).
+    /// Only returns after the certified time of the IC
+    /// has been updated for the first time.
+    /// Returns the URL at which `/api` requests
+    /// for this instance can be made.
+    #[instrument(skip(self), fields(instance_id=self.pocket_ic.instance_id))]
+    pub fn auto_progress_with_artificial_delay(&self, artificial_delay: Duration) -> Url {
+        let runtime = self.runtime.clone();
+        runtime.block_on(async {
+            self.pocket_ic
+                .auto_progress_with_artificial_delay(artificial_delay)
+                .await
+        })
+    }
+
     /// Returns whether automatic progress is enabled on the PocketIC instance.
     #[instrument(skip(self), fields(instance_id=self.pocket_ic.instance_id))]
     pub fn auto_progress_enabled(&self) -> bool {

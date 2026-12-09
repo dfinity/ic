@@ -2057,6 +2057,12 @@ impl StateMachine {
         self.execute_payload(payload);
         self.local_query_execution_stats
             .set_epoch_from_height(self.state_manager.latest_state_height());
+
+        // Certify the state resulting from the round so that its outcome
+        // (e.g., the status of ingress messages processed in the round)
+        // is available to synchronous update calls (`/api/v4/.../call`)
+        // without waiting for another round.
+        self.certify_latest_state();
     }
 
     /// Reload registry derived from a *shared* registry data provider

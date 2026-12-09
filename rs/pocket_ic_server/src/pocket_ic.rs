@@ -4392,12 +4392,6 @@ impl Operation for Tick {
                 Some(metrics) => state_machine.execute_round_with_blockmaker_metrics(metrics),
                 None => state_machine.execute_round(),
             }
-
-            // Certify the state resulting from the round so that its outcome
-            // (e.g., the status of update calls processed in the round)
-            // is available to synchronous update calls (`/api/v4/.../call`)
-            // without waiting for another round.
-            state_machine.certify_latest_state();
         }
 
         OpOut::NoOutput

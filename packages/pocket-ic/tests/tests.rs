@@ -3834,9 +3834,21 @@ fn call_v2_and_read_state_request_status() {
 }
 
 /// Submits a synchronous update call via `/api/v4/canister/.../call` to a PocketIC instance
-/// that is not live and executes a single round: that single round suffices for the call to complete.
-#[test]
-fn call_v4_with_tick() {
+/// that is not live and then executes a single round using the provided closure:
+/// that single round suffices for the call to complete.
+fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
+    // The replica logger gives the environment variable `RUST_LOG` (inherited by the PocketIC server)
+    // precedence over the instance's log level: a log level coarser than debug would suppress
+    // the debug log this test waits for.
+    if let Ok(rust_log) = std::env::var("RUST_LOG")
+        && let Ok(level) = rust_log.parse::<slog::Level>()
+    {
+        assert!(
+            level.is_at_least(slog::Level::Debug),
+            "This test requires the environment variable `RUST_LOG` to be unset or to be at least as verbose as `debug`; got `{rust_log}`."
+        );
+    }
+
     // The replica logs are part of the PocketIC server's logs and thus this test starts
     // a dedicated PocketIC server whose logs are redirected to a file the test can read.
     let server_log_file = NamedTempFile::new().unwrap();
@@ -3890,8 +3902,8 @@ fn call_v4_with_tick() {
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        // execute a round on the PocketIC instance to process that update call
-        pic.tick();
+        // execute a single round on the PocketIC instance to process that update call
+        execute_single_round(&pic);
 
         handle.join().unwrap()
     });
@@ -3910,9 +3922,27 @@ fn call_v4_with_tick() {
         hex::encode(msg_id)
     )));
 
-    drop(pic);
+    // kill the server before dropping the PocketIC instance:
+    // deleting an instance in live mode would wait for the artificial delay to elapse
     server.kill().unwrap();
     server.wait().unwrap();
+    drop(pic);
+}
+
+#[test]
+fn call_v4_with_tick() {
+    call_v4_with_single_round(|pic| pic.tick());
+}
+
+#[test]
+fn call_v4_with_auto_progress() {
+    call_v4_with_single_round(|pic| {
+        // Auto progress executes a round immediately and then waits for the artificial delay
+        // before executing the next round: with an artificial delay of a minute,
+        // effectively only a single round is executed (the update call completes
+        // or times out after 10 seconds).
+        pic.auto_progress_with_artificial_delay(Duration::from_secs(60));
+    });
 }
 
 fn read_state_request_status(

@@ -390,10 +390,29 @@ impl PocketIc {
     /// for this instance can be made.
     #[instrument(skip(self), fields(instance_id=self.instance_id))]
     pub async fn auto_progress(&self) -> Url {
-        let endpoint = "auto_progress";
-        let auto_progress_config = AutoProgressConfig {
+        self.auto_progress_with_config(AutoProgressConfig {
             artificial_delay_ms: None,
-        };
+        })
+        .await
+    }
+
+    /// Configures the IC to make progress automatically (see `PocketIc::auto_progress`)
+    /// with an additional artificial delay between subsequent rounds
+    /// (the actual delay between subsequent rounds is at least 100ms).
+    /// Only returns after the certified time of the IC
+    /// has been updated for the first time.
+    /// Returns the URL at which `/api` requests
+    /// for this instance can be made.
+    #[instrument(skip(self), fields(instance_id=self.instance_id))]
+    pub async fn auto_progress_with_artificial_delay(&self, artificial_delay: Duration) -> Url {
+        self.auto_progress_with_config(AutoProgressConfig {
+            artificial_delay_ms: Some(artificial_delay.as_millis().try_into().unwrap()),
+        })
+        .await
+    }
+
+    async fn auto_progress_with_config(&self, auto_progress_config: AutoProgressConfig) -> Url {
+        let endpoint = "auto_progress";
         self.post::<(), _>(endpoint, auto_progress_config).await;
         self.instance_url()
     }
