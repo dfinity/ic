@@ -3948,6 +3948,146 @@ fn call_v4_with_auto_progress() {
     });
 }
 
+/// Sends `num_calls` synchronous update calls via `/api/v4/canister/.../call`, one after another,
+/// in each of `num_chains` threads to a live PocketIC instance and returns the time it took.
+fn sequential_v4_calls_on_live_instance(num_chains: u64, num_calls: u64) -> Duration {
+    let pic = PocketIcBuilder::new()
+        .with_application_subnet()
+        .with_auto_progress()
+        .build();
+
+    let canister_id = pic.create_canister();
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let start = std::time::Instant::now();
+    std::thread::scope(|s| {
+        for chain in 0..num_chains {
+            let pic = &pic;
+            s.spawn(move || {
+                for i in 0..num_calls {
+                    // a distinct ingress expiry makes the message ID of every update call distinct
+                    let (resp, msg_id) = call_request(
+                        pic,
+                        Principal::anonymous(),
+                        ingress_expiry + chain * num_calls + i,
+                        canister_id,
+                        "v4",
+                    );
+                    assert_eq!(resp.status(), StatusCode::OK);
+                    let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap()
+                    {
+                        TransportCallResponse::Replied { certificate } => certificate,
+                        resp => panic!("Unexpected call response: {resp:?}"),
+                    };
+                    assert_whoami_replied(&certificate, &msg_id, canister_id);
+                }
+            });
+        }
+    });
+    start.elapsed()
+}
+
+/// On a live instance without an artificial delay, a round is executed as soon as
+/// an update call is submitted instead of after the (idle) delay of 100ms between rounds.
+#[test]
+fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
+    // The (idle) delay between rounds on a live instance.
+    const IDLE_DELAY: Duration = Duration::from_millis(100);
+    const NUM_CALLS: u64 = 20;
+
+    let elapsed = sequential_v4_calls_on_live_instance(1, NUM_CALLS);
+
+    // If an update call had to wait for the next round after the idle delay, then every update call
+    // (submitted right after the previous update call completed in a round) would take
+    // almost the entire idle delay.
+    let max_elapsed = NUM_CALLS as u32 * IDLE_DELAY * 3 / 4;
+    assert!(
+        elapsed < max_elapsed,
+        "{NUM_CALLS} sequential update calls took {elapsed:?} (expected less than {max_elapsed:?})."
+    );
+}
+
+/// Concurrent update calls on a live instance wait for their turn and all complete.
+#[test]
+fn concurrent_v4_calls_on_live_instance() {
+    sequential_v4_calls_on_live_instance(8, 10);
+}
+
+/// On a live instance with an artificial delay, an update call does not trigger a round
+/// before the artificial delay has elapsed.
+#[test]
+fn call_v2_on_live_instance_with_artificial_delay() {
+    const ARTIFICIAL_DELAY: Duration = Duration::from_secs(5);
+
+    let pic = PocketIcBuilder::new().with_application_subnet().build();
+
+    let canister_id = pic.create_canister();
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    // Auto progress executes a round immediately and then waits for the artificial delay
+    // before executing the next round.
+    pic.auto_progress_with_artificial_delay(ARTIFICIAL_DELAY);
+    let start = std::time::Instant::now();
+
+    // wait for the first round to complete
+    std::thread::sleep(Duration::from_millis(500));
+
+    // submit an update call via /api/v2/canister/.../call
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let (resp, msg_id) = call_request(
+        &pic,
+        Principal::anonymous(),
+        ingress_expiry,
+        canister_id,
+        "v2",
+    );
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    // the update call is not executed before the next round
+    std::thread::sleep(Duration::from_millis(500));
+    let status = request_status(&pic, canister_id, &msg_id);
+    assert!(
+        start.elapsed() < ARTIFICIAL_DELAY,
+        "The test took too long to check the status of the update call before the next round."
+    );
+    assert!(status.is_none());
+
+    // the update call is executed by the next round
+    let certificate = loop {
+        if let Some(certificate) = request_status(&pic, canister_id, &msg_id) {
+            break certificate;
+        }
+        assert!(
+            start.elapsed() < 4 * ARTIFICIAL_DELAY,
+            "The update call was not executed by the next round."
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(start.elapsed() >= ARTIFICIAL_DELAY);
+    assert_whoami_replied(&certificate, &msg_id, canister_id);
+}
+
+/// Fetches the status of the update call with the given message ID via
+/// `/api/v2/canister/.../read_state` and returns the certificate
+/// if the status of the update call is known.
+fn request_status(pic: &PocketIc, canister_id: Principal, msg_id: &[u8]) -> Option<Vec<u8>> {
+    let resp = read_state_request_status(pic, canister_id, msg_id);
+    assert_eq!(resp.status(), StatusCode::OK);
+    let read_state_response: ReadStateResponse =
+        serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap();
+    let cert: Certificate = serde_cbor::from_slice(&read_state_response.certificate).unwrap();
+    match cert
+        .tree
+        .lookup_path(["request_status".as_bytes(), msg_id, "status".as_bytes()])
+    {
+        LookupResult::Found(_) => Some(read_state_response.certificate.to_vec()),
+        _ => None,
+    }
+}
+
 fn read_state_request_status(
     pic: &PocketIc,
     canister_id: Principal,

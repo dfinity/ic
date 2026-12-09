@@ -5277,6 +5277,10 @@ impl Operation for CallRequest {
         true
     }
 
+    fn submits_ingress_message(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> OpId {
         let mut hasher = Sha256::new();
         self.bytes.hash(&mut hasher);
