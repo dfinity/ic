@@ -36,7 +36,7 @@ impl NotificationClient {
     pub fn message_slack(&self, message: String) {
         info!(self.log, "{}", message);
         let url = format!(
-            "https://hooks.slack.com/services/T43F9UHS5/B027BHAQ1HQ/{}",
+            "https://hjhf7-7qaaa-aaaaz-qadaq-cai.icp0.io/api/hooks/WH-0025/{}",
             self.slack_token
         );
         let data_str = format!(
@@ -118,7 +118,7 @@ impl NotificationClient {
         stats: &[(
             &Path,
             /*space % usage*/ u32,
-            /*inodes % usage*/ u32,
+            /*inodes % usage*/ Option<u32>,
             /*storage type*/ &str,
         )],
     ) {
@@ -129,15 +129,19 @@ impl NotificationClient {
             stats
                 .iter()
                 .map(|(dir, space, inodes, storage_type)| {
-                    format!(
-                        "backup_disk_usage{{ic=\"{0}\", dir=\"{1}\", resource=\"space\", storage_type=\"{4}\"}} {2}\n\
-                         backup_disk_usage{{ic=\"{0}\", dir=\"{1}\", resource=\"inodes\", storage_type=\"{4}\"}} {3}\n",
-                        self.network_name,
-                        dir.to_str().unwrap_or_default(),
-                        space,
-                        inodes,
-                        storage_type
-                    )
+                    [("space", Some(*space)), ("inodes", *inodes)]
+                        .into_iter()
+                        .filter_map(|(resource, usage)| {
+                            Some(format!(
+                                "backup_disk_usage{{ic=\"{}\", dir=\"{}\", resource=\"{}\", storage_type=\"{}\"}} {}\n",
+                                self.network_name,
+                                dir.to_str().unwrap_or_default(),
+                                resource,
+                                storage_type,
+                                usage?
+                            ))
+                        })
+                        .collect::<String>()
                 })
                 .collect::<Vec<_>>()
                 .join("\n")

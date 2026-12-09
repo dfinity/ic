@@ -228,8 +228,6 @@ system_test_nns(
         "@crate_index//:anyhow",
         "@crate_index//:ic-vetkeys",
         "@crate_index//:prost",
-        "@crate_index//:rand",
-        "@crate_index//:rand_chacha",
         "@crate_index//:slog",
         "@crate_index//:tempfile",
         "@crate_index//:tokio",
@@ -283,6 +281,7 @@ system_test_nns(
         "//rs/nns/governance/api",
         "//rs/nns/test_utils",
         "//rs/registry/canister",
+        "//rs/registry/helpers",
         "//rs/registry/routing_table",
         "//rs/registry/subnet_type",
         "//rs/rust_canisters/canister_test",
@@ -357,6 +356,7 @@ system_test(
     runtime_deps = UNIVERSAL_CANISTER_RUNTIME_DEPS,
     deps = [
         # Keep sorted.
+        "//packages/ic-secp256k1",
         "//rs/crypto/test_utils/reproducible_rng",
         "//rs/registry/subnet_type",
         "//rs/tests/driver:ic-system-test-driver",
@@ -364,7 +364,6 @@ system_test(
         "//rs/universal_canister/lib",
         "@crate_index//:anyhow",
         "@crate_index//:ic-agent",
-        "@crate_index//:k256",
         "@crate_index//:rand",
         "@crate_index//:reqwest",
         "@crate_index//:serde_cbor",

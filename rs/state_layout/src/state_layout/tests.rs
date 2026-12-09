@@ -44,7 +44,6 @@ fn default_canister_state_bits() -> CanisterStateBits {
         executed: 0,
         interrupted_during_execution: 0,
         certified_data: vec![],
-        consumed_cycles: NominalCycles::zero(),
         consumed_cycles_monotonic: NominalCycles::zero(),
         stable_memory_size: NumWasmPages::from(0),
         heap_delta_debit: NumBytes::from(0),
@@ -54,7 +53,6 @@ fn default_canister_state_bits() -> CanisterStateBits {
         global_timer_nanos: None,
         canister_version: 0,
         canister_creation_timestamp_nanos: None,
-        consumed_cycles_by_use_cases: BTreeMap::new(),
         consumed_cycles_by_use_cases_monotonic: BTreeMap::new(),
         canister_history: CanisterHistory::default(),
         wasm_chunk_store_metadata: WasmChunkStoreMetadata::default(),
@@ -139,7 +137,6 @@ fn test_encode_decode_non_empty_controllers() {
 #[test]
 fn test_encode_decode_consumed_cycles_monotonic() {
     let canister_state_bits = CanisterStateBits {
-        consumed_cycles: NominalCycles::new(1000),
         consumed_cycles_monotonic: NominalCycles::new(900),
         ..default_canister_state_bits()
     };
@@ -147,7 +144,6 @@ fn test_encode_decode_consumed_cycles_monotonic() {
     let pb_bits = pb_canister_state_bits::CanisterStateBits::from(canister_state_bits);
     let decoded = CanisterStateBits::try_from(pb_bits.clone()).unwrap();
 
-    assert_eq!(decoded.consumed_cycles, NominalCycles::new(1000));
     assert_eq!(decoded.consumed_cycles_monotonic, NominalCycles::new(900));
 
     // The field is absent in checkpoints written before it was introduced; it
@@ -156,7 +152,6 @@ fn test_encode_decode_consumed_cycles_monotonic() {
     pb_bits.consumed_cycles_monotonic = None;
     let decoded = CanisterStateBits::try_from(pb_bits).unwrap();
 
-    assert_eq!(decoded.consumed_cycles, NominalCycles::new(1000));
     assert_eq!(decoded.consumed_cycles_monotonic, NominalCycles::zero());
 }
 
@@ -198,19 +193,27 @@ fn test_encode_decode_non_empty_history() {
         222,
         2,
         CanisterChangeOrigin::from_canister(canister_test_id(123).get(), Some(777)),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Install, [0; 32]),
+        CanisterChangeDetails::code_deployment(CanisterInstallMode::Install, [0; 32], None),
     ));
     canister_history.add_canister_change(CanisterChange::new(
         222,
         3,
         CanisterChangeOrigin::from_canister(canister_test_id(123).get(), Some(888)),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Upgrade, [1; 32]),
+        CanisterChangeDetails::code_deployment(
+            CanisterInstallMode::Upgrade,
+            [1; 32],
+            Some([3; 32]),
+        ),
     ));
     canister_history.add_canister_change(CanisterChange::new(
         222,
         4,
         CanisterChangeOrigin::from_canister(canister_test_id(123).get(), Some(999)),
-        CanisterChangeDetails::code_deployment(CanisterInstallMode::Reinstall, [2; 32]),
+        CanisterChangeDetails::code_deployment(
+            CanisterInstallMode::Reinstall,
+            [2; 32],
+            Some([4; 32]),
+        ),
     ));
     canister_history.add_canister_change(CanisterChange::new(
         333,
@@ -367,7 +370,7 @@ fn test_decode_connection_metrics_without_canister_id_fails() {
     pb_bits
         .connection_metrics
         .push(pb_canister_state_bits::CanisterToCanisterMetrics {
-            receiver_canister_id: None,
+            sender_canister_id: None,
             timestamp_nanos: 1_000,
             count: 7,
         });
@@ -581,6 +584,44 @@ fn checkpoints_files_are_removed_after_flushing_removal_channel() {
         assert!(
             state_layout.fs_tmp().read_dir().unwrap().next().is_none(),
             "fs_tmp directory is not empty"
+        );
+    });
+}
+
+#[test]
+fn moving_or_removing_a_checkpoint_removes_its_manifest_file() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout =
+            StateLayout::try_new(log, tempdir.path().to_path_buf(), &metrics_registry).unwrap();
+        let scratchpad_dir = tmpdir("scratchpad");
+        for h in (1..=4).map(Height::new) {
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                scratchpad_dir.path().join(h.get().to_string()),
+                h,
+            )
+            .unwrap();
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, h)
+                .unwrap()
+                .as_readonly()
+                .finalize_and_remove_unverified_marker(None)
+                .unwrap();
+            std::fs::write(state_layout.manifest_file(h), b"manifest").unwrap();
+        }
+
+        state_layout.archive_checkpoint(Height::new(1)).unwrap();
+        state_layout
+            .mark_checkpoint_diverged(Height::new(2))
+            .unwrap();
+        state_layout
+            .force_remove_checkpoint(Height::new(3))
+            .unwrap();
+
+        assert_eq!(
+            state_layout.manifest_heights().unwrap(),
+            vec![Height::new(4)]
         );
     });
 }

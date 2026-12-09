@@ -8,7 +8,7 @@ use ic_recovery::{
 };
 use ic_registry_routing_table::CanisterIdRange;
 use ic_registry_subnet_type::SubnetType;
-use ic_types::Time;
+use ic_types::{Height, Time};
 
 use std::{fs::File, path::Path};
 
@@ -19,6 +19,30 @@ pub fn compute_manifest(dir: &Path, output_path: &Path) -> RecoveryResult<()> {
             RecoveryError::StateToolError(format!("Failed to compute the state manifest: {err}"))
         })
         .and_then(|manifest| write_file(output_path, manifest))
+}
+
+/// Reads the manifest that the state manager persisted for the checkpoint at
+/// `height` of the state at `state_root` (an `ic_state` directory), and writes
+/// it to `output_path` in the format of [compute_manifest].
+pub fn read_persisted_manifest(
+    state_root: &Path,
+    height: Height,
+    output_path: &Path,
+) -> RecoveryResult<()> {
+    ic_state_tool::commands::manifest::persisted_manifest(state_root, height)
+        .map_err(|err| {
+            RecoveryError::StateToolError(format!("Failed to read the state manifest: {err}"))
+        })
+        .and_then(|manifest| write_file(output_path, manifest))
+}
+
+/// Whether the state at `state_root` (an `ic_state` directory) holds a
+/// persisted manifest of the checkpoint at `height`, i.e. whether the state
+/// manager has persisted it yet.
+pub fn has_persisted_manifest(state_root: &Path, height: Height) -> RecoveryResult<bool> {
+    ic_state_tool::commands::manifest::has_persisted_manifest(state_root, height).map_err(|err| {
+        RecoveryError::StateToolError(format!("Failed to read the persisted manifests: {err}"))
+    })
 }
 
 /// Verifies whether the textual representation of a manifest matches its root hash, and
@@ -59,6 +83,23 @@ pub fn split_manifest(
     .map_err(|err| RecoveryError::StateToolError(format!("Failed to split the manifest: {err}")))?;
 
     Ok(())
+}
+
+/// Computes the manifest expected of the state merged from the states whose
+/// manifests are at `destination_manifest_path` (the state of the destination
+/// subnet of a merge) and `source_manifest_path` (the state of the subnet that
+/// is merged away), and writes it to `output_path`.
+pub fn merge_manifests(
+    destination_manifest_path: &Path,
+    source_manifest_path: &Path,
+    output_path: &Path,
+) -> RecoveryResult<()> {
+    ic_state_tool::commands::merge_manifest::merge_manifest(
+        destination_manifest_path,
+        source_manifest_path,
+    )
+    .map_err(|err| RecoveryError::StateToolError(format!("Failed to merge the manifests: {err}")))
+    .and_then(|manifest| write_file(output_path, manifest))
 }
 
 /// Assembles the checkpoint at `output` from the checkpoints at `base` (the

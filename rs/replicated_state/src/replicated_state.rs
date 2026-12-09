@@ -33,7 +33,7 @@ use ic_types::{
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
     messages::{
-        CallbackId, Ingress, MessageId, Refund, RequestOrResponse, Response, SubnetMessage,
+        CallbackId, Ingress, MessageId, Refund, Request, RequestOrResponse, Response, SubnetMessage,
     },
     time::CoarseTime,
 };
@@ -43,7 +43,7 @@ use ic_types_cycles::{
 };
 use ic_validate_eq::ValidateEq;
 use ic_validate_eq_derive::ValidateEq;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaChaRng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -176,7 +176,7 @@ impl<'a> OutputIterator<'a> {
             .collect();
 
         let mut rng = ChaChaRng::seed_from_u64(seed);
-        let rotation = rng.gen_range(0..canister_iterators.len().max(1));
+        let rotation = rng.random_range(0..canister_iterators.len().max(1));
         canister_iterators.rotate_left(rotation);
 
         // Push the subnet queues in front in order to make sure that at least one
@@ -493,10 +493,9 @@ impl ReplicatedState {
         // just loaded. A running replica gets the same value from
         // `Self::refresh_consumed_cycles`, so the canonical state tree at
         // `/subnet/<subnet_id>/metrics` hashes identically across a restart.
-        metadata.subnet_metrics.refresh_consumed_cycles(
-            canister_states.total_consumed_cycles(),
-            canister_states.total_consumed_cycles_monotonic(),
-        );
+        metadata
+            .subnet_metrics
+            .refresh_consumed_cycles(canister_states.total_consumed_cycles_monotonic());
 
         Self {
             canister_states,
@@ -696,20 +695,17 @@ impl ReplicatedState {
     }
 
     /// Refreshes
-    /// [`crate::metadata_state::SubnetMetrics::consumed_cycles_total_including_canisters`]
-    /// and
     /// [`crate::metadata_state::SubnetMetrics::consumed_cycles_total_including_canisters_monotonic`]
-    /// from the current canister states. The totals are derived, not persisted;
+    /// from the current canister states. The total is derived, not persisted;
     /// [`Self::new_from_checkpoint`] derives them the same way.
     ///
     /// `O(|hot canisters|)`.
     pub fn refresh_consumed_cycles(&mut self) {
-        let consumed_by_canisters = self.canister_states.total_consumed_cycles();
         let consumed_by_canisters_monotonic =
             self.canister_states.total_consumed_cycles_monotonic();
         self.metadata
             .subnet_metrics
-            .refresh_consumed_cycles(consumed_by_canisters, consumed_by_canisters_monotonic);
+            .refresh_consumed_cycles(consumed_by_canisters_monotonic);
     }
 
     /// Re-establishes strict hot / cold partitioning of canister states (see
@@ -1087,23 +1083,27 @@ impl ReplicatedState {
             None => {
                 let subnet_id = self.metadata.own_subnet_id.get_ref();
                 if receiver.get_ref() == subnet_id {
-                    match &msg {
-                        RequestOrResponse::Request(_) => push_input(
-                            &mut self.subnet_queues,
-                            msg,
-                            subnet_available_guaranteed_response_memory,
-                            own_subnet_type,
-                            input_queue_type,
-                        )
-                        // Requests are never silently dropped.
-                        .map(|_| true),
+                    match msg {
+                        RequestOrResponse::Request(mut request) => {
+                            // Cache the effective canister ID, unless already cached.
+                            Request::cache_effective_canister_id(&mut request);
+                            push_input(
+                                &mut self.subnet_queues,
+                                RequestOrResponse::Request(request),
+                                subnet_available_guaranteed_response_memory,
+                                own_subnet_type,
+                                input_queue_type,
+                            )
+                            // Requests are never silently dropped.
+                            .map(|_| true)
+                        }
 
                         RequestOrResponse::Response(response) => Err((
                             StateError::non_matching_response(
                                 "Management canister does not accept canister responses",
-                                response,
+                                &response,
                             ),
-                            msg,
+                            RequestOrResponse::Response(response),
                         )),
                     }
                 } else {

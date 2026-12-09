@@ -27,7 +27,7 @@ use ic_types::messages::{
 };
 use ic_types::{CanisterId, PrincipalId, Time};
 use ic_universal_canister::wasm;
-use rand::{CryptoRng, Rng, SeedableRng, rngs::StdRng};
+use rand::{CryptoRng, RngExt, SeedableRng, rngs::StdRng};
 use reqwest::{StatusCode, Url};
 use slog::debug;
 
@@ -83,11 +83,11 @@ enum GenericIdentityType<'a> {
 }
 
 impl<'a> GenericIdentityType<'a> {
-    fn random_incl_canister<R: Rng + CryptoRng>(
+    fn random_incl_canister<R: CryptoRng>(
         canister: &'a UniversalCanister<'a>,
         rng: &mut R,
     ) -> Self {
-        match rng.r#gen::<usize>() % 7 {
+        match rng.random::<u64>() % 7 {
             0 => Self::EcdsaSecp256k1,
             1 => Self::EcdsaSecp256r1,
             2 => Self::Canister(canister),
@@ -98,8 +98,8 @@ impl<'a> GenericIdentityType<'a> {
         }
     }
 
-    fn random<R: Rng + CryptoRng>(rng: &mut R) -> Self {
-        match rng.r#gen::<usize>() % 6 {
+    fn random<R: CryptoRng>(rng: &mut R) -> Self {
+        match rng.random::<u64>() % 6 {
             0 => Self::EcdsaSecp256k1,
             1 => Self::EcdsaSecp256r1,
             2 => Self::WebAuthnEcdsaSecp256r1,
@@ -117,7 +117,7 @@ enum GenericIdentityInner<'a> {
     Ed25519(ic_ed25519::PrivateKey),
     Canister(CanisterSigner<'a>),
     WebAuthnEcdsaSecp256r1(ic_secp256r1::PrivateKey),
-    WebAuthnRsaPkcs1(rsa::RsaPrivateKey),
+    WebAuthnRsaPkcs1(rsa::PrivateKey),
     WebAuthnEd25519(ic_ed25519::PrivateKey),
 }
 
@@ -129,7 +129,7 @@ struct GenericIdentity<'a> {
 }
 
 impl<'a> GenericIdentity<'a> {
-    fn new<R: Rng + CryptoRng>(typ: GenericIdentityType<'a>, rng: &mut R) -> Self {
+    fn new<R: CryptoRng>(typ: GenericIdentityType<'a>, rng: &mut R) -> Self {
         let (inner, public_key_der) = match typ {
             GenericIdentityType::Ed25519 => {
                 let sk = ic_ed25519::PrivateKey::generate_using_rng(rng);
@@ -158,8 +158,9 @@ impl<'a> GenericIdentity<'a> {
                 (GenericIdentityInner::WebAuthnEcdsaSecp256r1(sk), pk)
             }
             GenericIdentityType::WebAuthnRsaPkcs1 => {
-                let sk = rsa::RsaPrivateKey::new(rng, 2048).expect("RSA keygen failed");
-                let pk = webauthn_cose_wrap_rsa_pkcs1_key(&rsa::RsaPublicKey::from(&sk));
+                let mut rsa_rng = StdRng::from_seed(rng.random());
+                let sk = rsa::PrivateKey::new(&mut rsa_rng, 2048).expect("RSA keygen failed");
+                let pk = webauthn_cose_wrap_rsa_pkcs1_key(&rsa::PublicKey::from(&sk));
                 (GenericIdentityInner::WebAuthnRsaPkcs1(sk), pk)
             }
             GenericIdentityType::WebAuthnEd25519 => {
@@ -1517,7 +1518,7 @@ pub fn requests_with_canister_signature(env: TestEnv) {
 
             ///////////////////////////////////////////////////////////////////
             // Empty and non-empty seeds should work
-            for seed in [vec![], random_n_bytes(rng.gen_range(1..=32), rng)] {
+            for seed in [vec![], random_n_bytes(rng.random_range(1..=32), rng)] {
                 // Single canister identity for sender and signer, no delegations
                 let id = GenericIdentity::new_canister(CanisterSigner::new(&c1, seed.clone()));
                 let test_info = TestInformation {
@@ -1626,7 +1627,7 @@ pub fn requests_with_canister_signature(env: TestEnv) {
             // signed by an invalid root key
             let id = GenericIdentity::new_canister(
                 CanisterSigner::new(&c1, b"seed".to_vec())
-                    .with_random_certificate_signature(rng.r#gen()),
+                    .with_random_certificate_signature(rng.random()),
             );
             let test_info = TestInformation {
                 url: node_url.clone(),
@@ -1743,11 +1744,11 @@ fn create_delegations_with_permissions(
     delegations
 }
 
-fn random_canister_id<R: Rng + CryptoRng>(rng: &mut R) -> CanisterId {
-    CanisterId::from_u64(rng.r#gen::<u64>())
+fn random_canister_id<R: CryptoRng>(rng: &mut R) -> CanisterId {
+    CanisterId::from_u64(rng.random::<u64>())
 }
 
-fn random_canister_ids<R: Rng + CryptoRng>(cnt: usize, rng: &mut R) -> Vec<CanisterId> {
+fn random_canister_ids<R: CryptoRng>(cnt: usize, rng: &mut R) -> Vec<CanisterId> {
     let mut result = Vec::with_capacity(cnt);
 
     for _ in 0..cnt {
@@ -1757,7 +1758,7 @@ fn random_canister_ids<R: Rng + CryptoRng>(cnt: usize, rng: &mut R) -> Vec<Canis
     result
 }
 
-fn random_canister_ids_including<R: Rng + CryptoRng>(
+fn random_canister_ids_including<R: CryptoRng>(
     canister_id: &CanisterId,
     total_cnt: usize,
     include_cnt: usize,
@@ -2526,11 +2527,11 @@ async fn perform_read_state_call_with_expiry(
     .await
 }
 
-fn random_n_bytes<R: Rng + CryptoRng>(n: u32, rng: &mut R) -> Vec<u8> {
-    (0..n).map(|_| rng.r#gen::<u8>()).collect()
+fn random_n_bytes<R: CryptoRng>(n: u32, rng: &mut R) -> Vec<u8> {
+    (0..n).map(|_| rng.random::<u8>()).collect()
 }
 
-fn resign_certificate_with_random_signature<R: Rng + CryptoRng>(
+fn resign_certificate_with_random_signature<R: CryptoRng>(
     certificate_cbor: &[u8],
     rng: &mut R,
 ) -> Vec<u8> {
@@ -2547,7 +2548,7 @@ fn resign_certificate_with_random_signature<R: Rng + CryptoRng>(
     let previous_signature = certificate.signature.clone();
     assert_eq!(previous_signature.len(), 48);
 
-    let random_g1 = G1Affine::hash("bls_signature", &rng.r#gen::<[u8; 32]>());
+    let random_g1 = G1Affine::hash("bls_signature", &rng.random::<[u8; 32]>());
     certificate.signature = random_g1.serialize().to_vec();
     assert_eq!(certificate.signature.len(), 48);
     assert_ne!(certificate.signature, previous_signature);
@@ -2570,11 +2571,8 @@ fn wrap_cose_key_in_der_spki(cose: &serde_cbor::Value) -> Vec<u8> {
     subject_public_key_info_der(webauthn_key_oid, &pk_cose).unwrap()
 }
 
-fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::RsaPublicKey) -> Vec<u8> {
+fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::PublicKey) -> Vec<u8> {
     use rsa::traits::PublicKeyParts;
-
-    let n = pk.n();
-    let e = pk.e();
 
     let mut map = std::collections::BTreeMap::new();
 
@@ -2602,8 +2600,8 @@ fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::RsaPublicKey) -> Vec<u8> {
 
     map.insert(COSE_PARAM_KTY, COSE_PARAM_KTY_RSA);
     map.insert(COSE_PARAM_ALG, COSE_PARAM_ALG_RS256);
-    map.insert(COSE_PARAM_RSA_E, Value::Bytes(e.to_bytes_be()));
-    map.insert(COSE_PARAM_RSA_N, Value::Bytes(n.to_bytes_be()));
+    map.insert(COSE_PARAM_RSA_E, Value::Bytes(pk.e_bytes().into_vec()));
+    map.insert(COSE_PARAM_RSA_N, Value::Bytes(pk.n_bytes().into_vec()));
 
     wrap_cose_key_in_der_spki(&Value::Map(map))
 }
@@ -2719,7 +2717,7 @@ fn webauthn_sign_ecdsa_secp256r1(sk: &ic_secp256r1::PrivateKey, msg: &[u8]) -> V
     webauthn_sign_message(msg, sign_fn)
 }
 
-fn webauthn_sign_rsa_pkcs1(sk: &rsa::RsaPrivateKey, msg: &[u8]) -> Vec<u8> {
+fn webauthn_sign_rsa_pkcs1(sk: &rsa::PrivateKey, msg: &[u8]) -> Vec<u8> {
     let sign_fn = |to_sign: &[u8]| -> Vec<u8> {
         let signing_key = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(sk.clone());
         use rsa::signature::{SignatureEncoding, Signer};

@@ -201,15 +201,14 @@ pub async fn start_synching_blocks(
             Ok(_) => {
                 // We will only end up here if there are no gaps, the blockchain is synced to the
                 // tip, and the account balances have been updated.
-                let highest_block_index = storage_client
-                    .get_block_with_highest_block_idx()
+                let highest_processed_block_index = storage_client
+                    .get_highest_processed_block_idx()
                     .await
                     .unwrap_or(None)
-                    .map(|rosetta_block| rosetta_block.index)
                     .unwrap_or(0_u64);
                 storage_client
                     .get_metrics()
-                    .set_verified_height(highest_block_index);
+                    .set_verified_height(highest_processed_block_index);
             }
             Err(e) => {
                 error!("Error while updating account balances: {}", e);
@@ -771,7 +770,7 @@ mod tests {
                 // There is no point in shuffling the blockchain if it has length zero.
                 if num_blocks > 0 {
                     // If shuffled, the blockchain is no longer in order and thus no longer valid.
-                    rosetta_blocks.shuffle(&mut rand::thread_rng());
+                    rosetta_blocks.shuffle(&mut rand::rng());
                     let shuffled_blocks = rosetta_blocks.to_vec();
                     assert!(blocks_verifier::is_valid_blockchain(&shuffled_blocks,&rosetta_blocks.last().unwrap().clone().get_block_hash().clone()).is_err()|| num_blocks<=1||rosetta_blocks==shuffled_blocks);
                 }

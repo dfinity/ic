@@ -1,4 +1,5 @@
 use assert_matches::assert_matches;
+use hex::FromHex;
 use ic_base_types::SnapshotId;
 use ic_canonical_state::CURRENT_CERTIFICATION_VERSION;
 use ic_canonical_state::encoding::encode_subnet_canister_ranges;
@@ -1509,6 +1510,32 @@ fn missing_manifest_is_computed_incrementally() {
 }
 
 #[test]
+fn wait_for_latest_checkpoint_waits_for_verification_and_manifest() {
+    state_manager_test(|_metrics, state_manager| {
+        // No checkpoint: returns right away.
+        state_manager.wait_for_latest_checkpoint();
+
+        let (_, tip) = state_manager.take_tip();
+        state_manager.commit_and_certify(tip, CertificationScope::Full, None);
+        state_manager.wait_for_latest_checkpoint();
+
+        let height = state_manager.latest_state_height();
+        assert!(
+            state_manager
+                .state_layout()
+                .checkpoint_verified(height)
+                .is_ok()
+        );
+        // Persisted, not just published.
+        let persisted = std::fs::read(state_manager.state_layout().manifest_file(height)).unwrap();
+        let persisted =
+            <ic_protobuf::state::v1::StateMetadata as prost::Message>::decode(persisted.as_slice())
+                .unwrap();
+        assert!(persisted.manifest.is_some());
+    });
+}
+
+#[test]
 fn validate_replicated_state_is_called() {
     fn validate_was_called(metrics: &MetricsRegistry) -> bool {
         let request_duration = fetch_histogram_vec_stats(
@@ -2593,8 +2620,10 @@ fn recomputes_metadata_on_restart_if_missing() {
     state_manager_restart_test(|state_manager, restart_fn| {
         let (_height, state) = state_manager.take_tip();
         state_manager.commit_and_certify(state, CertificationScope::Full, None);
-        std::fs::remove_file(state_manager.state_layout().states_metadata())
-            .expect("Failed to remove states metadata");
+        // The manifest is persisted once published.
+        state_manager.flush_tip_channel();
+        std::fs::remove_file(state_manager.state_layout().manifest_file(Height(1)))
+            .expect("Failed to remove the manifest");
         let cert_hashes = state_manager.list_state_hashes_to_certify();
         assert_eq!(1, cert_hashes.len());
         assert_eq!(Height(1), cert_hashes[0].height);
@@ -2695,7 +2724,7 @@ fn state_sync_get_populates_file_group_cache_of_matched_height() {
 fn state_sync_priority_fn_respects_states_to_fetch() {
     state_manager_test_with_state_sync(|_metrics, state_manager, state_sync| {
         fn hash(n: u8) -> CryptoHashOfState {
-            CryptoHashOfState::from(CryptoHash(vec![n; 32]))
+            CryptoHashOfState::from(CryptoHash::from([n; 32]))
         }
 
         let (_height, state) = state_manager.take_tip();
@@ -2886,7 +2915,7 @@ fn test_start_and_cancel_state_sync() {
             // the dst state manager won't fetch the state with a mismatched hash.
             let malicious_id = StateSyncArtifactId {
                 height: Height(2),
-                hash: CryptoHash(vec![0; 32]),
+                hash: CryptoHash::from([0; 32]),
             };
             assert!(
                 dst_state_sync
@@ -9042,9 +9071,17 @@ fn stream_store_decode_with_modified_hash_fails(
         true,
         /* modification between encoding and decoding  */
         |_state_manager, mut slice| {
-            let mut hash = slice.certification.content.hash.get();
-            *hash.0.first_mut().unwrap() = hash.0.first().unwrap().overflowing_add(1).0;
-            slice.certification.content.hash = CryptoHashOfPartialState::from(hash);
+            let mut bytes: [u8; CryptoHash::LEN] = slice
+                .certification
+                .content
+                .hash
+                .get_ref()
+                .as_ref()
+                .try_into()
+                .unwrap();
+            bytes[0] = bytes[0].wrapping_add(1);
+            slice.certification.content.hash =
+                CryptoHashOfPartialState::from(CryptoHash::from(bytes));
 
             slice
         },
@@ -9649,7 +9686,7 @@ fn flush_unflushed_delta_count(metrics: &MetricsRegistry) -> u64 {
 }
 
 fn fake_certification_for_height(height: Height) -> Certification {
-    fake_certification_for_height_with_hash(height, CryptoHash(vec![42; 32]))
+    fake_certification_for_height_with_hash(height, CryptoHash::from([42; 32]))
 }
 
 fn fake_certification_for_height_with_hash(height: Height, hash: CryptoHash) -> Certification {
@@ -9685,9 +9722,11 @@ fn commit_and_certify_optimization_conditions() {
         // `CertificationScope::Full` => optimization does not trigger
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(2),
-            CryptoHash(
-                hex::decode("6cfc30b7160f24c186e0d891f7ca3dfbd566b2ed08922ddd62ccc84db49032aa")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "6cfc30b7160f24c186e0d891f7ca3dfbd566b2ed08922ddd62ccc84db49032aa",
+                )
+                .unwrap(),
             ),
         ));
         let state = sm.take_tip().1;
@@ -9712,9 +9751,11 @@ fn commit_and_certify_optimization_conditions() {
         let height = 10;
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(height),
-            CryptoHash(
-                hex::decode("d90d05f3d971482d2ccdc594de723d786afaed32737b19e42f85a1ebe8e21a21")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "d90d05f3d971482d2ccdc594de723d786afaed32737b19e42f85a1ebe8e21a21",
+                )
+                .unwrap(),
             ),
         ));
         let state = sm.take_tip().1;
@@ -9742,9 +9783,11 @@ fn commit_and_certify_optimization_conditions() {
         assert_eq!(sm.fast_forward_height(), height);
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(height),
-            CryptoHash(
-                hex::decode("bc6503abbc56b62766950627397808b87b0c3ca16312bd89d34208f01720d5e5")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "bc6503abbc56b62766950627397808b87b0c3ca16312bd89d34208f01720d5e5",
+                )
+                .unwrap(),
             ),
         ));
         let state = sm.take_tip().1;
@@ -10014,9 +10057,11 @@ fn remove_inmemory_states_below_prunes_certification() {
         // consensus delivers certification for the next height
         let cert_height = Height::new(1);
         // the state hash was derived from the panic message
-        let state_hash = CryptoHash(
-            hex::decode("4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353")
-                .unwrap(),
+        let state_hash = CryptoHash::from(
+            <[u8; 32]>::from_hex(
+                "4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353",
+            )
+            .unwrap(),
         );
         let certification = fake_certification_for_height_with_hash(cert_height, state_hash);
         sm.deliver_state_certification(certification);
@@ -10049,9 +10094,11 @@ fn remove_inmemory_states_below_prunes_certification() {
         // also move `latest_certified_height`, because that is protected from pruning.
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(2),
-            CryptoHash(
-                hex::decode("cea29292fecbadde1cd534ce411b829ba9d8db4971794f827eddda5c5dbfcee4")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "cea29292fecbadde1cd534ce411b829ba9d8db4971794f827eddda5c5dbfcee4",
+                )
+                .unwrap(),
             ),
         ));
 
@@ -10190,7 +10237,7 @@ fn valid_witness_in_list_state_hashes_to_certify() {
 
         let state_hashes = sm.list_state_hashes_to_certify();
         assert_eq!(state_hashes.len(), 1);
-        let expected_digest = state_hashes[0].hash.clone().get().0;
+        let expected_digest = state_hashes[0].hash.clone().get().into_vec();
         let witness = state_hashes[0].height_witness.clone();
 
         let labeled_tree = materialize(&state_height_as_tree(&height), None);
@@ -10233,9 +10280,11 @@ fn list_state_heights_to_certify() {
 
         // deliver a certification for the tip height (optimization did not trigger)
         // the state hash was derived from the panic message
-        let state_hash = CryptoHash(
-            hex::decode("4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353")
-                .unwrap(),
+        let state_hash = CryptoHash::from(
+            <[u8; 32]>::from_hex(
+                "4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353",
+            )
+            .unwrap(),
         );
         let certification = fake_certification_for_height_with_hash(no_opt_height, state_hash);
         sm.deliver_state_certification(certification);
@@ -10261,9 +10310,11 @@ fn commit_and_certify_reuses_certification() {
         // consensus delivers certification for the next height
         let no_opt_height = Height::new(1);
         // the state hash was derived from the panic message
-        let state_hash = CryptoHash(
-            hex::decode("4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353")
-                .unwrap(),
+        let state_hash = CryptoHash::from(
+            <[u8; 32]>::from_hex(
+                "4e2d174de5daaeb4622d8f5e426ee09274f7ec4fb01d62fb9a3d36ae50961353",
+            )
+            .unwrap(),
         );
         let certification = fake_certification_for_height_with_hash(no_opt_height, state_hash);
         sm.deliver_state_certification(certification);
@@ -10345,9 +10396,11 @@ fn certification_not_pruned() {
         // consensus delivers a certification so the optimization triggers
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(1),
-            CryptoHash(
-                hex::decode("38e2d3769adae3b19e69c586c7bb20cd63d0e070a3bc59e6b8d17c31983b6556")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "38e2d3769adae3b19e69c586c7bb20cd63d0e070a3bc59e6b8d17c31983b6556",
+                )
+                .unwrap(),
             ),
         ));
 
@@ -10359,9 +10412,11 @@ fn certification_not_pruned() {
         let state = sm.take_tip().1;
         let mut new_state = state.clone();
         new_state.metadata.prev_state_hash = Some(
-            CryptoHash(
-                hex::decode("38e2d3769adae3b19e69c586c7bb20cd63d0e070a3bc59e6b8d17c31983b6556")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "38e2d3769adae3b19e69c586c7bb20cd63d0e070a3bc59e6b8d17c31983b6556",
+                )
+                .unwrap(),
             )
             .into(),
         );
@@ -10418,9 +10473,11 @@ fn remove_states_below_protects_tip_height_with_optimization() {
         sm.update_fast_forward_height(Height::new(10));
         sm.deliver_state_certification(fake_certification_for_height_with_hash(
             Height::new(2),
-            CryptoHash(
-                hex::decode("cea29292fecbadde1cd534ce411b829ba9d8db4971794f827eddda5c5dbfcee4")
-                    .unwrap(),
+            CryptoHash::from(
+                <[u8; 32]>::from_hex(
+                    "cea29292fecbadde1cd534ce411b829ba9d8db4971794f827eddda5c5dbfcee4",
+                )
+                .unwrap(),
             ),
         ));
 
@@ -10447,4 +10504,228 @@ fn remove_states_below_protects_tip_height_with_optimization() {
         // protection kept the certification metadata at height 2 around.
         sm.commit_and_certify(state, CertificationScope::Metadata, None);
     })
+}
+
+/// Replaces the persisted manifests with the states metadata that an earlier
+/// release would have written for them.
+fn persist_manifests_as_earlier_release(state_layout: &StateLayout) {
+    let mut states_metadata = ic_protobuf::state::v1::StatesMetadata::default();
+    for height in state_layout.manifest_heights().unwrap() {
+        let path = state_layout.manifest_file(height);
+        let metadata = <ic_protobuf::state::v1::StateMetadata as prost::Message>::decode(
+            std::fs::read(&path).unwrap().as_slice(),
+        )
+        .unwrap();
+        states_metadata.by_height.insert(height.get(), metadata);
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::write(
+        state_layout.states_metadata(),
+        prost::Message::encode_to_vec(&states_metadata),
+    )
+    .unwrap();
+}
+
+/// Commits checkpoints @1 to @`n`, each with one more canister, and returns
+/// their hashes once their manifests are persisted.
+fn commit_checkpoints(state_manager: &StateManagerImpl, n: u64) -> Vec<CryptoHashOfState> {
+    let hashes = (1..=n)
+        .map(|i| {
+            let (_height, mut state) = state_manager.take_tip();
+            insert_dummy_canister(&mut state, canister_test_id(i));
+            state_manager.commit_and_certify(state, CertificationScope::Full, None);
+            wait_for_checkpoint(state_manager, Height(i))
+        })
+        .collect();
+    state_manager.flush_tip_channel();
+    hashes
+}
+
+/// The number of manifest chunks computed (hashed or reused) since `metrics`
+/// was created.
+fn manifest_chunk_bytes(metrics: &MetricsRegistry) -> u64 {
+    fetch_int_counter_vec(metrics, "state_manager_manifest_chunk_bytes")
+        .values()
+        .sum()
+}
+
+#[test]
+fn restart_uses_the_persisted_manifests() {
+    state_manager_restart_test_with_metrics(|_metrics, state_manager, restart_fn| {
+        let hashes = commit_checkpoints(&state_manager, 3);
+        assert!(!state_manager.state_layout().states_metadata().exists());
+
+        let (metrics, state_manager) = restart_fn(state_manager, None);
+
+        for (i, hash) in (1..=3).zip(hashes) {
+            assert_eq!(wait_for_checkpoint(&state_manager, Height(i)), hash);
+        }
+        assert_eq!(manifest_chunk_bytes(&metrics), 0);
+    });
+}
+
+#[test]
+fn upgrade_takes_the_manifests_from_the_states_metadata() {
+    state_manager_restart_test_with_metrics(|_metrics, state_manager, restart_fn| {
+        let hashes = commit_checkpoints(&state_manager, 2);
+        persist_manifests_as_earlier_release(state_manager.state_layout());
+
+        let (metrics, state_manager) = restart_fn(state_manager, None);
+
+        for (i, hash) in (1..=2).zip(hashes.iter()) {
+            assert_eq!(&wait_for_checkpoint(&state_manager, Height(i)), hash);
+        }
+        assert_eq!(manifest_chunk_bytes(&metrics), 0);
+        // Moved into their own files, so the next restart finds them there.
+        let state_layout = state_manager.state_layout();
+        assert!(!state_layout.states_metadata().exists());
+        assert_eq!(
+            state_layout.manifest_heights().unwrap(),
+            vec![Height(1), Height(2)]
+        );
+        let (metrics, state_manager) = restart_fn(state_manager, None);
+        for (i, hash) in (1..=2).zip(hashes.iter()) {
+            assert_eq!(&wait_for_checkpoint(&state_manager, Height(i)), hash);
+        }
+        assert_eq!(manifest_chunk_bytes(&metrics), 0);
+    });
+}
+
+#[test]
+fn restart_after_an_earlier_release_ignores_the_manifest_files() {
+    state_manager_restart_test(|state_manager, restart_fn| {
+        commit_checkpoints(&state_manager, 2);
+        let stale_manifest =
+            std::fs::read(state_manager.state_layout().manifest_file(Height(2))).unwrap();
+
+        // An earlier release, rolled back to, restarts from @1 and re-creates
+        // @2 differently...
+        let state_manager = restart_fn(state_manager, Some(Height(1)));
+        let (_, mut state) = state_manager.take_tip();
+        insert_dummy_canister(&mut state, canister_test_id(3));
+        state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        let recreated_hash = wait_for_checkpoint(&state_manager, Height(2));
+        state_manager.flush_tip_channel();
+        // ...persisting only its states metadata, next to the old @2's manifest
+        // file.
+        persist_manifests_as_earlier_release(state_manager.state_layout());
+        std::fs::write(
+            state_manager.state_layout().manifest_file(Height(2)),
+            stale_manifest,
+        )
+        .unwrap();
+
+        let state_manager = restart_fn(state_manager, None);
+
+        assert_eq!(
+            wait_for_checkpoint(&state_manager, Height(2)),
+            recreated_hash
+        );
+    });
+}
+
+#[test]
+fn recreated_checkpoint_does_not_get_the_archived_checkpoints_manifest() {
+    state_manager_restart_test(|state_manager, restart_fn| {
+        let hashes = commit_checkpoints(&state_manager, 2);
+
+        // Restarting from @1 archives @2, and removes its manifest file.
+        let state_manager = restart_fn(state_manager, Some(Height(1)));
+        assert_eq!(
+            state_manager.state_layout().backup_heights().unwrap(),
+            vec![Height(2)]
+        );
+        assert_eq!(
+            state_manager.state_layout().manifest_heights().unwrap(),
+            vec![Height(1)]
+        );
+
+        let (height, mut state) = state_manager.take_tip();
+        assert_eq!(height, Height(1));
+        insert_dummy_canister(&mut state, canister_test_id(3));
+        state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        let recreated_hash = wait_for_checkpoint(&state_manager, Height(2));
+        assert_ne!(hashes[1], recreated_hash);
+
+        let state_manager = restart_fn(state_manager, None);
+        assert_eq!(
+            wait_for_checkpoint(&state_manager, Height(2)),
+            recreated_hash
+        );
+    });
+}
+
+#[test]
+fn startup_removes_manifest_files_without_a_checkpoint() {
+    state_manager_restart_test(|state_manager, restart_fn| {
+        commit_checkpoints(&state_manager, 1);
+        let state_layout = state_manager.state_layout();
+        std::fs::copy(
+            state_layout.manifest_file(Height(1)),
+            state_layout.manifest_file(Height(7)),
+        )
+        .unwrap();
+
+        let state_manager = restart_fn(state_manager, None);
+
+        assert_eq!(
+            state_manager.state_layout().manifest_heights().unwrap(),
+            vec![Height(1)]
+        );
+    });
+}
+
+#[test]
+fn removing_a_checkpoint_removes_its_manifest_file() {
+    state_manager_test(|_metrics, state_manager| {
+        commit_checkpoints(&state_manager, 3);
+        assert_eq!(
+            state_manager.state_layout().manifest_heights().unwrap(),
+            vec![Height(1), Height(2), Height(3)]
+        );
+
+        state_manager.remove_states_below(Height(3));
+        state_manager.flush_deallocation_channel();
+        state_manager
+            .state_layout()
+            .flush_checkpoint_removal_channel();
+
+        assert_eq!(
+            state_manager.state_layout().manifest_heights().unwrap(),
+            vec![Height(3)]
+        );
+    });
+}
+
+#[test]
+fn state_sync_persists_the_manifest() {
+    state_manager_test_with_state_sync(|_src_metrics, src_state_manager, src_state_sync| {
+        let (_height, mut state) = src_state_manager.take_tip();
+        insert_dummy_canister(&mut state, canister_test_id(100));
+        src_state_manager.commit_and_certify(state, CertificationScope::Full, None);
+        let hash = wait_for_checkpoint(&*src_state_manager, Height(1));
+        let id = StateSyncArtifactId {
+            height: Height(1),
+            hash: hash.clone().get(),
+        };
+        let msg = src_state_sync
+            .get(&id)
+            .expect("failed to get state sync messages");
+        let manifest = msg.manifest.clone();
+
+        state_manager_test_with_state_sync(|_dst_metrics, dst_state_manager, dst_state_sync| {
+            let chunkable =
+                set_fetch_state_and_start_state_sync(&dst_state_manager, &dst_state_sync, &id);
+            pipe_state_sync(msg, chunkable);
+            assert_eq!(dst_state_manager.get_state_hash_at(Height(1)), Ok(hash));
+
+            let persisted = <ic_protobuf::state::v1::StateMetadata as prost::Message>::decode(
+                std::fs::read(dst_state_manager.state_layout().manifest_file(Height(1)))
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            assert_eq!(persisted.manifest, Some(manifest.into()));
+        });
+    });
 }

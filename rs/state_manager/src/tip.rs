@@ -5,7 +5,7 @@ use crate::{
     checkpoint::validate_and_finalize_checkpoint_and_remove_unverified_marker,
     compute_bundled_manifest,
     manifest::{BaseManifestInfo, RehashManifest},
-    release_lock_and_persist_metadata,
+    release_lock_and_persist_manifest,
     state_sync::types::{
         FILE_GROUP_CHUNK_ID_OFFSET, MANIFEST_CHUNK_ID_OFFSET, MAX_SUPPORTED_STATE_SYNC_VERSION,
     },
@@ -37,6 +37,7 @@ use ic_utils::thread::parallel_map;
 use ic_utils_thread::JoinOnDrop;
 use ic_wasm_types::{CanisterModule, ModuleLoadingStatus};
 use prometheus::HistogramTimer;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::convert::identity;
 use std::ops::Deref;
@@ -465,9 +466,18 @@ pub(crate) fn spawn_tip_thread(
                                 );
                             });
 
+                            // Largest deltas first, so that `parallel_map` starts them right
+                            // away.
+                            let mut pagemaps = pagemaps;
+                            pagemaps.sort_by_cached_key(|p| {
+                                Reverse(p.page_map.as_ref().map_or(0, |page_map| {
+                                    page_map.num_unflushed_delta_pages()
+                                }))
+                            });
                             parallel_map(
                                 &mut thread_pool,
                                 pagemaps.into_iter(),
+                                1,
                                 |PageMapToFlush {
                                      page_map_type,
                                      truncate,
@@ -992,6 +1002,7 @@ fn merge_candidates_and_storage_info(
         parallel_map(
             thread_pool,
             pagemaptypes.iter(),
+            1,
             |page_map_type| -> StorageResult<(Vec<MergeCandidate>, StorageInfo)> {
                 let mut storage_info = StorageInfo {
                     disk_size: 0,
@@ -1199,8 +1210,14 @@ fn merge(
         .with_label_values(&["storage"])
         .observe(merges_by_storage as f64);
 
-    parallel_map(thread_pool, scheduled_merges.iter(), |m| {
-        m.apply(&metrics.storage_metrics)
+    // Largest first, so that `parallel_map` starts them right away.
+    scheduled_merges.sort_by_key(|m| Reverse(m.write_size_bytes()));
+    parallel_map(thread_pool, scheduled_merges.iter(), 1, |m| {
+        m.apply(&metrics.storage_metrics).unwrap_or_else(|err| {
+            // A failed merge may have removed its input files from the tip and left a partial
+            // output behind, so the next checkpoint would include a corrupt `PageMap`.
+            fatal!(log, "Failed to merge PageMap files: {}", err);
+        })
     });
 }
 
@@ -1259,7 +1276,7 @@ fn serialize_protos_to_checkpoint_readwrite(
         query_stats: state.query_stats().as_query_stats(),
     })?;
 
-    let results = parallel_map(thread_pool, state.canisters_iter(), |canister_state| {
+    let results = parallel_map(thread_pool, state.canisters_iter(), 1, |canister_state| {
         serialize_canister_protos_to_checkpoint_readwrite(canister_state, checkpoint_readwrite)?;
         for canister_snapshot in canister_state.canister_snapshots.iter() {
             serialize_snapshot_protos_to_checkpoint_readwrite(
@@ -1293,7 +1310,7 @@ fn serialize_wasm_binaries(
     tip: &CheckpointLayout<RwPolicy<TipHandler>>,
     thread_pool: &mut scoped_threadpool::Pool,
 ) -> Result<(), CheckpointError> {
-    parallel_map(thread_pool, state.canisters_iter(), |canister_state| {
+    parallel_map(thread_pool, state.canisters_iter(), 1, |canister_state| {
         serialize_canister_wasm_binary(canister_state, tip)?;
         for (snapshot_id, snapshot) in canister_state.canister_snapshots.iter() {
             serialize_snapshot_wasm_binary(snapshot_id, snapshot, tip)?;
@@ -1421,10 +1438,6 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .canister_metrics()
                 .interrupted_during_execution(),
             certified_data: canister_state.system_state.certified_data.clone(),
-            consumed_cycles: canister_state
-                .system_state
-                .canister_metrics()
-                .consumed_cycles(),
             consumed_cycles_monotonic: canister_state
                 .system_state
                 .canister_metrics()
@@ -1450,11 +1463,6 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .system_state
                 .canister_creation_timestamp
                 .map(|t| t.as_nanos_since_unix_epoch()),
-            consumed_cycles_by_use_cases: canister_state
-                .system_state
-                .canister_metrics()
-                .consumed_cycles_by_use_cases()
-                .clone(),
             consumed_cycles_by_use_cases_monotonic: canister_state
                 .system_state
                 .canister_metrics()
@@ -1782,7 +1790,7 @@ fn handle_compute_manifest_request(
 }
 
 /// Publishes a `BundledManifest` (computed asynchronously by the manifest thread)
-/// into `states` and persists the metadata. Called from the tip thread's
+/// into `states` and persists it. Called from the tip thread's
 /// `WaitForManifest` handler, i.e. after the checkpoint has been verified, so the
 /// manifest only becomes visible to Consensus once the checkpoint is verified.
 fn publish_bundled_manifest(
@@ -1814,7 +1822,14 @@ fn publish_bundled_manifest(
     if let Some(metadata) = states.states_metadata.get_mut(&height) {
         metadata.bundled_manifest = Some(bundled_manifest);
     }
-    release_lock_and_persist_metadata(log, metrics, state_layout, states, persist_metadata_guard);
+    release_lock_and_persist_manifest(
+        log,
+        metrics,
+        state_layout,
+        states,
+        persist_metadata_guard,
+        height,
+    );
 }
 
 #[cfg(test)]

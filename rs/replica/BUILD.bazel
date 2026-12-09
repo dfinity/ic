@@ -22,7 +22,6 @@ DEPENDENCIES = [
     "//rs/https_outcalls/client",
     "//rs/interfaces",
     "//rs/interfaces/registry",
-    "//rs/interfaces/state_manager",
     "//rs/messaging",
     "//rs/monitoring/logger",
     "//rs/monitoring/metrics",
@@ -125,6 +124,9 @@ rust_test_suite(
     name = "replica_integration",
     srcs = glob(["tests/**/*.rs"]),
     data = [":replica"],
+    env = {
+        "CARGO_BIN_EXE_replica": "$(rootpath :replica)",
+    },
     tags = [],
     deps = [":replica_lib"] + DEPENDENCIES + [
         # Keep sorted.
