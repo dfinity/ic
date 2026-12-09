@@ -8,12 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 0.3.0
 
 ### Added
+- The `cbor` feature, which enables the `minicbor` `Encode` and `Decode` implementations of `Account` and the dependencies on `minicbor` and `icrc-cbor`. The `storable` feature enables it.
 - `icrc21::lib::validate_consent_message_arg_size` and `icrc21::lib::decode_consent_message_arg`, for checking and decoding the `arg` of an ICRC-21 consent message request.
 
 ### Changed
+- `Account` implements `minicbor`'s `Encode` and `Decode` only with the `cbor` (or `storable`) feature, and the crate depends on `minicbor` and `icrc-cbor` only with it. This is a breaking change.
 - In ICRC-21 consent messages, the memo is shown as text only if it cannot alter how the rest of the message is displayed, and as hex otherwise, labeled `Memo (hex)`. In `GenericDisplayMessage` consent messages, that means printable ASCII without backticks. In `FieldsDisplayMessage` consent messages, it means valid UTF-8 without control characters, line or paragraph separators, or bidirectional formatting characters. Before, any valid UTF-8 memo was shown as text, so a memo containing backticks or line breaks could add Markdown to a `GenericDisplayMessage` consent message. Memos that are not valid UTF-8 were already shown as hex, but without the `(hex)` label.
 - `build_icrc21_consent_info` decodes the `arg` of the consent message request with a Candid skipping quota of 10,000, the same quota the `ic_cdk` endpoint macros apply to the endpoints being described.
-- Bumped `minicbor` to v0.22 and `icrc-cbor` to v0.2.0. `Account` implements minicbor v0.22's `Encode` and `Decode`, so code that encodes or decodes it through minicbor v0.19 has to use minicbor v0.22 too. This is a breaking change.
+- Bumped `minicbor` to v0.22 and `icrc-cbor` to v0.2.0. With the `cbor` feature, `Account` implements minicbor v0.22's `Encode` and `Decode`, so code that encodes or decodes it through minicbor v0.19 has to use minicbor v0.22 too. This is a breaking change.
 - Bumped `strum` and `strum_macros` to v0.28. `icrc21::lib::Icrc21Function` implements `IntoEnumIterator` of strum v0.28, and the error type of its `FromStr` and `TryFrom<&str>` implementations is strum v0.28's `ParseError`, so code that uses these through strum v0.26 has to use strum v0.28 too. This is a breaking change.
 
 ### Fixed
