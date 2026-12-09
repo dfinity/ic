@@ -2138,30 +2138,37 @@ fn data_certificate_embeds_the_nns_delegation_verified_against_the_certified_sta
 #[test]
 fn data_certificate_is_not_built_with_an_nns_delegation_inconsistent_with_the_certified_state() {
     let subnet_id = subnet_test_id(1);
-    let canister_id = canister_test_id(0);
-    let (nns_delegation_reader, _certified_public_key) = fake_nns_delegation(
+    let (nns_delegation_reader, certified_public_key) = fake_nns_delegation(
         subnet_id,
         &vec![(canister_test_id(0), canister_test_id(10))],
     );
-    // The state assigns the subnet a different public key than the one certified by
-    // the delegation.
-    let state = ReplicatedStateBuilder::new()
-        .with_subnet_id(subnet_id)
-        .with_subnet_public_key(vec![0xFF; 10])
-        .build();
+    for (canister_id, public_key) in [
+        // The state assigns the subnet a different public key than the one certified by the
+        // delegation.
+        (canister_test_id(0), vec![0xFF; 10]),
+        // `ReplicatedStateBuilder::build` assigns canisters in `[0, u64::MAX]`, including canister
+        // 11. The delegation above only certifies canisters 0-10, so they disagree on the ranges.
+        (canister_test_id(11), certified_public_key),
+    ] {
+        let state = ReplicatedStateBuilder::new()
+            .with_subnet_id(subnet_id)
+            .with_subnet_public_key(public_key.clone())
+            .build();
 
-    let result = get_latest_certified_state_and_data_certificate(
-        certified_state_reader(state),
-        nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id)),
-        canister_id,
-    );
+        let result = get_latest_certified_state_and_data_certificate(
+            certified_state_reader(state),
+            nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id)),
+            canister_id,
+        );
 
-    assert_matches!(
-        result.map(|_| ()),
-        Err(QueryExecutionError::DelegationInconsistentWithState(
-            DelegationVerificationError::Inconsistent
-        ))
-    );
+        assert_matches!(
+            result.map(|_| ()),
+            Err(QueryExecutionError::DelegationInconsistentWithState(
+                DelegationVerificationError::Inconsistent
+            )),
+            "Canister {canister_id}, public key {public_key:?}"
+        );
+    }
 }
 
 #[test]
