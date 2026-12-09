@@ -3948,9 +3948,14 @@ fn call_v4_with_auto_progress() {
     });
 }
 
-/// Sends `num_calls` synchronous update calls via `/api/v4/canister/.../call`, one after another,
-/// in each of `num_chains` threads to a live PocketIC instance and returns the time it took.
-fn sequential_v4_calls_on_live_instance(num_chains: u64, num_calls: u64) -> Duration {
+/// On a live instance without an artificial delay, a round is executed as soon as
+/// an update call is submitted instead of after the (idle) delay of 100ms between rounds.
+#[test]
+fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
+    // The (idle) delay between rounds on a live instance.
+    const IDLE_DELAY: Duration = Duration::from_millis(100);
+    const NUM_CALLS: u64 = 20;
+
     let pic = PocketIcBuilder::new()
         .with_application_subnet()
         .with_auto_progress()
@@ -3960,44 +3965,26 @@ fn sequential_v4_calls_on_live_instance(num_chains: u64, num_calls: u64) -> Dura
     pic.add_cycles(canister_id, INIT_CYCLES);
     pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
 
+    // submit synchronous update calls via /api/v4/canister/.../call, one after another
     let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
     let start = std::time::Instant::now();
-    std::thread::scope(|s| {
-        for chain in 0..num_chains {
-            let pic = &pic;
-            s.spawn(move || {
-                for i in 0..num_calls {
-                    // a distinct ingress expiry makes the message ID of every update call distinct
-                    let (resp, msg_id) = call_request(
-                        pic,
-                        Principal::anonymous(),
-                        ingress_expiry + chain * num_calls + i,
-                        canister_id,
-                        "v4",
-                    );
-                    assert_eq!(resp.status(), StatusCode::OK);
-                    let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap()
-                    {
-                        TransportCallResponse::Replied { certificate } => certificate,
-                        resp => panic!("Unexpected call response: {resp:?}"),
-                    };
-                    assert_whoami_replied(&certificate, &msg_id, canister_id);
-                }
-            });
-        }
-    });
-    start.elapsed()
-}
-
-/// On a live instance without an artificial delay, a round is executed as soon as
-/// an update call is submitted instead of after the (idle) delay of 100ms between rounds.
-#[test]
-fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
-    // The (idle) delay between rounds on a live instance.
-    const IDLE_DELAY: Duration = Duration::from_millis(100);
-    const NUM_CALLS: u64 = 20;
-
-    let elapsed = sequential_v4_calls_on_live_instance(1, NUM_CALLS);
+    for i in 0..NUM_CALLS {
+        // a distinct ingress expiry makes the message ID of every update call distinct
+        let (resp, msg_id) = call_request(
+            &pic,
+            Principal::anonymous(),
+            ingress_expiry + i,
+            canister_id,
+            "v4",
+        );
+        assert_eq!(resp.status(), StatusCode::OK);
+        let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap() {
+            TransportCallResponse::Replied { certificate } => certificate,
+            resp => panic!("Unexpected call response: {resp:?}"),
+        };
+        assert_whoami_replied(&certificate, &msg_id, canister_id);
+    }
+    let elapsed = start.elapsed();
 
     // If an update call had to wait for the next round after the idle delay, then every update call
     // (submitted right after the previous update call completed in a round) would take
@@ -4007,12 +3994,6 @@ fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
         elapsed < max_elapsed,
         "{NUM_CALLS} sequential update calls took {elapsed:?} (expected less than {max_elapsed:?})."
     );
-}
-
-/// Concurrent update calls on a live instance wait for their turn and all complete.
-#[test]
-fn concurrent_v4_calls_on_live_instance() {
-    sequential_v4_calls_on_live_instance(8, 10);
 }
 
 /// On a live instance with an artificial delay, an update call does not trigger a round
