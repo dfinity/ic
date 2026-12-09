@@ -5363,8 +5363,8 @@ fn test_refresh_neuron_by_subaccount_by_proxy() {
     refresh_neuron_by_id_or_subaccount(owner, caller, RefreshBy::Subaccount);
 }
 
-/// Someone other than the controller refreshing a neuron does not add an
-/// increase below the minimum stake, but the controller does.
+/// Someone other than the controller cannot refresh a neuron to add an
+/// increase below the minimum stake, but the controller can.
 #[test]
 #[cfg_attr(feature = "tla", with_tla_trace_check)]
 fn test_refresh_neuron_with_increase_below_minimum_stake() {
@@ -5398,12 +5398,16 @@ fn test_refresh_neuron_with_increase_below_minimum_stake() {
 
     // Step 2 and 3: Run the code under test, and verify results.
 
-    // Someone else refreshes: the stake does not change.
+    // Someone else refreshes: this fails, and the stake does not change.
     let response = gov
         .manage_neuron(&TEST_NEURON_2_OWNER_PRINCIPAL, &refresh)
         .now_or_never()
         .unwrap();
-    assert_matches!(response.command, Some(CommandResponse::ClaimOrRefresh(_)));
+    assert_matches!(
+        response.command,
+        Some(CommandResponse::Error(error))
+            if error.error_type == ErrorType::PreconditionFailed as i32
+    );
     assert_eq!(get_stake_e8s(&gov), stake_e8s);
 
     // The controller refreshes: the increase is added.

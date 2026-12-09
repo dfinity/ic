@@ -5992,11 +5992,11 @@ impl Governance {
         let account = neuron_subaccount(subaccount);
 
         // Anyone can refresh any neuron. So unless the caller is the
-        // controller, return early if the balance has not changed
-        // sufficiently. Proceed only when the balance either
+        // controller, fail if the balance has not changed sufficiently.
+        // Proceed only when the balance either
         //     1. is below the neuron's stake, or
         //     2. exceeds it by at least the minimum stake (1 ICP).
-        // Checking this without the lock is safe: either we return without
+        // Checking this without the lock is safe: either we fail without
         // changing anything, or the rest of this function runs as it would
         // without the check.
         let is_controller =
@@ -6021,7 +6021,15 @@ impl Governance {
             let is_increase_small =
                 balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s;
             if is_increase_small {
-                return Ok(nid);
+                return Err(GovernanceError::new_with_message(
+                    ErrorType::PreconditionFailed,
+                    format!(
+                        "Only the controller can refresh neuron {} unless its account balance \
+                         ({} e8s) is below its stake ({} e8s) or exceeds it by at least \
+                         the minimum stake ({} e8s).",
+                        nid.id, balance_e8s, stake_e8s, min_stake_e8s
+                    ),
+                ));
             }
         }
 

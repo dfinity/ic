@@ -25,8 +25,9 @@ use ic_nns_governance::{
 use ic_nns_governance_api::{
     CreateServiceNervousSystem, IdealMatchedParticipationFunction, NetworkEconomics,
     NeuronsFundData, NeuronsFundParticipation, NeuronsFundSnapshot, Proposal, ProposalData,
-    SwapParticipationLimits, manage_neuron_response::Command as CommandResponse,
-    neuron::DissolveState, neurons_fund_snapshot::NeuronsFundNeuronPortion, proposal::Action,
+    SwapParticipationLimits, governance_error::ErrorType,
+    manage_neuron_response::Command as CommandResponse, neuron::DissolveState,
+    neurons_fund_snapshot::NeuronsFundNeuronPortion, proposal::Action,
 };
 use ic_sns_swap::pb::v1::Lifecycle;
 use ic_sns_wasm::pb::v1::DeployedSns;
@@ -225,7 +226,8 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
         let refresh_response = tokio_test::block_on(boxed.manage_neuron(&refresher, &refresh));
         assert_matches!(
             refresh_response.command,
-            Some(CommandResponse::ClaimOrRefresh(_)),
+            Some(CommandResponse::Error(error))
+                if error.error_type == ErrorType::PreconditionFailed as i32,
             "{refresh_response:?}"
         );
         finish_tx.close_channel();
@@ -259,13 +261,13 @@ fn test_controller_can_manage_neuron_while_unchanged_neuron_is_being_refreshed()
         "{increase_dissolve_delay_response:?}"
     );
 
-    // Step 3.3: Let the refresh finish. It must succeed (asserted in its thread).
+    // Step 3.3: Let the refresh finish. It must fail, because the balance
+    // equals the neuron's stake (asserted in its thread).
     assert!(
         continue_refreshing.send(Ok(())).is_ok(),
         "Error in trying to continue refreshing",
     );
-    // The refresh makes no further ledger calls, because the balance equals the
-    // neuron's stake.
+    // The refresh makes no further ledger calls.
     tokio_test::block_on(async {
         if let Some((next_ledger_request, _send_reply)) = rx.next().await {
             panic!("{next_ledger_request:?}");
