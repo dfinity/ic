@@ -349,53 +349,34 @@ impl SignatureVerify for CatchUpPackage {
         &self,
         membership: &Membership,
         crypto: &dyn ConsensusCrypto,
-        _pool: &PoolReader<'_>,
+        pool: &PoolReader<'_>,
         cfg: &ReplicaConfig,
     ) -> ValidationResult<ValidatorError> {
-        let cup_registry_version = self.content.registry_version();
+        let subnet_id_to_validate_against =
+            get_maybe_different_subnet_id_due_to_split(self, membership, pool, cfg.node_id)?;
 
-        // During a subnet split, we will start receiving CUPs from both subnets. Only validate the
-        // ones for our subnet.
-        let subnet_id_to_validate_against = match self.subnet_splitting_status() {
-            SubnetSplittingStatus::NotScheduled => membership.subnet_id,
+        match self.subnet_splitting_status() {
+            SubnetSplittingStatus::NotScheduled => {}
             status @ SubnetSplittingStatus::Scheduled(_) => {
                 // There is no CUP on a `Scheduled` summary.
-                return Err(ValidationError::InvalidArtifact(
-                    InvalidArtifactReason::InvalidSubnetSplittingStatusInCatchUpPackage(status),
-                ));
+                return Err(
+                    InvalidArtifactReason::InvalidSubnetSplittingStatusInCatchUpPackage(status)
+                        .into(),
+                );
             }
             SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id }) => {
-                let registry_subnet_id = match membership
-                    .registry_client
-                    .get_subnet_id_from_node_id(cfg.node_id, cup_registry_version)
-                {
-                    Ok(Some(subnet_id)) => subnet_id,
-                    Ok(None) => {
-                        // This should not happen: we are unassigned on a registry version of a
-                        // subnet split. Just in case, validate the CUP from the source subnet.
-                        // After doing so, the orchestrator will detect it and kill us.
-                        membership.subnet_id
-                    }
-                    Err(e) => {
-                        return Err(ValidationError::ValidationFailed(
-                            ValidationFailure::RegistryClientError(e),
-                        ));
-                    }
-                };
-
-                if registry_subnet_id != new_subnet_id {
+                if new_subnet_id != subnet_id_to_validate_against {
                     // This is a CUP from the other subnet
-                    return Err(ValidationError::InvalidArtifact(
+                    return Err(
                         InvalidArtifactReason::InvalidSubnetIdInSplittingCatchUpPackage {
-                            expected: registry_subnet_id,
+                            expected: subnet_id_to_validate_against,
                             received: new_subnet_id,
-                        },
-                    ));
+                        }
+                        .into(),
+                    );
                 }
-
-                new_subnet_id
             }
-        };
+        }
 
         verify_catch_up_package(crypto, subnet_id_to_validate_against, self).map_err(
             |err| match err {
@@ -414,6 +395,88 @@ impl SignatureVerify for CatchUpPackage {
                 }
             },
         )
+    }
+}
+
+/// Returns the subnet ID that the CUP must be validated against.
+/// During regular operation of a subnet, this will just be `membership.subnet_id`.
+///
+/// This function specifically handles subnet splits, whether scheduled (executing in the near
+/// future), or just executed. During subnet-splitting, we will start receiving CUPs from both
+/// subnets and validating the CUP from the wrong one would be catastrophic, as we would start
+/// state-syncing the other subnet and purge the state of our own subnet.
+fn get_maybe_different_subnet_id_due_to_split(
+    catch_up_package: &CatchUpPackage,
+    membership: &Membership,
+    pool: &PoolReader<'_>,
+    node_id: NodeId,
+) -> Result<SubnetId, ValidatorError> {
+    let summary_block = pool.get_highest_finalized_summary_block();
+
+    // After a split, our highest finalized summary block is the post-split one of our new subnet,
+    // even while we still run as the source subnet.
+    let current_subnet_id = match summary_block
+        .payload
+        .as_ref()
+        .as_summary()
+        .dkg
+        .subnet_splitting_status()
+    {
+        // Post-split summaries are the first blocks of the new chain. The `new_subnet_id` can be
+        // different from `membership.subnet_id` only if:
+        // 1. We were moved to the destination subnet
+        // 2. AND the orchestrator has not restarted the replica yet
+        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id }) => new_subnet_id,
+        SubnetSplittingStatus::NotScheduled | SubnetSplittingStatus::Scheduled(_) => {
+            membership.subnet_id
+        }
+    };
+
+    // Looking ahead for a scheduled split is really only relevant if the CUP is higher than our
+    // finalized summary.
+    if catch_up_package.height() <= summary_block.height() {
+        return Ok(current_subnet_id);
+    }
+
+    match subnet_splitting::get_status(
+        membership.registry_client.as_ref(),
+        current_subnet_id,
+        &summary_block,
+        catch_up_package.content.registry_version(),
+    )
+    .map_err(ValidationFailure::SubnetSplittingStatusError)?
+    {
+        // Happy path: no split (or split already executed)
+        subnet_splitting::Status::NotScheduled => Ok(current_subnet_id),
+        // We are precisely in the middle of split: either our highest summary is `Scheduled`, and
+        // we are expecting a post-split CUP, or we are lagging behind but we know that there is a
+        // split scheduled in the future
+        subnet_splitting::Status::Scheduled {
+            destination_subnet_id,
+            scheduled_at,
+        } => {
+            // The registry dictates the membership at the version the split was `scheduled_at`
+            let Some(post_split_subnet_id) = membership
+                .registry_client
+                .get_subnet_id_from_node_id(node_id, scheduled_at)
+                .map_err(ValidationFailure::RegistryClientError)?
+            else {
+                // Unassigned on a registry version of a subnet split. This should not happen. Just
+                // in case, validate the CUP from the source subnet and let the orchestrator detect
+                // it and kill us.
+                return Ok(current_subnet_id);
+            };
+
+            if post_split_subnet_id == destination_subnet_id {
+                Ok(destination_subnet_id)
+            } else {
+                // We stay on the source subnet.
+                // Should we be on neither subnet (unexpected), just like above if unassigned, we
+                // keep validating the CUPs of the source subnet wait for the orchestrator to kill
+                // us.
+                Ok(current_subnet_id)
+            }
+        }
     }
 }
 
