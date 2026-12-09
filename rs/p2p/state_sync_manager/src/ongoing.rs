@@ -611,11 +611,16 @@ mod tests {
             let requests = || requests_to_node_1.load(std::sync::atomic::Ordering::SeqCst);
             rt.block_on(ongoing.sender.send(NODE_2)).unwrap();
             rt.block_on(ongoing.sender.send(NODE_1)).unwrap();
-            wait_for(&|| requests() == PARALLEL_CHUNK_DOWNLOADS);
-            wait_for(&|| metrics.peers_serving_state.get() == 1);
+            // NODE_1 is removed in the same event loop iteration that records the result.
+            wait_for(&|| {
+                metrics
+                    .chunk_download_results_total
+                    .with_label_values(&[&DownloadChunkError::NoContent.to_string()])
+                    .get()
+                    == 1
+            });
 
             rt.block_on(ongoing.sender.send(NODE_1)).unwrap();
-            wait_for(&|| metrics.peers_serving_state.get() == 2);
             wait_for(&|| requests() > PARALLEL_CHUNK_DOWNLOADS);
             std::thread::sleep(Duration::from_millis(100));
             // Only the slot freed by the removing request is refilled.
