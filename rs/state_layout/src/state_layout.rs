@@ -962,26 +962,41 @@ impl StateLayout {
         self.checkpoint(height)
     }
 
+    /// Atomically copies checkpoint `from` to height `to`, hard-linking its
+    /// files.
+    ///
+    /// `from` must be verified: its files are already durable, so only the
+    /// directories (and any copied files) are synced.
     pub fn clone_checkpoint(
         &self,
         from: Height,
         to: Height,
         thread_pool: Option<&mut scoped_threadpool::Pool>,
     ) -> Result<(), LayoutError> {
+        debug_assert!(matches!(
+            self.checkpoint_status(from),
+            Ok(CheckpointStatus::Verified)
+        ));
         let src = self.checkpoints().join(Self::checkpoint_name(from));
         let dst = self.checkpoints().join(Self::checkpoint_name(to));
-        self.copy_and_sync_checkpoint(&Self::checkpoint_name(to), &src, &dst, thread_pool)
-            .map_err(|io_err| {
-                if is_already_exists_err(&io_err) {
-                    LayoutError::AlreadyExists(to)
-                } else {
-                    LayoutError::IoError {
-                        path: dst,
-                        message: format!("Failed to clone checkpoint {from} to {to}"),
-                        io_err,
-                    }
+        self.copy_checkpoint_atomically(
+            &Self::checkpoint_name(to),
+            &src,
+            &dst,
+            FSync::ExceptHardLinks,
+            thread_pool,
+        )
+        .map_err(|io_err| {
+            if is_already_exists_err(&io_err) {
+                LayoutError::AlreadyExists(to)
+            } else {
+                LayoutError::IoError {
+                    path: dst,
+                    message: format!("Failed to clone checkpoint {from} to {to}"),
+                    io_err,
                 }
-            })?;
+            }
+        })?;
         Ok(())
     }
 
@@ -1601,6 +1616,18 @@ impl StateLayout {
         dst: &Path,
         thread_pool: Option<&mut scoped_threadpool::Pool>,
     ) -> std::io::Result<()> {
+        self.copy_checkpoint_atomically(name, src, dst, FSync::Yes, thread_pool)
+    }
+
+    /// `copy_and_sync_checkpoint`, syncing as `fsync` says.
+    fn copy_checkpoint_atomically(
+        &self,
+        name: &str,
+        src: &Path,
+        dst: &Path,
+        fsync: FSync,
+        thread_pool: Option<&mut scoped_threadpool::Pool>,
+    ) -> std::io::Result<()> {
         let scratch_name = format!("scratchpad_{name}");
         let scratchpad = self.fs_tmp().join(scratch_name);
         self.ensure_dir_exists(&scratchpad)?;
@@ -1615,7 +1642,7 @@ impl StateLayout {
                 &self.metrics,
                 src,
                 scratchpad.as_path(),
-                FSync::Yes,
+                fsync,
                 |_| CopyInstruction::ReadOnly,
                 thread_pool,
             )?;
@@ -3133,9 +3160,17 @@ fn dir_list_recursive(
     Ok(result)
 }
 
+/// What `copy_recursively` syncs.
 #[derive(Copy, Clone)]
 enum FSync {
+    /// Every file and directory it creates.
     Yes,
+    /// Every directory and copied file, but not hard links: their sources must
+    /// already be durable (e.g. a verified checkpoint's files). A hard link adds
+    /// a directory entry and bumps the file's link count in one journal
+    /// transaction, so syncing the directory makes both durable.
+    ExceptHardLinks,
+    /// Nothing.
     No,
 }
 
@@ -3147,7 +3182,7 @@ const HARDLINK_CHUNK_SIZE: usize = 256;
 
 /// Recursively copies `src` to `dst` using the given permission policy for
 /// files. If a thread-pool is provided then files are copied in parallel.
-/// Syncs the target files if `fsync` is set to true.
+/// Syncs the targets as `fsync` says.
 ///
 /// NOTE: If the function returns an error, the changes to the file
 /// system applied by this function are not undone.
@@ -3201,7 +3236,7 @@ where
         |op| copy_checkpoint_file(log, metrics, &op.src, &op.dst, fsync),
     );
     results.into_iter().try_for_each(identity)?;
-    if let FSync::Yes = fsync {
+    if !matches!(fsync, FSync::No) {
         let results = maybe_parallel_map(
             &mut thread_pool,
             copy_plan.create_and_sync_dir.iter(),
@@ -3217,7 +3252,7 @@ where
 /// target file match the given permission.
 /// This function is used for files inside checkpoints, so the `src` file is intended to be
 /// marked readonly.
-/// Syncs the target file if `fsync` is true.
+/// Syncs the target file as `fsync` says.
 fn copy_checkpoint_file(
     log: &ReplicaLogger,
     metrics: &StateLayoutMetrics,
@@ -3235,19 +3270,28 @@ fn copy_checkpoint_file(
         debug_assert!(false);
     }
 
-    copy_file_and_set_permissions(log, src, dst)?;
+    let hard_linked = copy_file_and_set_permissions(log, src, dst)?;
 
     match fsync {
         FSync::Yes => sync_path(dst),
-        FSync::No => Ok(()),
+        FSync::ExceptHardLinks if !hard_linked => sync_path(dst),
+        FSync::ExceptHardLinks | FSync::No => Ok(()),
     }
 }
 
 /// Copies the given file and ensures that the `read/write` permission of the
 /// target file match the given permission.
-fn copy_file_and_set_permissions(log: &ReplicaLogger, src: &Path, dst: &Path) -> Result<(), Error> {
+///
+/// Returns whether `dst` is a hard link to `src` (a readonly `src`) rather than
+/// a copy.
+fn copy_file_and_set_permissions(
+    log: &ReplicaLogger,
+    src: &Path,
+    dst: &Path,
+) -> Result<bool, Error> {
     if src.metadata()?.permissions().readonly() {
-        std::fs::hard_link(src, dst)?
+        std::fs::hard_link(src, dst)?;
+        Ok(true)
     } else {
         do_copy(log, src, dst)?;
         let dst_metadata = dst.metadata()?;
@@ -3260,8 +3304,8 @@ fn copy_file_and_set_permissions(log: &ReplicaLogger, src: &Path, dst: &Path) ->
         let mut permissions = dst_metadata.permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(dst, permissions)?;
+        Ok(false)
     }
-    Ok(())
 }
 
 // Describes how to copy one directory to another.
