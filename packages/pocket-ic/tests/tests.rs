@@ -4009,9 +4009,10 @@ fn call_v2_on_live_instance_with_artificial_delay() {
     pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
 
     // Auto progress executes a round immediately and then waits for the artificial delay
-    // before executing the next round.
-    pic.auto_progress_with_artificial_delay(ARTIFICIAL_DELAY);
+    // before executing the next round. The server can start waiting before enabling auto progress
+    // returns and thus the time is measured from before enabling auto progress.
     let start = std::time::Instant::now();
+    pic.auto_progress_with_artificial_delay(ARTIFICIAL_DELAY);
 
     // wait for the first round to complete
     std::thread::sleep(Duration::from_millis(500));
