@@ -49,6 +49,7 @@ CANISTERS = {
     "sns-root-canister.wasm.gz": "//rs/sns/root:sns-root-canister",
     "sns-swap-canister.wasm.gz": "//rs/sns/swap:sns-swap-canister",
     "sns-wasm-canister.wasm.gz": "//rs/nns/sns-wasm:sns-wasm-canister",
+    "subnet-merging-canister.wasm.gz": "//rs/subnet_merging_canister:subnet-merging-canister",
     # Needed by DRE team for qualification
     "xnet-test-canister.wasm.gz": "//rs/rust_canisters/xnet_test:xnet-test-canister",
     # Used in snsdemo repo for NNS dapp test environment
@@ -60,10 +61,6 @@ CANISTERS = {
 
     # Helpful in advanced testing scenarios, e.g., to emulate a broken 3rd party canister.
     "universal_canister.wasm.gz": "//rs/universal_canister/impl:universal_canister",
-}
-
-COMPRESSED_CANISTERS = {
-    "ic-btc-canister.wasm.gz": "@btc_canister//file",
 }
 
 DEFAULT_CANISTERS_MAX_SIZE_E5_BYTES = 21
@@ -119,7 +116,7 @@ CANISTERS_MAX_SIZE_COMPRESSED_E5_BYTES.update(SNS_CANISTER_NAME_TO_MAX_COMPRESSE
     for (file, size) in CANISTERS_MAX_SIZE_COMPRESSED_E5_BYTES.items()
 ]
 
-# `bazel cquery --output=files` that is used by build-ic script does not show external sources of `filegroup` targets.
+# Copy each canister to the file name it is published under.
 [
     copy_file(
         name = "copy_" + compressed_file_name,
@@ -127,14 +124,13 @@ CANISTERS_MAX_SIZE_COMPRESSED_E5_BYTES.update(SNS_CANISTER_NAME_TO_MAX_COMPRESSE
         out = compressed_file_name,
         allow_symlink = True,
     )
-    for (compressed_file_name, target) in CANISTERS.items() + COMPRESSED_CANISTERS.items()
+    for (compressed_file_name, target) in CANISTERS.items()
     if compressed_file_name.endswith(".wasm.gz")
 ]
 
 filegroup(
     name = "canisters",
-    srcs = [name for name in CANISTERS] +
-           [name for name in COMPRESSED_CANISTERS],
+    srcs = [name for name in CANISTERS],
 )
 
 # Export checksums & build artifacts

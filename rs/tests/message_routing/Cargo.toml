@@ -14,12 +14,16 @@ dfn_candid = { path = "../../rust_canisters/dfn_candid" }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
+ic_consensus_system_test_utils = { path = "../consensus/utils" }
 ic-management-canister-types = { workspace = true }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../../recovery" }
 ic-registry-client-helpers = { path = "../../registry/helpers" }
 ic-registry-subnet-type = { path = "../../registry/subnet_type" }
+ic-state-manifest = { path = "../../state_manager/manifest" }
+ic-state-tool = { path = "../../state_tool" }
 ic-subnet-merging = { path = "../../recovery/subnet_merging" }
+ic-subnet-merging-canister = { path = "../../subnet_merging_canister" }
 ic-subnet-tools = { path = "../../recovery/subnet_tools" }
 ic-system-test-driver = { path = "../driver" }
 ic-types = { path = "../../types/types" }

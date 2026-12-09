@@ -11,6 +11,7 @@ mod config;
 mod metrics;
 
 pub use config::{Config, IncomingSource};
+pub use rpc_server::POOL_IDLE_TIMEOUT;
 
 use futures::StreamExt;
 use ic_http_endpoints_async_utils::{incoming_from_nth_systemd_socket, incoming_from_path};
@@ -18,7 +19,6 @@ use ic_https_outcalls_service::https_outcalls_service_server::HttpsOutcallsServi
 use ic_logger::ReplicaLogger;
 use ic_metrics::MetricsRegistry;
 use rpc_server::CanisterHttp;
-use std::time::Duration;
 use tonic::transport::Server;
 
 pub fn start_server(
@@ -31,9 +31,7 @@ pub fn start_server(
     let metrics_registry = metrics_registry.clone();
     let canister_http = CanisterHttp::new(config.clone(), log, &metrics_registry);
 
-    let server = Server::builder()
-        .timeout(Duration::from_secs(config.http_request_timeout_secs))
-        .add_service(HttpsOutcallsServiceServer::new(canister_http));
+    let server = Server::builder().add_service(HttpsOutcallsServiceServer::new(canister_http));
 
     let incoming = match config.incoming_source {
         IncomingSource::Path(uds_path) => incoming_from_path(uds_path).boxed(),

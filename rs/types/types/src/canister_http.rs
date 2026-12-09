@@ -66,7 +66,6 @@ use ic_protobuf::{
     state::system_metadata::v1 as pb_metadata,
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
-use rand::RngCore;
 use rand::seq::IteratorRandom;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -705,7 +704,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn rand::Rng,
         pay_as_you_go_enabled: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -785,7 +784,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn rand::Rng,
         pricing_version: PricingVersion,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -863,7 +862,7 @@ impl CanisterHttpRequestContext {
         let committee: BTreeSet<_> = node_ids
             .iter()
             .copied()
-            .choose_multiple(rng, total_requests as usize)
+            .sample(rng, total_requests as usize)
             .into_iter()
             .collect();
 
@@ -1334,7 +1333,7 @@ impl CountBytes for CanisterHttpResponseMetadata {
             replica_version,
         } = self;
         size_of_val(id)
-            + content_hash.get_ref().0.len()
+            + content_hash.get_ref().as_ref().len()
             + size_of_val(content_size)
             + size_of_val(is_reject)
             + replica_version.as_ref().len()
@@ -1490,13 +1489,23 @@ mod tests {
     use candid::Principal;
     use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
     use ic_management_canister_types_private::{
-        BoundedHttpHeaders, CanisterHttpRequestArgs, FlexibleCanisterHttpRequestArgs, HttpHeader,
-        HttpMethod, ReplicationCounts, TransformFunc,
+        BoundedHttpHeaders, CanisterHttpRequestArgs, FlexibleCanisterHttpRequestArgs,
+        HTTP_BODY_MAX_SIZE, HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod, ReplicationCounts,
+        TransformFunc,
     };
     use ic_types_test_utils::ids::node_test_id;
     use rstest::rstest;
     use std::str::FromStr;
     use strum::IntoEnumIterator;
+
+    /// A request exceeding these bounds is rejected when decoding it, i.e.
+    /// before the limits are validated, so that a bound lower than its limit
+    /// would reject valid requests.
+    #[test]
+    fn decoding_bounds_match_limits() {
+        assert_eq!(HTTP_URL_MAX_SIZE, MAX_CANISTER_HTTP_URL_SIZE);
+        assert_eq!(HTTP_BODY_MAX_SIZE as u64, MAX_CANISTER_HTTP_REQUEST_BYTES);
+    }
 
     #[test]
     fn replication_kind_all_as_str_is_stable_and_distinct() {
@@ -1548,7 +1557,7 @@ mod tests {
             CanisterHttpResponseReceipt {
                 metadata: CanisterHttpResponseMetadata {
                     id: CallbackId::new(1),
-                    content_hash: CryptoHashOf::new(CryptoHash(vec![0; 32])),
+                    content_hash: CryptoHashOf::new(CryptoHash::from([0; 32])),
                     content_size: 0,
                     is_reject: false,
                     replica_version: ReplicaVersion::from_str("foobar_version").unwrap(),

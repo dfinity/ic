@@ -1,0 +1,2 @@
+# Bazelisk runs ci/scripts/bazelisk/bazel instead of the Bazel it downloads, which checks that binary against pinned SHA-256s.
+BAZELISK_WRAPPER_DIRECTORY=ci/scripts/bazelisk

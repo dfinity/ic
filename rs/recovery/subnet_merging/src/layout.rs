@@ -3,7 +3,7 @@ use crate::subnet_merging::TargetSubnet;
 use ic_base_types::SubnetId;
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    CHECKPOINTS, IC_STATE, Recovery,
+    CHECKPOINTS, IC_STATE, Recovery, STATES_METADATA,
     error::{RecoveryError, RecoveryResult},
     file_sync_helper::{create_dir, read_file, remove_dir, write_bytes, write_file},
 };
@@ -50,6 +50,8 @@ struct RecordedRegistryVersion {
 /// |  |-- merge_registry_version.json
 /// |  |-- merged.manifest
 /// |  |-- nns.pem
+/// |  |-- node_states_metadata_${source_subnet_id}.pbuf
+/// |  |-- node_states_metadata_${destination_subnet_id}.pbuf
 /// |  |-- ${source_subnet_id}.pruned_state_tree.cbor
 /// |  |-- ${destination_subnet_id}.pruned_state_tree.cbor
 /// |  |-- halting_cup_${source_subnet_id}.pb
@@ -129,6 +131,14 @@ impl Layout {
         self.root.join(format!("{subnet_id}.manifest"))
     }
 
+    /// A copy of the `states_metadata.pbuf` of the node of `subnet_id`, taken
+    /// while its replica may still be running, to check whether the replica
+    /// has persisted the manifest of the checkpoint to download yet.
+    pub(crate) fn node_states_metadata_file(&self, subnet_id: SubnetId) -> PathBuf {
+        self.root
+            .join(format!("node_states_metadata_{subnet_id}.pbuf"))
+    }
+
     pub(crate) fn subnet_public_key_file(&self, subnet_id: SubnetId) -> PathBuf {
         self.root.join(format!("{subnet_id}.pem"))
     }
@@ -151,6 +161,12 @@ impl Layout {
 
     pub(crate) fn ic_state_dir(&self, target_subnet: TargetSubnet) -> PathBuf {
         self.data_dir(target_subnet).join(IC_STATE)
+    }
+
+    /// The downloaded `states_metadata.pbuf`, in which the state manager of
+    /// the node persisted the manifests of its checkpoints.
+    pub(crate) fn states_metadata_file(&self, target_subnet: TargetSubnet) -> PathBuf {
+        self.ic_state_dir(target_subnet).join(STATES_METADATA)
     }
 
     pub(crate) fn checkpoints_dir(&self, target_subnet: TargetSubnet) -> PathBuf {
@@ -264,6 +280,19 @@ impl Layout {
         write_file(
             &self.root.join(MERGE_REGISTRY_VERSION_FILE),
             encode_registry_version(source_subnet_id, version),
+        )
+    }
+
+    /// Reads the registry version recorded by
+    /// [Self::write_merge_registry_version] for `source_subnet_id`, failing if
+    /// it was recorded for a different subnet.
+    pub(crate) fn read_merge_registry_version(
+        &self,
+        source_subnet_id: SubnetId,
+    ) -> RecoveryResult<u64> {
+        read_registry_version(
+            &self.root.join(MERGE_REGISTRY_VERSION_FILE),
+            source_subnet_id,
         )
     }
 

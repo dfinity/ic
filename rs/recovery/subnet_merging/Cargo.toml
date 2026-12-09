@@ -13,6 +13,7 @@ hex = { workspace = true }
 ic-base-types = { path = "../../types/base_types/" }
 ic-cup-explorer = { path = "../../cup_explorer" }
 ic-interfaces-registry = { path = "../../interfaces/registry" }
+ic-limits = { path = "../../limits" }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../" }
 ic-registry-client-helpers = { path = "../../registry/helpers" }
@@ -34,6 +35,9 @@ url = { workspace = true }
 [dev-dependencies]
 ic-config = { path = "../../config" }
 ic-metrics = { path = "../../monitoring/metrics" }
+ic-registry-client-fake = { path = "../../registry/fake" }
+ic-registry-keys = { path = "../../registry/keys" }
+ic-registry-proto-data-provider = { path = "../../registry/proto_data_provider" }
 ic-replicated-state = { path = "../../replicated_state" }
 tempfile = { workspace = true }
 

@@ -72,7 +72,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -90,7 +90,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -108,7 +108,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -126,7 +126,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -144,7 +144,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -162,7 +162,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_BTC_CHECKER_WASM_PATH": "//rs/bitcoin/checker:btc_checker_canister",
         "IC_CKBTC_MINTER_WASM_PATH": "//rs/bitcoin/ckbtc/minter:ckbtc_minter_debug",
@@ -180,7 +180,7 @@ system_test_nns(
         "long_test",  # since it takes longer than 5 minutes.
     ],
     runtime_deps = MESSAGE_CANISTER_RUNTIME_DEPS | {
-        "DOGE_WASM_PATH": "@doge_canister//file",
+        "DOGE_WASM_PATH": "@mainnet_canisters//:dogecoin.wasm.gz",
         "CKBTC_UVM_CONFIG_PATH": "//rs/tests:ckbtc_uvm_config_image",
         "IC_CKDOGE_MINTER_WASM_PATH": "//rs/dogecoin/ckdoge/minter:ckdoge_minter_debug",
         "LEDGER_WASM_PATH": "//rs/ledger_suite/icrc1/ledger:ledger_canister",

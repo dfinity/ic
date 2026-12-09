@@ -1,0 +1,6 @@
+# getrandom 0.4 picks no backend for wasm32-unknown-unknown unless a cfg selects one, and canisters
+# have no source of system randomness. As in bazel/rust.MODULE.bazel, build it with its `unsupported`
+# backend there, which returns an error when called. RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace
+# these flags.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="unsupported"']

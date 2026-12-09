@@ -300,7 +300,9 @@ Use the actual proposals directory path (e.g. `../proposals/release-2026-04-06`)
 variable. Each command should `tee` its output to a file so Claude can read the proposal
 IDs afterward.
 
-For each NNS proposal:
+For each NNS proposal (put governance **last**, because governance calls the
+other NNS canisters, so a new governance may rely on their new behavior; lower
+proposal IDs tend to be voted on and executed first):
 ```
 ./rs/nervous_system/tools/release/submit-mainnet-nns-upgrade-proposal.sh \
     ../proposals/release-YYYY-MM-DD/nns-$CANISTER.md \
@@ -320,9 +322,9 @@ For each SNS proposal:
 
 Note: Do NOT pipe through `sed` — it buffers output and hides the interactive HSM PIN prompt.
 
-The submit scripts output `proposal NNNNN` in the ic-admin response. After the user
-confirms submissions are done, read each `/tmp/proposal-*.out` file and extract the
-proposal ID by grepping for `proposal [0-9]+`.
+The submit scripts output `https://dashboard.internetcomputer.org/proposal/$PROPOSAL_ID`.
+After the user confirms submissions are done, read each `/tmp/proposal-*.out` file
+and extract the proposal ID by grepping for that URL.
 
 Store proposal IDs as `NNS_PROPOSAL_IDS` and `SNS_PROPOSAL_IDS`.
 

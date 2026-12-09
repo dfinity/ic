@@ -87,12 +87,29 @@ impl ExecutionMode {
         }
     }
 
+    /// Runs a shell command on the node without asking for confirmation of a
+    /// local command or logging the output of a remote command.
+    fn execute_quiet(&self, command: String) -> RecoveryResult<Option<String>> {
+        match self {
+            Self::Local => confirm_exec_cmd(Command::new("sh").arg("-c").arg(command), None),
+            Self::Remote(ssh_helper) => ssh_helper.ssh_quiet(command),
+        }
+    }
+
+    /// Returns whether `path` exists and prints `path <path> exists: y` or
+    /// `path <path> exists: n`.
     pub fn path_exists(&self, path: &Path) -> RecoveryResult<bool> {
-        self.execute(
-            format!("test -e {} && echo y || echo n", path.display()),
-            None,
-        )
-        .map(|output| output.is_some_and(|s| s.trim() == "y"))
+        let path = path.to_str().ok_or_else(|| {
+            RecoveryError::UnexpectedError(format!(
+                "Cannot pass non-UTF-8 path {path:?} to the shell"
+            ))
+        })?;
+        let escaped = path.replace('\'', r"'\''");
+        let exists = self
+            .execute_quiet(format!("test -e '{escaped}' && echo y || echo n"))?
+            .is_some_and(|s| s.trim() == "y");
+        println!("path {path} exists: {}", if exists { "y" } else { "n" });
+        Ok(exists)
     }
 
     /// The status of the checkpoint in the directory `checkpoint`, or `None`
