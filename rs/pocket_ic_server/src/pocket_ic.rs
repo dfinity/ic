@@ -5192,19 +5192,6 @@ impl Operation for CallRequest {
                 .with_additional_root_of_trust(mainnet_root_of_trust)
                 .build();
 
-                // Task that waits for call service to submit the ingress message, and
-                // forwards it to the state machine. The task will automatically terminate
-                // once it submits an ingress message received from the call service to the
-                // `StateMachine`, or if the call service is dropped (in which case `r.recv().await` returns `None`).
-                let subnet_clone = subnet.clone();
-                let ingress_proxy_task = pic.runtime.spawn(async move {
-                    if let Some(UnvalidatedArtifactMutation::Insert((msg, _node_id))) =
-                        r.recv().await
-                    {
-                        subnet_clone.push_signed_ingress(msg);
-                    }
-                });
-
                 let svc = match self.version {
                     CallRequestVersion::V2 => call_async::new_service(ingress_validator),
                     CallRequestVersion::V3
@@ -5262,11 +5249,27 @@ impl Operation for CallRequest {
                 let api_resp = fut.shared();
                 let service_task = pic.runtime.spawn(api_resp.clone());
 
-                // For the sake of determinism, we need to wait until one of
-                // `service_task` or `ingress_proxy_task` terminates:
-                // then all the state modifications have been performed
-                // and we can return from the operation.
-                while !service_task.is_finished() && !ingress_proxy_task.is_finished() {}
+                // For the sake of determinism, all state modifications must be performed
+                // before returning from the operation: we wait until the call service
+                // has submitted the ingress message (to the channel `r`) and forward it to the
+                // `StateMachine`, or until the call service terminates without submitting
+                // an ingress message (e.g., because it rejected the call).
+                // The call service submits the ingress message before responding
+                // (`/api/v2` responds right after submitting it) and thus
+                // the ingress message is in the channel `r` if the call service has terminated
+                // after submitting it.
+                loop {
+                    let service_finished = service_task.is_finished();
+                    match r.try_recv() {
+                        Ok(UnvalidatedArtifactMutation::Insert((msg, _node_id))) => {
+                            subnet.push_signed_ingress(msg);
+                            break;
+                        }
+                        Ok(UnvalidatedArtifactMutation::Remove(_)) => break,
+                        Err(_) if service_finished => break,
+                        Err(_) => {}
+                    }
+                }
 
                 OpOut::RawResponse(api_resp)
             }

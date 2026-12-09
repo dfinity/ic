@@ -1426,3 +1426,169 @@ impl ApiState {
         Ok(UpdateReply::Started { state_label, op_id })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ic_registry_routing_table::RoutingTable;
+    use ic_types::malicious_flags::MaliciousFlags;
+    use pocket_ic::common::rest::{ExtendedSubnetConfigSet, IcpConfig, SubnetSpec};
+    use std::sync::{Condvar, Mutex as StdMutex};
+    use tokio::runtime::Runtime;
+
+    /// An operation that keeps the instance busy until its gate is opened.
+    struct Blocking(Arc<(StdMutex<bool>, Condvar)>);
+
+    impl Operation for Blocking {
+        fn compute(&self, _pocket_ic: &mut PocketIc) -> OpOut {
+            let (open, condvar) = &*self.0;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = condvar.wait(open).unwrap();
+            }
+            OpOut::NoOutput
+        }
+
+        fn id(&self) -> OpId {
+            OpId("blocking".to_string())
+        }
+    }
+
+    /// A queued operation that records its index when it is executed.
+    struct Recording(usize, Arc<StdMutex<Vec<usize>>>);
+
+    impl Operation for Recording {
+        fn compute(&self, _pocket_ic: &mut PocketIc) -> OpOut {
+            self.1.lock().unwrap().push(self.0);
+            OpOut::NoOutput
+        }
+
+        fn retry_if_busy(&self) -> bool {
+            true
+        }
+
+        fn id(&self) -> OpId {
+            OpId(format!("recording({})", self.0))
+        }
+    }
+
+    /// Queued operations are executed in the order in which they arrived
+    /// and operations that stop waiting (both the first operation in the queue,
+    /// waiting for the busy instance, and a later operation, waiting in the queue)
+    /// do not prevent the remaining operations from being executed.
+    #[test]
+    fn queued_operations_execute_in_arrival_order() {
+        let runtime = Runtime::new().unwrap();
+        // A PocketIC instance must be created and dropped in a blocking context of a Tokio runtime.
+        let pocket_ic = runtime
+            .block_on(async {
+                spawn_blocking(|| {
+                    PocketIc::try_new(
+                        Arc::new(Runtime::new().unwrap()),
+                        RoutingTable::new(),
+                        0,
+                        ExtendedSubnetConfigSet {
+                            application: vec![SubnetSpec::default()],
+                            ..Default::default()
+                        },
+                        None,
+                        IcpConfig::default(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                        false,
+                        MaliciousFlags::default(),
+                    )
+                })
+                .await
+            })
+            .unwrap()
+            .unwrap();
+        let api_state = PocketIcApiStateBuilder::new()
+            .add_initial_instance(pocket_ic)
+            .build();
+        let instance_id = 0;
+
+        runtime.block_on(async {
+            // keep the instance busy
+            let gate = Arc::new((StdMutex::new(false), Condvar::new()));
+            let reply = api_state
+                .update_with_timeout(
+                    Arc::new(Blocking(gate.clone())),
+                    instance_id,
+                    Some(Duration::ZERO),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(reply, UpdateReply::Started { .. }));
+
+            // queue operations in a known order: polling a queued operation for the first time
+            // makes it arrive in the queue
+            const NUM_OPS: usize = 6;
+            let executed = Arc::new(StdMutex::new(vec![]));
+            let (abort_senders, abort_receivers): (Vec<_>, Vec<_>) =
+                (0..NUM_OPS).map(|_| oneshot::channel::<()>()).unzip();
+            let mut ops: Vec<_> = abort_receivers
+                .into_iter()
+                .enumerate()
+                .map(|(i, abort)| {
+                    Box::pin(api_state.update_with_timeout_queued(
+                        Arc::new(Recording(i, executed.clone())),
+                        instance_id,
+                        None,
+                        abort,
+                    ))
+                })
+                .collect();
+            for op in ops.iter_mut() {
+                assert!(futures::poll!(op.as_mut()).is_pending());
+            }
+
+            // the first operation (waiting for the busy instance)
+            // and the third operation (waiting in the queue) stop waiting
+            let mut abort_senders: Vec<_> = abort_senders.into_iter().map(Some).collect();
+            for i in [0, 2] {
+                abort_senders[i].take().unwrap().send(()).unwrap();
+                assert!(matches!(
+                    futures::poll!(ops[i].as_mut()),
+                    std::task::Poll::Ready(None)
+                ));
+            }
+            for i in [1, 3, 4, 5] {
+                assert!(futures::poll!(ops[i].as_mut()).is_pending());
+            }
+            assert!(executed.lock().unwrap().is_empty());
+
+            // the instance becomes available
+            let (open, condvar) = &*gate;
+            *open.lock().unwrap() = true;
+            condvar.notify_all();
+
+            // the remaining operations are executed in the order in which they arrived
+            // even if they are polled in the reverse order
+            let remaining: Vec<_> = ops
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| ![0, 2].contains(i))
+                .map(|(_, op)| op)
+                .rev()
+                .collect();
+            for reply in futures::future::join_all(remaining).await {
+                assert!(matches!(
+                    reply,
+                    Some(Ok(UpdateReply::Output(OpOut::NoOutput)))
+                ));
+            }
+            assert_eq!(*executed.lock().unwrap(), vec![1, 3, 4, 5]);
+        });
+
+        runtime
+            .block_on(async { spawn_blocking(move || drop(api_state)).await })
+            .unwrap();
+    }
+}
