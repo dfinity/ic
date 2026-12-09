@@ -6025,9 +6025,9 @@ impl Governance {
                     ErrorType::PreconditionFailed,
                     format!(
                         "Only the controller can refresh neuron {} unless its account balance \
-                         ({} e8s) is below its stake ({} e8s) or exceeds it by at least \
-                         the minimum stake ({} e8s).",
-                        nid.id, balance_e8s, stake_e8s, min_stake_e8s
+                         is below its stake or exceeds it by at least the minimum stake \
+                         ({} e8s).",
+                        nid.id, min_stake_e8s
                     ),
                 ));
             }
