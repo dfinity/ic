@@ -442,7 +442,7 @@ impl Recovery {
         let mut includes = vec![];
         for path in Self::get_state_includes_with_given_checkpoint(&checkpoint_name) {
             let path = PathBuf::from(IC_STATE).join(path);
-            if !Self::is_optional_state_include(&path)
+            if !Self::is_manifest_path(&path)
                 || execution_mode.path_exists(&PathBuf::from(IC_DATA_PATH).join(&path))?
             {
                 includes.push(path);
@@ -463,12 +463,13 @@ impl Recovery {
         ]
     }
 
-    /// Whether `path`, one of `get_state_includes_with_given_checkpoint` (relative
-    /// to the state directory or not), holds persisted manifests. The state manager
-    /// recomputes them if missing, so they are only transferred if present: the
-    /// checkpoint's manifest file, or the states metadata, where earlier releases
-    /// persisted the manifests of all checkpoints.
-    pub fn is_optional_state_include(path: &Path) -> bool {
+    /// Whether `path`, one of `get_state_includes_with_given_checkpoint`, holds
+    /// persisted manifests. `path` may be relative to the state directory (as
+    /// returned there) or to the data directory (prefixed with `IC_STATE`). The
+    /// state manager recomputes them if missing, so they are only transferred if
+    /// present: the checkpoint's manifest file, or the states metadata, where
+    /// earlier releases persisted the manifests of all checkpoints.
+    pub fn is_manifest_path(path: &Path) -> bool {
         let path = path.strip_prefix(IC_STATE).unwrap_or(path);
         path == Path::new(STATES_METADATA) || path.starts_with(MANIFESTS_DIR)
     }
