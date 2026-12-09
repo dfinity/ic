@@ -827,12 +827,6 @@ impl StateLayout {
         Ok(())
     }
 
-    /// Returns the path to the states metadata, where earlier releases persisted
-    /// the manifests of all checkpoints.
-    pub fn states_metadata(&self) -> PathBuf {
-        self.root.join("states_metadata.pbuf")
-    }
-
     /// Returns the directory holding the persisted manifests, one file per
     /// checkpoint (see `manifest_file`).
     pub fn manifests(&self) -> PathBuf {
@@ -875,15 +869,6 @@ impl StateLayout {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
                 _ => {}
             }
-        }
-        sync_path(self.manifests())
-    }
-
-    /// Removes every file in the manifests directory (see `manifest_file`),
-    /// durably.
-    pub fn remove_all_manifests(&self) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(self.manifests())? {
-            std::fs::remove_file(entry?.path())?;
         }
         sync_path(self.manifests())
     }

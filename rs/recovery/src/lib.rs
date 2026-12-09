@@ -76,7 +76,6 @@ pub const IC_STATE: &str = "ic_state";
 pub const NEW_IC_STATE: &str = "new_ic_state";
 pub const OLD_IC_STATE: &str = "old_ic_state";
 pub const IC_REGISTRY_LOCAL_STORE: &str = "ic_registry_local_store";
-pub const STATES_METADATA: &str = "states_metadata.pbuf";
 pub const CHECKPOINTS: &str = "checkpoints";
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
@@ -456,22 +455,20 @@ impl Recovery {
     /// This function must be updated if the state layout ever changes.
     pub fn get_state_includes_with_given_checkpoint(checkpoint_name: &str) -> Vec<PathBuf> {
         vec![
-            PathBuf::from(STATES_METADATA),
             PathBuf::from(CHECKPOINTS).join(checkpoint_name),
             // See `StateLayout::manifest_file`.
             PathBuf::from(MANIFESTS_DIR).join(format!("{checkpoint_name}.pbuf")),
         ]
     }
 
-    /// Whether `path`, one of `get_state_includes_with_given_checkpoint`, holds
-    /// persisted manifests. `path` may be relative to the state directory (as
-    /// returned there) or to the data directory (prefixed with `IC_STATE`). The
-    /// state manager recomputes them if missing, so they are only transferred if
-    /// present: the checkpoint's manifest file, or the states metadata, where
-    /// earlier releases persisted the manifests of all checkpoints.
+    /// Whether `path`, one of `get_state_includes_with_given_checkpoint`, is the
+    /// checkpoint's persisted manifest (see `StateLayout::manifest_file`). `path`
+    /// may be relative to the state directory (as returned there) or to the data
+    /// directory (prefixed with `IC_STATE`). The state manager recomputes it if
+    /// missing, so it is only transferred if present.
     pub fn is_manifest_path(path: &Path) -> bool {
         let path = path.strip_prefix(IC_STATE).unwrap_or(path);
-        path == Path::new(STATES_METADATA) || path.starts_with(MANIFESTS_DIR)
+        path.starts_with(MANIFESTS_DIR)
     }
 
     /// Return a [DownloadIcDataStep] downloading the ic_state of the given node.
@@ -1349,7 +1346,6 @@ mod tests {
 
         // The persisted manifests, which are only included if present.
         let ic_state_path = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
-        std::fs::write(ic_state_path.join(STATES_METADATA), b"").unwrap();
         std::fs::create_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
         std::fs::write(
             ic_state_path
@@ -1370,7 +1366,6 @@ mod tests {
         assert_eq!(
             includes,
             vec![
-                PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
                     .join("000000000000fd20"),
@@ -1388,7 +1383,6 @@ mod tests {
         );
         assert_matches!(result, Err(RecoveryError::OutputError(e)) if e.contains("does not exist"));
 
-        std::fs::remove_file(ic_state_path.join(STATES_METADATA)).unwrap();
         std::fs::remove_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
         remove_dir(&ic_checkpoints_path).unwrap();
     }

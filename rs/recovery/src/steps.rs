@@ -1,14 +1,12 @@
 use crate::{
     CHECKPOINTS, DataLocation, IC_CERTIFICATIONS_PATH, IC_CHECKPOINTS_PATH, IC_CONSENSUS_POOL_PATH,
     IC_DATA_PATH, IC_JSON5_PATH, IC_REGISTRY_LOCAL_STORE, IC_STATE, NEW_IC_STATE, OLD_IC_STATE,
-    Recovery, STATES_METADATA,
+    Recovery,
     admin_helper::IcAdmin,
     cli::consent_given,
     command_helper::{confirm_exec_cmd, exec_cmd},
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{
-        clear_dir, create_dir, path_exists, read_dir, remove_dir, rsync, rsync_includes,
-    },
+    file_sync_helper::{clear_dir, create_dir, read_dir, remove_dir, rsync, rsync_includes},
     get_available_nodes_heights_from_metrics, get_member_node_ids_and_ips,
     registry_helper::RegistryHelper,
     replay_helper,
@@ -418,13 +416,7 @@ fn includes_checkpoint(data_includes: &[PathBuf]) -> bool {
 /// those that the node has are transferred again, and a stale one would be
 /// used.
 fn remove_persisted_manifests(data_dir: &Path) -> RecoveryResult<()> {
-    let ic_state = data_dir.join(IC_STATE);
-    let states_metadata = ic_state.join(STATES_METADATA);
-    if path_exists(&states_metadata)? {
-        std::fs::remove_file(&states_metadata)
-            .map_err(|e| RecoveryError::file_error(&states_metadata, e))?;
-    }
-    remove_dir(&ic_state.join(MANIFESTS_DIR))
+    remove_dir(&data_dir.join(IC_STATE).join(MANIFESTS_DIR))
 }
 
 pub struct CopyLocalIcStateStep {
@@ -1325,12 +1317,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remove_persisted_manifests_removes_both_kinds() {
+    fn remove_persisted_manifests_removes_them_all() {
         let tmp = TempDir::new().unwrap();
         let data_dir = tmp.path().join("data");
         let ic_state = data_dir.join(IC_STATE);
         std::fs::create_dir_all(ic_state.join(MANIFESTS_DIR)).unwrap();
-        std::fs::write(ic_state.join(STATES_METADATA), b"").unwrap();
         std::fs::write(
             ic_state.join(MANIFESTS_DIR).join("0000000000000064.pbuf"),
             b"",
@@ -1339,7 +1330,6 @@ mod tests {
 
         remove_persisted_manifests(&data_dir).unwrap();
 
-        assert!(!ic_state.join(STATES_METADATA).exists());
         assert!(!ic_state.join(MANIFESTS_DIR).exists());
         // Nothing left to remove.
         remove_persisted_manifests(&data_dir).unwrap();

@@ -58,16 +58,14 @@ struct RecordedRegistryVersion {
 /// |  |-- halting_cup_${destination_subnet_id}.pb
 /// |  |-- source_working_dir/           (the source subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
-/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf   (if any)
 /// |  |-- destination_working_dir/      (the destination subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
-/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf   (if any)
 /// |  |-- merged_working_dir/           (the merged state)
 /// |  |   |-- data/
 /// |  |   |   |-- ic_state/checkpoints/
