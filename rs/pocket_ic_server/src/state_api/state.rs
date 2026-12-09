@@ -1073,11 +1073,6 @@ impl ApiState {
                         }
                         let sleep_duration = std::cmp::max(artificial_delay, MIN_OPERATION_DELAY);
                         match &ingress_submitted {
-                            // An ingress message submitted while the loop was not waiting here
-                            // (e.g., between the two operations above or before auto progress
-                            // was enabled) also triggers a round right away (`Notify::notify_one`
-                            // stores a permit). If that ingress message was already executed
-                            // by the round above, then the extra round is redundant, but harmless.
                             Some(ingress_submitted) => {
                                 tokio::select! {
                                     _ = sleep(sleep_duration) => {}
@@ -1284,7 +1279,6 @@ impl ApiState {
                 None => match instance.turn.clone().try_acquire_owned() {
                     Ok(permit) => permit,
                     // If this instance is busy, return the running op and initial state
-                    // TODO: cache lookup possible with this state_label and our own op_id
                     Err(_) => {
                         return match &instance.state {
                             InstanceState::Deleted => Err(UpdateError {
@@ -1361,9 +1355,9 @@ impl ApiState {
                                     instance.ingress_submitted.notify_one();
                                 }
                             }
+                            trace!("bg_task::end instance_id={} op_id={}", instance_id, op_id);
                             // The next operation can start once this operation has completed.
                             drop(permit);
-                            trace!("bg_task::end instance_id={} op_id={}", instance_id, op_id);
                             result
                         }
                     };
