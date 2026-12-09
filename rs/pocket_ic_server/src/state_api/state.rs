@@ -1248,6 +1248,47 @@ impl ApiState {
         )
     }
 
+    /// Acquires the turn on the instance without waiting for queued operations:
+    /// returns [UpdateReply::Busy] (as an error) if the instance is busy or queued operations
+    /// are waiting for their turn.
+    async fn try_acquire_turn(
+        instances: &RwLock<Vec<Mutex<Instance>>>,
+        instance_id: InstanceId,
+    ) -> Result<OwnedSemaphorePermit, UpdateResult> {
+        loop {
+            let instances_locked = instances.read().await;
+            let Some(instance_mutex) = instances_locked.get(instance_id) else {
+                return Err(Err(UpdateError {
+                    message: "Instance not found".to_string(),
+                }));
+            };
+            let instance = instance_mutex.lock().await;
+            if let Ok(permit) = instance.turn.clone().try_acquire_owned() {
+                return Ok(permit);
+            }
+            match &instance.state {
+                InstanceState::Deleted => {
+                    return Err(Err(UpdateError {
+                        message: "Instance was deleted".to_string(),
+                    }));
+                }
+                // If this instance is busy, return the running op and initial state
+                InstanceState::Busy { state_label, op_id } => {
+                    return Err(Ok(UpdateReply::Busy {
+                        state_label: state_label.clone(),
+                        op_id: op_id.clone(),
+                    }));
+                }
+                // A queued operation has its turn, but has not started yet:
+                // wait until it has started (so that the instance is busy with it).
+                InstanceState::Available(_) => {}
+            }
+            drop(instance);
+            drop(instances_locked);
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Same as [Self::update] except that the timeout can be specified manually. This is useful in
     /// cases when clients want to enforce a long-running blocking call.
     /// The operation is executed while holding the given permit (the turn on the instance)
@@ -1269,35 +1310,18 @@ impl ApiState {
             "update_with_timeout::start instance_id={} op_id={}",
             instance_id, op_id,
         );
+        let permit = match permit {
+            Some(permit) => permit,
+            None => match Self::try_acquire_turn(&instances, instance_id).await {
+                Ok(permit) => permit,
+                Err(update_result) => return update_result,
+            },
+        };
         let instances_cloned = instances.clone();
         let instances_locked = instances_cloned.read().await;
         let (bg_task, state_label) = if let Some(instance_mutex) = instances_locked.get(instance_id)
         {
             let mut instance = instance_mutex.lock().await;
-            let permit = match permit {
-                Some(permit) => permit,
-                None => match instance.turn.clone().try_acquire_owned() {
-                    Ok(permit) => permit,
-                    // If this instance is busy, return the running op and initial state
-                    Err(_) => {
-                        return match &instance.state {
-                            InstanceState::Deleted => Err(UpdateError {
-                                message: "Instance was deleted".to_string(),
-                            }),
-                            InstanceState::Busy { state_label, op_id } => Ok(UpdateReply::Busy {
-                                state_label: state_label.clone(),
-                                op_id: op_id.clone(),
-                            }),
-                            // A queued operation has acquired the permit,
-                            // but has not started yet.
-                            InstanceState::Available(pocket_ic) => Ok(UpdateReply::Busy {
-                                state_label: pocket_ic.get_state_label(),
-                                op_id: OpId("queued_operation".to_string()),
-                            }),
-                        };
-                    }
-                },
-            };
             match &instance.state {
                 InstanceState::Deleted => {
                     return Err(UpdateError {
@@ -1423,30 +1447,37 @@ mod tests {
     use std::sync::{Condvar, Mutex as StdMutex};
     use tokio::runtime::Runtime;
 
-    /// An operation that keeps the instance busy until its gate is opened.
-    struct Blocking(Arc<(StdMutex<bool>, Condvar)>);
+    #[derive(Default)]
+    struct Gate {
+        open: StdMutex<bool>,
+        condvar: Condvar,
+    }
 
-    impl Operation for Blocking {
-        fn compute(&self, _pocket_ic: &mut PocketIc) -> OpOut {
-            let (open, condvar) = &*self.0;
-            let mut open = open.lock().unwrap();
-            while !*open {
-                open = condvar.wait(open).unwrap();
-            }
-            OpOut::NoOutput
+    impl Gate {
+        fn open(&self) {
+            *self.open.lock().unwrap() = true;
+            self.condvar.notify_all();
         }
 
-        fn id(&self) -> OpId {
-            OpId("blocking".to_string())
+        fn wait(&self) {
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.condvar.wait(open).unwrap();
+            }
         }
     }
 
-    /// A queued operation that records its index when it is executed.
-    struct Recording(usize, Arc<StdMutex<Vec<usize>>>);
+    /// An operation that waits for its gate to be opened and then records its index.
+    struct Gated {
+        index: usize,
+        gate: Arc<Gate>,
+        executed: Arc<StdMutex<Vec<usize>>>,
+    }
 
-    impl Operation for Recording {
+    impl Operation for Gated {
         fn compute(&self, _pocket_ic: &mut PocketIc) -> OpOut {
-            self.1.lock().unwrap().push(self.0);
+            self.gate.wait();
+            self.executed.lock().unwrap().push(self.index);
             OpOut::NoOutput
         }
 
@@ -1455,14 +1486,14 @@ mod tests {
         }
 
         fn id(&self) -> OpId {
-            OpId(format!("recording({})", self.0))
+            OpId(format!("gated({})", self.index))
         }
     }
 
     /// Queued operations are executed in the order in which they arrived,
     /// queued operations that stop waiting do not prevent the remaining operations
-    /// from being executed, and operations that are not queued find the instance busy
-    /// while queued operations are waiting for their turn.
+    /// from being executed, and an operation that is not queued finds the instance busy
+    /// with the queued operation that has its turn.
     #[test]
     fn queued_operations_execute_in_arrival_order() {
         let runtime = Runtime::new().unwrap();
@@ -1502,28 +1533,31 @@ mod tests {
         let instance_id = 0;
 
         runtime.block_on(async {
+            const NUM_OPS: usize = 6;
+            let executed = Arc::new(StdMutex::new(vec![]));
+            let gated = |index: usize, gate: &Arc<Gate>| {
+                Arc::new(Gated {
+                    index,
+                    gate: gate.clone(),
+                    executed: executed.clone(),
+                })
+            };
+
             // keep the instance busy
-            let gate = Arc::new((StdMutex::new(false), Condvar::new()));
+            let first_gate = Arc::new(Gate::default());
             let reply = api_state
                 .update_with_timeout(
-                    Arc::new(Blocking(gate.clone())),
+                    gated(NUM_OPS, &first_gate),
                     instance_id,
                     Some(Duration::ZERO),
                 )
                 .await
                 .unwrap();
-            let UpdateReply::Started {
-                state_label: blocking_state_label,
-                op_id: blocking_op_id,
-            } = reply
-            else {
-                panic!("Unexpected reply: {reply:?}");
-            };
+            assert!(matches!(reply, UpdateReply::Started { .. }));
 
             // queue operations in a known order: polling a queued operation for the first time
             // makes it arrive in the queue
-            const NUM_OPS: usize = 6;
-            let executed = Arc::new(StdMutex::new(vec![]));
+            let gate = Arc::new(Gate::default());
             let (abort_senders, abort_receivers): (Vec<_>, Vec<_>) =
                 (0..NUM_OPS).map(|_| oneshot::channel::<()>()).unzip();
             let mut ops: Vec<_> = abort_receivers
@@ -1531,7 +1565,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, abort)| {
                     Box::pin(api_state.update_with_timeout_queued(
-                        Arc::new(Recording(i, executed.clone())),
+                        gated(i, &gate),
                         instance_id,
                         None,
                         abort,
@@ -1551,51 +1585,50 @@ mod tests {
                     std::task::Poll::Ready(None)
                 ));
             }
-            for i in [1, 3, 4, 5] {
-                assert!(futures::poll!(ops[i].as_mut()).is_pending());
-            }
-            assert!(executed.lock().unwrap().is_empty());
-
-            // the blocking operation completes
-            let (open, condvar) = &*gate;
-            *open.lock().unwrap() = true;
-            condvar.notify_all();
-            while api_state
-                .read_graph(blocking_state_label.clone(), blocking_op_id.clone())
-                .await
-                .is_none()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-
-            // an operation that is not queued finds the instance busy
-            // since the second operation has its turn (although it has not started yet)
-            let reply = api_state
-                .update_with_timeout(
-                    Arc::new(Recording(NUM_OPS, executed.clone())),
-                    instance_id,
-                    None,
-                )
-                .await
-                .unwrap();
-            assert!(matches!(reply, UpdateReply::Busy { .. }));
-
-            // the remaining operations are executed in the order in which they arrived
-            // even if they are polled in the reverse order
             let remaining: Vec<_> = ops
                 .into_iter()
                 .enumerate()
                 .filter(|(i, _)| ![0, 2].contains(i))
                 .map(|(_, op)| op)
-                .rev()
                 .collect();
-            for reply in futures::future::join_all(remaining).await {
+
+            // the operation keeping the instance busy completes
+            first_gate.open();
+
+            // An operation that is not queued finds the instance busy with the second operation
+            // which has its turn next (and waits at its gate). The remaining operations are polled
+            // in the reverse order, but executed in the order in which they arrived.
+            let (busy_op_id, replies) = tokio::join!(
+                async {
+                    let busy_op_id = loop {
+                        match api_state
+                            .update_with_timeout(gated(NUM_OPS + 1, &gate), instance_id, None)
+                            .await
+                            .unwrap()
+                        {
+                            // the operation keeping the instance busy has not completed yet
+                            UpdateReply::Busy { op_id, .. }
+                                if op_id == gated(NUM_OPS, &gate).id() =>
+                            {
+                                tokio::task::yield_now().await
+                            }
+                            UpdateReply::Busy { op_id, .. } => break op_id,
+                            reply => panic!("Unexpected reply: {reply:?}"),
+                        }
+                    };
+                    gate.open();
+                    busy_op_id
+                },
+                futures::future::join_all(remaining.into_iter().rev()),
+            );
+            assert_eq!(busy_op_id, gated(1, &gate).id());
+            for reply in replies {
                 assert!(matches!(
                     reply,
                     Some(Ok(UpdateReply::Output(OpOut::NoOutput)))
                 ));
             }
-            assert_eq!(*executed.lock().unwrap(), vec![1, 3, 4, 5]);
+            assert_eq!(*executed.lock().unwrap(), vec![NUM_OPS, 1, 3, 4, 5]);
         });
 
         runtime
