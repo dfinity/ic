@@ -3784,7 +3784,7 @@ fn ingress_status() {
 /// Asserts that the given certificate certifies that the update call with the given message ID
 /// to the test canister's `whoami` method replied with the given canister ID.
 fn assert_whoami_replied(certificate: &[u8], msg_id: &[u8], canister_id: Principal) {
-    let cert: Certificate = serde_cbor::from_slice(certificate).unwrap();
+    let cert: Certificate = serde_cbor_2::from_slice(certificate).unwrap();
     let lookup = |field: &str| match cert.tree.lookup_path([
         "request_status".as_bytes(),
         msg_id,
@@ -3829,7 +3829,7 @@ fn call_v2_and_read_state_request_status() {
     let resp = read_state_request_status(&pic, canister_id, &msg_id);
     assert_eq!(resp.status(), StatusCode::OK);
     let read_state_response: ReadStateResponse =
-        serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap();
+        serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
     assert_whoami_replied(&read_state_response.certificate, &msg_id, canister_id);
 }
 
@@ -3913,7 +3913,7 @@ fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
 
     // the update call completed successfully
     assert_eq!(resp.status(), StatusCode::OK);
-    let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap() {
+    let certificate = match serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap() {
         TransportCallResponse::Replied { certificate } => certificate,
         resp => panic!("Unexpected call response: {resp:?}"),
     };
