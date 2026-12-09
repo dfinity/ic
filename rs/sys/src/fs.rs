@@ -900,6 +900,8 @@ mod tests {
         fs::write(&path, &data).unwrap();
         let file = fs::File::open(&path).unwrap();
 
+        // Deliberately unaligned offset and length: unlike `O_DIRECT` reads, these must
+        // succeed for any range.
         let mut buf = vec![0; 5000];
         read_exact_at_uncached(&file, &mut buf, 1000).unwrap();
         assert_eq!(buf, data[1000..6000]);
