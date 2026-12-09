@@ -153,8 +153,7 @@ impl PocketIc {
             let (_, server_url) = start_server(StartServerParams {
                 server_binary,
                 reuse: true,
-                ttl: None,
-                hard_ttl: None,
+                ..Default::default()
             })
             .await;
             server_url

@@ -2350,6 +2350,13 @@ pub struct StartServerParams {
     /// Note: The hard TTL might not be overriden if the same test process sets `reuse` to `true`
     /// and passes different values of `hard_ttl`.
     pub hard_ttl: Option<Duration>,
+    /// Append the logs of the PocketIC server (its stdout and stderr, including the replica
+    /// and canister logs of its instances) to this file (created if it does not exist).
+    /// If no `log_file` is specified here, then the PocketIC server logs to the stdout and stderr
+    /// of this process (unless muted by the `POCKET_IC_MUTE_SERVER` environment variable).
+    /// Note: The logs might not be redirected if the same test process sets `reuse` to `true`
+    /// and a PocketIC server spawned by this process is already running.
+    pub log_file: Option<PathBuf>,
 }
 
 /// Attempt to start a new PocketIC server.
@@ -2447,7 +2454,26 @@ pub async fn start_server(params: StartServerParams) -> (Child, Url) {
     cmd.arg(wsl_path(&port_file_path, "PocketIC port file"));
     #[cfg(not(windows))]
     cmd.arg(port_file_path.clone());
-    if let Ok(mute_server) = std::env::var("POCKET_IC_MUTE_SERVER")
+    if let Some(log_file) = params.log_file {
+        let stdout = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_file)
+            .unwrap_or_else(|e| {
+                panic!(
+                    "Failed to open PocketIC server log file ({}): {e}",
+                    log_file.display()
+                )
+            });
+        let stderr = stdout.try_clone().unwrap_or_else(|e| {
+            panic!(
+                "Failed to open PocketIC server log file ({}): {e}",
+                log_file.display()
+            )
+        });
+        cmd.stdout(stdout);
+        cmd.stderr(stderr);
+    } else if let Ok(mute_server) = std::env::var("POCKET_IC_MUTE_SERVER")
         && !mute_server.is_empty()
     {
         cmd.stdout(std::process::Stdio::null());

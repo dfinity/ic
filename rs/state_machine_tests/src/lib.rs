@@ -58,7 +58,7 @@ use ic_interfaces_state_manager::{
 };
 use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT, SMALL_APP_SUBNET_MAX_SIZE};
 use ic_logger::replica_logger::test_logger;
-use ic_logger::{ReplicaLogger, error};
+use ic_logger::{ReplicaLogger, debug, error};
 use ic_management_canister_types_private::{
     self as ic00, CanisterIdRecord, CanisterLogRecord, CanisterSnapshotDataKind,
     CanisterSnapshotDataOffset, InstallCodeArgs, ListCanisterSnapshotArgs,
@@ -2852,10 +2852,15 @@ impl StateMachine {
     /// in `Self::execute_round`. This method does not perform any validation
     /// and thus it should only be called on already validated `SignedIngress`.
     pub fn push_signed_ingress(&self, msg: SignedIngress) {
+        let message_id = msg.id();
         self.ingress_pool
             .write()
             .unwrap()
             .push(msg, self.get_time(), self.nodes[0].node_id);
+        debug!(
+            self.replica_logger,
+            "Pushed ingress message {} to the ingress pool.", message_id
+        );
     }
 
     /// Injects one response share per entry of `responses`, signed by the node it
