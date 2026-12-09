@@ -1458,7 +1458,7 @@ crate.spec(
         "derive",
     ],
     package = "serde",
-    version = "^1.0.203",
+    version = "^1.0.230",
 )
 crate.spec(
     package = "serde-bytes-repr",
