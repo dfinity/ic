@@ -12,7 +12,7 @@
 //!  - Repeat until state sync reports completed or we hit the state sync timeout or
 //!    this object is dropped.
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -48,7 +48,10 @@ struct OngoingStateSync {
     transport: Arc<dyn Transport>,
     // Peer management
     new_peers_rx: Receiver<NodeId>,
-    // Peers that advertised state and the number of outstanding chunk downloads to that peer.
+    // Peers that advertised the state and get new downloads.
+    peers: HashSet<NodeId>,
+    // Outstanding chunk downloads per peer. Removed peers' downloads keep running, so they stay
+    // counted for when the peer is added again.
     active_downloads: HashMap<NodeId, usize>,
     // Download management
     chunks_to_download: ChunksToDownload,
@@ -83,6 +86,7 @@ pub(crate) fn start_ongoing_state_sync<T: Send + 'static>(
         metrics,
         transport,
         new_peers_rx,
+        peers: HashSet::new(),
         active_downloads: HashMap::new(),
         chunks_to_download: ChunksToDownload::new(),
         downloading_chunks: JoinMap::new(),
@@ -114,15 +118,9 @@ impl OngoingStateSync {
                 Some(download_result) = self.downloading_chunks.join_next() => {
                     match download_result {
                         Ok((result, chunk_id)) => {
-                            // We do a saturating sub here because it can happen (in rare cases) that a peer that just
-                            // joined this sync was previously removed from the sync and still had outstanding downloads.
-                            // As a consequence there is the possibiliy of an underflow. In the case where we close old
-                            // download task while having active downloads we might start to undercount active downloads
-                            // for this peer but this is acceptable since everything will be reset anyway every 5-10min
-                            // when state sync restarts.
                             self.active_downloads
                                 .entry(result.peer_id)
-                                .and_modify(|v| *v = v.saturating_sub(1));
+                                .and_modify(|active| *active -= 1);
                             self.handle_downloaded_chunk_result(chunk_id, result);
                             self.spawn_chunk_downloads(cancellation.clone(), tracker.clone());
                         }
@@ -138,14 +136,13 @@ impl OngoingStateSync {
                     }
                 }
                 Some(new_peer) = self.new_peers_rx.recv() => {
-                    if let Entry::Vacant(e) = self.active_downloads.entry(new_peer) {
+                    if self.peers.insert(new_peer) {
                         info!(
                             self.log,
                             "Adding peer {} to ongoing state sync of height {}.",
                             new_peer,
                             self.artifact_id.height
                         );
-                        e.insert(0);
                         self.spawn_chunk_downloads(cancellation.clone(), tracker.clone());
                     }
                 }
@@ -154,8 +151,8 @@ impl OngoingStateSync {
             // Collect metrics
             self.metrics
                 .peers_serving_state
-                .set(self.active_downloads.len() as i64);
-            if self.active_downloads.is_empty() {
+                .set(self.peers.len() as i64);
+            if self.peers.is_empty() {
                 info!(self.log, "Stopping ongoing state sync because no peers.",);
                 break;
             }
@@ -177,7 +174,7 @@ impl OngoingStateSync {
             // Received chunk
             Ok(()) => self.chunks_to_download.download_succeeded(chunk_id),
             Err(DownloadChunkError::NoContent) => {
-                self.active_downloads.remove(&peer_id);
+                self.peers.remove(&peer_id);
 
                 self.chunks_to_download.download_failed(chunk_id, peer_id);
             }
@@ -186,7 +183,7 @@ impl OngoingStateSync {
                     self.log,
                     "Failed to download chunk {} from {}: {} ", chunk_id, peer_id, err
                 );
-                self.active_downloads.remove(&peer_id);
+                self.peers.remove(&peer_id);
                 self.chunks_to_download.download_failed(chunk_id, peer_id);
             }
             Err(
@@ -209,7 +206,7 @@ impl OngoingStateSync {
         cancellation: CancellationToken,
         tracker: Arc<Mutex<Box<dyn Chunkable<T> + Send>>>,
     ) {
-        if self.active_downloads.is_empty() {
+        if self.peers.is_empty() {
             return;
         }
 
@@ -217,8 +214,9 @@ impl OngoingStateSync {
             self.update_chunks_to_download(&tracker);
         }
 
-        let peers: Vec<NodeId> = self.active_downloads.keys().copied().collect();
-        for (peer_id, active) in self.active_downloads.iter_mut() {
+        let peers: Vec<NodeId> = self.peers.iter().copied().collect();
+        for peer_id in &peers {
+            let active = self.active_downloads.entry(*peer_id).or_default();
             while *active < PARALLEL_CHUNK_DOWNLOADS {
                 let Some(chunk) = self
                     .chunks_to_download
@@ -553,6 +551,78 @@ mod tests {
                 .expect("All chunks are downloaded");
                 ongoing.shutdown.shutdown().await.unwrap();
             });
+        });
+    }
+
+    /// Verify that a peer added again while downloads from before its removal are still pending
+    /// does not exceed its download slots.
+    #[test]
+    fn test_readded_peer_does_not_exceed_its_slots() {
+        with_test_replica_logger(|log| {
+            // Created first so that, on failure, `release_tx` is dropped before the runtime waits
+            // for the pending downloads.
+            let rt = Runtime::new().unwrap();
+            let requests_to_node_1 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let mut t = MockTransport::default();
+            let requests = requests_to_node_1.clone();
+            t.expect_rpc().returning(move |peer, _| {
+                // The first request to NODE_1 gets it removed, all others stay pending in `add_chunk`.
+                let status = if *peer == NODE_1
+                    && requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+                {
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::OK
+                };
+                Ok(Response::builder()
+                    .status(status)
+                    .body(compress_empty_bytes())
+                    .unwrap())
+            });
+            let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+            let mut c = MockChunkable::<TestMessage>::default();
+            c.expect_chunks_to_download()
+                .returning(|| Box::new((0..100).map(ChunkId::from)));
+            c.expect_add_chunk().returning(move |_, _| {
+                let _ = release_rx.recv();
+                Ok(())
+            });
+
+            let metrics = OngoingStateSyncMetrics::new(&MetricsRegistry::default());
+            let ongoing = start_ongoing_state_sync(
+                log,
+                rt.handle(),
+                metrics.clone(),
+                Arc::new(Mutex::new(Box::new(c))),
+                StateSyncArtifactId {
+                    height: Height::from(1),
+                    hash: CryptoHash::for_test(),
+                },
+                Arc::new(t),
+            );
+
+            let wait_for = |condition: &dyn Fn() -> bool| {
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                while !condition() {
+                    assert!(std::time::Instant::now() < deadline, "Timed out");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            let requests = || requests_to_node_1.load(std::sync::atomic::Ordering::SeqCst);
+            rt.block_on(ongoing.sender.send(NODE_2)).unwrap();
+            rt.block_on(ongoing.sender.send(NODE_1)).unwrap();
+            wait_for(&|| requests() == PARALLEL_CHUNK_DOWNLOADS);
+            wait_for(&|| metrics.peers_serving_state.get() == 1);
+
+            rt.block_on(ongoing.sender.send(NODE_1)).unwrap();
+            wait_for(&|| metrics.peers_serving_state.get() == 2);
+            wait_for(&|| requests() > PARALLEL_CHUNK_DOWNLOADS);
+            std::thread::sleep(Duration::from_millis(100));
+            // Only the slot freed by the removing request is refilled.
+            assert_eq!(requests(), PARALLEL_CHUNK_DOWNLOADS + 1);
+
+            drop(release_tx);
+            rt.block_on(ongoing.shutdown.shutdown()).unwrap();
         });
     }
 }
