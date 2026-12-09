@@ -7,6 +7,8 @@ edition.workspace = true
 documentation.workspace = true
 
 [dependencies]
+base64 = { workspace = true }
+hex = { workspace = true }
 ic-canister-client-sender = { path = "../../canister_client/sender" }
 ic-certification-test-utils = { path = "../../certification/test-utils" }
 ic-crypto-iccsa = { path = "../../crypto/iccsa" }
@@ -19,6 +21,9 @@ ic-crypto-test-utils = { path = "../../crypto/test_utils" }
 ic-crypto-tree-hash = { path = "../../crypto/tree_hash" }
 ic-types = { path = "../../types/types" }
 rand = { workspace = true }
+rsa = { workspace = true }
+serde = { workspace = true }
+serde_cbor = { workspace = true }
 simple_asn1 = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
