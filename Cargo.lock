@@ -19764,7 +19764,6 @@ dependencies = [
  "axum",
  "axum-extra",
  "axum-server",
- "backon",
  "base64 0.23.1",
  "bitcoin-dogecoin",
  "bytes",
