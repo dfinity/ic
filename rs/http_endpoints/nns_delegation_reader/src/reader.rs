@@ -95,23 +95,9 @@ impl NNSDelegationSnapshot {
     }
 
     /// Verifies the delegation, if any, against the given replicated state and, only if it is
-    /// consistent, builds and returns it (see [`NNSDelegationBuilder::build_verified`]).
+    /// consistent, builds and returns it (see [`NNSDelegationBuilder::build_verified`]), together
+    /// with the metadata describing its format.
     /// Returns `Ok(None)` when the snapshot holds no delegation.
-    pub fn get_delegation(
-        &self,
-        state: &dyn StateForDelegationVerification,
-    ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
-        let (builder, ranges_check) = match &self.0 {
-            Some((builder, ranges_check)) => (builder, *ranges_check),
-            None => return Ok(None),
-        };
-
-        let delegation = builder.build_verified(ranges_check, state)?;
-        Ok(Some(delegation))
-    }
-
-    /// Same as [`Self::get_delegation`], but also returns the metadata describing the format of the
-    /// returned delegation.
     pub fn get_delegation_with_metadata(
         &self,
         state: &dyn StateForDelegationVerification,
@@ -135,6 +121,15 @@ impl NNSDelegationSnapshot {
         };
 
         Ok(Some((delegation, metadata)))
+    }
+
+    /// Same as `[Self::get_delegation_with_metadata]`, but just returns the delegation.
+    pub fn get_delegation(
+        &self,
+        state: &dyn StateForDelegationVerification,
+    ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
+        self.get_delegation_with_metadata(state)
+            .map(|opt| opt.map(|(delegation, _metadata)| delegation))
     }
 }
 
