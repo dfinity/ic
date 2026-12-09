@@ -1,17 +1,17 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ic_base_types::NodeId;
 use ic_interfaces::p2p::state_sync::ChunkId;
 
 /// Maintains a list of chunks that still need to be downloaded.
 ///
-/// The most recently failed chunk is retried before new ones, from a peer it has not failed from
+/// New chunks are handed out in the order they were added. The most recently failed chunk is retried before new ones, from a peer it has not failed from
 /// yet. A peer that fails a download without being dropped (e.g. by answering "overloaded") frees
 /// the slot that gets refilled next, so handing it the same chunk again could stall the sync
 /// forever. Older failed chunks wait until they are the most recent again to avoid a quadratic
 /// blowup.
 pub(crate) struct ChunksToDownload {
-    chunks: Vec<ChunkId>,
+    chunks: VecDeque<ChunkId>,
     retries: Vec<ChunkId>,
     failed_from: HashMap<ChunkId, HashSet<NodeId>>,
 }
@@ -19,7 +19,7 @@ pub(crate) struct ChunksToDownload {
 impl ChunksToDownload {
     pub(crate) fn new() -> Self {
         Self {
-            chunks: vec![],
+            chunks: VecDeque::new(),
             retries: vec![],
             failed_from: HashMap::new(),
         }
@@ -48,7 +48,7 @@ impl ChunksToDownload {
                 return self.retries.pop();
             }
         }
-        self.chunks.pop()
+        self.chunks.pop_front()
     }
 
     /// Register a chunk download as failed, i.e. requeue the chunk
@@ -71,6 +71,18 @@ mod tests {
     use ic_types_test_utils::ids::{NODE_1, NODE_2, NODE_3};
 
     use super::*;
+
+    #[test]
+    fn chunks_are_handed_out_in_the_order_added() {
+        let peers = [NODE_1];
+        let mut chunks = ChunksToDownload::new();
+        chunks.add_chunks([3, 1, 2].map(ChunkId::from).into_iter());
+        chunks.add_chunks(std::iter::once(ChunkId::from(0)));
+
+        let order: Vec<_> =
+            std::iter::from_fn(|| chunks.next_chunk_to_download(&NODE_1, &peers)).collect();
+        assert_eq!(order, [3, 1, 2, 0].map(ChunkId::from));
+    }
 
     #[test]
     fn failed_chunk_is_retried_from_another_peer() {
