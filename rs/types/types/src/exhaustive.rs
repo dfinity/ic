@@ -587,6 +587,21 @@ impl ExhaustiveSet for BitcoinAdapterResponse {
     }
 }
 
+/// Returns all algorithm IDs except `MlDsa65`.
+///
+/// `MlDsa65` is only used for user signatures on ingress messages, so the
+/// replica never puts it into a CUP. Replica versions that predate it decode its
+/// discriminant as `Unspecified`, which would make the CUP compatibility test
+/// fail on a downgrade. Derive `ExhaustiveSet` again once every mainnet replica
+/// version knows `MlDsa65`.
+impl ExhaustiveSet for AlgorithmId {
+    fn exhaustive_set<R: CryptoRng>(_: &mut R) -> Vec<Self> {
+        AlgorithmId::iter()
+            .filter(|alg_id| *alg_id != AlgorithmId::MlDsa65)
+            .collect()
+    }
+}
+
 impl ExhaustiveSet for CryptoHash {
     fn exhaustive_set<R: CryptoRng>(rng: &mut R) -> Vec<Self> {
         let mut random = [0; CryptoHash::LEN];
