@@ -470,7 +470,7 @@ impl TipHandler {
             &state_layout.metrics,
             cp.raw_path(),
             &tip,
-            FSync::No,
+            FSync::None,
             file_copy_instruction,
             thread_pool,
         ) {
@@ -966,17 +966,20 @@ impl StateLayout {
     /// files.
     ///
     /// `from` must be verified: its files are already durable, so only the
-    /// directories (and any copied files) are synced.
+    /// directories (and any copied files) are synced. Returns
+    /// `Err(CheckpointUnverified)` if it isn't.
     pub fn clone_checkpoint(
         &self,
         from: Height,
         to: Height,
         thread_pool: Option<&mut scoped_threadpool::Pool>,
     ) -> Result<(), LayoutError> {
-        debug_assert!(matches!(
-            self.checkpoint_status(from),
-            Ok(CheckpointStatus::Verified)
-        ));
+        match self.checkpoint_status(from)? {
+            CheckpointStatus::Verified => {}
+            CheckpointStatus::UnverifiedRegular | CheckpointStatus::UnverifiedStateSync => {
+                return Err(LayoutError::CheckpointUnverified(from));
+            }
+        }
         let src = self.checkpoints().join(Self::checkpoint_name(from));
         let dst = self.checkpoints().join(Self::checkpoint_name(to));
         self.copy_checkpoint_atomically(
@@ -1616,7 +1619,7 @@ impl StateLayout {
         dst: &Path,
         thread_pool: Option<&mut scoped_threadpool::Pool>,
     ) -> std::io::Result<()> {
-        self.copy_checkpoint_atomically(name, src, dst, FSync::Yes, thread_pool)
+        self.copy_checkpoint_atomically(name, src, dst, FSync::All, thread_pool)
     }
 
     /// `copy_and_sync_checkpoint`, syncing as `fsync` says.
@@ -3164,14 +3167,14 @@ fn dir_list_recursive(
 #[derive(Copy, Clone)]
 enum FSync {
     /// Every file and directory it creates.
-    Yes,
+    All,
     /// Every directory and copied file, but not hard links: their sources must
     /// already be durable (e.g. a verified checkpoint's files). A hard link adds
     /// a directory entry and bumps the file's link count in one journal
     /// transaction, so syncing the directory makes both durable.
     ExceptHardLinks,
     /// Nothing.
-    No,
+    None,
 }
 
 /// How many consecutive files of a copy plan (grouped by directory) each thread
@@ -3236,7 +3239,7 @@ where
         |op| copy_checkpoint_file(log, metrics, &op.src, &op.dst, fsync),
     );
     results.into_iter().try_for_each(identity)?;
-    if !matches!(fsync, FSync::No) {
+    if !matches!(fsync, FSync::None) {
         let results = maybe_parallel_map(
             &mut thread_pool,
             copy_plan.create_and_sync_dir.iter(),
@@ -3273,9 +3276,9 @@ fn copy_checkpoint_file(
     let hard_linked = copy_file_and_set_permissions(log, src, dst)?;
 
     match fsync {
-        FSync::Yes => sync_path(dst),
+        FSync::All => sync_path(dst),
         FSync::ExceptHardLinks if !hard_linked => sync_path(dst),
-        FSync::ExceptHardLinks | FSync::No => Ok(()),
+        FSync::ExceptHardLinks | FSync::None => Ok(()),
     }
 }
 
