@@ -45,13 +45,11 @@ pub(crate) struct SnsConfigurationFile {
     logo: PathBuf,
     url: String,
 
-    #[serde(rename = "Principals", default, deserialize_with = "null_as_empty")]
+    #[serde(rename = "Principals", default)]
     principals: Vec<PrincipalAlias>,
 
-    #[serde(deserialize_with = "null_as_empty")]
     fallback_controller_principals: Vec<String>, // Principal (alias)
-    #[serde(deserialize_with = "null_as_empty")]
-    dapp_canisters: Vec<String>, // Principal (alias)
+    dapp_canisters: Vec<String>,                 // Principal (alias)
 
     #[serde(rename = "Token")]
     token: Token,
@@ -106,7 +104,7 @@ pub(crate) struct Proposals {
     maximum_wait_for_quiet_deadline_extension: nervous_system_pb::Duration,
 
     /// Additional native function IDs that should be considered critical.
-    #[serde(default, deserialize_with = "null_as_empty")]
+    #[serde(default)]
     additional_critical_native_action_ids: Vec<NativeAction>,
 }
 
@@ -219,7 +217,7 @@ pub(crate) struct VestingSchedule {
 #[derive(Eq, PartialEq, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Distribution {
-    #[serde(rename = "Neurons", deserialize_with = "null_as_empty")]
+    #[serde(rename = "Neurons")]
     neurons: Vec<Neuron>,
 
     #[serde(rename = "InitialBalances")]
@@ -263,17 +261,6 @@ pub(crate) struct NnsProposal {
     title: String,
     summary: String,
     url: Option<String>,
-}
-
-/// Deserializes a list, reading null (for example, a list field without a value) as an empty
-/// list.
-fn null_as_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    let list: Option<Vec<T>> = serde::Deserialize::deserialize(deserializer)?;
-    Ok(list.unwrap_or_default())
 }
 
 struct AliasToPrincipalId<'a> {
@@ -350,7 +337,8 @@ impl SnsConfigurationFile {
     /// Parses the contents of an SNS configuration file.
     pub fn from_yaml(contents: &str) -> Result<Self, serde_saphyr::Error> {
         let options = serde_saphyr::options! {
-            // Read plain `null`, `~` and empty values of string fields as text.
+            // Read plain `null`, `~` and empty values of string fields as text, and list fields
+            // without a value as empty lists.
             null_as_string: true,
         };
         serde_saphyr::from_str_with_options(contents, options)
