@@ -54,10 +54,17 @@ pub trait Operation {
     /// Executes an operation.
     fn compute(&self, pocket_ic: &mut PocketIc) -> OpOut;
 
-    /// True iff this operation should be retried if the instance is busy.
+    /// True iff this operation should wait for its turn if the instance is busy.
     /// This must be the case if the caller cannot handle the error condition
     /// of a busy instance.
     fn retry_if_busy(&self) -> bool {
+        false
+    }
+
+    /// True iff this operation submits an ingress message to be executed in a round.
+    /// On a live instance without an artificial delay, the completion of such an operation
+    /// makes the auto progress loop execute its next round right away.
+    fn submits_ingress_message(&self) -> bool {
         false
     }
 

@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "3a2665038d5736f39d2045b71ca6b2c9218a6f5b4bee652d4ff61ea8ebe5e4c1",
+  "checksum": "14ab34f7983bdc7475a77656e4d3de317b2975a82a0714c6b807ab3ca1ff08ef",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -34,6 +34,10 @@
       "x86_64-apple-darwin",
       "x86_64-unknown-linux-gnu"
     ],
+    "cfg(all(not(miri), target_arch = \"aarch64\", any(target_os = \"linux\", target_os = \"android\")))": [
+      "aarch64-unknown-linux-gnu"
+    ],
+    "cfg(all(not(miri), target_arch = \"riscv64\", target_os = \"linux\"))": [],
     "cfg(all(not(rustix_use_libc), not(miri), target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\"))))": [
       "aarch64-unknown-linux-gnu",
       "x86_64-unknown-linux-gnu"
@@ -56,6 +60,9 @@
     "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [],
     "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [
       "aarch64-unknown-linux-gnu"
+    ],
+    "cfg(all(target_arch = \"aarch64\", target_os = \"macos\"))": [
+      "aarch64-apple-darwin"
     ],
     "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
       "aarch64-apple-darwin"
@@ -135,12 +142,6 @@
     ],
     "cfg(any(target_os = \"linux\", target_os = \"android\", target_os = \"hurd\"))": [
       "aarch64-unknown-linux-gnu",
-      "x86_64-unknown-linux-gnu"
-    ],
-    "cfg(any(target_os = \"linux\", target_vendor = \"apple\", target_os = \"freebsd\", target_os = \"android\"))": [
-      "aarch64-apple-darwin",
-      "aarch64-unknown-linux-gnu",
-      "x86_64-apple-darwin",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_os = \"macos\", target_os = \"ios\"))": [
@@ -351,7 +352,7 @@
             "target": "memchr"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -485,7 +486,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -613,7 +614,7 @@
             "target": "regex_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -774,7 +775,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -813,7 +814,7 @@
             "target": "local_waker"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -942,7 +943,7 @@
             "target": "once_cell"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -954,11 +955,11 @@
             "target": "regex_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -1093,7 +1094,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -1617,13 +1618,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
@@ -1635,13 +1636,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -1772,11 +1773,11 @@
             "target": "schemars"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -2098,11 +2099,11 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -2173,7 +2174,7 @@
             "target": "alloy_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2222,7 +2223,7 @@
             "target": "crc"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2271,7 +2272,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2316,7 +2317,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2370,7 +2371,7 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2419,7 +2420,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2502,7 +2503,7 @@
             "target": "either"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2569,7 +2570,7 @@
             "target": "alloy_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2645,7 +2646,7 @@
             "target": "ruint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2820,11 +2821,11 @@
             "target": "itertools"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -2866,11 +2867,11 @@
             "target": "alloy_primitives"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -3152,7 +3153,7 @@
             "target": "nybbles"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -3866,7 +3867,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -3981,11 +3982,11 @@
             "target": "itoa"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -4332,11 +4333,11 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -4533,7 +4534,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -4583,7 +4584,7 @@
             "target": "compression_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -4773,7 +4774,7 @@
             "target": "event_listener_strategy"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -4894,7 +4895,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -5480,15 +5481,15 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -5595,7 +5596,7 @@
             "target": "mime"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -5691,7 +5692,7 @@
             "target": "mime"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -5798,7 +5799,7 @@
             "target": "opentelemetry_semantic_conventions"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -5875,7 +5876,7 @@
             "target": "hyper_util"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -6368,7 +6369,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7080,7 +7081,7 @@
           },
           {
             "alias": "actual_serde",
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7153,7 +7154,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7278,7 +7279,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7358,7 +7359,7 @@
             "target": "hex_conservative"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -8274,7 +8275,7 @@
             "target": "rustc_version"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -8331,7 +8332,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -8400,7 +8401,7 @@
             "target": "quote"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -8618,7 +8619,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -9044,7 +9045,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -9096,7 +9097,7 @@
             "target": "ic_cdk"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -9221,7 +9222,7 @@
               "target": "pretty"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -9399,7 +9400,7 @@
             "target": "pretty"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -9469,11 +9470,11 @@
             "target": "regex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -9560,14 +9561,14 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -9619,11 +9620,11 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -10168,7 +10169,7 @@
               "target": "num_traits"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             }
           ],
@@ -10252,7 +10253,7 @@
             "target": "ciborium_ll"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -11143,7 +11144,7 @@
             "target": "pretty_assertions"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -11523,7 +11524,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
@@ -12033,11 +12034,11 @@
       ],
       "version": "0.3.1"
     },
-    "cranelift-assembler-x64 0.135.10": {
+    "cranelift-assembler-x64 0.138.1": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.10",
+            "id": "cranelift-assembler-x64-meta 0.138.1",
             "target": "cranelift_assembler_x64_meta"
           }
         ]
@@ -12056,8 +12057,8 @@
       "name": "cranelift-assembler-x64",
       "repository": {
         "Http": {
-          "sha256": "da23f7367f4f5d003249eb1067760b3e6f5df82ad61829d40db22fdf8d41fd22",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.135.10/download"
+          "sha256": "1e3f0670397b48cb1ac491069afd5229a7bac64eb6102c285f1185d56a2d1982",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.138.1/download"
         }
       },
       "targets": [
@@ -12074,13 +12075,13 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-assembler-x64-meta 0.135.10": {
+    "cranelift-assembler-x64-meta 0.138.1": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-srcgen 0.135.10",
+            "id": "cranelift-srcgen 0.138.1",
             "target": "cranelift_srcgen"
           }
         ],
@@ -12094,8 +12095,8 @@
       "name": "cranelift-assembler-x64-meta",
       "repository": {
         "Http": {
-          "sha256": "a8dbd10a21204ce6ae3786f8369860ec4e10a24913e987d5abe4c3cc0c7195d6",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.135.10/download"
+          "sha256": "fb3c47010315916ed3cb3ad200a2f6762e653c9efb295e756732890ee5c3a772",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.138.1/download"
         }
       },
       "targets": [
@@ -12106,18 +12107,18 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-bforest 0.135.10": {
+    "cranelift-bforest 0.138.1": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-entity 0.135.10",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12133,8 +12134,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "4439be9aa2867bcef9effa83a265f550763a37b2cf4ad560c7bc41cbda947a48",
-          "url": "https://static.crates.io/crates/cranelift-bforest/0.135.10/download"
+          "sha256": "31966de669d154078a789193b7be55db68e767f302119aa6d5f6c9eb307351ea",
+          "url": "https://static.crates.io/crates/cranelift-bforest/0.138.1/download"
         }
       },
       "targets": [
@@ -12145,28 +12146,28 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-bitset 0.135.10": {
+    "cranelift-bitset 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "enable-serde"
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12180,8 +12181,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "9913a7776903ccf6a3172633f59a0d6da2b428ec631c4b999a4b7401efdca1a7",
-          "url": "https://static.crates.io/crates/cranelift-bitset/0.135.10/download"
+          "sha256": "f7fb2cb0d1e8551fa2cc98dd1b4c34c33f0a9c62170fcf2321a81d4b3ce1122f",
+          "url": "https://static.crates.io/crates/cranelift-bitset/0.138.1/download"
         }
       },
       "targets": [
@@ -12192,17 +12193,17 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-codegen 0.135.10": {
+    "cranelift-codegen 0.138.1": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-codegen-meta 0.135.10",
+            "id": "cranelift-codegen-meta 0.138.1",
             "target": "cranelift_codegen_meta"
           },
           {
-            "id": "cranelift-isle 0.135.10",
+            "id": "cranelift-isle 0.138.1",
             "target": "cranelift_isle"
           }
         ]
@@ -12228,27 +12229,27 @@
             "target": "bumpalo"
           },
           {
-            "id": "cranelift-assembler-x64 0.135.10",
+            "id": "cranelift-assembler-x64 0.138.1",
             "target": "cranelift_assembler_x64"
           },
           {
-            "id": "cranelift-bforest 0.135.10",
+            "id": "cranelift-bforest 0.138.1",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.10",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.10",
+            "id": "cranelift-codegen-shared 0.138.1",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-control 0.135.10",
+            "id": "cranelift-control 0.138.1",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.10",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
@@ -12272,7 +12273,7 @@
             "target": "postcard"
           },
           {
-            "id": "pulley-interpreter 48.0.10",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           },
           {
@@ -12284,7 +12285,7 @@
             "target": "rustc_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -12301,7 +12302,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12311,7 +12312,7 @@
         ],
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12326,8 +12327,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "ffc88c2b684ca7df2ed79fa42b38a983e4d3632ee9d57bc2a389f69fc7ff9348",
-          "url": "https://static.crates.io/crates/cranelift-codegen/0.135.10/download"
+          "sha256": "380a92c92c3532dccdc76d6aaede0d1e44bfd7e564b57ba7c594769138d4a7cd",
+          "url": "https://static.crates.io/crates/cranelift-codegen/0.138.1/download"
         }
       },
       "targets": [
@@ -12344,24 +12345,24 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-codegen-meta 0.135.10": {
+    "cranelift-codegen-meta 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "pulley"
         ],
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.10",
+            "id": "cranelift-assembler-x64-meta 0.138.1",
             "target": "cranelift_assembler_x64_meta"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.10",
+            "id": "cranelift-codegen-shared 0.138.1",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-srcgen 0.135.10",
+            "id": "cranelift-srcgen 0.138.1",
             "target": "cranelift_srcgen"
           },
           {
@@ -12369,7 +12370,7 @@
             "target": "heck"
           },
           {
-            "id": "pulley-interpreter 48.0.10",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           }
         ],
@@ -12385,8 +12386,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "df667a6e48506af68c087cebee157bfe69e04d78df83e243025ce6473a538fcd",
-          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.135.10/download"
+          "sha256": "2f516745d087302bc038d41ee3e6a440270ec499b99aff997de08c980077c3be",
+          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.138.1/download"
         }
       },
       "targets": [
@@ -12397,9 +12398,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-codegen-shared 0.135.10": {
+    "cranelift-codegen-shared 0.138.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -12413,8 +12414,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "ed3fdd2cd7bcd83a9263a978ea1d66477742a1a92095fa08f8752cb9a79ece11",
-          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.135.10/download"
+          "sha256": "3cc33acbe213c870f12a8533f063e00bce075155492506f342ac0105603acbee",
+          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.138.1/download"
         }
       },
       "targets": [
@@ -12425,9 +12426,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-control 0.135.10": {
+    "cranelift-control 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "fuzz"
@@ -12450,8 +12451,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "8e1ecc088bd88f5a271f55b1544a8ec60b9d7373f61efe267d54bd2481adf5a3",
-          "url": "https://static.crates.io/crates/cranelift-control/0.135.10/download"
+          "sha256": "c1c425eefbef5e5c94464f827cbe44db138f372b25d8613df829002226a1f540",
+          "url": "https://static.crates.io/crates/cranelift-control/0.138.1/download"
         }
       },
       "targets": [
@@ -12462,9 +12463,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-entity 0.135.10": {
+    "cranelift-entity 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "enable-serde",
@@ -12473,23 +12474,23 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.10",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12504,8 +12505,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "2e9e591820d13f0671f879602ff29b241ea8b1dd54a386acbcbf4c3787f41af0",
-          "url": "https://static.crates.io/crates/cranelift-entity/0.135.10/download"
+          "sha256": "3329ddee61c0af3e8c040b68e336a85d1c48eafb05461318359823366a231a9c",
+          "url": "https://static.crates.io/crates/cranelift-entity/0.138.1/download"
         }
       },
       "targets": [
@@ -12516,9 +12517,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-frontend 0.135.10": {
+    "cranelift-frontend 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -12526,7 +12527,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.10",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
@@ -12558,8 +12559,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "b00cf9b20096b09b3499d19f82cca658c13c6988ecbc54881caf12a2f01b2f8c",
-          "url": "https://static.crates.io/crates/cranelift-frontend/0.135.10/download"
+          "sha256": "2b5c35b9f2ca742b49837ff9eaaccbd0889ce98bdfdc94655e09308040bd2378",
+          "url": "https://static.crates.io/crates/cranelift-frontend/0.138.1/download"
         }
       },
       "targets": [
@@ -12570,9 +12571,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-isle 0.135.10": {
+    "cranelift-isle 0.138.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -12592,8 +12593,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/isle",
       "repository": {
         "Http": {
-          "sha256": "4c9fc3f2d35b0b5879107b4c83246e3dfb93bf678e0c68f74f7bd9b7001f7a06",
-          "url": "https://static.crates.io/crates/cranelift-isle/0.135.10/download"
+          "sha256": "def117e190cbbfcdc21b6f6bf16a9e72e1c4161d3e24bf0325162e005342e6ef",
+          "url": "https://static.crates.io/crates/cranelift-isle/0.138.1/download"
         }
       },
       "targets": [
@@ -12610,9 +12611,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-native 0.135.10": {
+    "cranelift-native 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -12621,7 +12622,7 @@
         "deps": {
           "common": [
             {
-              "id": "cranelift-codegen 0.135.10",
+              "id": "cranelift-codegen 0.138.1",
               "target": "cranelift_codegen"
             },
             {
@@ -12630,6 +12631,12 @@
             }
           ],
           "selects": {
+            "cfg(all(target_arch = \"aarch64\", target_os = \"macos\"))": [
+              {
+                "id": "mach2 0.6.0",
+                "target": "mach2"
+              }
+            ],
             "cfg(target_arch = \"riscv64\")": [
               {
                 "id": "libc 0.2.191",
@@ -12650,8 +12657,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "3c41c07ce15db19296c5ee3bed3019ec95bf2d773fbb28e73bdcb7fbc6ef9196",
-          "url": "https://static.crates.io/crates/cranelift-native/0.135.10/download"
+          "sha256": "3f141d6357c868a4baa8764a7965a614f044818d6a36d5aeea2b9df572bce4d9",
+          "url": "https://static.crates.io/crates/cranelift-native/0.138.1/download"
         }
       },
       "targets": [
@@ -12662,9 +12669,9 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
-    "cranelift-srcgen 0.135.10": {
+    "cranelift-srcgen 0.138.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -12677,8 +12684,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "7ed086d4ea76eb20e03b689abcc9a34bacaec54b1fc3e04269004acbed4587f0",
-          "url": "https://static.crates.io/crates/cranelift-srcgen/0.135.10/download"
+          "sha256": "edc821d1689091a9277e0638a6463d8a013cb1f5cae5d5e68b8582feef7b2e3a",
+          "url": "https://static.crates.io/crates/cranelift-srcgen/0.138.1/download"
         }
       },
       "targets": [
@@ -12689,7 +12696,7 @@
           }
         }
       ],
-      "version": "0.135.10"
+      "version": "0.138.1"
     },
     "crc 3.4.0": {
       "common_attrs": {
@@ -12866,11 +12873,11 @@
               "target": "regex"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
-              "id": "serde_json 1.0.154",
+              "id": "serde_json 1.0.157",
               "target": "serde_json"
             },
             {
@@ -13728,7 +13735,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -14592,25 +14599,25 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -15329,7 +15336,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -15799,7 +15806,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -16498,10 +16505,6 @@
             "target": "http_body_util"
           },
           {
-            "id": "humantime 2.4.0",
-            "target": "humantime"
-          },
-          {
             "id": "hyper 1.13.0",
             "target": "hyper"
           },
@@ -16854,7 +16857,7 @@
             "target": "pem"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -16986,10 +16989,6 @@
             "target": "rocksdb"
           },
           {
-            "id": "rolling-file 0.2.0",
-            "target": "rolling_file"
-          },
-          {
             "id": "rsa 0.10.0",
             "target": "rsa"
           },
@@ -17054,7 +17053,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -17070,7 +17069,7 @@
             "target": "serde_cbor"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -17355,31 +17354,31 @@
             "target": "walrus"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasm-smith 0.254.2",
+            "id": "wasm-smith 0.263.0",
             "target": "wasm_smith"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmprinter 0.254.2",
+            "id": "wasmprinter 0.263.0",
             "target": "wasmprinter"
           },
           {
-            "id": "wasmtime 48.0.10",
+            "id": "wasmtime 51.0.1",
             "target": "wasmtime"
           },
           {
-            "id": "wast 254.0.2",
+            "id": "wast 263.0.0",
             "target": "wast"
           },
           {
-            "id": "wat 1.254.2",
+            "id": "wat 1.263.0",
             "target": "wat"
           },
           {
@@ -18042,7 +18041,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -18318,7 +18317,7 @@
             "target": "rand_core"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -18589,7 +18588,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -18790,7 +18789,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19320,7 +19319,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19425,11 +19424,11 @@
             "target": "log"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -19476,7 +19475,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19546,7 +19545,7 @@
         "deps": {
           "common": [
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             }
           ],
@@ -19615,7 +19614,7 @@
             "target": "event_listener"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -19662,11 +19661,11 @@
             "target": "ic_canister_runtime"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -19734,7 +19733,7 @@
             "target": "num_bigint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -20366,7 +20365,7 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -20643,7 +20642,7 @@
             "target": "punycode"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -21094,7 +21093,7 @@
             "target": "parking"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -21356,7 +21355,7 @@
             "target": "memchr"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -22427,11 +22426,11 @@
             "target": "pest"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -22622,7 +22621,7 @@
             "target": "foldhash"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -22678,7 +22677,7 @@
             "target": "foldhash"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -22943,7 +22942,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -24004,7 +24003,7 @@
             "target": "http_body"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -24235,7 +24234,7 @@
             "target": "itoa"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -24436,7 +24435,7 @@
             "target": "hyper_util"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -24541,7 +24540,7 @@
               "target": "percent_encoding"
             },
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             },
             {
@@ -24852,7 +24851,7 @@
               "target": "sec1"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -25162,11 +25161,11 @@
             "target": "scopeguard"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -25333,7 +25332,7 @@
             "target": "datasize"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25370,7 +25369,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -25420,7 +25419,7 @@
             "target": "ic_error_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25488,7 +25487,7 @@
             "target": "lazy_static"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25603,11 +25602,11 @@
             "target": "ic0"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25808,7 +25807,7 @@
             "target": "ic_management_canister_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25991,7 +25990,7 @@
             "target": "hex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26037,7 +26036,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26083,7 +26082,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26138,7 +26137,7 @@
             "target": "datasize"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26245,7 +26244,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26401,7 +26400,7 @@
             "target": "rustls"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26409,7 +26408,7 @@
             "target": "serde_cbor"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -26548,7 +26547,7 @@
             "target": "ic_representation_independent_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26724,7 +26723,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26765,7 +26764,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26807,7 +26806,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26849,7 +26848,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27200,7 +27199,7 @@
             "target": "ciborium"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27254,7 +27253,7 @@
             "target": "leb128"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27336,7 +27335,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27515,7 +27514,7 @@
             "target": "rand_chacha"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27615,11 +27614,11 @@
             "target": "rustc_demangle"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -27675,7 +27674,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -27834,7 +27833,7 @@
             "target": "rangemap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27884,7 +27883,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -28586,7 +28585,7 @@
             "target": "hashbrown"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -29138,11 +29137,11 @@
             "target": "rustls_pki_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -29193,7 +29192,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -29319,7 +29318,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -30596,7 +30595,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -30644,11 +30643,11 @@
             "target": "base64"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -30738,11 +30737,11 @@
               "target": "regex_syntax"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
-              "id": "serde_json 1.0.154",
+              "id": "serde_json 1.0.157",
               "target": "serde_json"
             },
             {
@@ -31692,7 +31691,7 @@
             "target": "per_thread_mutex"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -32482,7 +32481,7 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -33894,7 +33893,7 @@
             "target": "memmap2"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -34614,7 +34613,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -34626,7 +34625,7 @@
             "target": "regex"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -35148,11 +35147,11 @@
             "target": "schemars"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -35883,7 +35882,7 @@
             "target": "num_traits"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -35994,7 +35993,7 @@
             "target": "rand"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -36544,7 +36543,7 @@
             "target": "ruint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -36813,52 +36812,18 @@
     "object 0.39.1": {
       "build_script_attrs": {},
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "coff",
-            "elf",
-            "macho",
-            "pe",
-            "read_core",
-            "std",
-            "unaligned",
-            "write",
-            "write_core",
-            "write_std",
-            "xcoff"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "archive",
-              "read"
-            ],
-            "aarch64-unknown-linux-gnu": [
-              "archive",
-              "read"
-            ],
-            "x86_64-apple-darwin": [
-              "archive",
-              "read"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "archive",
-              "read"
-            ]
-          }
-        },
+        "crate_features": [
+          "archive",
+          "coff",
+          "elf",
+          "macho",
+          "pe",
+          "read",
+          "read_core",
+          "std",
+          "xcoff"
+        ],
         "deps": [
-          {
-            "id": "crc32fast 1.5.6",
-            "target": "crc32fast"
-          },
-          {
-            "id": "hashbrown 0.17.2",
-            "target": "hashbrown"
-          },
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
           {
             "id": "memchr 2.8.3",
             "target": "memchr"
@@ -36909,10 +36874,26 @@
           "macho",
           "pe",
           "read_core",
+          "std",
           "unaligned",
+          "write",
+          "write_core",
+          "write_std",
           "xcoff"
         ],
         "deps": [
+          {
+            "id": "crc32fast 1.5.6",
+            "target": "crc32fast"
+          },
+          {
+            "id": "hashbrown 0.17.2",
+            "target": "hashbrown"
+          },
+          {
+            "id": "indexmap 2.14.2",
+            "target": "indexmap"
+          },
           {
             "id": "memchr 2.8.3",
             "target": "memchr"
@@ -37469,7 +37450,7 @@
               "target": "futures_sink"
             },
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             },
             {
@@ -39694,7 +39675,7 @@
       ],
       "version": "1.2.0"
     },
-    "pin-project-lite 0.2.18": {
+    "pin-project-lite 0.2.19": {
       "common_attrs": {
         "edition": "2018"
       },
@@ -39709,8 +39690,8 @@
       "package_url": "https://github.com/taiki-e/pin-project-lite",
       "repository": {
         "Http": {
-          "sha256": "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752",
-          "url": "https://static.crates.io/crates/pin-project-lite/0.2.18/download"
+          "sha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+          "url": "https://static.crates.io/crates/pin-project-lite/0.2.19/download"
         }
       },
       "targets": [
@@ -39721,7 +39702,7 @@
           }
         }
       ],
-      "version": "0.2.18"
+      "version": "0.2.19"
     },
     "ping 0.10.0": {
       "common_attrs": {
@@ -40042,7 +40023,7 @@
             "target": "quick_xml"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -40227,7 +40208,7 @@
                 "target": "concurrent_queue"
               },
               {
-                "id": "pin-project-lite 0.2.18",
+                "id": "pin-project-lite 0.2.19",
                 "target": "pin_project_lite"
               },
               {
@@ -40519,7 +40500,7 @@
             "target": "cobs"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -42482,7 +42463,7 @@
       ],
       "version": "22.0.3"
     },
-    "pulley-interpreter 48.0.10": {
+    "pulley-interpreter 51.0.1": {
       "common_attrs": {
         "crate_features": [
           "decode",
@@ -42493,7 +42474,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.10",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
@@ -42502,14 +42483,14 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "pulley-macros 48.0.10",
+            "id": "pulley-macros 51.0.1",
             "target": "pulley_macros"
           }
         ]
@@ -42523,8 +42504,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley",
       "repository": {
         "Http": {
-          "sha256": "1f153f8d747fe1a04a7323d84963bd99a609f41391357da9d35f1965fb2c58b7",
-          "url": "https://static.crates.io/crates/pulley-interpreter/48.0.10/download"
+          "sha256": "8345a00a393704a3195710f11800eb86a35ddee962cc2051eb20a0bb40da594d",
+          "url": "https://static.crates.io/crates/pulley-interpreter/51.0.1/download"
         }
       },
       "targets": [
@@ -42535,9 +42516,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "pulley-macros 48.0.10": {
+    "pulley-macros 51.0.1": {
       "common_attrs": {
         "deps": [
           {
@@ -42549,7 +42530,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -42564,8 +42545,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley/macros",
       "repository": {
         "Http": {
-          "sha256": "90dd329c9c89b9d4cea5803db3399f34f122e93d43549058caf46f5a7d4406ec",
-          "url": "https://static.crates.io/crates/pulley-macros/48.0.10/download"
+          "sha256": "7856bc0bfba6621c0419f482e87be915201b8d14cedd5d5ec8c793c266c43251",
+          "url": "https://static.crates.io/crates/pulley-macros/51.0.1/download"
         }
       },
       "targets": [
@@ -42576,7 +42557,7 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
     "punycode 0.4.1": {
       "common_attrs": {
@@ -42893,7 +42874,7 @@
               "target": "bytes"
             },
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             },
             {
@@ -44760,7 +44741,7 @@
               "target": "percent_encoding"
             },
             {
-              "id": "serde_json 1.0.154",
+              "id": "serde_json 1.0.157",
               "target": "serde_json"
             }
           ],
@@ -44830,7 +44811,7 @@
             "target": "rustc_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -45219,11 +45200,11 @@
               "target": "mime_guess"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
-              "id": "serde_json 1.0.154",
+              "id": "serde_json 1.0.157",
               "target": "serde_json"
             },
             {
@@ -45368,7 +45349,7 @@
                 "target": "percent_encoding"
               },
               {
-                "id": "pin-project-lite 0.2.18",
+                "id": "pin-project-lite 0.2.19",
                 "target": "pin_project_lite"
               },
               {
@@ -45991,41 +45972,6 @@
       ],
       "version": "0.25.0"
     },
-    "rolling-file 0.2.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "chrono 0.4.45",
-            "target": "chrono"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "rolling_file",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "rolling-file",
-      "package_url": "https://github.com/Axcient/rolling-file-rs",
-      "repository": {
-        "Http": {
-          "sha256": "8395b4f860856b740f20a296ea2cd4d823e81a2658cf05ef61be22916026a906",
-          "url": "https://static.crates.io/crates/rolling-file/0.2.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "rolling_file",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.0"
-    },
     "rsa 0.10.0": {
       "common_attrs": {
         "crate_features": [
@@ -46278,7 +46224,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -46524,7 +46470,7 @@
             "target": "num_traits"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -47198,11 +47144,11 @@
             "target": "rcgen"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -47879,11 +47825,11 @@
             "target": "indexmap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -47940,11 +47886,11 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -47992,11 +47938,11 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -48465,7 +48411,7 @@
             "target": "secp256k1_sys"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -48873,7 +48819,7 @@
         "deps": [
           {
             "alias": "serde",
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -48904,7 +48850,7 @@
       ],
       "version": "1.0.28"
     },
-    "serde 1.0.229": {
+    "serde 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -48917,7 +48863,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -48927,7 +48873,7 @@
         ],
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -48943,8 +48889,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
-          "url": "https://static.crates.io/crates/serde/1.0.229/download"
+          "sha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+          "url": "https://static.crates.io/crates/serde/1.0.230/download"
         }
       },
       "targets": [
@@ -48961,7 +48907,7 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
     "serde-bytes-repr 0.3.0": {
       "common_attrs": {
@@ -48975,7 +48921,7 @@
             "target": "hex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49014,14 +48960,14 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49066,7 +49012,7 @@
             "target": "half"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49097,7 +49043,7 @@
       ],
       "version": "0.11.2"
     },
-    "serde_core 1.0.229": {
+    "serde_core 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -49116,7 +49062,7 @@
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde_derive 1.0.229",
+                "id": "serde_derive 1.0.230",
                 "target": "serde_derive"
               }
             ]
@@ -49134,8 +49080,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-          "url": "https://static.crates.io/crates/serde_core/1.0.229/download"
+          "sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+          "url": "https://static.crates.io/crates/serde_core/1.0.230/download"
         }
       },
       "targets": [
@@ -49152,9 +49098,9 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
-    "serde_derive 1.0.229": {
+    "serde_derive 1.0.230": {
       "common_attrs": {
         "crate_features": [
           "default"
@@ -49186,8 +49132,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
-          "url": "https://static.crates.io/crates/serde_derive/1.0.229/download"
+          "sha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+          "url": "https://static.crates.io/crates/serde_derive/1.0.230/download"
         }
       },
       "targets": [
@@ -49198,7 +49144,7 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
     "serde_derive_internals 0.29.1": {
       "common_attrs": {
@@ -49286,7 +49232,7 @@
       ],
       "version": "0.30.0"
     },
-    "serde_json 1.0.154": {
+    "serde_json 1.0.157": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -49307,7 +49253,7 @@
               "target": "memchr"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             },
             {
@@ -49318,7 +49264,7 @@
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49340,8 +49286,8 @@
       "package_url": "https://github.com/serde-rs/json",
       "repository": {
         "Http": {
-          "sha256": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6",
-          "url": "https://static.crates.io/crates/serde_json/1.0.154/download"
+          "sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+          "url": "https://static.crates.io/crates/serde_json/1.0.157/download"
         }
       },
       "targets": [
@@ -49358,7 +49304,7 @@
           }
         }
       ],
-      "version": "1.0.154"
+      "version": "1.0.157"
     },
     "serde_path_to_error 0.1.20": {
       "common_attrs": {
@@ -49369,14 +49315,14 @@
               "target": "itoa"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49417,7 +49363,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -49460,7 +49406,7 @@
             "target": "regex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49541,7 +49487,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49588,7 +49534,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49629,7 +49575,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -49729,7 +49675,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -49780,7 +49726,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -49822,7 +49768,7 @@
             "target": "base16ct"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49861,7 +49807,7 @@
             "target": "base16ct"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -51251,7 +51197,7 @@
             "target": "erased_serde"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -51430,11 +51376,11 @@
             "target": "erased_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -51681,7 +51627,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -52399,7 +52345,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           }
         ],
@@ -53719,7 +53665,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -54188,7 +54134,7 @@
             "target": "rand"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -55118,7 +55064,7 @@
               "target": "powerfmt"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             },
             {
@@ -55370,11 +55316,11 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -55558,7 +55504,7 @@
               "target": "parking_lot"
             },
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             }
           ],
@@ -55657,7 +55603,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -55747,7 +55693,7 @@
             "target": "futures_util"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -55909,11 +55855,11 @@
             "target": "pin_project"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
@@ -56013,7 +55959,7 @@
             "target": "futures_core"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -56239,7 +56185,7 @@
               "target": "hashbrown"
             },
             {
-              "id": "pin-project-lite 0.2.18",
+              "id": "pin-project-lite 0.2.19",
               "target": "pin_project_lite"
             },
             {
@@ -56361,7 +56307,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -56411,7 +56357,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -56488,7 +56434,7 @@
             "target": "indexmap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -56998,7 +56944,7 @@
             "target": "indexmap"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -57100,7 +57046,7 @@
             "target": "http_body_util"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -57210,7 +57156,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -57465,7 +57411,7 @@
             "target": "log"
           },
           {
-            "id": "pin-project-lite 0.2.18",
+            "id": "pin-project-lite 0.2.19",
             "target": "pin_project_lite"
           },
           {
@@ -57848,7 +57794,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -57924,11 +57870,11 @@
             "target": "regex_automata"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           },
           {
@@ -58327,7 +58273,7 @@
             "target": "regex_filtered"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -58905,14 +58851,14 @@
             "target": "percent_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
         "edition": "2018",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -59081,7 +59027,7 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
@@ -59471,11 +59417,11 @@
               "target": "regex"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
-              "id": "serde_json 1.0.154",
+              "id": "serde_json 1.0.157",
               "target": "serde_json"
             },
             {
@@ -60287,51 +60233,6 @@
       ],
       "version": "0.245.1"
     },
-    "wasm-encoder 0.254.2": {
-      "common_attrs": {
-        "crate_features": [
-          "component-model",
-          "default",
-          "std",
-          "wasmparser"
-        ],
-        "deps": [
-          {
-            "id": "leb128fmt 0.1.0",
-            "target": "leb128fmt"
-          },
-          {
-            "id": "wasmparser 0.254.2",
-            "target": "wasmparser"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "wasm_encoder",
-      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "wasm-encoder",
-      "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder",
-      "repository": {
-        "Http": {
-          "sha256": "ebaca0b540bdb15d195ff34fb23074255948708b8916a11a339ba4513dc61906",
-          "url": "https://static.crates.io/crates/wasm-encoder/0.254.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "wasm_encoder",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.254.2"
-    },
     "wasm-encoder 0.263.0": {
       "common_attrs": {
         "crate_features": [
@@ -60377,7 +60278,7 @@
       ],
       "version": "0.263.0"
     },
-    "wasm-smith 0.254.2": {
+    "wasm-smith 0.263.0": {
       "common_attrs": {
         "crate_features": [
           "wasmparser"
@@ -60396,11 +60297,11 @@
             "target": "flagset"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           }
         ],
@@ -60417,8 +60318,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-smith",
       "repository": {
         "Http": {
-          "sha256": "424f56bc932ade5d544f7908e56195293027f550452088d77b186fd14e9e8e67",
-          "url": "https://static.crates.io/crates/wasm-smith/0.254.2/download"
+          "sha256": "1102593f74a5b8b496683ea553f55a899a54461a5ad370d1a9eafd32e698a29d",
+          "url": "https://static.crates.io/crates/wasm-smith/0.263.0/download"
         }
       },
       "targets": [
@@ -60429,7 +60330,7 @@
           }
         }
       ],
-      "version": "0.254.2"
+      "version": "0.263.0"
     },
     "wasm-streams 0.5.0": {
       "common_attrs": {
@@ -60512,7 +60413,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60572,7 +60473,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60602,67 +60503,6 @@
         }
       ],
       "version": "0.253.0"
-    },
-    "wasmparser 0.254.2": {
-      "common_attrs": {
-        "crate_features": [
-          "component-model",
-          "default",
-          "features",
-          "hash-collections",
-          "serde",
-          "simd",
-          "std",
-          "validate"
-        ],
-        "deps": [
-          {
-            "id": "bitflags 2.13.2",
-            "target": "bitflags"
-          },
-          {
-            "id": "hashbrown 0.17.2",
-            "target": "hashbrown"
-          },
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
-          {
-            "id": "semver 1.0.28",
-            "target": "semver"
-          },
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "wasmparser",
-      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "wasmparser",
-      "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser",
-      "repository": {
-        "Http": {
-          "sha256": "c5ff8685b587722894b6f25958fc608d315b93b8d23647bfb567664e7006d757",
-          "url": "https://static.crates.io/crates/wasmparser/0.254.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "wasmparser",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.254.2"
     },
     "wasmparser 0.263.0": {
       "common_attrs": {
@@ -60694,7 +60534,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60725,11 +60565,12 @@
       ],
       "version": "0.263.0"
     },
-    "wasmprinter 0.254.2": {
+    "wasmprinter 0.263.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
           "default",
+          "features",
           "validate"
         ],
         "deps": [
@@ -60742,7 +60583,7 @@
             "target": "termcolor"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           }
         ],
@@ -60759,8 +60600,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmprinter",
       "repository": {
         "Http": {
-          "sha256": "8b03c8f270f3f384f70f42869b5ff7f6253fe4f0aa8590f7edd332c1943e5f51",
-          "url": "https://static.crates.io/crates/wasmprinter/0.254.2/download"
+          "sha256": "b40c3aedc383a68866a7bae302578765c3f05c9e11ea6d242e5cc450f8300a26",
+          "url": "https://static.crates.io/crates/wasmprinter/0.263.0/download"
         }
       },
       "targets": [
@@ -60771,9 +60612,9 @@
           }
         }
       ],
-      "version": "0.254.2"
+      "version": "0.263.0"
     },
-    "wasmtime 48.0.10": {
+    "wasmtime 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -60784,7 +60625,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -60819,7 +60660,7 @@
               "target": "log"
             },
             {
-              "id": "object 0.39.1",
+              "id": "object 0.40.0",
               "target": "object"
             },
             {
@@ -60831,7 +60672,7 @@
               "target": "postcard"
             },
             {
-              "id": "pulley-interpreter 48.0.10",
+              "id": "pulley-interpreter 51.0.1",
               "target": "pulley_interpreter"
             },
             {
@@ -60839,7 +60680,7 @@
               "target": "rayon"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -60851,31 +60692,31 @@
               "target": "target_lexicon"
             },
             {
-              "id": "wasmparser 0.254.2",
+              "id": "wasmparser 0.263.0",
               "target": "wasmparser"
             },
             {
-              "id": "wasmtime-environ 48.0.10",
+              "id": "wasmtime-environ 51.0.1",
               "target": "wasmtime_environ"
             },
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.10",
+              "id": "wasmtime-internal-core 51.0.1",
               "target": "wasmtime_internal_core"
             },
             {
               "alias": "wasmtime_cranelift",
-              "id": "wasmtime-internal-cranelift 48.0.10",
+              "id": "wasmtime-internal-cranelift 51.0.1",
               "target": "wasmtime_internal_cranelift"
             },
             {
               "alias": "wasmtime_jit_icache_coherence",
-              "id": "wasmtime-internal-jit-icache-coherence 48.0.10",
+              "id": "wasmtime-internal-jit-icache-coherence 51.0.1",
               "target": "wasmtime_internal_jit_icache_coherence"
             },
             {
               "alias": "wasmtime_unwinder",
-              "id": "wasmtime-internal-unwinder 48.0.10",
+              "id": "wasmtime-internal-unwinder 51.0.1",
               "target": "wasmtime_internal_unwinder"
             }
           ],
@@ -60932,12 +60773,12 @@
             "target": "async_trait"
           },
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           },
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ],
@@ -60975,8 +60816,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "8f47e5ae0d077a8415d626b028a1701fd4d4b3ed4d57e21a0b5daefe99ae81f1",
-          "url": "https://static.crates.io/crates/wasmtime/48.0.10/download"
+          "sha256": "4fe4d7f7bae504c067d5eaf3c990f706f416d9aba0c86fbd17f69aa1625514c9",
+          "url": "https://static.crates.io/crates/wasmtime/51.0.1/download"
         }
       },
       "targets": [
@@ -60993,9 +60834,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-environ 48.0.10": {
+    "wasmtime-environ 51.0.1": {
       "common_attrs": {
         "crate_features": [
           "compile",
@@ -61014,15 +60855,15 @@
             "target": "anyhow"
           },
           {
-            "id": "cranelift-bforest 0.135.10",
+            "id": "cranelift-bforest 0.138.1",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.10",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-entity 0.135.10",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
@@ -61042,7 +60883,7 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
@@ -61054,12 +60895,8 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
-          },
-          {
-            "id": "sha2 0.10.9",
-            "target": "sha2"
           },
           {
             "id": "smallvec 1.16.6",
@@ -61070,32 +60907,32 @@
             "target": "target_lexicon"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmprinter 0.254.2",
+            "id": "wasmprinter 0.263.0",
             "target": "wasmprinter"
           },
           {
             "alias": "wasmtime_component_util",
-            "id": "wasmtime-internal-component-util 48.0.10",
+            "id": "wasmtime-internal-component-util 51.0.1",
             "target": "wasmtime_internal_component_util"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -61110,8 +60947,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "956c03e93a68f39d8fb93b5b72885e327b38249272b14cac7a968804f5bad49f",
-          "url": "https://static.crates.io/crates/wasmtime-environ/48.0.10/download"
+          "sha256": "e121151e0fd47b956f9b6bc7959a0a48e10e4947ef133515073a7c3a952845f8",
+          "url": "https://static.crates.io/crates/wasmtime-environ/51.0.1/download"
         }
       },
       "targets": [
@@ -61122,9 +60959,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-component-util 48.0.10": {
+    "wasmtime-internal-component-util 51.0.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -61137,8 +60974,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "59133f8e0df9cb35ed819c3aad45ca3c5984267ec0a38e9c463d2bfadea01988",
-          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/48.0.10/download"
+          "sha256": "56db007f81976ef523c554928318e1ec5cb1e65247f9c964a9f223cab063d99e",
+          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/51.0.1/download"
         }
       },
       "targets": [
@@ -61149,9 +60986,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-core 48.0.10": {
+    "wasmtime-internal-core 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61168,7 +61005,7 @@
             "target": "libm"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -61185,8 +61022,8 @@
       "name": "wasmtime-internal-core",
       "repository": {
         "Http": {
-          "sha256": "1463b7c70e14ab1db19709f29f298affc1f0ea50ea59b519d8aec8a6f5a56453",
-          "url": "https://static.crates.io/crates/wasmtime-internal-core/48.0.10/download"
+          "sha256": "07cb09d8608a4343c2f039f4ed8ef734c08733887e5e50a19711668c324a1efd",
+          "url": "https://static.crates.io/crates/wasmtime-internal-core/51.0.1/download"
         }
       },
       "targets": [
@@ -61203,9 +61040,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-cranelift 48.0.10": {
+    "wasmtime-internal-cranelift 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61213,23 +61050,23 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.10",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
-            "id": "cranelift-control 0.135.10",
+            "id": "cranelift-control 0.138.1",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.10",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
-            "id": "cranelift-frontend 0.135.10",
+            "id": "cranelift-frontend 0.138.1",
             "target": "cranelift_frontend"
           },
           {
-            "id": "cranelift-native 0.135.10",
+            "id": "cranelift-native 0.138.1",
             "target": "cranelift_native"
           },
           {
@@ -61245,11 +61082,11 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
-            "id": "pulley-interpreter 48.0.10",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           },
           {
@@ -61265,21 +61102,21 @@
             "target": "thiserror"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmtime-environ 48.0.10",
+            "id": "wasmtime-environ 51.0.1",
             "target": "wasmtime_environ"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.10",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           },
           {
             "alias": "wasmtime_unwinder",
-            "id": "wasmtime-internal-unwinder 48.0.10",
+            "id": "wasmtime-internal-unwinder 51.0.1",
             "target": "wasmtime_internal_unwinder"
           }
         ],
@@ -61290,7 +61127,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61305,8 +61142,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "1a70ad5c0cf92e3b3f0dc2d15d140b83083170fa31fae5dcdd836cabf66873cb",
-          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/48.0.10/download"
+          "sha256": "158d190d15edb4baec25ea293c79b905b389c2354fccc6a59ae31974a30f024c",
+          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/51.0.1/download"
         }
       },
       "targets": [
@@ -61323,9 +61160,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-fiber 48.0.10": {
+    "wasmtime-internal-fiber 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -61336,7 +61173,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61345,21 +61182,11 @@
         "deps": {
           "common": [
             {
-              "id": "wasmtime-environ 48.0.10",
+              "id": "wasmtime-environ 51.0.1",
               "target": "wasmtime_environ"
             }
           ],
           "selects": {
-            "cfg(unix)": [
-              {
-                "id": "libc 0.2.191",
-                "target": "libc"
-              },
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
             "cfg(windows)": [
               {
                 "id": "windows-sys 0.61.2",
@@ -61371,13 +61198,6 @@
         "edition": "2024",
         "extra_deps": [
           ":build_script_build"
-        ],
-        "proc_macro_deps": [
-          {
-            "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
-            "target": "wasmtime_internal_versioned_export_macros"
-          }
         ]
       },
       "library_target_name": "wasmtime_internal_fiber",
@@ -61390,8 +61210,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "cce8b2932cdefb95f711d05e11e5959efad509481f3987917a5ab9b12e784291",
-          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/48.0.10/download"
+          "sha256": "a9ac783ac0c8a20cf1bf1a33599345ed62dc8e7bddfa2929cedb68aa0722ec2f",
+          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/51.0.1/download"
         }
       },
       "targets": [
@@ -61408,9 +61228,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-jit-debug 48.0.10": {
+    "wasmtime-internal-jit-debug 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -61421,7 +61241,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61434,7 +61254,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.10",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61448,8 +61268,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "4e380afb5a32fdb509c2eecd8ab55e8203db6487770738ef96c216fef5ff76aa",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/48.0.10/download"
+          "sha256": "2153e59eefff0626431d2c8eea389db01b3e10fcaeaf17a1c034772213902d73",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/51.0.1/download"
         }
       },
       "targets": [
@@ -61466,20 +61286,26 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-jit-icache-coherence 48.0.10": {
+    "wasmtime-internal-jit-icache-coherence 51.0.1": {
       "common_attrs": {
         "deps": {
           "common": [
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.10",
+              "id": "wasmtime-internal-core 51.0.1",
               "target": "wasmtime_internal_core"
             }
           ],
           "selects": {
-            "cfg(any(target_os = \"linux\", target_vendor = \"apple\", target_os = \"freebsd\", target_os = \"android\"))": [
+            "cfg(all(not(miri), target_arch = \"aarch64\", any(target_os = \"linux\", target_os = \"android\")))": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ],
+            "cfg(all(not(miri), target_arch = \"riscv64\", target_os = \"linux\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
@@ -61504,8 +61330,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "6e944d8cec74d9e20db5a874cbc82e1174bf78d1dc092dbf6d79048ff41abfdf",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/48.0.10/download"
+          "sha256": "25b5537454e038b22b38404f9efacb376fa65957064e5b39dff6b044ed46e007",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/51.0.1/download"
         }
       },
       "targets": [
@@ -61516,9 +61342,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-unwinder 48.0.10": {
+    "wasmtime-internal-unwinder 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61527,7 +61353,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.10",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
@@ -61535,11 +61361,11 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
-            "id": "wasmtime-environ 48.0.10",
+            "id": "wasmtime-environ 51.0.1",
             "target": "wasmtime_environ"
           }
         ],
@@ -61558,8 +61384,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "9ef8cc822d036e5366d9e458cc918f75e08d2faa24115c75ac5f791b45f1c36d",
-          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/48.0.10/download"
+          "sha256": "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8",
+          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/51.0.1/download"
         }
       },
       "targets": [
@@ -61576,9 +61402,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-versioned-export-macros 48.0.10": {
+    "wasmtime-internal-versioned-export-macros 51.0.1": {
       "common_attrs": {
         "deps": [
           {
@@ -61590,7 +61416,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -61605,8 +61431,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "fb0a732411dc5a84d071df6f8d773cb84338e4c4cb2dbd21bcc4ccd70754df30",
-          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/48.0.10/download"
+          "sha256": "1af2217d501904ce9f9e1771bde6633ddb3c717d5dbef57c994f96acadb7a030",
+          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/51.0.1/download"
         }
       },
       "targets": [
@@ -61617,9 +61443,9 @@
           }
         }
       ],
-      "version": "48.0.10"
+      "version": "51.0.1"
     },
-    "wast 254.0.2": {
+    "wast 263.0.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
@@ -61644,7 +61470,7 @@
             "target": "unicode_width"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           }
         ],
@@ -61661,8 +61487,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wast",
       "repository": {
         "Http": {
-          "sha256": "febc59cde513fc8f39b8ffd487893723c555fdd024e2e3dc7d165181e6397ea0",
-          "url": "https://static.crates.io/crates/wast/254.0.2/download"
+          "sha256": "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7",
+          "url": "https://static.crates.io/crates/wast/263.0.0/download"
         }
       },
       "targets": [
@@ -61673,9 +61499,9 @@
           }
         }
       ],
-      "version": "254.0.2"
+      "version": "263.0.0"
     },
-    "wat 1.254.2": {
+    "wat 1.263.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
@@ -61683,7 +61509,7 @@
         ],
         "deps": [
           {
-            "id": "wast 254.0.2",
+            "id": "wast 263.0.0",
             "target": "wast"
           }
         ],
@@ -61700,8 +61526,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wat",
       "repository": {
         "Http": {
-          "sha256": "7db96351e51a3a1bbe6812f029e1100b4d9a5e02161fb63104bd2271fc847e7e",
-          "url": "https://static.crates.io/crates/wat/1.254.2/download"
+          "sha256": "bbc9c5aca783b3f1838be89f3f9937c528b90ec5faa6fb62d809726c16a7d8f7",
+          "url": "https://static.crates.io/crates/wat/1.263.0/download"
         }
       },
       "targets": [
@@ -61712,7 +61538,7 @@
           }
         }
       ],
-      "version": "1.254.2"
+      "version": "1.263.0"
     },
     "web-sys 0.3.107": {
       "common_attrs": {
@@ -64191,18 +64017,18 @@
             "target": "data_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "serde_json 1.0.154",
+            "id": "serde_json 1.0.157",
             "target": "serde_json"
           }
         ],
         "edition": "2021",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -65355,7 +65181,6 @@
     "http 1.5.0",
     "http-body 1.1.0",
     "http-body-util 0.1.5",
-    "humantime 2.4.0",
     "hyper 1.13.0",
     "hyper-rustls 0.27.10",
     "hyper-socks2 0.9.1",
@@ -65445,7 +65270,7 @@
     "parking_lot 0.12.5",
     "pastey 0.2.3",
     "pem 4.0.0",
-    "pin-project-lite 0.2.18",
+    "pin-project-lite 0.2.19",
     "ping 0.10.0",
     "pprof 0.15.0",
     "predicates 3.1.4",
@@ -65479,7 +65304,6 @@
     "ripemd 0.2.0",
     "rlp 0.6.1",
     "rocksdb 0.25.0",
-    "rolling-file 0.2.0",
     "rsa 0.10.0",
     "rstest 0.28.0",
     "rusb 0.9.4",
@@ -65497,11 +65321,11 @@
     "scrypt 0.11.0",
     "security-framework 3.7.0",
     "semver 1.0.28",
-    "serde 1.0.229",
+    "serde 1.0.230",
     "serde-bytes-repr 0.3.0",
     "serde_bytes 0.11.19",
     "serde_cbor 0.11.2",
-    "serde_json 1.0.154",
+    "serde_json 1.0.157",
     "serde_regex 1.2.0",
     "serde_with 3.25.0",
     "serde_yaml 0.9.34+deprecated",
@@ -65574,13 +65398,13 @@
     "vsock 0.5.5",
     "walkdir 2.5.1",
     "walrus 0.28.0",
-    "wasm-encoder 0.254.2",
-    "wasm-smith 0.254.2",
-    "wasmparser 0.254.2",
-    "wasmprinter 0.254.2",
-    "wasmtime 48.0.10",
-    "wast 254.0.2",
-    "wat 1.254.2",
+    "wasm-encoder 0.263.0",
+    "wasm-smith 0.263.0",
+    "wasmparser 0.263.0",
+    "wasmprinter 0.263.0",
+    "wasmtime 51.0.1",
+    "wast 263.0.0",
+    "wat 1.263.0",
     "webpki-roots 1.0.12",
     "wirm 5.2.0",
     "wycheproof 0.7.0",
