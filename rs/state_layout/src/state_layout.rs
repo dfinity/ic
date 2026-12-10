@@ -2265,6 +2265,80 @@ impl CheckpointLayout<ReadOnly> {
     }
 }
 
+/// The name of a `PageMap` file: its base, or one of its overlays.
+///
+/// Checkpoints on disk and state sync manifests hold these names, so
+/// `file_name()` must keep producing them, and `parse()` reading them back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageMapFileName<'a> {
+    /// `{stem}.bin`, e.g. `vmemory_0.bin`.
+    Base { stem: &'a str },
+    /// `{height:016x}_{shard:04x}_{stem}.overlay`, e.g.
+    /// `000000000000012c_0000_vmemory_0.overlay`. Sorting a `PageMap`'s overlays
+    /// by name sorts them by height (later is higher-priority), then shard.
+    Overlay {
+        stem: &'a str,
+        height: Height,
+        shard: Shard,
+    },
+}
+
+impl<'a> PageMapFileName<'a> {
+    /// Parses a name as `file_name()` produces it; `None` for any other name.
+    pub fn parse(file_name: &'a str) -> Option<Self> {
+        let hex = |digits: &str| {
+            digits
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+                .then(|| u64::from_str_radix(digits, 16).ok())
+                .flatten()
+        };
+        match file_name.rsplit_once('.')? {
+            (stem, BIN_FILE) if !stem.is_empty() => Some(Self::Base { stem }),
+            (name, OVERLAY) => {
+                let (height, name) = name.split_once('_')?;
+                let (shard, stem) = name.split_once('_')?;
+                if height.len() != 16 || shard.len() < 4 || stem.is_empty() {
+                    return None;
+                }
+                Some(Self::Overlay {
+                    stem,
+                    height: Height::new(hex(height)?),
+                    shard: Shard::new(hex(shard)?),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The file's name.
+    pub fn file_name(&self) -> String {
+        match self {
+            Self::Base { stem } => format!("{stem}.{BIN_FILE}"),
+            Self::Overlay {
+                stem,
+                height,
+                shard,
+            } => format!("{:016x}_{:04x}_{stem}.{OVERLAY}", height.get(), shard.get()),
+        }
+    }
+}
+
+/// The height and shard in the name of `overlay`, a `PageMap` overlay file.
+fn overlay_height_and_shard(overlay: &Path) -> StorageResult<(Height, Shard)> {
+    match overlay
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(PageMapFileName::parse)
+    {
+        Some(PageMapFileName::Overlay { height, shard, .. }) => Ok((height, shard)),
+        _ => Err(Box::new(LayoutError::CorruptedLayout {
+            path: overlay.to_path_buf(),
+            message: "Not an overlay file name".to_owned(),
+        }) as Box<dyn std::error::Error + Send>),
+    }
+}
+
 pub struct PageMapLayout<Permissions: AccessPolicy> {
     root: PathBuf,
     name_stem: String,
@@ -2301,12 +2375,8 @@ where
 }
 
 impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
-    /// List of overlay files on disk.
-    ///
-    /// All overlay files have the format {numbers}{name_stem}.overlay`, where `name_stem` distinguises
-    /// between wasm memory, stable memory etc, and the numbers impose an ordering of the
-    /// overlay files, with later alphabetically denoting a higher-priority overlay. The numbers are
-    /// typically the height when the overlay was written and a shard number.
+    /// List of overlay files on disk, sorted by name (see
+    /// `PageMapFileName::Overlay`).
     ///
     /// Note that this function returns a `LayoutError`. There is a function implementing the `StorageLayout` trait
     /// with the same name, return a `Box<dyn Error>`. Calling `existing_overlays()` on a `PageMapLayout` will call
@@ -2318,17 +2388,17 @@ impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
             io_err: err,
         };
 
-        let name_end = format!("_{}.overlay", self.name_stem);
-
         let files = std::fs::read_dir(&self.root).map_err(map_error)?;
         let mut result = Vec::default();
         for file in files {
             let path = file.map_err(map_error)?.path();
-            match path.to_str() {
-                Some(p) if p.ends_with(&name_end) => {
-                    result.push(path);
-                }
-                _ => (),
+            let name = path
+                .file_name()
+                .and_then(OsStr::to_str)
+                .and_then(PageMapFileName::parse);
+            if matches!(name, Some(PageMapFileName::Overlay { stem, .. }) if stem == self.name_stem)
+            {
+                result.push(path);
             }
         }
         result.sort();
@@ -2385,17 +2455,19 @@ impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
 impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
     // The path to the base file.
     fn base(&self) -> PathBuf {
-        self.root.join(format!("{}.{BIN_FILE}", self.name_stem))
+        let name = PageMapFileName::Base {
+            stem: &self.name_stem,
+        };
+        self.root.join(name.file_name())
     }
 
-    /// Overlay path encoding, consistent with `overlay_height()` and `overlay_shard()`
     fn overlay(&self, height: Height, shard: Shard) -> PathBuf {
-        self.root.join(format!(
-            "{:016x}_{:04x}_{}.{OVERLAY}",
-            height.get(),
-            shard.get(),
-            self.name_stem,
-        ))
+        let name = PageMapFileName::Overlay {
+            stem: &self.name_stem,
+            height,
+            shard,
+        };
+        self.root.join(name.file_name())
     }
 
     /// List of overlay files on disk.
@@ -2406,60 +2478,12 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 
     /// Get overlay height as encoded in the file name.
     fn overlay_height(&self, overlay: &Path) -> StorageResult<Height> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .next()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16)
-            .map(Height::new)
-            .map_err(|err| {
-                Box::new(LayoutError::CorruptedLayout {
-                    path: overlay.to_path_buf(),
-                    message: format!("failed to get height for overlay {hex}: {err}"),
-                }) as Box<dyn std::error::Error + Send>
-            })
+        overlay_height_and_shard(overlay).map(|(height, _)| height)
     }
 
     /// Get overlay shard as encoded in the file name.
     fn overlay_shard(&self, overlay: &Path) -> StorageResult<Shard> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .nth(1)
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16).map(Shard::new).map_err(|err| {
-            Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: format!("failed to get shard for overlay {hex}: {err}"),
-            }) as Box<dyn std::error::Error + Send>
-        })
+        overlay_height_and_shard(overlay).map(|(_, shard)| shard)
     }
 }
 

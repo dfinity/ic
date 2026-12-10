@@ -15,8 +15,9 @@ use crate::{
 };
 use ic_interfaces::p2p::state_sync::{AddChunkError, Chunk, ChunkId, Chunkable};
 use ic_logger::{ReplicaLogger, debug, error, fatal, info, trace, warn};
+use ic_replicated_state::page_map::Shard;
 use ic_state_layout::{
-    BIN_FILE, CheckpointLayout, OVERLAY, ReadOnly, RwPolicy, StateLayout, error::LayoutError,
+    CheckpointLayout, PageMapFileName, ReadOnly, RwPolicy, StateLayout, error::LayoutError,
 };
 use ic_sys::mmap::ScopedMmap;
 use ic_types::{CryptoHashOfState, Height, malicious_flags::MaliciousFlags};
@@ -30,6 +31,7 @@ use std::{
 };
 
 pub mod cache;
+
 #[cfg(test)]
 mod tests;
 
@@ -1757,8 +1759,8 @@ fn maliciously_alter_chunk_data(
 /// `file_ranks()` of protobuf files: they change at nearly every checkpoint.
 const PROTOBUF_RANK: u64 = u64::MAX;
 
-/// A `PageMap` shard in a manifest: its directory, name stem and shard number.
-type ShardKey<'a> = (&'a Path, &'a str, u64);
+/// A `PageMap` shard in a manifest: its directory, name stem and shard.
+type ShardKey<'a> = (&'a Path, &'a str, Shard);
 
 /// Each manifest file's rank in `download_order()`: its position from the
 /// bottom of its `PageMap` shard's stack of files (0 for the base, or for the
@@ -1769,36 +1771,27 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
     // `PageMap`s with a base file, by directory and name stem.
     let mut bases = HashSet::new();
     // Each shard's overlays, as (height, file index).
-    let mut overlays: HashMap<ShardKey, Vec<(u64, usize)>> = HashMap::new();
+    let mut overlays: HashMap<ShardKey, Vec<(Height, usize)>> = HashMap::new();
     for (index, file) in manifest.file_table.iter().enumerate() {
         let path = &file.relative_path;
         let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
         else {
             continue;
         };
-        match name.rsplit_once('.') {
-            Some((_, "pbuf")) => ranks[index] = PROTOBUF_RANK,
-            Some((stem, BIN_FILE)) => {
+        match PageMapFileName::parse(name) {
+            Some(PageMapFileName::Base { stem }) => {
                 bases.insert((dir, stem));
             }
-            Some((prefix, OVERLAY)) => {
-                // `{height:016x}_{shard:04x}_{stem}`, as `PageMapLayout` names
-                // overlays.
-                let mut parts = prefix.splitn(3, '_');
-                if let (Some(height), Some(shard), Some(stem)) =
-                    (parts.next(), parts.next(), parts.next())
-                    && let (Ok(height), Ok(shard)) = (
-                        u64::from_str_radix(height, 16),
-                        u64::from_str_radix(shard, 16),
-                    )
-                {
-                    overlays
-                        .entry((dir, stem, shard))
-                        .or_default()
-                        .push((height, index));
-                }
-            }
-            _ => {}
+            Some(PageMapFileName::Overlay {
+                stem,
+                height,
+                shard,
+            }) => overlays
+                .entry((dir, stem, shard))
+                .or_default()
+                .push((height, index)),
+            None if name.ends_with(".pbuf") => ranks[index] = PROTOBUF_RANK,
+            None => {}
         }
     }
     for ((dir, stem, _), mut stack) in overlays {

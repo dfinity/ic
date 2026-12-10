@@ -1154,6 +1154,53 @@ fn wasm_file_can_hold_checkpoint_for_lazy_loading() {
     });
 }
 
+#[test]
+fn page_map_file_names() {
+    assert_eq!(
+        PageMapFileName::parse("vmemory_0.bin"),
+        Some(PageMapFileName::Base { stem: "vmemory_0" })
+    );
+    assert_eq!(
+        PageMapFileName::parse("000000000000012c_0001_stable_memory.overlay"),
+        Some(PageMapFileName::Overlay {
+            stem: "stable_memory",
+            height: Height::new(300),
+            shard: Shard::new(1),
+        })
+    );
+    for name in [
+        "canister.pbuf",
+        "software.wasm",
+        ".bin",
+        "12c_0001_stable_memory.overlay",
+        "000000000000012c_1_stable_memory.overlay",
+        "000000000000012c_000g_stable_memory.overlay",
+        "000000000000012c_0001.overlay",
+        "000000000000012c_0001_.overlay",
+    ] {
+        assert_eq!(PageMapFileName::parse(name), None, "{name}");
+    }
+}
+
+#[test_strategy::proptest]
+fn page_map_file_names_roundtrip(
+    #[strategy("[a-z][a-z0-9_]{0,24}")] stem: String,
+    height: u64,
+    shard: u64,
+) {
+    for name in [
+        PageMapFileName::Base { stem: &stem },
+        PageMapFileName::Overlay {
+            stem: &stem,
+            height: Height::new(height),
+            shard: Shard::new(shard),
+        },
+    ] {
+        let file_name = name.file_name();
+        prop_assert_eq!(PageMapFileName::parse(&file_name), Some(name));
+    }
+}
+
 #[test_strategy::proptest]
 fn read_back_wasm_memory_overlay_file_names(
     #[strategy(random_sorted_unique_heights(
