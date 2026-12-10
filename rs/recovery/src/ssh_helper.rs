@@ -23,7 +23,8 @@ const SSH_ARGS: &[&str] = &[
     "ConnectionAttempts=4",
     "-o",
     "ConnectTimeout=15",
-    "-A",
+    "-o",
+    "ForwardAgent=no",
 ];
 
 /// Simplify SSH connections to a certion account@ip address using the given SSH

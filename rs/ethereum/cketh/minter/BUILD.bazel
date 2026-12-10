@@ -391,6 +391,7 @@ rust_binary(
         ":minter",
         "//packages/ic-ethereum-types",
         "//packages/icrc-ledger-types",
+        "//rs/ethereum/cketh/test_utils",
         "//rs/phantom_newtype",
         "@crate_index//:alloy-consensus",
         "@crate_index//:alloy-eips",

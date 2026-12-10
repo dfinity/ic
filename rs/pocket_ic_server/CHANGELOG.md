@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- Every round (executed by `/instances/<instance_id>/update/tick` or automatically on a live instance) certifies the state it produces,
+  so that a synchronous update call (`/api/v3` or `/api/v4` call endpoint) processed in that round completes without another round.
+- On a live instance without an artificial delay (`artificial_delay_ms` unset or zero), a round is executed as soon as an update call
+  has been submitted through a call endpoint (`/api/v2`, `/api/v3`, or `/api/v4`) instead of after the (idle) delay of 100ms between rounds.
+  With an artificial delay, rounds are still executed only after the artificial delay.
+- Requests that find the instance busy and used to be retried with an exponential back-off (requests to the `/api/...` endpoints,
+  topology requests, and dashboard requests) wait for their turn in the order in which they arrived (together with the rounds of a live instance).
+  They fail with the status code 429 after waiting for 300 seconds, as before.
+  Other requests (e.g., `/instances/<instance_id>/update/tick`) fail with the status code 409 (busy instance) also while such requests are waiting for their turn.
 - In queries made through `/instances/<instance_id>/read/query`, the NNS delegation in the data certificate available
   to the canister only contains the canister ranges at `/subnet/<subnet_id>/canister_ranges` (the `/canister_ranges`
   subtree is pruned), as on the `/api/v2` query endpoint.

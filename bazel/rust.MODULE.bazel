@@ -12,9 +12,9 @@ single_version_override(
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2024",
-    # rules_rust has no checksums for Rust 1.100.0 (see its rust/private/known_shas.bzl),
-    # so it downloads any 1.100.0 archive missing from this dict without verifying it.
-    # The dict covers the 1.100.0 archives that our builds fetch on the supported hosts:
+    # rules_rust has no checksums for Rust 1.100.1 (see its rust/private/known_shas.bzl),
+    # so it downloads any 1.100.1 archive missing from this dict without verifying it.
+    # The dict covers the 1.100.1 archives that our builds fetch on the supported hosts:
     # * rustc, cargo, clippy, llvm-tools and rust-analyzer for the hosts:
     #   aarch64-apple-darwin, aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu,
     # * rust-std for the five `supported_platform_triples` of `crate.from_specs` below:
@@ -23,33 +23,33 @@ rust.toolchain(
     # * rust-src.
     # A new host needs its rustc, cargo, clippy, llvm-tools, rust-analyzer and rust-std
     # archives, a new target its rust-std. The checksums are the `xz_hash`es from
-    # https://static.rust-lang.org/dist/channel-rust-1.100.0.toml. When changing
+    # https://static.rust-lang.org/dist/channel-rust-1.100.1.toml. When changing
     # `versions`, update the dict, or delete it if rules_rust has the checksums for the
     # new version.
     sha256s = {
-        "cargo-1.100.0-aarch64-apple-darwin.tar.xz": "7e18265d2d2cda8dec6cac4d0faa3bbafe927b401e5185350abc7d669f9adafb",
-        "cargo-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "d07ee80eb6ba3c5845c554ac88086e1ff5d63f83d99c3c09cb32504cbedd6844",
-        "cargo-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "7e29ce07d7c6e92d1826870575ba27d57fff6cb3e754aa57d99099cb88fab35d",
-        "clippy-1.100.0-aarch64-apple-darwin.tar.xz": "fb57f639b5b9bcf1262df1ff81bcfc9e44338fbc729b0d5aad531b96493d6391",
-        "clippy-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "941f71acaf2a181d66776b3b889b72d64a90cc405b8f6c41a4b5ac8cd99a36b1",
-        "clippy-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "0d18df3bff6c852ef8243727fed075ecb33dbf93b8ab8c138c2f45e3f270102a",
-        "llvm-tools-1.100.0-aarch64-apple-darwin.tar.xz": "855138deaa04b955a7dadef55e7d583c5bbefd9fb7db6879aac126c4e4c2e526",
-        "llvm-tools-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "929514c642010b884575525fce876d3fb9b9eeec76cd825b79b3b917a7088fc6",
-        "llvm-tools-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "2c84cada1aef73339b1a2d101a35cd78d71072c8f6a3921bf1abb852c3f42ad3",
-        "rust-analyzer-1.100.0-aarch64-apple-darwin.tar.xz": "b011b03fd0f5bfa66f36fc4a56ed9f068b9c783b17293e993df1afb8bad5298f",
-        "rust-analyzer-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "f9f6284ccf8df19bd30acfe50a6b9b3844b893cb426ec1345b8c03402ae51958",
-        "rust-analyzer-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "eecc8bc9a73c8b543c3cbf634200cc96887dc466acac56d61861b17d8b1a5674",
-        "rust-src-1.100.0.tar.xz": "107afa7819b500c573b21a160b08f1a20bc2dfd99550717e1ffbbdb09da7ec6e",
-        "rust-std-1.100.0-aarch64-apple-darwin.tar.xz": "9345645b6f56eea28bf8cc2c0f628a61d507a688f91c1bec5ae6bfad216a16c7",
-        "rust-std-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "c73f62fbe5d837f9807ed9e0076575dd8d3475c79af2b30e3570d328e6713f8f",
-        "rust-std-1.100.0-wasm32-unknown-unknown.tar.xz": "19b7954d650fc0d22767eceb76b8e03d07ce0d6a9f4234f33c32a17ee8d6d7b9",
-        "rust-std-1.100.0-x86_64-apple-darwin.tar.xz": "1cc179e8e58af18b6fcfc095065a75fb6ed9afb9e33dc7fd596551cf755efe9f",
-        "rust-std-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "4591b6486594ded52ecd6135db95bf9355bbd3ca7a380888b141528bbcf9a5d4",
-        "rustc-1.100.0-aarch64-apple-darwin.tar.xz": "3fcd7f1709f62dda58bf4db2dcfd630a451e750aadaaa551a21cc4a627a37b4c",
-        "rustc-1.100.0-aarch64-unknown-linux-gnu.tar.xz": "fcbfa5b8a0cb28f0c4edfb6dda6910ee910993db31f05258613f5cd5b851263a",
-        "rustc-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "f1d0b1dec81dab6f523cd098507763487b0d4bd7fd2c87582f154128719be03b",
+        "cargo-1.100.1-aarch64-apple-darwin.tar.xz": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
+        "cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+        "cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+        "clippy-1.100.1-aarch64-apple-darwin.tar.xz": "0eb73a6b5b7c6cbf44da39f0da017b23442a500b4ba565ea880af48df10bde82",
+        "clippy-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "36a39a923464d01444ec50b61704abbeefff2f226ad1b0b12e3081f6852aad9c",
+        "clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+        "llvm-tools-1.100.1-aarch64-apple-darwin.tar.xz": "82033b7ab7a1dfbf4a34e7520cc8d1c743561db5ddd26b0c555bf624dc30790f",
+        "llvm-tools-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+        "llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd",
+        "rust-analyzer-1.100.1-aarch64-apple-darwin.tar.xz": "3eef9372cecdb02994e1b9f423b1862f802bbb61d2a5536770d96c6c3e4ce972",
+        "rust-analyzer-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "4b2544b54a61c6922679291cdd202db72fb671bbd45c2fc369b8670a8ace2cd7",
+        "rust-analyzer-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "ccabb1ce7b77e7522f8ff857182630d3c2a459405b31a01dcb2541e8042d41b5",
+        "rust-src-1.100.1.tar.xz": "7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128",
+        "rust-std-1.100.1-aarch64-apple-darwin.tar.xz": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+        "rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+        "rust-std-1.100.1-wasm32-unknown-unknown.tar.xz": "8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1",
+        "rust-std-1.100.1-x86_64-apple-darwin.tar.xz": "c3e882195d02fc6af0444a67e2929431f041d867ca1018a853acb61052108c4c",
+        "rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+        "rustc-1.100.1-aarch64-apple-darwin.tar.xz": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+        "rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40",
+        "rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
     },
-    versions = ["1.100.0"],
+    versions = ["1.100.1"],
 )
 
 # Repin with `CARGO_BAZEL_REPIN=true bazel build @crate_index//...`
@@ -94,34 +94,39 @@ crate.spec(
     version = "^0.14.2",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-consensus",
-    version = "^2.6.1",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-eips",
-    version = "^2.6.1",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-primitives",
     version = "^1.6.0",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "serde",
+    ],
     package = "alloy-rpc-types-eth",
-    version = "^2.6.1",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     package = "alloy-sol-types",
     version = "^1.6.0",
 )
@@ -480,19 +485,14 @@ crate.spec(
     package = "futures-util",
     version = "^0.3.33",
 )
-crate.spec(
-    features = [
-        "custom",
-    ],
-    package = "getrandom",
-    version = "^0.2",
-)
 
-# ring 0.17.x declares `wasm32_unknown_unknown_js = ["getrandom/js"]`, which causes
-# cargo-bazel to enable wasm-bindgen in getrandom 0.2.x for wasm32-unknown-unknown —
-# even for canister targets that never depend on ring.  We override the getrandom lib
-# target with an identical copy that simply omits the wasm-bindgen deps/features on
-# wasm32, bypassing the lock-file feature resolution entirely.
+# Canisters depend on getrandom 0.2 through rand_core 0.6 (e.g. via digest 0.10 -> crypto-common 0.1).
+# Features are unified per platform, so on wasm32 that getrandom gets the `js` feature (wasm-bindgen),
+# which vrl and ring's `wasm32_unknown_unknown_js` (enabled by quinn-proto) turn on. We override the
+# getrandom 0.2 lib target with a copy that omits wasm-bindgen and enables `custom`, without which
+# getrandom 0.2 does not compile for wasm32-unknown-unknown. No canister defines `__getrandom_custom`, so
+# a canister that calls getrandom 0.2 fails to link.
+# The copy below pins getrandom 0.2.17: update it when getrandom 0.2 is repinned.
 crate.annotation(
     additive_build_file_content = """\
 load("@rules_rust//rust:defs.bzl", "rust_library")
@@ -549,76 +549,14 @@ rust_library(
     version = "^0.2",
 )
 
-# quinn-proto and vrl select getrandom 0.4's `wasm_js` feature for wasm32, which causes cargo-bazel to
-# enable wasm-bindgen in getrandom 0.4.x for wasm32-unknown-unknown. Because features are unified per
-# platform, a crate that enables `getrandom` on crypto-common 0.2 or crypto-bigint 0.7 (ic-agent 0.50
-# does, via k256/p256 0.14 `std`) then pulls wasm-bindgen into every canister linking those crates, and
-# such modules cannot be installed. We override the getrandom lib target with an identical copy that,
-# on wasm32 only, omits wasm-bindgen and `wasm_js` and selects the `unsupported` backend: canisters have
-# no synchronous source of system randomness, so getrandom returns `Error::UNSUPPORTED` at runtime.
-# A cfg-only `crate.annotation_select` for wasm32 (as for secp256k1-sys below) is not enough: with
-# `wasm_js` still enabled, getrandom 0.4.3 refers to `Error::WEB_CRYPTO`, which only its wasm_js
-# backend defines. TODO: replace this copy with such an annotation_select once we upgrade to a
-# getrandom that includes https://github.com/rust-random/getrandom/pull/876.
-# The labels below pin getrandom 0.4.3 and rand_core 0.10.1: update them when either is repinned.
-crate.annotation(
-    additive_build_file_content = """\
-load("@rules_rust//rust:defs.bzl", "rust_library")
-
-rust_library(
-    name = "getrandom_no_wasm_bindgen",
-    srcs = glob(
-        allow_empty = True,
-        include = ["**/*.rs"],
-    ),
-    compile_data = glob(
-        allow_empty = True,
-        include = ["**"],
-        exclude = [
-            "**/* *",
-            ".tmp_git_root/**/*",
-            "BUILD",
-            "BUILD.bazel",
-            "WORKSPACE",
-            "WORKSPACE.bazel",
-        ],
-    ),
-    crate_features = ["std", "sys_rng"],
-    crate_name = "getrandom",
-    crate_root = "src/lib.rs",
-    deps = [
-        ":build_script_build",
-        "@crate_index//:cfg-if",
-        "@crate_index__rand_core-0.10.1//:rand_core",
-    ] + select({
-        "@rules_rust//rust/platform:aarch64-apple-darwin": ["@crate_index//:libc"],
-        "@rules_rust//rust/platform:aarch64-unknown-linux-gnu": ["@crate_index//:libc"],
-        "@rules_rust//rust/platform:wasm32-unknown-unknown": [],
-        "@rules_rust//rust/platform:x86_64-apple-darwin": ["@crate_index//:libc"],
-        "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": ["@crate_index//:libc"],
-        "//conditions:default": [],
-    }),
-    edition = "2024",
-    rustc_env_files = [":cargo_toml_env_vars"],
-    rustc_flags = ["--cap-lints=allow"] + select({
-        "@rules_rust//rust/platform:wasm32-unknown-unknown": ['--cfg=getrandom_backend="unsupported"'],
-        "//conditions:default": [],
-    }),
-    tags = ["cargo-bazel", "crate-name=getrandom", "manual", "noclippy", "norustfmt"],
-    target_compatible_with = select({
-        "@rules_rust//rust/platform:aarch64-apple-darwin": [],
-        "@rules_rust//rust/platform:aarch64-unknown-linux-gnu": [],
-        "@rules_rust//rust/platform:wasm32-unknown-unknown": [],
-        "@rules_rust//rust/platform:x86_64-apple-darwin": [],
-        "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-    version = "0.4.3",
-    visibility = ["//visibility:public"],
-)
-""",
+# Canisters have no synchronous source of system randomness, so on wasm32 getrandom 0.4 uses its
+# `unsupported` backend, which returns `Error::UNSUPPORTED`. Without this cfg it would use its `wasm_js`
+# backend there, which ahash, quinn-proto and vrl enable for wasm32 (features are unified per platform),
+# and a canister calling getrandom would import wasm-bindgen functions, which the IC rejects.
+crate.annotation_select(
     crate = "getrandom",
-    override_target_lib = "@@rules_rust++crate+crate_index__getrandom-0.4.3//:getrandom_no_wasm_bindgen",
+    rustc_flags = ['--cfg=getrandom_backend="unsupported"'],
+    triples = ["wasm32-unknown-unknown"],
     version = "^0.4",
 )
 crate.spec(
@@ -677,10 +615,6 @@ crate.spec(
     ],
     package = "hpke",
     version = "^0.15.1",
-)
-crate.spec(
-    package = "humantime",
-    version = "^2.4.0",
 )
 crate.spec(
     features = ["full"],
@@ -1143,8 +1077,8 @@ crate.spec(
     version = "^0.12.3",
 )
 crate.spec(
-    package = "paste",
-    version = "^1.0.15",
+    package = "pastey",
+    version = "^0.2.3",
 )
 crate.spec(
     default_features = False,
@@ -1154,7 +1088,7 @@ crate.spec(
 )
 crate.spec(
     package = "pin-project-lite",
-    version = "^0.2",
+    version = "^0.2.19",
 )
 crate.spec(
     package = "ping",
@@ -1344,10 +1278,6 @@ crate.spec(
     version = "^0.25.0",
 )
 crate.spec(
-    package = "rolling-file",
-    version = "^0.2.0",
-)
-crate.spec(
     default_features = False,
     features = [
         "encoding",
@@ -1461,7 +1391,7 @@ crate.spec(
         "derive",
     ],
     package = "serde",
-    version = "^1.0.203",
+    version = "^1.0.230",
 )
 crate.spec(
     package = "serde-bytes-repr",
@@ -1477,7 +1407,7 @@ crate.spec(
 )
 crate.spec(
     package = "serde_json",
-    version = "^1.0.107",
+    version = "^1.0.157",
 )
 crate.spec(
     package = "serde_regex",
@@ -1497,8 +1427,11 @@ crate.spec(
         "crypto_nossl",
         "snp",
     ],
+    # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
+    # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
+    git = "https://github.com/DGonzalezVillal/virtee-sev",
     package = "sev",
-    version = "9.0",
+    rev = "2539202729be739909c80ff807245e2030302557",
 )
 crate.spec(
     package = "sha2",
@@ -1673,6 +1606,7 @@ crate.spec(
 crate.spec(
     features = [
         "formatting",
+        "macros",
     ],
     package = "time",
     version = "^0.3.47",
@@ -1854,7 +1788,7 @@ crate.spec(
         "wasmparser",
     ],
     package = "wasm-encoder",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -1862,15 +1796,15 @@ crate.spec(
         "wasmparser",
     ],
     package = "wasm-smith",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmparser",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmprinter",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -1882,15 +1816,15 @@ crate.spec(
         "runtime",
     ],
     package = "wasmtime",
-    version = "^48.0.7",
+    version = "^51.0.1",
 )
 crate.spec(
     package = "wast",
-    version = "^254.0.0",
+    version = "^263.0.0",
 )
 crate.spec(
     package = "wat",
-    version = "~1.254.0",
+    version = "~1.263.0",
 )
 crate.spec(
     package = "webpki-roots",
