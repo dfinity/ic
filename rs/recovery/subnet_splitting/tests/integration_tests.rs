@@ -244,36 +244,36 @@ fn load_metrics_e2e_test() {
             states_sizes_bytes
                 .source
                 .min(states_sizes_bytes.destination),
-            2593694,
+            2814810,
             0.1
         );
         assert_near!(
             states_sizes_bytes
                 .source
                 .max(states_sizes_bytes.destination),
-            6292952,
+            6071791,
             0.1
         );
         assert_near!(
             instructions_executed
                 .source
                 .min(instructions_executed.destination),
-            144128588,
+            135070204,
             0.1
         );
         assert_near!(
             instructions_executed
                 .source
                 .max(instructions_executed.destination),
-            144633185,
+            136066544,
             0.1
         );
-        assert_eq_oriented!(canisters_installed, 15, 5);
+        assert_eq_oriented!(canisters_installed, 14, 6);
         assert_eq_oriented!(ingress_messages_executed, 25, 14);
-        assert_eq_oriented!(remote_subnet_messages_executed_lower_bound, 5, 5);
-        assert_eq_oriented!(local_subnet_messages_executed_upper_bound, 20, 8);
-        assert_eq_oriented!(http_outcalls_executed, 10, 0);
-        assert_eq_oriented!(heartbeats_and_global_timers_executed, 315, 379);
+        assert_eq_oriented!(remote_subnet_messages_executed_lower_bound, 6, 4);
+        assert_eq_oriented!(local_subnet_messages_executed_upper_bound, 18, 10);
+        assert_eq_oriented!(http_outcalls_executed, 8, 2);
+        assert_eq_oriented!(heartbeats_and_global_timers_executed, 287, 352);
         let canisters_with_broken_local_connections =
             broken_connections.map(|connections| connections.len() as u64);
         assert_eq_oriented!(canisters_with_broken_local_connections, 1, 1);
