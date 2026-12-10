@@ -38,9 +38,6 @@ rand = { workspace = true }
 serde = { workspace = true }
 serde_cbor_2 = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-ic-dummy-getrandom-for-wasm = { path = "../../../packages/ic-dummy-getrandom-for-wasm" }
-
 [dev-dependencies]
 candid_parser = { workspace = true }
 maplit = { workspace = true }

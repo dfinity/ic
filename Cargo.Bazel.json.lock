@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "037e0a24d3f268cbd10c2433b2135c1eee2a51b2ee792c90b515cb65d735ed75",
+  "checksum": "7b131279457368bb3ba20f6ea15dd3f5ebb2bbc5a010d2d96ee809e3ceed4e1f",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -34,6 +34,10 @@
       "x86_64-apple-darwin",
       "x86_64-unknown-linux-gnu"
     ],
+    "cfg(all(not(miri), target_arch = \"aarch64\", any(target_os = \"linux\", target_os = \"android\")))": [
+      "aarch64-unknown-linux-gnu"
+    ],
+    "cfg(all(not(miri), target_arch = \"riscv64\", target_os = \"linux\"))": [],
     "cfg(all(not(rustix_use_libc), not(miri), target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\"))))": [
       "aarch64-unknown-linux-gnu",
       "x86_64-unknown-linux-gnu"
@@ -56,6 +60,9 @@
     "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [],
     "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [
       "aarch64-unknown-linux-gnu"
+    ],
+    "cfg(all(target_arch = \"aarch64\", target_os = \"macos\"))": [
+      "aarch64-apple-darwin"
     ],
     "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
       "aarch64-apple-darwin"
@@ -125,7 +132,9 @@
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
+    "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", target_os = \"nuttx\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
     "cfg(any(target_os = \"freebsd\", target_os = \"netbsd\"))": [],
+    "cfg(any(target_os = \"haiku\", target_os = \"nto\", target_os = \"aix\", target_os = \"qnx\"))": [],
     "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [],
     "cfg(any(target_os = \"illumos\", target_os = \"solaris\"))": [],
     "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [],
@@ -137,12 +146,6 @@
       "aarch64-unknown-linux-gnu",
       "x86_64-unknown-linux-gnu"
     ],
-    "cfg(any(target_os = \"linux\", target_vendor = \"apple\", target_os = \"freebsd\", target_os = \"android\"))": [
-      "aarch64-apple-darwin",
-      "aarch64-unknown-linux-gnu",
-      "x86_64-apple-darwin",
-      "x86_64-unknown-linux-gnu"
-    ],
     "cfg(any(target_os = \"macos\", target_os = \"ios\"))": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
@@ -151,10 +154,15 @@
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
     ],
+    "cfg(any(target_os = \"macos\", target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin"
+    ],
     "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
     ],
+    "cfg(any(target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [],
     "cfg(any(target_vendor = \"apple\"))": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
@@ -1606,7 +1614,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "getrandom 0.4.3",
+              "id": "getrandom 0.4.4",
               "target": "getrandom"
             },
             {
@@ -12065,11 +12073,11 @@
       ],
       "version": "0.3.1"
     },
-    "cranelift-assembler-x64 0.135.11": {
+    "cranelift-assembler-x64 0.138.1": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.11",
+            "id": "cranelift-assembler-x64-meta 0.138.1",
             "target": "cranelift_assembler_x64_meta"
           }
         ]
@@ -12088,8 +12096,8 @@
       "name": "cranelift-assembler-x64",
       "repository": {
         "Http": {
-          "sha256": "a100468bf63351648fa50f27ecdc8cf361680bc707bab14cdaf168f8fca62048",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.135.11/download"
+          "sha256": "1e3f0670397b48cb1ac491069afd5229a7bac64eb6102c285f1185d56a2d1982",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64/0.138.1/download"
         }
       },
       "targets": [
@@ -12106,13 +12114,13 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-assembler-x64-meta 0.135.11": {
+    "cranelift-assembler-x64-meta 0.138.1": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-srcgen 0.135.11",
+            "id": "cranelift-srcgen 0.138.1",
             "target": "cranelift_srcgen"
           }
         ],
@@ -12126,8 +12134,8 @@
       "name": "cranelift-assembler-x64-meta",
       "repository": {
         "Http": {
-          "sha256": "7b69c441ed6d52e123f6ecb3d0347c6fdf290333f82ee55d153419f250e99f94",
-          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.135.11/download"
+          "sha256": "fb3c47010315916ed3cb3ad200a2f6762e653c9efb295e756732890ee5c3a772",
+          "url": "https://static.crates.io/crates/cranelift-assembler-x64-meta/0.138.1/download"
         }
       },
       "targets": [
@@ -12138,18 +12146,18 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-bforest 0.135.11": {
+    "cranelift-bforest 0.138.1": {
       "common_attrs": {
         "deps": [
           {
-            "id": "cranelift-entity 0.135.11",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12165,8 +12173,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "623f68af32e80294d3b979a94c06d56124891cb6d1fe9a125535cdc5d618505a",
-          "url": "https://static.crates.io/crates/cranelift-bforest/0.135.11/download"
+          "sha256": "31966de669d154078a789193b7be55db68e767f302119aa6d5f6c9eb307351ea",
+          "url": "https://static.crates.io/crates/cranelift-bforest/0.138.1/download"
         }
       },
       "targets": [
@@ -12177,9 +12185,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-bitset 0.135.11": {
+    "cranelift-bitset 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "enable-serde"
@@ -12191,7 +12199,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12212,8 +12220,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "9787d9909b83e3285efd86d3bed3957ea93d8f5a6aedb0598fb474ea019ec187",
-          "url": "https://static.crates.io/crates/cranelift-bitset/0.135.11/download"
+          "sha256": "f7fb2cb0d1e8551fa2cc98dd1b4c34c33f0a9c62170fcf2321a81d4b3ce1122f",
+          "url": "https://static.crates.io/crates/cranelift-bitset/0.138.1/download"
         }
       },
       "targets": [
@@ -12224,17 +12232,17 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-codegen 0.135.11": {
+    "cranelift-codegen 0.138.1": {
       "build_script_attrs": {
         "deps": [
           {
-            "id": "cranelift-codegen-meta 0.135.11",
+            "id": "cranelift-codegen-meta 0.138.1",
             "target": "cranelift_codegen_meta"
           },
           {
-            "id": "cranelift-isle 0.135.11",
+            "id": "cranelift-isle 0.138.1",
             "target": "cranelift_isle"
           }
         ]
@@ -12260,27 +12268,27 @@
             "target": "bumpalo"
           },
           {
-            "id": "cranelift-assembler-x64 0.135.11",
+            "id": "cranelift-assembler-x64 0.138.1",
             "target": "cranelift_assembler_x64"
           },
           {
-            "id": "cranelift-bforest 0.135.11",
+            "id": "cranelift-bforest 0.138.1",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.11",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.11",
+            "id": "cranelift-codegen-shared 0.138.1",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-control 0.135.11",
+            "id": "cranelift-control 0.138.1",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.11",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
@@ -12304,7 +12312,7 @@
             "target": "postcard"
           },
           {
-            "id": "pulley-interpreter 48.0.11",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           },
           {
@@ -12333,7 +12341,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12358,8 +12366,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "d88b15d1e66baf56ca818720083a0a2da977bd5f64753e230baf75b445e9198d",
-          "url": "https://static.crates.io/crates/cranelift-codegen/0.135.11/download"
+          "sha256": "380a92c92c3532dccdc76d6aaede0d1e44bfd7e564b57ba7c594769138d4a7cd",
+          "url": "https://static.crates.io/crates/cranelift-codegen/0.138.1/download"
         }
       },
       "targets": [
@@ -12376,24 +12384,24 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-codegen-meta 0.135.11": {
+    "cranelift-codegen-meta 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "pulley"
         ],
         "deps": [
           {
-            "id": "cranelift-assembler-x64-meta 0.135.11",
+            "id": "cranelift-assembler-x64-meta 0.138.1",
             "target": "cranelift_assembler_x64_meta"
           },
           {
-            "id": "cranelift-codegen-shared 0.135.11",
+            "id": "cranelift-codegen-shared 0.138.1",
             "target": "cranelift_codegen_shared"
           },
           {
-            "id": "cranelift-srcgen 0.135.11",
+            "id": "cranelift-srcgen 0.138.1",
             "target": "cranelift_srcgen"
           },
           {
@@ -12401,7 +12409,7 @@
             "target": "heck"
           },
           {
-            "id": "pulley-interpreter 48.0.11",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           }
         ],
@@ -12417,8 +12425,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f7d6ac2b767fac71add05f2f83d40529e41aa547c2e0d50b5baeaeb048cb5d71",
-          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.135.11/download"
+          "sha256": "2f516745d087302bc038d41ee3e6a440270ec499b99aff997de08c980077c3be",
+          "url": "https://static.crates.io/crates/cranelift-codegen-meta/0.138.1/download"
         }
       },
       "targets": [
@@ -12429,9 +12437,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-codegen-shared 0.135.11": {
+    "cranelift-codegen-shared 0.138.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -12445,8 +12453,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "6e240be46447cdb2fd4352df46285409e7dcf01d6275573d5d3d66f496d8beaa",
-          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.135.11/download"
+          "sha256": "3cc33acbe213c870f12a8533f063e00bce075155492506f342ac0105603acbee",
+          "url": "https://static.crates.io/crates/cranelift-codegen-shared/0.138.1/download"
         }
       },
       "targets": [
@@ -12457,9 +12465,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-control 0.135.11": {
+    "cranelift-control 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "fuzz"
@@ -12482,8 +12490,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "d2a44569a8462b4e153652bc84c5431e38ad7a3294adf1ada4faebc10a371174",
-          "url": "https://static.crates.io/crates/cranelift-control/0.135.11/download"
+          "sha256": "c1c425eefbef5e5c94464f827cbe44db138f372b25d8613df829002226a1f540",
+          "url": "https://static.crates.io/crates/cranelift-control/0.138.1/download"
         }
       },
       "targets": [
@@ -12494,9 +12502,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-entity 0.135.11": {
+    "cranelift-entity 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "enable-serde",
@@ -12505,7 +12513,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.11",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
@@ -12514,7 +12522,7 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -12536,8 +12544,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "d76fca35f3d807525c4fbd84907641d20a148f4b4b498b25716feb2500aa8088",
-          "url": "https://static.crates.io/crates/cranelift-entity/0.135.11/download"
+          "sha256": "3329ddee61c0af3e8c040b68e336a85d1c48eafb05461318359823366a231a9c",
+          "url": "https://static.crates.io/crates/cranelift-entity/0.138.1/download"
         }
       },
       "targets": [
@@ -12548,9 +12556,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-frontend 0.135.11": {
+    "cranelift-frontend 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -12558,7 +12566,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.11",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
@@ -12590,8 +12598,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "85008f31bc7451eff816da043172858760b028bcb395b821a435284b395a1882",
-          "url": "https://static.crates.io/crates/cranelift-frontend/0.135.11/download"
+          "sha256": "2b5c35b9f2ca742b49837ff9eaaccbd0889ce98bdfdc94655e09308040bd2378",
+          "url": "https://static.crates.io/crates/cranelift-frontend/0.138.1/download"
         }
       },
       "targets": [
@@ -12602,9 +12610,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-isle 0.135.11": {
+    "cranelift-isle 0.138.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -12624,8 +12632,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/isle",
       "repository": {
         "Http": {
-          "sha256": "0b656e66f121bf33cc58adf734b681de36af65cb334cfec26fe2674d1e8f56cc",
-          "url": "https://static.crates.io/crates/cranelift-isle/0.135.11/download"
+          "sha256": "def117e190cbbfcdc21b6f6bf16a9e72e1c4161d3e24bf0325162e005342e6ef",
+          "url": "https://static.crates.io/crates/cranelift-isle/0.138.1/download"
         }
       },
       "targets": [
@@ -12642,9 +12650,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-native 0.135.11": {
+    "cranelift-native 0.138.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -12653,7 +12661,7 @@
         "deps": {
           "common": [
             {
-              "id": "cranelift-codegen 0.135.11",
+              "id": "cranelift-codegen 0.138.1",
               "target": "cranelift_codegen"
             },
             {
@@ -12662,6 +12670,12 @@
             }
           ],
           "selects": {
+            "cfg(all(target_arch = \"aarch64\", target_os = \"macos\"))": [
+              {
+                "id": "mach2 0.6.0",
+                "target": "mach2"
+              }
+            ],
             "cfg(target_arch = \"riscv64\")": [
               {
                 "id": "libc 0.2.191",
@@ -12682,8 +12696,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "5f7365bbcb8a5bc1682cbc98d09405f6f4d3839ef9855201d65842baa2801574",
-          "url": "https://static.crates.io/crates/cranelift-native/0.135.11/download"
+          "sha256": "3f141d6357c868a4baa8764a7965a614f044818d6a36d5aeea2b9df572bce4d9",
+          "url": "https://static.crates.io/crates/cranelift-native/0.138.1/download"
         }
       },
       "targets": [
@@ -12694,9 +12708,9 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
-    "cranelift-srcgen 0.135.11": {
+    "cranelift-srcgen 0.138.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -12709,8 +12723,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f3bf17ca9970796968718fdfc1285ac5ac21e2973e69a494ffb3ddac92263016",
-          "url": "https://static.crates.io/crates/cranelift-srcgen/0.135.11/download"
+          "sha256": "edc821d1689091a9277e0638a6463d8a013cb1f5cae5d5e68b8582feef7b2e3a",
+          "url": "https://static.crates.io/crates/cranelift-srcgen/0.138.1/download"
         }
       },
       "targets": [
@@ -12721,7 +12735,7 @@
           }
         }
       ],
-      "version": "0.135.11"
+      "version": "0.138.1"
     },
     "crc 3.4.0": {
       "common_attrs": {
@@ -13464,7 +13478,7 @@
             "target": "ctutils"
           },
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -13571,7 +13585,7 @@
         ],
         "deps": [
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -16469,10 +16483,6 @@
             "target": "futures_util"
           },
           {
-            "id": "getrandom 0.2.17",
-            "target": "getrandom"
-          },
-          {
             "id": "gpt 4.1.0",
             "target": "gpt"
           },
@@ -17370,31 +17380,31 @@
             "target": "walrus"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasm-smith 0.254.2",
+            "id": "wasm-smith 0.263.0",
             "target": "wasm_smith"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmprinter 0.254.2",
+            "id": "wasmprinter 0.263.0",
             "target": "wasmprinter"
           },
           {
-            "id": "wasmtime 48.0.11",
+            "id": "wasmtime 51.0.1",
             "target": "wasmtime"
           },
           {
-            "id": "wast 254.0.2",
+            "id": "wast 263.0.0",
             "target": "wast"
           },
           {
-            "id": "wat 1.254.2",
+            "id": "wat 1.263.0",
             "target": "wat"
           },
           {
@@ -21506,7 +21516,6 @@
       "common_attrs": {
         "crate_features": {
           "common": [
-            "custom",
             "std"
           ],
           "selects": {
@@ -21698,8 +21707,7 @@
       ],
       "version": "0.3.4"
     },
-    "getrandom 0.4.3": {
-      "additive_build_file_content": "load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\nrust_library(\n    name = \"getrandom_no_wasm_bindgen\",\n    srcs = glob(\n        allow_empty = True,\n        include = [\"**/*.rs\"],\n    ),\n    compile_data = glob(\n        allow_empty = True,\n        include = [\"**\"],\n        exclude = [\n            \"**/* *\",\n            \".tmp_git_root/**/*\",\n            \"BUILD\",\n            \"BUILD.bazel\",\n            \"WORKSPACE\",\n            \"WORKSPACE.bazel\",\n        ],\n    ),\n    crate_features = [\"std\", \"sys_rng\"],\n    crate_name = \"getrandom\",\n    crate_root = \"src/lib.rs\",\n    deps = [\n        \":build_script_build\",\n        \"@crate_index//:cfg-if\",\n        \"@crate_index__rand_core-0.10.1//:rand_core\",\n    ] + select({\n        \"@rules_rust//rust/platform:aarch64-apple-darwin\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:aarch64-unknown-linux-gnu\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": [],\n        \"@rules_rust//rust/platform:x86_64-apple-darwin\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:x86_64-unknown-linux-gnu\": [\"@crate_index//:libc\"],\n        \"//conditions:default\": [],\n    }),\n    edition = \"2024\",\n    rustc_env_files = [\":cargo_toml_env_vars\"],\n    rustc_flags = [\"--cap-lints=allow\"] + select({\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": ['--cfg=getrandom_backend=\"unsupported\"'],\n        \"//conditions:default\": [],\n    }),\n    tags = [\"cargo-bazel\", \"crate-name=getrandom\", \"manual\", \"noclippy\", \"norustfmt\"],\n    target_compatible_with = select({\n        \"@rules_rust//rust/platform:aarch64-apple-darwin\": [],\n        \"@rules_rust//rust/platform:aarch64-unknown-linux-gnu\": [],\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": [],\n        \"@rules_rust//rust/platform:x86_64-apple-darwin\": [],\n        \"@rules_rust//rust/platform:x86_64-unknown-linux-gnu\": [],\n        \"//conditions:default\": [\"@platforms//:incompatible\"],\n    }),\n    version = \"0.4.3\",\n    visibility = [\"//visibility:public\"],\n)\n",
+    "getrandom 0.4.4": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": {
@@ -21733,35 +21741,41 @@
             ],
             "cfg(all(target_os = \"uefi\", getrandom_backend = \"efi_rng\"))": [
               {
-                "id": "r-efi 6.0.0",
+                "id": "r-efi 7.2.0",
                 "target": "r_efi"
               }
             ],
-            "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
+            "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", target_os = \"nuttx\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [
+            "cfg(any(target_os = \"haiku\", target_os = \"nto\", target_os = \"aix\", target_os = \"qnx\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
+            "cfg(any(target_os = \"macos\", target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
+            "cfg(any(target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"netbsd\")": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ],
+            "cfg(target_os = \"redox\")": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
@@ -21790,7 +21804,15 @@
         "edition": "2024",
         "extra_deps": [
           ":build_script_build"
-        ]
+        ],
+        "rustc_flags": {
+          "common": [],
+          "selects": {
+            "wasm32-unknown-unknown": [
+              "--cfg=getrandom_backend=\"unsupported\""
+            ]
+          }
+        }
       },
       "library_target_name": "getrandom",
       "license": "MIT OR Apache-2.0",
@@ -21800,14 +21822,11 @@
         "MIT"
       ],
       "name": "getrandom",
-      "override_targets": {
-        "lib": "@@rules_rust++crate+crate_index__getrandom-0.4.3//:getrandom_no_wasm_bindgen"
-      },
       "package_url": "https://github.com/rust-random/getrandom",
       "repository": {
         "Http": {
-          "sha256": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099",
-          "url": "https://static.crates.io/crates/getrandom/0.4.3/download"
+          "sha256": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+          "url": "https://static.crates.io/crates/getrandom/0.4.4/download"
         }
       },
       "targets": [
@@ -21824,7 +21843,7 @@
           }
         }
       ],
-      "version": "0.4.3"
+      "version": "0.4.4"
     },
     "ghash 0.5.1": {
       "common_attrs": {
@@ -30604,7 +30623,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -36939,52 +36958,18 @@
     "object 0.39.1": {
       "build_script_attrs": {},
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "coff",
-            "elf",
-            "macho",
-            "pe",
-            "read_core",
-            "std",
-            "unaligned",
-            "write",
-            "write_core",
-            "write_std",
-            "xcoff"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "archive",
-              "read"
-            ],
-            "aarch64-unknown-linux-gnu": [
-              "archive",
-              "read"
-            ],
-            "x86_64-apple-darwin": [
-              "archive",
-              "read"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "archive",
-              "read"
-            ]
-          }
-        },
+        "crate_features": [
+          "archive",
+          "coff",
+          "elf",
+          "macho",
+          "pe",
+          "read",
+          "read_core",
+          "std",
+          "xcoff"
+        ],
         "deps": [
-          {
-            "id": "crc32fast 1.5.6",
-            "target": "crc32fast"
-          },
-          {
-            "id": "hashbrown 0.17.2",
-            "target": "hashbrown"
-          },
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
           {
             "id": "memchr 2.8.3",
             "target": "memchr"
@@ -37035,10 +37020,26 @@
           "macho",
           "pe",
           "read_core",
+          "std",
           "unaligned",
+          "write",
+          "write_core",
+          "write_std",
           "xcoff"
         ],
         "deps": [
+          {
+            "id": "crc32fast 1.5.6",
+            "target": "crc32fast"
+          },
+          {
+            "id": "hashbrown 0.17.2",
+            "target": "hashbrown"
+          },
+          {
+            "id": "indexmap 2.14.2",
+            "target": "indexmap"
+          },
           {
             "id": "memchr 2.8.3",
             "target": "memchr"
@@ -42608,7 +42609,7 @@
       ],
       "version": "22.0.3"
     },
-    "pulley-interpreter 48.0.11": {
+    "pulley-interpreter 51.0.1": {
       "common_attrs": {
         "crate_features": [
           "decode",
@@ -42619,7 +42620,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-bitset 0.135.11",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
@@ -42628,14 +42629,14 @@
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "pulley-macros 48.0.11",
+            "id": "pulley-macros 51.0.1",
             "target": "pulley_macros"
           }
         ]
@@ -42649,8 +42650,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley",
       "repository": {
         "Http": {
-          "sha256": "d1510b66d7a8c8bd9f906bea02fcc90c2ca72e34c9620ae23180d55037c2f833",
-          "url": "https://static.crates.io/crates/pulley-interpreter/48.0.11/download"
+          "sha256": "8345a00a393704a3195710f11800eb86a35ddee962cc2051eb20a0bb40da594d",
+          "url": "https://static.crates.io/crates/pulley-interpreter/51.0.1/download"
         }
       },
       "targets": [
@@ -42661,9 +42662,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "pulley-macros 48.0.11": {
+    "pulley-macros 51.0.1": {
       "common_attrs": {
         "deps": [
           {
@@ -42675,7 +42676,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -42690,8 +42691,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley/macros",
       "repository": {
         "Http": {
-          "sha256": "05d8e379d86b1edcfbad8cc4cbde6cd24c23e687bbc2ca9f5550b2135b43d434",
-          "url": "https://static.crates.io/crates/pulley-macros/48.0.11/download"
+          "sha256": "7856bc0bfba6621c0419f482e87be915201b8d14cedd5d5ec8c793c266c43251",
+          "url": "https://static.crates.io/crates/pulley-macros/51.0.1/download"
         }
       },
       "targets": [
@@ -42702,7 +42703,7 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
     "punycode 0.4.1": {
       "common_attrs": {
@@ -43161,7 +43162,7 @@
           "selects": {
             "cfg(all(target_family = \"wasm\", target_os = \"unknown\"))": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               },
               {
@@ -43364,7 +43365,7 @@
       ],
       "version": "5.3.0"
     },
-    "r-efi 6.0.0": {
+    "r-efi 7.2.0": {
       "common_attrs": {
         "edition": "2018"
       },
@@ -43379,8 +43380,8 @@
       "package_url": "https://github.com/r-efi/r-efi",
       "repository": {
         "Http": {
-          "sha256": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf",
-          "url": "https://static.crates.io/crates/r-efi/6.0.0/download"
+          "sha256": "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4",
+          "url": "https://static.crates.io/crates/r-efi/7.2.0/download"
         }
       },
       "targets": [
@@ -43391,7 +43392,7 @@
           }
         }
       ],
-      "version": "6.0.0"
+      "version": "7.2.0"
     },
     "rand 0.10.4": {
       "common_attrs": {
@@ -43409,7 +43410,7 @@
             "target": "chacha20"
           },
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -54471,13 +54472,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
@@ -54495,13 +54496,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -59242,13 +59243,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
@@ -59261,13 +59262,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -59307,7 +59308,7 @@
         ],
         "deps": [
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           }
         ],
@@ -59672,7 +59673,7 @@
                 "target": "getrandom"
               },
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -60441,51 +60442,6 @@
       ],
       "version": "0.245.1"
     },
-    "wasm-encoder 0.254.2": {
-      "common_attrs": {
-        "crate_features": [
-          "component-model",
-          "default",
-          "std",
-          "wasmparser"
-        ],
-        "deps": [
-          {
-            "id": "leb128fmt 0.1.0",
-            "target": "leb128fmt"
-          },
-          {
-            "id": "wasmparser 0.254.2",
-            "target": "wasmparser"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "wasm_encoder",
-      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "wasm-encoder",
-      "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder",
-      "repository": {
-        "Http": {
-          "sha256": "ebaca0b540bdb15d195ff34fb23074255948708b8916a11a339ba4513dc61906",
-          "url": "https://static.crates.io/crates/wasm-encoder/0.254.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "wasm_encoder",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.254.2"
-    },
     "wasm-encoder 0.263.0": {
       "common_attrs": {
         "crate_features": [
@@ -60531,7 +60487,7 @@
       ],
       "version": "0.263.0"
     },
-    "wasm-smith 0.254.2": {
+    "wasm-smith 0.263.0": {
       "common_attrs": {
         "crate_features": [
           "wasmparser"
@@ -60550,11 +60506,11 @@
             "target": "flagset"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           }
         ],
@@ -60571,8 +60527,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-smith",
       "repository": {
         "Http": {
-          "sha256": "424f56bc932ade5d544f7908e56195293027f550452088d77b186fd14e9e8e67",
-          "url": "https://static.crates.io/crates/wasm-smith/0.254.2/download"
+          "sha256": "1102593f74a5b8b496683ea553f55a899a54461a5ad370d1a9eafd32e698a29d",
+          "url": "https://static.crates.io/crates/wasm-smith/0.263.0/download"
         }
       },
       "targets": [
@@ -60583,7 +60539,7 @@
           }
         }
       ],
-      "version": "0.254.2"
+      "version": "0.263.0"
     },
     "wasm-streams 0.5.0": {
       "common_attrs": {
@@ -60757,67 +60713,6 @@
       ],
       "version": "0.253.0"
     },
-    "wasmparser 0.254.2": {
-      "common_attrs": {
-        "crate_features": [
-          "component-model",
-          "default",
-          "features",
-          "hash-collections",
-          "serde",
-          "simd",
-          "std",
-          "validate"
-        ],
-        "deps": [
-          {
-            "id": "bitflags 2.13.2",
-            "target": "bitflags"
-          },
-          {
-            "id": "hashbrown 0.17.2",
-            "target": "hashbrown"
-          },
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
-          {
-            "id": "semver 1.0.28",
-            "target": "semver"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "wasmparser",
-      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "wasmparser",
-      "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser",
-      "repository": {
-        "Http": {
-          "sha256": "c5ff8685b587722894b6f25958fc608d315b93b8d23647bfb567664e7006d757",
-          "url": "https://static.crates.io/crates/wasmparser/0.254.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "wasmparser",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.254.2"
-    },
     "wasmparser 0.263.0": {
       "common_attrs": {
         "crate_features": [
@@ -60879,11 +60774,12 @@
       ],
       "version": "0.263.0"
     },
-    "wasmprinter 0.254.2": {
+    "wasmprinter 0.263.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
           "default",
+          "features",
           "validate"
         ],
         "deps": [
@@ -60896,7 +60792,7 @@
             "target": "termcolor"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           }
         ],
@@ -60913,8 +60809,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmprinter",
       "repository": {
         "Http": {
-          "sha256": "8b03c8f270f3f384f70f42869b5ff7f6253fe4f0aa8590f7edd332c1943e5f51",
-          "url": "https://static.crates.io/crates/wasmprinter/0.254.2/download"
+          "sha256": "b40c3aedc383a68866a7bae302578765c3f05c9e11ea6d242e5cc450f8300a26",
+          "url": "https://static.crates.io/crates/wasmprinter/0.263.0/download"
         }
       },
       "targets": [
@@ -60925,9 +60821,9 @@
           }
         }
       ],
-      "version": "0.254.2"
+      "version": "0.263.0"
     },
-    "wasmtime 48.0.11": {
+    "wasmtime 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -60938,7 +60834,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -60973,7 +60869,7 @@
               "target": "log"
             },
             {
-              "id": "object 0.39.1",
+              "id": "object 0.40.0",
               "target": "object"
             },
             {
@@ -60985,7 +60881,7 @@
               "target": "postcard"
             },
             {
-              "id": "pulley-interpreter 48.0.11",
+              "id": "pulley-interpreter 51.0.1",
               "target": "pulley_interpreter"
             },
             {
@@ -61005,31 +60901,31 @@
               "target": "target_lexicon"
             },
             {
-              "id": "wasmparser 0.254.2",
+              "id": "wasmparser 0.263.0",
               "target": "wasmparser"
             },
             {
-              "id": "wasmtime-environ 48.0.11",
+              "id": "wasmtime-environ 51.0.1",
               "target": "wasmtime_environ"
             },
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.11",
+              "id": "wasmtime-internal-core 51.0.1",
               "target": "wasmtime_internal_core"
             },
             {
               "alias": "wasmtime_cranelift",
-              "id": "wasmtime-internal-cranelift 48.0.11",
+              "id": "wasmtime-internal-cranelift 51.0.1",
               "target": "wasmtime_internal_cranelift"
             },
             {
               "alias": "wasmtime_jit_icache_coherence",
-              "id": "wasmtime-internal-jit-icache-coherence 48.0.11",
+              "id": "wasmtime-internal-jit-icache-coherence 51.0.1",
               "target": "wasmtime_internal_jit_icache_coherence"
             },
             {
               "alias": "wasmtime_unwinder",
-              "id": "wasmtime-internal-unwinder 48.0.11",
+              "id": "wasmtime-internal-unwinder 51.0.1",
               "target": "wasmtime_internal_unwinder"
             }
           ],
@@ -61091,7 +60987,7 @@
           },
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ],
@@ -61129,8 +61025,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "3059629769d95e301589c3211149aa64f76e5792556e0b6dad5d45c9c62cb1d8",
-          "url": "https://static.crates.io/crates/wasmtime/48.0.11/download"
+          "sha256": "4fe4d7f7bae504c067d5eaf3c990f706f416d9aba0c86fbd17f69aa1625514c9",
+          "url": "https://static.crates.io/crates/wasmtime/51.0.1/download"
         }
       },
       "targets": [
@@ -61147,9 +61043,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-environ 48.0.11": {
+    "wasmtime-environ 51.0.1": {
       "common_attrs": {
         "crate_features": [
           "compile",
@@ -61168,15 +61064,15 @@
             "target": "anyhow"
           },
           {
-            "id": "cranelift-bforest 0.135.11",
+            "id": "cranelift-bforest 0.138.1",
             "target": "cranelift_bforest"
           },
           {
-            "id": "cranelift-bitset 0.135.11",
+            "id": "cranelift-bitset 0.138.1",
             "target": "cranelift_bitset"
           },
           {
-            "id": "cranelift-entity 0.135.11",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
@@ -61196,7 +61092,7 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
@@ -61212,10 +61108,6 @@
             "target": "serde"
           },
           {
-            "id": "sha2 0.10.9",
-            "target": "sha2"
-          },
-          {
             "id": "smallvec 1.16.6",
             "target": "smallvec"
           },
@@ -61224,25 +61116,25 @@
             "target": "target_lexicon"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmprinter 0.254.2",
+            "id": "wasmprinter 0.263.0",
             "target": "wasmprinter"
           },
           {
             "alias": "wasmtime_component_util",
-            "id": "wasmtime-internal-component-util 48.0.11",
+            "id": "wasmtime-internal-component-util 51.0.1",
             "target": "wasmtime_internal_component_util"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           }
         ],
@@ -61264,8 +61156,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f25844ee95522f697b1fa2c5ed6c4fd6962e35388de10c1267b29967a9b0f46e",
-          "url": "https://static.crates.io/crates/wasmtime-environ/48.0.11/download"
+          "sha256": "e121151e0fd47b956f9b6bc7959a0a48e10e4947ef133515073a7c3a952845f8",
+          "url": "https://static.crates.io/crates/wasmtime-environ/51.0.1/download"
         }
       },
       "targets": [
@@ -61276,9 +61168,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-component-util 48.0.11": {
+    "wasmtime-internal-component-util 51.0.1": {
       "common_attrs": {
         "edition": "2024"
       },
@@ -61291,8 +61183,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "357ba204c96ff48acd8597d18dad31aba5a5f5f438838d6df81aa74b6cbf4791",
-          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/48.0.11/download"
+          "sha256": "56db007f81976ef523c554928318e1ec5cb1e65247f9c964a9f223cab063d99e",
+          "url": "https://static.crates.io/crates/wasmtime-internal-component-util/51.0.1/download"
         }
       },
       "targets": [
@@ -61303,9 +61195,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-core 48.0.11": {
+    "wasmtime-internal-core 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61339,8 +61231,8 @@
       "name": "wasmtime-internal-core",
       "repository": {
         "Http": {
-          "sha256": "5f3e8ce1ba03e2bb9514396f51c5379f01d3c8713664b3dc90f5484ed8c62eaf",
-          "url": "https://static.crates.io/crates/wasmtime-internal-core/48.0.11/download"
+          "sha256": "07cb09d8608a4343c2f039f4ed8ef734c08733887e5e50a19711668c324a1efd",
+          "url": "https://static.crates.io/crates/wasmtime-internal-core/51.0.1/download"
         }
       },
       "targets": [
@@ -61357,9 +61249,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-cranelift 48.0.11": {
+    "wasmtime-internal-cranelift 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61367,23 +61259,23 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.11",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
-            "id": "cranelift-control 0.135.11",
+            "id": "cranelift-control 0.138.1",
             "target": "cranelift_control"
           },
           {
-            "id": "cranelift-entity 0.135.11",
+            "id": "cranelift-entity 0.138.1",
             "target": "cranelift_entity"
           },
           {
-            "id": "cranelift-frontend 0.135.11",
+            "id": "cranelift-frontend 0.138.1",
             "target": "cranelift_frontend"
           },
           {
-            "id": "cranelift-native 0.135.11",
+            "id": "cranelift-native 0.138.1",
             "target": "cranelift_native"
           },
           {
@@ -61399,11 +61291,11 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
-            "id": "pulley-interpreter 48.0.11",
+            "id": "pulley-interpreter 51.0.1",
             "target": "pulley_interpreter"
           },
           {
@@ -61419,21 +61311,21 @@
             "target": "thiserror"
           },
           {
-            "id": "wasmparser 0.254.2",
+            "id": "wasmparser 0.263.0",
             "target": "wasmparser"
           },
           {
-            "id": "wasmtime-environ 48.0.11",
+            "id": "wasmtime-environ 51.0.1",
             "target": "wasmtime_environ"
           },
           {
             "alias": "wasmtime_core",
-            "id": "wasmtime-internal-core 48.0.11",
+            "id": "wasmtime-internal-core 51.0.1",
             "target": "wasmtime_internal_core"
           },
           {
             "alias": "wasmtime_unwinder",
-            "id": "wasmtime-internal-unwinder 48.0.11",
+            "id": "wasmtime-internal-unwinder 51.0.1",
             "target": "wasmtime_internal_unwinder"
           }
         ],
@@ -61444,7 +61336,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61459,8 +61351,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "32ed8e8f8dc058693c6257e732544a64038d329c2c14e433a9560fa1f20ea6b5",
-          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/48.0.11/download"
+          "sha256": "158d190d15edb4baec25ea293c79b905b389c2354fccc6a59ae31974a30f024c",
+          "url": "https://static.crates.io/crates/wasmtime-internal-cranelift/51.0.1/download"
         }
       },
       "targets": [
@@ -61477,9 +61369,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-fiber 48.0.11": {
+    "wasmtime-internal-fiber 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -61490,7 +61382,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61499,21 +61391,11 @@
         "deps": {
           "common": [
             {
-              "id": "wasmtime-environ 48.0.11",
+              "id": "wasmtime-environ 51.0.1",
               "target": "wasmtime_environ"
             }
           ],
           "selects": {
-            "cfg(unix)": [
-              {
-                "id": "libc 0.2.191",
-                "target": "libc"
-              },
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
             "cfg(windows)": [
               {
                 "id": "windows-sys 0.61.2",
@@ -61525,13 +61407,6 @@
         "edition": "2024",
         "extra_deps": [
           ":build_script_build"
-        ],
-        "proc_macro_deps": [
-          {
-            "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
-            "target": "wasmtime_internal_versioned_export_macros"
-          }
         ]
       },
       "library_target_name": "wasmtime_internal_fiber",
@@ -61544,8 +61419,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f4b74a1f1a89f159db012ba8453e0b542444bd49b7c2d9a419fd2d6c552d0fce",
-          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/48.0.11/download"
+          "sha256": "a9ac783ac0c8a20cf1bf1a33599345ed62dc8e7bddfa2929cedb68aa0722ec2f",
+          "url": "https://static.crates.io/crates/wasmtime-internal-fiber/51.0.1/download"
         }
       },
       "targets": [
@@ -61562,9 +61437,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-jit-debug 48.0.11": {
+    "wasmtime-internal-jit-debug 51.0.1": {
       "build_script_attrs": {
         "deps": [
           {
@@ -61575,7 +61450,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61588,7 +61463,7 @@
         "proc_macro_deps": [
           {
             "alias": "wasmtime_versioned_export_macros",
-            "id": "wasmtime-internal-versioned-export-macros 48.0.11",
+            "id": "wasmtime-internal-versioned-export-macros 51.0.1",
             "target": "wasmtime_internal_versioned_export_macros"
           }
         ]
@@ -61602,8 +61477,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "5ee2ad6f8cadcac1f8478099aef284afdbb089d1bc4b3e0c64e7270a47d33d8a",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/48.0.11/download"
+          "sha256": "2153e59eefff0626431d2c8eea389db01b3e10fcaeaf17a1c034772213902d73",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-debug/51.0.1/download"
         }
       },
       "targets": [
@@ -61620,20 +61495,26 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-jit-icache-coherence 48.0.11": {
+    "wasmtime-internal-jit-icache-coherence 51.0.1": {
       "common_attrs": {
         "deps": {
           "common": [
             {
               "alias": "wasmtime_core",
-              "id": "wasmtime-internal-core 48.0.11",
+              "id": "wasmtime-internal-core 51.0.1",
               "target": "wasmtime_internal_core"
             }
           ],
           "selects": {
-            "cfg(any(target_os = \"linux\", target_vendor = \"apple\", target_os = \"freebsd\", target_os = \"android\"))": [
+            "cfg(all(not(miri), target_arch = \"aarch64\", any(target_os = \"linux\", target_os = \"android\")))": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ],
+            "cfg(all(not(miri), target_arch = \"riscv64\", target_os = \"linux\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
@@ -61658,8 +61539,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "435d8bd2dea07593271c9869b5e968be7a1afbe936b20447061d3f7262e1032f",
-          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/48.0.11/download"
+          "sha256": "25b5537454e038b22b38404f9efacb376fa65957064e5b39dff6b044ed46e007",
+          "url": "https://static.crates.io/crates/wasmtime-internal-jit-icache-coherence/51.0.1/download"
         }
       },
       "targets": [
@@ -61670,9 +61551,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-unwinder 48.0.11": {
+    "wasmtime-internal-unwinder 51.0.1": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -61681,7 +61562,7 @@
         ],
         "deps": [
           {
-            "id": "cranelift-codegen 0.135.11",
+            "id": "cranelift-codegen 0.138.1",
             "target": "cranelift_codegen"
           },
           {
@@ -61689,11 +61570,11 @@
             "target": "log"
           },
           {
-            "id": "object 0.39.1",
+            "id": "object 0.40.0",
             "target": "object"
           },
           {
-            "id": "wasmtime-environ 48.0.11",
+            "id": "wasmtime-environ 51.0.1",
             "target": "wasmtime_environ"
           }
         ],
@@ -61712,8 +61593,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "7d324ca6683cfc1c92638f8a4431324173c19d0571f78c76be35987a0531b798",
-          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/48.0.11/download"
+          "sha256": "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8",
+          "url": "https://static.crates.io/crates/wasmtime-internal-unwinder/51.0.1/download"
         }
       },
       "targets": [
@@ -61730,9 +61611,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wasmtime-internal-versioned-export-macros 48.0.11": {
+    "wasmtime-internal-versioned-export-macros 51.0.1": {
       "common_attrs": {
         "deps": [
           {
@@ -61744,7 +61625,7 @@
             "target": "quote"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.10",
             "target": "syn"
           }
         ],
@@ -61759,8 +61640,8 @@
       "package_url": "https://github.com/bytecodealliance/wasmtime",
       "repository": {
         "Http": {
-          "sha256": "f27097b3202522e4690c4c5cbc538d28aab6dd4ab7a6121da95144d8d14e3d14",
-          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/48.0.11/download"
+          "sha256": "1af2217d501904ce9f9e1771bde6633ddb3c717d5dbef57c994f96acadb7a030",
+          "url": "https://static.crates.io/crates/wasmtime-internal-versioned-export-macros/51.0.1/download"
         }
       },
       "targets": [
@@ -61771,9 +61652,9 @@
           }
         }
       ],
-      "version": "48.0.11"
+      "version": "51.0.1"
     },
-    "wast 254.0.2": {
+    "wast 263.0.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
@@ -61798,7 +61679,7 @@
             "target": "unicode_width"
           },
           {
-            "id": "wasm-encoder 0.254.2",
+            "id": "wasm-encoder 0.263.0",
             "target": "wasm_encoder"
           }
         ],
@@ -61815,8 +61696,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wast",
       "repository": {
         "Http": {
-          "sha256": "febc59cde513fc8f39b8ffd487893723c555fdd024e2e3dc7d165181e6397ea0",
-          "url": "https://static.crates.io/crates/wast/254.0.2/download"
+          "sha256": "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7",
+          "url": "https://static.crates.io/crates/wast/263.0.0/download"
         }
       },
       "targets": [
@@ -61827,9 +61708,9 @@
           }
         }
       ],
-      "version": "254.0.2"
+      "version": "263.0.0"
     },
-    "wat 1.254.2": {
+    "wat 1.263.0": {
       "common_attrs": {
         "crate_features": [
           "component-model",
@@ -61837,7 +61718,7 @@
         ],
         "deps": [
           {
-            "id": "wast 254.0.2",
+            "id": "wast 263.0.0",
             "target": "wast"
           }
         ],
@@ -61854,8 +61735,8 @@
       "package_url": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wat",
       "repository": {
         "Http": {
-          "sha256": "7db96351e51a3a1bbe6812f029e1100b4d9a5e02161fb63104bd2271fc847e7e",
-          "url": "https://static.crates.io/crates/wat/1.254.2/download"
+          "sha256": "bbc9c5aca783b3f1838be89f3f9937c528b90ec5faa6fb62d809726c16a7d8f7",
+          "url": "https://static.crates.io/crates/wat/1.263.0/download"
         }
       },
       "targets": [
@@ -61866,7 +61747,7 @@
           }
         }
       ],
-      "version": "1.254.2"
+      "version": "1.263.0"
     },
     "web-sys 0.3.107": {
       "common_attrs": {
@@ -65494,7 +65375,6 @@
     "fs_extra 1.3.0",
     "futures 0.3.34",
     "futures-util 0.3.34",
-    "getrandom 0.2.17",
     "gpt 4.1.0",
     "group 0.14.0",
     "hashlink 0.12.2",
@@ -65724,13 +65604,13 @@
     "vsock 0.5.5",
     "walkdir 2.5.1",
     "walrus 0.28.0",
-    "wasm-encoder 0.254.2",
-    "wasm-smith 0.254.2",
-    "wasmparser 0.254.2",
-    "wasmprinter 0.254.2",
-    "wasmtime 48.0.11",
-    "wast 254.0.2",
-    "wat 1.254.2",
+    "wasm-encoder 0.263.0",
+    "wasm-smith 0.263.0",
+    "wasmparser 0.263.0",
+    "wasmprinter 0.263.0",
+    "wasmtime 51.0.1",
+    "wast 263.0.0",
+    "wat 1.263.0",
     "webpki-roots 1.0.12",
     "wirm 5.2.0",
     "wycheproof 0.7.0",

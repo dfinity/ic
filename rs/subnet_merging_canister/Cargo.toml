@@ -25,9 +25,6 @@ prost = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-ic-dummy-getrandom-for-wasm = { path = "../../packages/ic-dummy-getrandom-for-wasm" }
-
 [dev-dependencies]
 candid_parser = { workspace = true }
 ic-limits = { path = "../limits" }
