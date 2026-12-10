@@ -267,11 +267,13 @@ pub(crate) fn spawn_tip_thread(
             .expect("failed to spawn TipManifest thread");
     }
 
-    // Background best-effort `syncfs` helper. The tip thread pings it (non-blocking)
+    // Background `syncfs` helper. The tip thread pings it (non-blocking)
     // after completing large numbers of writes (all protos; or `reset_tip`), so the
     // kernel starts flushing that dirty data early instead of leaving it all for
-    // the blocking `syncfs` in `finalize_and_remove_unverified_marker`. This is
-    // purely an optimization, so its errors are non-fatal.
+    // the blocking `syncfs` in `finalize_and_remove_unverified_marker`. Its errors
+    // are fatal, like that one's: `syncfs` reports a writeback error only once (a
+    // later `syncfs`, on a newly opened file, doesn't), so the blocking one would
+    // miss it and the checkpoint would be marked verified despite the lost write.
     let (syncfs_sender, syncfs_receiver) = bounded::<()>(1);
     {
         let state_layout = state_layout.clone();
@@ -283,7 +285,7 @@ pub(crate) fn spawn_tip_thread(
                 while syncfs_receiver.recv().is_ok() {
                     let _timer = request_timer(&metrics, "background_syncfs");
                     if let Err(err) = state_layout.syncfs() {
-                        warn!(log, "Background syncfs failed: {}", err);
+                        fatal!(log, "Background syncfs failed: {}", err);
                     }
                 }
             })
