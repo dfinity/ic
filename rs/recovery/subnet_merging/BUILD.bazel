@@ -19,6 +19,7 @@ DEPENDENCIES = [
     "@crate_index//:prometheus-parse",
     "@crate_index//:prost",
     "@crate_index//:reqwest",
+    "@crate_index//:rustix",
     "@crate_index//:serde",
     "@crate_index//:serde_json",
     "@crate_index//:slog",
@@ -68,6 +69,7 @@ rust_test(
         "//rs/registry/keys",
         "//rs/registry/proto_data_provider",
         "//rs/replicated_state",
+        "@crate_index//:rusty-fork",
         "@crate_index//:tempfile",
     ],
 )

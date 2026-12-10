@@ -38,6 +38,7 @@ use ic_types::{
     Height, Time,
     consensus::{CatchUpPackage, HasHeight},
 };
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use slog::{Logger, info};
 use url::Url;
 
@@ -748,6 +749,7 @@ impl Step for CheckMergedStateInvariantsStep {
              against the settings of subnet {destination_subnet_id} at registry version \
              {registry_version}"
         );
+        raise_checkpoint_open_file_limit(&self.logger)?;
         state_tool_helper::check_state_invariants(&checkpoint, &subnet_record, &self.logger)?;
         info!(
             self.logger,
@@ -756,6 +758,36 @@ impl Step for CheckMergedStateInvariantsStep {
 
         Ok(())
     }
+}
+
+/// Loading a checkpoint holds open the files backing canister logs. A recovery
+/// shell can start with a much lower soft limit than the replica service.
+fn raise_checkpoint_open_file_limit(logger: &Logger) -> RecoveryResult<()> {
+    // LimitNOFILE in ic-os/components/guestos/ic-replica.service.
+    const REPLICA_OPEN_FILE_LIMIT: u64 = 16_777_216;
+    let limit = getrlimit(Resource::Nofile);
+    let target = REPLICA_OPEN_FILE_LIMIT.min(limit.maximum.unwrap_or(u64::MAX));
+    if limit.current.is_some_and(|soft| soft < target) {
+        let raised = Rlimit {
+            current: Some(target),
+            ..limit
+        };
+        setrlimit(Resource::Nofile, raised).map_err(|err| {
+            RecoveryError::IoError(
+                format!("Failed to raise the open-file limit to {target} for checkpoint loading"),
+                err.into(),
+            )
+        })?;
+    }
+    if target < REPLICA_OPEN_FILE_LIMIT {
+        info!(
+            logger,
+            "Checkpoint loading is limited to {target} open files by the shell's hard limit. \
+             If more are needed, increase the hard limit and restart the tool. The replica \
+             uses {REPLICA_OPEN_FILE_LIMIT}."
+        );
+    }
+    Ok(())
 }
 
 /// Overlay files retain the heights at which either subnet wrote them. The

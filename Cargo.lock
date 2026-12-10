@@ -14544,6 +14544,8 @@ dependencies = [
  "prometheus-parse",
  "prost",
  "reqwest",
+ "rustix 1.1.6",
+ "rusty-fork",
  "serde",
  "serde_json",
  "slog",
