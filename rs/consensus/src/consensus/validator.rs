@@ -3598,10 +3598,9 @@ pub mod test {
     fn schedule_subnet_split(
         registry_data_provider: &Arc<ProtoRegistryDataProvider>,
         registry: &FakeRegistryClient,
-        subnet_id: SubnetId,
     ) {
         let latest_version = registry.get_latest_version();
-        for subnet_id in [subnet_id, DESTINATION_SUBNET_ID] {
+        for subnet_id in [SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID] {
             let Some(nodes) = registry
                 .get_node_ids_on_subnet(subnet_id, latest_version)
                 .expect("Failed to get the subnet's nodes")
@@ -3660,7 +3659,6 @@ pub mod test {
                 registry,
                 pool,
                 time_source,
-                replica_config,
                 ..
             } = ValidatorAndDependenciesBuilder::single_subnet(
                 pool_config,
@@ -3681,7 +3679,7 @@ pub mod test {
                 .get_mut()
                 .expect_validate_payload()
                 .returning(|_, _, _, _| Ok(()));
-            schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+            schedule_subnet_split(&registry_data_provider, &registry);
 
             let mut test_block = make_next_block(&pool);
             test_block.content.as_mut().context.registry_version = block_registry_version;
@@ -3734,7 +3732,6 @@ pub mod test {
                 registry,
                 mut pool,
                 time_source,
-                replica_config,
                 ..
             } = ValidatorAndDependenciesBuilder::single_subnet(
                 pool_config,
@@ -3762,7 +3759,7 @@ pub mod test {
             pool.advance_round_normal_operation_n(DKG_INTERVAL_LENGTH);
 
             if block_registry_version >= SUBNET_SPLIT_REGISTRY_VERSION {
-                schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+                schedule_subnet_split(&registry_data_provider, &registry);
             }
 
             // The proposal picks up the latest registry version, and its payload is built for that
@@ -3792,7 +3789,7 @@ pub mod test {
                     SubnetSplittingStatus::NotScheduled
                 } else {
                     SubnetSplittingStatus::Scheduled(SplittingArgs {
-                        source_subnet_id: replica_config.subnet_id,
+                        source_subnet_id: SOURCE_SUBNET_ID,
                         destination_subnet_id: DESTINATION_SUBNET_ID,
                     })
                 },
@@ -3804,7 +3801,7 @@ pub mod test {
             time_source.set_time(context.time).unwrap();
 
             if block_registry_version < SUBNET_SPLIT_REGISTRY_VERSION {
-                schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+                schedule_subnet_split(&registry_data_provider, &registry);
             }
 
             let result = validator.check_block_validity(&PoolReader::new(&pool), &summary_proposal);
@@ -3866,7 +3863,7 @@ pub mod test {
                 .get_mut()
                 .expect_validate_payload()
                 .returning(|_, _, _, _| Ok(()));
-            schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+            schedule_subnet_split(&registry_data_provider, &registry);
 
             // Advance past the summary block starting the split. It adopts
             // `SUBNET_SPLIT_REGISTRY_VERSION` (the latest version) and gets `Scheduled` status.
@@ -3881,7 +3878,7 @@ pub mod test {
                     .dkg
                     .subnet_splitting_status(),
                 SubnetSplittingStatus::Scheduled(SplittingArgs {
-                    source_subnet_id: replica_config.subnet_id,
+                    source_subnet_id: SOURCE_SUBNET_ID,
                     destination_subnet_id: DESTINATION_SUBNET_ID,
                 }),
             );
@@ -5711,11 +5708,7 @@ pub mod test {
             vec![SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID],
         );
         dependencies.registry.reload();
-        schedule_subnet_split(
-            registry_data_provider,
-            &dependencies.registry,
-            SOURCE_SUBNET_ID,
-        );
+        schedule_subnet_split(registry_data_provider, &dependencies.registry);
 
         (dependencies, block)
     }
