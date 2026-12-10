@@ -36,7 +36,6 @@ use crate::driver::{
     test_setup::{GroupSetup, SystemTestBackend},
 };
 use anyhow::{Result, bail};
-use chrono::Utc;
 use clap::Parser;
 use itertools::Itertools;
 use regex::Regex;
@@ -48,6 +47,7 @@ use std::{
     iter::once,
     time::Duration,
 };
+use time::OffsetDateTime;
 use tokio::runtime::{Builder, Handle, Runtime};
 
 const DEFAULT_TIMEOUT_PER_TEST: Duration = Duration::from_secs(60 * 10); // 10 minutes
@@ -224,10 +224,12 @@ impl TestEnvAttribute for SetupResult {
 }
 
 /// The time at which the test group started, persisted during setup so that teardown tasks
-/// (which run in separate child processes where `Utc::now()` would otherwise reflect only
+/// (which run in separate child processes where `OffsetDateTime::now_utc()` would otherwise reflect only
 /// the teardown process start) can query log backends for the full test duration.
 #[derive(Deserialize, Serialize)]
-pub(crate) struct GroupStartTime(pub(crate) chrono::DateTime<Utc>);
+pub(crate) struct GroupStartTime(
+    #[serde(with = "crate::util::rfc3339::zulu")] pub(crate) OffsetDateTime,
+);
 
 impl TestEnvAttribute for GroupStartTime {
     fn attribute_name() -> String {
@@ -806,7 +808,7 @@ impl SystemTestGroup {
     fn make_plan(self, rh: &Handle, group_ctx: GroupContext) -> Result<Plan<Box<dyn Task>>> {
         let logger = group_ctx.logger();
         debug!(logger, "SystemTestGroup.make_plan");
-        let start_time = Utc::now();
+        let start_time = OffsetDateTime::now_utc();
 
         let quiet = group_ctx.quiet;
 
@@ -1457,6 +1459,35 @@ impl SystemTestGroup {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_start_time_json() {
+        for (nanos, json) in [
+            (1_709_168_523_000_000_000, r#""2024-02-29T01:02:03Z""#),
+            (1_709_168_523_100_000_000, r#""2024-02-29T01:02:03.100Z""#),
+            (
+                1_709_168_523_123_400_000,
+                r#""2024-02-29T01:02:03.123400Z""#,
+            ),
+            (
+                1_709_168_523_123_456_789,
+                r#""2024-02-29T01:02:03.123456789Z""#,
+            ),
+        ] {
+            let start_time =
+                GroupStartTime(OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap());
+            assert_eq!(serde_json::to_string(&start_time).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<GroupStartTime>(json).unwrap().0,
+                start_time.0
+            );
         }
     }
 }

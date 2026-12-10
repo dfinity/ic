@@ -117,7 +117,7 @@ fn test_valid_query_followed_by_garbage(env: TestEnv) {
         sender_pubkey: None,
         sender_sig: None,
     };
-    let mut body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let mut body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
     // Append some garbage to the valid request.
     let garbage_payload = {
@@ -160,7 +160,7 @@ fn test_valid_update_followed_by_garbage(env: TestEnv) {
         sender_pubkey: None,
         sender_sig: None,
     };
-    let mut body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let mut body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
     // Append some garbage to the valid request.
     let garbage_payload = {

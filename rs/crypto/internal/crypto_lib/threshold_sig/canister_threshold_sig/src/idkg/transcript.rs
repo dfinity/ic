@@ -14,7 +14,7 @@ pub struct IDkgTranscriptInternal {
 
 impl IDkgTranscriptInternal {
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| {
+        serde_cbor_2::to_vec(self).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to serialize IDkgTranscriptInternal: {e}"
             ))
@@ -22,7 +22,7 @@ impl IDkgTranscriptInternal {
     }
 
     pub fn deserialize(bytes: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<Self>(bytes).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to deserialize IDkgTranscriptInternal: {e}"
             ))
@@ -100,7 +100,7 @@ impl CombinedCommitment {
     }
 
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| {
+        serde_cbor_2::to_vec(self).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to serialize CombinedCommitment: {e}"
             ))
@@ -108,7 +108,7 @@ impl CombinedCommitment {
     }
 
     pub fn deserialize(bytes: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<Self>(bytes).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to deserialize CombinedCommitment: {e}"
             ))

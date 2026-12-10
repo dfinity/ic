@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "235163b2778ff5e366048cca59f6b30bf9ec6d81410b658095bb3ef2e894b2b1",
+  "checksum": "7b131279457368bb3ba20f6ea15dd3f5ebb2bbc5a010d2d96ee809e3ceed4e1f",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -3318,6 +3318,49 @@
       ],
       "version": "0.1.6"
     },
+    "annotate-snippets 0.12.18": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "anstyle 1.0.14",
+            "target": "anstyle"
+          },
+          {
+            "id": "unicode-width 0.2.3",
+            "target": "unicode_width"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "annotate_snippets",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "annotate-snippets",
+      "package_url": "https://github.com/rust-lang/annotate-snippets-rs",
+      "repository": {
+        "Http": {
+          "sha256": "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564",
+          "url": "https://static.crates.io/crates/annotate-snippets/0.12.18/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "annotate_snippets",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.12.18"
+    },
     "anstream 1.0.0": {
       "common_attrs": {
         "crate_features": [
@@ -3831,6 +3874,35 @@
         }
       ],
       "version": "2.1.0"
+    },
+    "arraydeque 0.5.1": {
+      "common_attrs": {
+        "edition": "2021"
+      },
+      "library_target_name": "arraydeque",
+      "license": "MIT/Apache-2.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "arraydeque",
+      "package_url": "https://github.com/andylokandy/arraydeque",
+      "repository": {
+        "Http": {
+          "sha256": "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236",
+          "url": "https://static.crates.io/crates/arraydeque/0.5.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "arraydeque",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.5.1"
     },
     "arrayvec 0.5.2": {
       "common_attrs": {
@@ -10112,46 +10184,6 @@
       ],
       "version": "0.10.1"
     },
-    "chrono 0.4.44": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc"
-        ],
-        "deps": [
-          {
-            "id": "num-traits 0.2.19",
-            "target": "num_traits"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "chrono",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE.txt",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "chrono",
-      "package_url": "https://github.com/chronotope/chrono",
-      "repository": {
-        "Git": {
-          "commitish": {
-            "Rev": "c14b4599d07ef36ffa1f8a531fb0bc7eb3b42464"
-          },
-          "remote": "https://github.com/chronotope/chrono.git"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "chrono",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.4.44"
-    },
     "chrono 0.4.45": {
       "common_attrs": {
         "crate_features": [
@@ -16327,15 +16359,6 @@
             "target": "cfg_if"
           },
           {
-            "alias": "chrono_canisters",
-            "id": "chrono 0.4.44",
-            "target": "chrono"
-          },
-          {
-            "id": "chrono 0.4.45",
-            "target": "chrono"
-          },
-          {
             "id": "ciborium 0.2.2",
             "target": "ciborium"
           },
@@ -17064,12 +17087,16 @@
             "target": "serde_bytes_repr"
           },
           {
+            "id": "serde-saphyr 3.0.0",
+            "target": "serde_saphyr"
+          },
+          {
             "id": "serde_bytes 0.11.19",
             "target": "serde_bytes"
           },
           {
-            "id": "serde_cbor 0.11.2",
-            "target": "serde_cbor"
+            "id": "serde_cbor_2 0.13.0",
+            "target": "serde_cbor_2"
           },
           {
             "id": "serde_json 1.0.157",
@@ -17082,10 +17109,6 @@
           {
             "id": "serde_with 3.25.0",
             "target": "serde_with"
-          },
-          {
-            "id": "serde_yaml 0.9.34+deprecated",
-            "target": "serde_yaml"
           },
           {
             "id": "sev 9.0.0",
@@ -19027,6 +19050,41 @@
         }
       ],
       "version": "0.8.44"
+    },
+    "encoding_rs_io 0.1.8": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "encoding_rs 0.8.44",
+            "target": "encoding_rs"
+          }
+        ],
+        "edition": "2015"
+      },
+      "library_target_name": "encoding_rs_io",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "encoding_rs_io",
+      "package_url": "https://github.com/BurntSushi/encoding_rs_io",
+      "repository": {
+        "Http": {
+          "sha256": "fba3fe847045ecff794b9c138293a80db914678c453ad63fbf0c6a9eb6e00b22",
+          "url": "https://static.crates.io/crates/encoding_rs_io/0.1.8/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "encoding_rs_io",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.8"
     },
     "enum-ordinalize 4.4.2": {
       "common_attrs": {
@@ -22166,6 +22224,49 @@
         }
       ],
       "version": "4.1.0"
+    },
+    "granit-parser 3.0.1": {
+      "common_attrs": {
+        "crate_features": [
+          "error_messages",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "arraydeque 0.5.1",
+            "target": "arraydeque"
+          },
+          {
+            "id": "smallvec 1.16.6",
+            "target": "smallvec"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "granit_parser",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "granit-parser",
+      "package_url": "https://github.com/bourumir-wyngs/granit-parser",
+      "repository": {
+        "Http": {
+          "sha256": "a5881e6505660c4aed7f51996c1de13aa09c1e9a61a09ab30132ed870bb26368",
+          "url": "https://static.crates.io/crates/granit-parser/3.0.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "granit_parser",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "3.0.1"
     },
     "group 0.13.0": {
       "common_attrs": {
@@ -35539,6 +35640,39 @@
         }
       ],
       "version": "0.9.4"
+    },
+    "nohash-hasher 0.2.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "edition": "2018"
+      },
+      "library_target_name": "nohash_hasher",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "nohash-hasher",
+      "package_url": "https://github.com/paritytech/nohash-hasher",
+      "repository": {
+        "Http": {
+          "sha256": "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451",
+          "url": "https://static.crates.io/crates/nohash-hasher/0.2.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "nohash_hasher",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.0"
     },
     "nom 7.1.3": {
       "common_attrs": {
@@ -48963,6 +49097,77 @@
       ],
       "version": "0.3.0"
     },
+    "serde-saphyr 3.0.0": {
+      "common_attrs": {
+        "crate_features": [
+          "deserialize",
+          "serialize"
+        ],
+        "deps": [
+          {
+            "id": "annotate-snippets 0.12.18",
+            "target": "annotate_snippets"
+          },
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "encoding_rs_io 0.1.8",
+            "target": "encoding_rs_io"
+          },
+          {
+            "id": "granit-parser 3.0.1",
+            "target": "granit_parser"
+          },
+          {
+            "id": "nohash-hasher 0.2.0",
+            "target": "nohash_hasher"
+          },
+          {
+            "id": "num-traits 0.2.19",
+            "target": "num_traits"
+          },
+          {
+            "id": "serde_core 1.0.230",
+            "target": "serde_core"
+          },
+          {
+            "id": "smallvec 1.16.6",
+            "target": "smallvec"
+          },
+          {
+            "id": "zmij 1.0.23",
+            "target": "zmij"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "serde_saphyr",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "serde-saphyr",
+      "package_url": "https://github.com/bourumir-wyngs/serde-saphyr",
+      "repository": {
+        "Http": {
+          "sha256": "cc57e92db721674b093ae5f4381b58270e51703cb03c967c9b9cbb3a3195fe58",
+          "url": "https://static.crates.io/crates/serde-saphyr/3.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "serde_saphyr",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "3.0.0"
+    },
     "serde_bytes 0.11.19": {
       "common_attrs": {
         "crate_features": [
@@ -49054,6 +49259,49 @@
         }
       ],
       "version": "0.11.2"
+    },
+    "serde_cbor_2 0.13.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "half 2.7.1",
+            "target": "half"
+          },
+          {
+            "id": "serde 1.0.230",
+            "target": "serde"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "serde_cbor_2",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "serde_cbor_2",
+      "package_url": "https://github.com/kanidm/cbor",
+      "repository": {
+        "Http": {
+          "sha256": "34aec2709de9078e077090abd848e967abab63c9fb3fdb5d4799ad359d8d482c",
+          "url": "https://static.crates.io/crates/serde_cbor_2/0.13.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "serde_cbor_2",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.13.0"
     },
     "serde_core 1.0.230": {
       "build_script_attrs": {},
@@ -49670,57 +49918,6 @@
         }
       ],
       "version": "3.25.0"
-    },
-    "serde_yaml 0.9.34+deprecated": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
-          {
-            "id": "itoa 1.0.19",
-            "target": "itoa"
-          },
-          {
-            "id": "ryu 1.0.23",
-            "target": "ryu"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
-          },
-          {
-            "id": "unsafe-libyaml 0.2.11",
-            "target": "unsafe_libyaml"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "serde_yaml",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "serde_yaml",
-      "package_url": "https://github.com/dtolnay/serde-yaml",
-      "repository": {
-        "Http": {
-          "sha256": "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47",
-          "url": "https://static.crates.io/crates/serde_yaml/0.9.34+deprecated/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "serde_yaml",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.9.34+deprecated"
     },
     "serde_yaml_ng 0.10.0": {
       "common_attrs": {
@@ -65146,8 +65343,6 @@
     "cargo_metadata 0.23.1",
     "cc 1.12.0",
     "cfg-if 1.0.5",
-    "chrono 0.4.44",
-    "chrono 0.4.45",
     "ciborium 0.2.2",
     "clap 4.6.10",
     "colored 3.1.1",
@@ -65334,12 +65529,12 @@
     "semver 1.0.28",
     "serde 1.0.230",
     "serde-bytes-repr 0.3.0",
+    "serde-saphyr 3.0.0",
     "serde_bytes 0.11.19",
-    "serde_cbor 0.11.2",
+    "serde_cbor_2 0.13.0",
     "serde_json 1.0.157",
     "serde_regex 1.2.0",
     "serde_with 3.25.0",
-    "serde_yaml 0.9.34+deprecated",
     "sev 9.0.0",
     "sha2 0.10.9",
     "sha2 0.11.3",

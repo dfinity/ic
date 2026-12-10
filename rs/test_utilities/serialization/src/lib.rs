@@ -58,9 +58,9 @@ mod prost {
 }
 
 #[cfg(test)]
-mod serde_cbor {
+mod serde_cbor_2 {
     use assert_matches::assert_matches;
-    use serde_cbor::{Value, from_slice};
+    use serde_cbor_2::{Value, from_slice};
 
     /// Returns a CBOR encoded vector containing a vector, containing a vector, etc.
     /// recursively to the requested depth.

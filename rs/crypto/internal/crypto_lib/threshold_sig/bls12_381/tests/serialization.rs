@@ -13,12 +13,12 @@ use std::collections::BTreeMap;
 
 #[test]
 fn test_can_parse_deserialized_pk_and_pop() {
-    let pk = serde_cbor::from_slice::<FsEncryptionPublicKey>(
+    let pk = serde_cbor_2::from_slice::<FsEncryptionPublicKey>(
         &hex::decode(include_bytes!("data/nidkg_pk.hex")).unwrap(),
     )
     .unwrap();
 
-    let pop = serde_cbor::from_slice::<FsEncryptionPop>(
+    let pop = serde_cbor_2::from_slice::<FsEncryptionPop>(
         &hex::decode(include_bytes!("data/nidkg_pop.hex")).unwrap(),
     )
     .unwrap();
@@ -30,7 +30,7 @@ fn test_can_parse_deserialized_pk_and_pop() {
 
 #[test]
 fn test_can_parse_deserialized_sk() {
-    let sk = serde_cbor::from_slice::<FsEncryptionSecretKey>(
+    let sk = serde_cbor_2::from_slice::<FsEncryptionSecretKey>(
         &hex::decode(include_bytes!("data/nidkg_sk.hex")).unwrap(),
     )
     .unwrap();
@@ -44,19 +44,19 @@ fn test_can_parse_deserialized_dealing() {
     let epoch = Epoch::from(5);
     let threshold = NumberOfNodes::from(2);
 
-    let receiver_key0 = serde_cbor::from_slice::<FsEncryptionPublicKey>(
+    let receiver_key0 = serde_cbor_2::from_slice::<FsEncryptionPublicKey>(
         &hex::decode(include_bytes!("data/nidkg_dealing_pk0.hex")).unwrap(),
     )
     .unwrap();
-    let receiver_key1 = serde_cbor::from_slice::<FsEncryptionPublicKey>(
+    let receiver_key1 = serde_cbor_2::from_slice::<FsEncryptionPublicKey>(
         &hex::decode(include_bytes!("data/nidkg_dealing_pk1.hex")).unwrap(),
     )
     .unwrap();
-    let receiver_key2 = serde_cbor::from_slice::<FsEncryptionPublicKey>(
+    let receiver_key2 = serde_cbor_2::from_slice::<FsEncryptionPublicKey>(
         &hex::decode(include_bytes!("data/nidkg_dealing_pk2.hex")).unwrap(),
     )
     .unwrap();
-    let receiver_key3 = serde_cbor::from_slice::<FsEncryptionPublicKey>(
+    let receiver_key3 = serde_cbor_2::from_slice::<FsEncryptionPublicKey>(
         &hex::decode(include_bytes!("data/nidkg_dealing_pk3.hex")).unwrap(),
     )
     .unwrap();
@@ -68,7 +68,7 @@ fn test_can_parse_deserialized_dealing() {
     receiver_keys.insert(2, receiver_key2);
     receiver_keys.insert(3, receiver_key3);
 
-    let dealing = serde_cbor::from_slice::<Dealing>(
+    let dealing = serde_cbor_2::from_slice::<Dealing>(
         &hex::decode(include_bytes!("data/nidkg_dealing.hex")).unwrap(),
     )
     .unwrap();

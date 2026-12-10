@@ -3784,7 +3784,7 @@ fn ingress_status() {
 /// Asserts that the given certificate certifies that the update call with the given message ID
 /// to the test canister's `whoami` method replied with the given canister ID.
 fn assert_whoami_replied(certificate: &[u8], msg_id: &[u8], canister_id: Principal) {
-    let cert: Certificate = serde_cbor::from_slice(certificate).unwrap();
+    let cert: Certificate = serde_cbor_2::from_slice(certificate).unwrap();
     let lookup = |field: &str| match cert.tree.lookup_path([
         "request_status".as_bytes(),
         msg_id,
@@ -3829,7 +3829,7 @@ fn call_v2_and_read_state_request_status() {
     let resp = read_state_request_status(&pic, canister_id, &msg_id);
     assert_eq!(resp.status(), StatusCode::OK);
     let read_state_response: ReadStateResponse =
-        serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap();
+        serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
     assert_whoami_replied(&read_state_response.certificate, &msg_id, canister_id);
 }
 
@@ -3913,7 +3913,7 @@ fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
 
     // the update call completed successfully
     assert_eq!(resp.status(), StatusCode::OK);
-    let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap() {
+    let certificate = match serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap() {
         TransportCallResponse::Replied { certificate } => certificate,
         resp => panic!("Unexpected call response: {resp:?}"),
     };
@@ -3978,7 +3978,7 @@ fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
             "v4",
         );
         assert_eq!(resp.status(), StatusCode::OK);
-        let certificate = match serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap() {
+        let certificate = match serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap() {
             TransportCallResponse::Replied { certificate } => certificate,
             resp => panic!("Unexpected call response: {resp:?}"),
         };
@@ -4044,13 +4044,13 @@ fn certified_time(pic: &PocketIc, canister_id: Principal) -> u64 {
     let resp = read_state(pic, canister_id, vec!["time".into()]);
     assert_eq!(resp.status(), StatusCode::OK);
     let read_state_response: ReadStateResponse =
-        serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap();
+        serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
     certificate_time(&read_state_response.certificate)
 }
 
 /// Returns the time certified by the given certificate.
 fn certificate_time(certificate: &[u8]) -> u64 {
-    let cert: Certificate = serde_cbor::from_slice(certificate).unwrap();
+    let cert: Certificate = serde_cbor_2::from_slice(certificate).unwrap();
     match cert.tree.lookup_path(["time".as_bytes()]) {
         // the time is encoded as LEB128
         LookupResult::Found(bytes) => bytes
@@ -4068,8 +4068,8 @@ fn await_request_status(pic: &PocketIc, canister_id: Principal, msg_id: &[u8]) -
         let resp = read_state_request_status(pic, canister_id, msg_id);
         assert_eq!(resp.status(), StatusCode::OK);
         let read_state_response: ReadStateResponse =
-            serde_cbor::from_slice(&resp.bytes().unwrap()).unwrap();
-        let cert: Certificate = serde_cbor::from_slice(&read_state_response.certificate).unwrap();
+            serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
+        let cert: Certificate = serde_cbor_2::from_slice(&read_state_response.certificate).unwrap();
         if let LookupResult::Found(_) =
             cert.tree
                 .lookup_path(["request_status".as_bytes(), msg_id, "status".as_bytes()])
@@ -4111,7 +4111,7 @@ fn read_state(
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 
@@ -4209,7 +4209,7 @@ fn call_request(
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 

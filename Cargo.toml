@@ -653,11 +653,6 @@ canbench-rs = "0.7.0"
 candid = { version = "0.10.37" }
 candid_parser = { version = "0.4.2" }
 cargo_metadata = "0.23"
-chrono = { version = "0.4.42", default-features = false, features = [
-    "alloc",
-    "clock",
-    "serde",
-] }
 ciborium = "0.2.2"
 clap = { version = "4.5.20", features = ["derive", "string"] }
 colored = "3.1.1"
@@ -911,12 +906,12 @@ scopeguard = "1.2.0"
 scraper = { version = "0.29.0", default-features = false }
 semver = { version = "1.0.9", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
-serde_cbor = "0.11.2"
+serde_cbor_2 = "0.13.0"
 serde_json = { version = "^1.0.157" }
 serde_regex = "1.1.0"
 serde_with = "3.21.0"
-serde_yaml = "0.9.33"
 # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
 # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
 sev = { git = "https://github.com/DGonzalezVillal/virtee-sev", rev = "2539202729be739909c80ff807245e2030302557", default-features = false, features = [

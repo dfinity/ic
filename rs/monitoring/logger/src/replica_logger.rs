@@ -4,7 +4,7 @@ use std::{
     io::{self, stderr},
     str::FromStr,
     sync::Mutex,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use ic_protobuf::log::log_entry::v1::LogEntry;
@@ -134,7 +134,27 @@ impl Logger<LogEntry> for LogEntryLogger {
 
 /// Return the current time in UTC
 pub fn get_utc_time() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    format_utc_time(SystemTime::now())
+}
+
+/// Formats `time` as ISO 8601 (and RFC 3339) in UTC with millisecond precision, e.g.
+/// `2021-05-06T19:17:10.123Z`.
+fn format_utc_time(time: SystemTime) -> String {
+    use std::num::NonZeroU8;
+    use time::format_description::well_known::{
+        Iso8601,
+        iso8601::{Config, EncodedConfig, TimePrecision},
+    };
+
+    const MILLISECONDS: EncodedConfig = Config::DEFAULT
+        .set_time_precision(TimePrecision::Second {
+            decimal_digits: NonZeroU8::new(3),
+        })
+        .encode();
+
+    time::OffsetDateTime::from(time)
+        .format(&Iso8601::<MILLISECONDS>)
+        .expect("a date-time in the supported range can be formatted")
 }
 
 /// Return the crate that generated the given `Record`
@@ -190,6 +210,23 @@ pub fn test_logger(log_level: Option<Level>) -> ReplicaLogger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_format_utc_time() {
+        for (nanos, expected) in [
+            (0, "1970-01-01T00:00:00.000Z"),
+            (1_620_328_630_000_000_000, "2021-05-06T19:17:10.000Z"),
+            (1_620_328_630_000_999_999, "2021-05-06T19:17:10.000Z"),
+            (1_620_328_630_123_000_000, "2021-05-06T19:17:10.123Z"),
+            (1_620_328_630_123_999_999, "2021-05-06T19:17:10.123Z"),
+            (1_709_164_799_999_999_999, "2024-02-28T23:59:59.999Z"),
+        ] {
+            assert_eq!(
+                format_utc_time(SystemTime::UNIX_EPOCH + Duration::from_nanos(nanos)),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn test_is_seconds() {
