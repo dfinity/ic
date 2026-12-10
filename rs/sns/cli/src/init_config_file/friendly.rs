@@ -340,6 +340,8 @@ impl SnsConfigurationFile {
             // Read plain `null`, `~` and empty values of string fields as text, and list fields
             // without a value as empty lists.
             null_as_string: true,
+            // Read only the YAML 1.2 spellings of `true` and `false` as booleans.
+            strict_booleans: true,
         };
         serde_saphyr::from_str_with_options(contents, options)
     }
