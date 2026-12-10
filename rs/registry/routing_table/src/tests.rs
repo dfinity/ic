@@ -414,8 +414,7 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
     const DESTINATION: u64 = 3;
     const N: u64 = CANISTER_IDS_PER_SUBNET;
 
-    // Each case consists of the migrated range and the expected routing table.
-    let cases = [
+    for (migrated_ranges, expected_routing_table) in [
         // The source subnet keeps the last range.
         (
             vec![(0, N / 2 - 1)],
@@ -436,9 +435,7 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
                 ((2 * N, 3 * N - 1), DESTINATION),
             ],
         ),
-    ];
-
-    for (migrated_ranges, expected_routing_table) in cases {
+    ] {
         // Step 1: Prepare the world.
         let mut routing_table = new_routing_table(vec![((0, N - 1), SOURCE)]);
 
