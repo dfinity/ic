@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use candid::{Decode, Encode};
 use prost::Message;
 use rand::seq::IndexedRandom;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use ic_canister_client::{Agent, Sender};
@@ -260,9 +260,15 @@ impl RegistryCanister {
     ) -> Result<(Vec<u8>, u64), Error> {
         let payload = serialize_get_value_request(key.clone(), version_opt).unwrap();
         let agent = self.choose_random_agent();
-        let nonce = format!("{}", chrono::Utc::now().timestamp_nanos_opt().unwrap())
-            .as_bytes()
-            .to_vec();
+        let nonce = format!(
+            "{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+        .as_bytes()
+        .to_vec();
 
         // Call get_value canister method (presumably, we are talking to Registry here).
         let result = agent
@@ -286,9 +292,15 @@ impl RegistryCanister {
         pre_conditions: Vec<Precondition>,
     ) -> Result<u64, Vec<Error>> {
         let payload = serialize_atomic_mutate_request(mutations, pre_conditions);
-        let nonce = format!("{}", chrono::Utc::now().timestamp_nanos_opt().unwrap())
-            .as_bytes()
-            .to_vec();
+        let nonce = format!(
+            "{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+        .as_bytes()
+        .to_vec();
         match self
             .choose_random_agent()
             .execute_update(

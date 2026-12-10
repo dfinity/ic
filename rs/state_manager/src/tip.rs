@@ -5,7 +5,7 @@ use crate::{
     checkpoint::validate_and_finalize_checkpoint_and_remove_unverified_marker,
     compute_bundled_manifest,
     manifest::{BaseManifestInfo, RehashManifest},
-    release_lock_and_persist_metadata,
+    release_lock_and_persist_manifest,
     state_sync::types::{
         FILE_GROUP_CHUNK_ID_OFFSET, MANIFEST_CHUNK_ID_OFFSET, MAX_SUPPORTED_STATE_SYNC_VERSION,
     },
@@ -1438,10 +1438,6 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .canister_metrics()
                 .interrupted_during_execution(),
             certified_data: canister_state.system_state.certified_data.clone(),
-            consumed_cycles: canister_state
-                .system_state
-                .canister_metrics()
-                .consumed_cycles(),
             consumed_cycles_monotonic: canister_state
                 .system_state
                 .canister_metrics()
@@ -1467,11 +1463,6 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .system_state
                 .canister_creation_timestamp
                 .map(|t| t.as_nanos_since_unix_epoch()),
-            consumed_cycles_by_use_cases: canister_state
-                .system_state
-                .canister_metrics()
-                .consumed_cycles_by_use_cases()
-                .clone(),
             consumed_cycles_by_use_cases_monotonic: canister_state
                 .system_state
                 .canister_metrics()
@@ -1799,7 +1790,7 @@ fn handle_compute_manifest_request(
 }
 
 /// Publishes a `BundledManifest` (computed asynchronously by the manifest thread)
-/// into `states` and persists the metadata. Called from the tip thread's
+/// into `states` and persists it. Called from the tip thread's
 /// `WaitForManifest` handler, i.e. after the checkpoint has been verified, so the
 /// manifest only becomes visible to Consensus once the checkpoint is verified.
 fn publish_bundled_manifest(
@@ -1831,7 +1822,14 @@ fn publish_bundled_manifest(
     if let Some(metadata) = states.states_metadata.get_mut(&height) {
         metadata.bundled_manifest = Some(bundled_manifest);
     }
-    release_lock_and_persist_metadata(log, metrics, state_layout, states, persist_metadata_guard);
+    release_lock_and_persist_manifest(
+        log,
+        metrics,
+        state_layout,
+        states,
+        persist_metadata_guard,
+        height,
+    );
 }
 
 #[cfg(test)]

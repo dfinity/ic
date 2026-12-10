@@ -1,7 +1,7 @@
 use ic_crypto_internal_basic_sig_rsa_pkcs1::RsaPublicKey;
 use ic_types::crypto::{AlgorithmId, CryptoError, CryptoResult};
 
-type CborMap = std::collections::BTreeMap<serde_cbor::Value, serde_cbor::Value>;
+type CborMap = std::collections::BTreeMap<serde_cbor_2::Value, serde_cbor_2::Value>;
 
 /// A public key that was parsed from COSE format
 ///
@@ -19,37 +19,37 @@ enum CosePublicKey {
 pub const MAX_COSE_PUBLIC_KEY_LEN: usize = 4096;
 
 // see https://tools.ietf.org/html/rfc8152 section 8.1
-const COSE_PARAM_KTY: serde_cbor::Value = serde_cbor::Value::Integer(1);
-const COSE_PARAM_ALG: serde_cbor::Value = serde_cbor::Value::Integer(3);
-const COSE_PARAM_KEY_OPS: serde_cbor::Value = serde_cbor::Value::Integer(4);
+const COSE_PARAM_KTY: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
+const COSE_PARAM_ALG: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
+const COSE_PARAM_KEY_OPS: serde_cbor_2::Value = serde_cbor_2::Value::Integer(4);
 
 // see https://datatracker.ietf.org/doc/html/rfc8152#section-13
-const COSE_KTY_EC2: serde_cbor::Value = serde_cbor::Value::Integer(2);
-const COSE_PARAM_EC2_CRV: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-const COSE_PARAM_EC2_X: serde_cbor::Value = serde_cbor::Value::Integer(-2);
-const COSE_PARAM_EC2_Y: serde_cbor::Value = serde_cbor::Value::Integer(-3);
+const COSE_KTY_EC2: serde_cbor_2::Value = serde_cbor_2::Value::Integer(2);
+const COSE_PARAM_EC2_CRV: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+const COSE_PARAM_EC2_X: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
+const COSE_PARAM_EC2_Y: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-3);
 
 // see https://datatracker.ietf.org/doc/html/rfc8152#section-8.1 and
 // https://datatracker.ietf.org/doc/html/rfc8152#section-13.1
-const COSE_ALG_ES256: serde_cbor::Value = serde_cbor::Value::Integer(-7);
-const COSE_EC2_CRV_P256: serde_cbor::Value = serde_cbor::Value::Integer(1);
+const COSE_ALG_ES256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-7);
+const COSE_EC2_CRV_P256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
 
 // https://datatracker.ietf.org/doc/html/rfc8812#section-2
-const COSE_ALG_RS256: serde_cbor::Value = serde_cbor::Value::Integer(-257);
+const COSE_ALG_RS256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-257);
 
 // https://datatracker.ietf.org/doc/html/rfc8230#section-4
-const COSE_KTY_RSA: serde_cbor::Value = serde_cbor::Value::Integer(3);
-const COSE_PARAM_RSA_N: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-const COSE_PARAM_RSA_E: serde_cbor::Value = serde_cbor::Value::Integer(-2);
+const COSE_KTY_RSA: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
+const COSE_PARAM_RSA_N: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+const COSE_PARAM_RSA_E: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
 
 // see https://datatracker.ietf.org/doc/html/rfc8152#section-13.2
-const COSE_KTY_OKP: serde_cbor::Value = serde_cbor::Value::Integer(1);
-const COSE_PARAM_OKP_CRV: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-const COSE_PARAM_OKP_X: serde_cbor::Value = serde_cbor::Value::Integer(-2);
+const COSE_KTY_OKP: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
+const COSE_PARAM_OKP_CRV: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+const COSE_PARAM_OKP_X: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
 
 // see https://datatracker.ietf.org/doc/html/rfc8152#section-8.2
-const COSE_ALG_EDDSA: serde_cbor::Value = serde_cbor::Value::Integer(-8);
-const COSE_OKP_CRV_ED25519: serde_cbor::Value = serde_cbor::Value::Integer(6);
+const COSE_ALG_EDDSA: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-8);
+const COSE_OKP_CRV_ED25519: serde_cbor_2::Value = serde_cbor_2::Value::Integer(6);
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 /// An error that occurred while parsing the COSE key
@@ -78,10 +78,10 @@ impl CosePublicKey {
         if pk_cose.len() > MAX_COSE_PUBLIC_KEY_LEN {
             return Err(CosePublicKeyParseError::KeyTooLong);
         }
-        let parsed_value: serde_cbor::value::Value = serde_cbor::from_slice(pk_cose)
+        let parsed_value: serde_cbor_2::value::Value = serde_cbor_2::from_slice(pk_cose)
             .map_err(|_| CosePublicKeyParseError::MalformedPublicKey(AlgorithmId::Unspecified))?;
 
-        if let serde_cbor::Value::Map(fields) = parsed_value {
+        if let serde_cbor_2::Value::Map(fields) = parsed_value {
             let kty =
                 fields
                     .get(&COSE_PARAM_KTY)
@@ -114,7 +114,7 @@ impl CosePublicKey {
 
     fn verify_key_ops(fields: &CborMap) -> Result<(), CosePublicKeyParseError> {
         if let Some(key_ops) = fields.get(&COSE_PARAM_KEY_OPS)
-            && *key_ops != serde_cbor::Value::Text("verify".to_string())
+            && *key_ops != serde_cbor_2::Value::Text("verify".to_string())
         {
             return Err(CosePublicKeyParseError::AlgorithmNotSupported);
         }
@@ -152,7 +152,7 @@ impl CosePublicKey {
                 ))?;
 
         match (x, y) {
-            (serde_cbor::Value::Bytes(x), serde_cbor::Value::Bytes(y)) => {
+            (serde_cbor_2::Value::Bytes(x), serde_cbor_2::Value::Bytes(y)) => {
                 // RFC 8152 section 13.1.1 requires leading zeros are included
                 if x.len() != 32 || y.len() != 32 {
                     return Err(CosePublicKeyParseError::MalformedPublicKey(
@@ -197,7 +197,7 @@ impl CosePublicKey {
                 ))?;
 
         match x {
-            serde_cbor::Value::Bytes(x) => {
+            serde_cbor_2::Value::Bytes(x) => {
                 let pk = ic_ed25519::PublicKey::deserialize_raw(x).map_err(|_| {
                     CosePublicKeyParseError::MalformedPublicKey(AlgorithmId::Ed25519)
                 })?;
@@ -228,7 +228,7 @@ impl CosePublicKey {
                 ))?;
 
         match (e, n) {
-            (serde_cbor::Value::Bytes(e), serde_cbor::Value::Bytes(n)) => {
+            (serde_cbor_2::Value::Bytes(e), serde_cbor_2::Value::Bytes(n)) => {
                 let key = RsaPublicKey::from_components(e, n).map_err(|_| {
                     CosePublicKeyParseError::MalformedPublicKey(AlgorithmId::RsaSha256)
                 })?;

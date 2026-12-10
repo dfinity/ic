@@ -268,11 +268,14 @@ pub fn ic_wasm_config(embedder_config: EmbeddersConfig, is_wasm64: bool) -> Conf
         memory64_enabled: is_wasm64,
 
         // Disabled by ICP
+        acquire_release_atomics_enabled: false,
         canonicalize_nans: false,
+        compact_imports_enabled: false,
         exceptions_enabled: false,
         extended_const_enabled: false,
         gc_enabled: false,
         multi_value_enabled: false,
+        multibyte_array_access_enabled: false,
         relaxed_simd_enabled: false,
         saturating_float_to_int_enabled: false,
         shared_everything_threads_enabled: false,

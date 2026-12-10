@@ -1,5 +1,4 @@
 use candid::{Decode, Encode};
-use chrono::DateTime;
 use ic_base_types::NodeId;
 use ic_canister_client_sender::Sender;
 use ic_nervous_system_common::ONE_DAY_SECONDS;
@@ -1075,14 +1074,14 @@ fn calculate_expected_rewards_days(
     start_rewards_timestamp: u64,
     end_rewards_timestamp: u64,
 ) -> u64 {
-    let rewards_start_date = DateTime::from_timestamp(start_rewards_timestamp as i64, 0)
-        .unwrap()
-        .date_naive();
-    let reward_end_date =
-        DateTime::from_timestamp((end_rewards_timestamp - ONE_DAY_SECONDS) as i64, 0)
+    let utc_date = |timestamp_seconds: u64| {
+        time::OffsetDateTime::from_unix_timestamp(timestamp_seconds as i64)
             .unwrap()
-            .date_naive();
-    (reward_end_date - rewards_start_date).num_days() as u64 + 1
+            .date()
+    };
+    let rewards_start_date = utc_date(start_rewards_timestamp);
+    let reward_end_date = utc_date(end_rewards_timestamp - ONE_DAY_SECONDS);
+    (reward_end_date - rewards_start_date).whole_days() as u64 + 1
 }
 
 // Helper function to add a node and return its NodeId

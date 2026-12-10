@@ -1,7 +1,7 @@
 use crate::*;
 use core::fmt::{self, Debug};
 use ic_crypto_secrets_containers::SecretArray;
-use paste::paste;
+use pastey::paste;
 use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 use std::convert::{TryFrom, TryInto};

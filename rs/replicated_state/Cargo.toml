@@ -71,7 +71,7 @@ ic-test-utilities-state = { path = "../test_utilities/state" }
 ic-test-utilities-types = { path = "../test_utilities/types" }
 proptest = { workspace = true }
 scoped_threadpool = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 test-strategy = "0.4.0"
 
 [[bench]]

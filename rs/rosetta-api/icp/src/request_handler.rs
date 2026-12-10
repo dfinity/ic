@@ -262,7 +262,14 @@ impl RosettaRequestHandler {
                 let mut blocks = vec![];
 
                 let storage = self.ledger.read_blocks().await;
-                if query_block_range.number_of_blocks > 0 {
+                // Only verified blocks are returned, so the range ends at the verified tip.
+                let verified_tip_index = storage
+                    .get_latest_verified_hashed_block()
+                    .ok()
+                    .map(|hb| hb.index);
+                if let Some(verified_tip_index) = verified_tip_index
+                    && query_block_range.number_of_blocks > 0
+                {
                     let lowest_index = query_block_range.highest_block_index.saturating_sub(
                         std::cmp::min(
                             query_block_range.number_of_blocks,
@@ -270,16 +277,18 @@ impl RosettaRequestHandler {
                         )
                         .saturating_sub(1),
                     );
-                    if storage
-                        .contains_block(&lowest_index)
-                        .map_err(|err| ApiError::InvalidBlockId(false, format!("{err:?}").into()))?
+                    let end_index = query_block_range
+                        .highest_block_index
+                        .min(verified_tip_index)
+                        .saturating_add(1);
+                    if lowest_index < end_index
+                        && storage.contains_block(&lowest_index).map_err(|err| {
+                            ApiError::InvalidBlockId(false, format!("{err:?}").into())
+                        })?
                     {
                         // TODO: Use block range with rosetta blocks
                         for hb in storage
-                            .get_hashed_block_range(
-                                lowest_index
-                                    ..query_block_range.highest_block_index.saturating_add(1),
-                            )
+                            .get_hashed_block_range(lowest_index..end_index)
                             .map_err(ApiError::from)?
                             .into_iter()
                         {

@@ -31,7 +31,7 @@ pub struct StateTree {
 impl StateTree {
     /// Saves the raw state tree to the disk, in CBOR format.
     pub fn save_to_file(&self, path: &Path) -> RecoveryResult<()> {
-        serde_cbor::to_vec(&self.certificate)
+        serde_cbor_2::to_vec(&self.certificate)
             .map_err(|err| agent_error("Failed to serialize the state tree", err))
             .and_then(|bytes| write_bytes(path, bytes))
             .map_err(|err| agent_error("Failed to write the state tree to disk", err))
@@ -42,7 +42,7 @@ impl StateTree {
         let serialized_state_tree = read_bytes(path)
             .map_err(|err| agent_error("Failed to read the state tree from the disk", err))?;
 
-        let certificate = serde_cbor::from_slice(serialized_state_tree.as_slice())
+        let certificate = serde_cbor_2::from_slice(serialized_state_tree.as_slice())
             .map_err(|err| agent_error("Failed to deserialize the state tree", err))?;
 
         Ok(Self {

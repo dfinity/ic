@@ -27,7 +27,7 @@ icrc-ledger-types = { path = "../../../packages/icrc-ledger-types" }
 maplit = { workspace = true }
 prost = { workspace = true }
 serde = { workspace = true }
-serde_yaml = { workspace = true }
+serde-saphyr = { workspace = true }
 
 [dev-dependencies]
 ic-nervous-system-common-test-keys = { path = "../../nervous_system/common/test_keys" }

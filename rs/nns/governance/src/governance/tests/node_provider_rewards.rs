@@ -1,10 +1,11 @@
 use crate::test_utils::MockRandomness;
 use crate::{
-    governance::Governance,
+    governance::{Governance, day_after},
     node_provider_rewards::DateRangeFilter,
-    pb::v1::MonthlyNodeProviderRewards,
+    pb::v1::{DateUtc as DateUtcPb, MonthlyNodeProviderRewards},
     test_utils::{MockEnvironment, StubCMC, StubIcpLedger},
 };
+use ic_node_rewards_canister_api::DateUtc;
 use std::sync::Arc;
 
 #[test]
@@ -163,4 +164,36 @@ fn test_list_node_provider_rewards_api_with_paging_and_filters() {
             .cloned()
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn test_day_after() {
+    for ((year, month, day), expected) in [
+        ((2025, 12, 31), (2026, 1, 1)),
+        ((2024, 2, 28), (2024, 2, 29)),
+        ((2024, 2, 29), (2024, 3, 1)),
+        ((2023, 2, 28), (2023, 3, 1)),
+        ((2025, 1, 31), (2025, 2, 1)),
+        ((2025, 4, 30), (2025, 5, 1)),
+        ((2025, 6, 15), (2025, 6, 16)),
+    ] {
+        assert_eq!(
+            day_after(DateUtcPb { year, month, day }),
+            DateUtc {
+                year: Some(expected.0),
+                month: Some(expected.1),
+                day: Some(expected.2),
+            }
+        );
+    }
+}
+
+#[test]
+#[should_panic]
+fn test_day_after_invalid_date() {
+    day_after(DateUtcPb {
+        year: 2023,
+        month: 2,
+        day: 29,
+    });
 }

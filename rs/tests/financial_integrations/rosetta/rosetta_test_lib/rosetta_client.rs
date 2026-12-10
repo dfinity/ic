@@ -323,7 +323,7 @@ impl RosettaApiClient {
     ) -> Result<Result<ConstructionSubmitResponse, Error>, String> {
         let req = ConstructionSubmitRequest::new(
             self.network_id(),
-            hex::encode(serde_cbor::to_vec(&signed_transaction).unwrap()),
+            hex::encode(serde_cbor_2::to_vec(&signed_transaction).unwrap()),
         );
 
         to_rosetta_response::<ConstructionSubmitResponse>(

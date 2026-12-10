@@ -365,7 +365,7 @@ impl Block {
 
 impl SignedBytesWithoutDomainSeparator for BlockMetadata {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -515,7 +515,7 @@ impl NotarizationContent {
 
 impl SignedBytesWithoutDomainSeparator for NotarizationContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -615,7 +615,7 @@ impl FinalizationContent {
 
 impl SignedBytesWithoutDomainSeparator for FinalizationContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -727,7 +727,7 @@ impl RandomBeaconContent {
 
 impl SignedBytesWithoutDomainSeparator for RandomBeaconContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -814,7 +814,7 @@ pub struct RandomTapeContent {
 
 impl SignedBytesWithoutDomainSeparator for RandomTapeContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 

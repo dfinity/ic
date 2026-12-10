@@ -37,7 +37,6 @@ use sandbox_safe_system_state::{
     ConsumedCyclesDuringExecution, SandboxSafeSystemState, SystemStateModifications,
 };
 use serde::{Deserialize, Serialize};
-use stable_memory::StableMemory;
 use std::time::Duration;
 use std::{
     collections::BTreeMap,
@@ -51,7 +50,6 @@ use cycles_balance_change::CyclesBalanceChange;
 mod request_in_prep;
 mod routing;
 pub mod sandbox_safe_system_state;
-mod stable_memory;
 
 pub const MULTIPLIER_MAX_SIZE_LOCAL_SUBNET: u64 = 5;
 const MAX_NON_REPLICATED_QUERY_REPLY_SIZE: NumBytes = NumBytes::new(3 << 20);
@@ -1203,10 +1201,6 @@ pub struct SystemApiImpl {
     /// `canister_query <name>`, or `canister_composite_query <name>`.
     max_sum_exported_function_name_lengths: usize,
 
-    /// Should not be accessed directly from public APIs. Instead read through
-    /// [`Self::stable_memory`] or [`Self::stable_memory_mut`].
-    stable_memory: StableMemory,
-
     /// System state information that is cached so that we don't need to go
     /// through the `SystemStateAccessor` to read it. This saves on IPC
     /// communication between the sandboxed canister process and the main
@@ -1268,7 +1262,6 @@ impl SystemApiImpl {
             subnet_available_memory,
             execution_parameters.memory_allocation,
         );
-        let stable_memory = StableMemory::new(stable_memory);
         let slice_limit = execution_parameters.instruction_limits.slice().get();
         Self {
             execution_error: None,
@@ -1277,7 +1270,6 @@ impl SystemApiImpl {
             execution_parameters,
             max_sum_exported_function_name_lengths: embedders_config
                 .max_sum_exported_function_name_lengths,
-            stable_memory,
             sandbox_safe_system_state,
             out_of_instructions_handler,
             log,
@@ -3295,17 +3287,6 @@ impl SystemApi for SystemApiImpl {
         };
         trace_syscall!(self, CallPerform, result);
         result
-    }
-
-    fn stable_read_without_bounds_checks(
-        &self,
-        dst: u64,
-        offset: u64,
-        size: u64,
-        heap: &mut Heap<'_>,
-    ) -> HypervisorResult<()> {
-        self.stable_memory
-            .stable_read_without_bounds_checks(dst, offset, size, heap)
     }
 
     fn ic0_time(&mut self) -> HypervisorResult<Time> {

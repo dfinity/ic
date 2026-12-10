@@ -56,7 +56,7 @@ fn should_have_stable_representation_of_private_key() {
         generate_tls_key_pair_der(seed, "common name", not_before(), not_after())
             .expect("failed to generate TLS keys");
 
-    let serialized_sk = serde_cbor::to_vec(&secret_key).unwrap();
+    let serialized_sk = serde_cbor_2::to_vec(&secret_key).unwrap();
 
     assert_eq!(
         hex::encode(serialized_sk),

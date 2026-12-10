@@ -7,11 +7,11 @@ description.workspace = true
 documentation.workspace = true
 
 [dependencies]
-humantime = { workspace = true }
+humantime-vendored = { path = "../../utils/humantime-vendored" }
 ic-nervous-system-proto = { path = "../proto" }
 lazy_static = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]
-serde_yaml = { workspace = true }
+serde-saphyr = { workspace = true }

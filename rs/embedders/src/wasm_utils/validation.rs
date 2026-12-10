@@ -1766,6 +1766,9 @@ pub fn wasmtime_validation_config(_embedders_config: &EmbeddersConfig) -> wasmti
     // The relaxed SIMD instructions are disable for determinism.
     config.wasm_relaxed_simd(false);
     config.wasm_tail_call(true);
+    // The wide-arithmetic proposal is enabled by default since wasmtime v49,
+    // but it is not supported on the IC.
+    config.wasm_wide_arithmetic(false);
     // WebAssembly extended-const proposal is disabled.
     config.wasm_extended_const(false);
 
@@ -1867,8 +1870,10 @@ fn check_custom_sections_and_code_size(
                         // A malformed name section is reported later by Wasmtime.
                         let Ok(subsection) = subsection else { break };
                         if let wasmparser::Name::Function(map) = subsection {
+                            // The declared number of entries, read without
+                            // parsing the entries themselves.
                             name_section_entries =
-                                name_section_entries.saturating_add(map.count() as usize);
+                                name_section_entries.saturating_add(map.names.len());
                             if name_section_entries > MAX_FUNCTIONS {
                                 return Err(WasmValidationError::TooManyNameSectionEntries {
                                     allowed: MAX_FUNCTIONS,

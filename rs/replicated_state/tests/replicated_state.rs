@@ -44,8 +44,9 @@ use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::batch::{ConsensusResponse, RawQueryStats};
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    CallbackId, CanisterCall, CanisterMessage, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
-    Refund, RejectContext, Request, RequestMetadata, RequestOrResponse, Response, SubnetMessage,
+    CallbackId, CanisterCall, CanisterMessage, CanisterMessageOrTask, MAX_RESPONSE_COUNT_BYTES,
+    NO_DEADLINE, Payload, Refund, RejectContext, Request, RequestMetadata, RequestOrResponse,
+    Response, SubnetMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
@@ -1574,15 +1575,10 @@ fn online_split() {
         canister
             .system_state
             .consume_cycles(prepaid_install_code_cycles);
-        // The prepayment was consumed in full: out of the balance and into the
-        // consumed cycles gauge.
+        // The prepayment was taken out of the balance.
         assert_eq!(
             canister.system_state.balance(),
             balance_before_prepayment - prepaid_install_code_cycles.real()
-        );
-        assert_eq!(
-            canister.system_state.canister_metrics().consumed_cycles(),
-            prepaid_install_code_cycles.nominal()
         );
         canister
             .system_state
@@ -1717,6 +1713,18 @@ fn after_merge() {
         )
     }
 
+    // Makes an aborted execution of the given input. `after_merge()` does not look
+    // at the prepaid execution cycles, so any amount will do.
+    fn aborted_execution(input: CanisterMessage) -> ExecutionTask {
+        ExecutionTask::AbortedExecution {
+            input: CanisterMessageOrTask::Message(input),
+            prepaid_execution_cycles: CompoundCycles::new(
+                Cycles::zero(),
+                CanisterCyclesCostSchedule::Normal,
+            ),
+        }
+    }
+
     // Makes an ingress status with the given receiver, message and state.
     let ingress_status = |receiver: CanisterId, message: u64, time, state| IngressStatus::Known {
         receiver: receiver.get(),
@@ -1791,6 +1799,34 @@ fn after_merge() {
             .system_state
             .with_call_context(open_call_context(ingress_origin(message)));
     }
+    // An ingress message to `CANISTER_2` whose execution was aborted, with no
+    // ingress history entry. It has no call context, as that is only created once
+    // its execution completes.
+    canister_2
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Ingress(Arc::new(
+            IngressBuilder::new()
+                .source(user_test_id(7))
+                .receiver(CANISTER_2)
+                .message_id(message_test_id(7))
+                .build(),
+        ))));
+    // An aborted execution of a canister request to `CANISTER_1`. It should not be
+    // recorded in the ingress history.
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Request(Arc::new(
+            RequestBuilder::default()
+                .sender(CANISTER_2)
+                .receiver(CANISTER_1)
+                .build(),
+        ))));
+
     let processing_5 = ingress_status(CANISTER_2, 5, before, IngressState::Processing);
     let received_6 = ingress_status(CANISTER_2, 6, before, IngressState::Received);
     for (message, status) in [(5, processing_5.clone()), (6, received_6.clone())] {
@@ -1839,7 +1875,7 @@ fn after_merge() {
         unexpected_statuses.into_inner()
     );
 
-    // Messages 1 and 4 were recorded as `Processing` at the batch time; the existing
+    // Messages 1, 4 and 7 were recorded as `Processing` at the batch time; the existing
     // entries of messages 5 and 6 were left alone; and nothing else was recorded.
     let expected = BTreeMap::from([
         (
@@ -1852,6 +1888,10 @@ fn after_merge() {
         ),
         (message_test_id(5), processing_5),
         (message_test_id(6), received_6),
+        (
+            message_test_id(7),
+            ingress_status(CANISTER_2, 7, batch_time, IngressState::Processing),
+        ),
     ]);
     assert_eq!(
         expected,
@@ -1970,8 +2010,7 @@ fn credit_refund() {
 }
 
 /// A replica restarting from a checkpoint must arrive at the same
-/// `consumed_cycles_total_including_canisters` (and
-/// `consumed_cycles_total_including_canisters_monotonic`) as one that keeps running:
+/// `consumed_cycles_total_including_canisters_monotonic` as one that keeps running:
 /// `ReplicatedState::new_from_checkpoint` re-derives the aggregate from the
 /// persisted subnet-level total and the loaded canisters, exactly as
 /// `refresh_consumed_cycles` does on every commit. Were the two to diverge, the
@@ -1999,9 +2038,9 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
     let subnet_level = metadata.subnet_metrics.consumed_cycles_total();
     assert!(subnet_level > NominalCycles::zero());
 
-    // A still-existing canister that has consumed some cycles: both via a direct
-    // charge (raising the gauge and the monotonic amount) and via a prepayment
-    // whose refund is still outstanding (raising the gauge only).
+    // A still-existing canister that has consumed some cycles via a direct charge,
+    // and has prepaid some more whose refund is still outstanding (and thus does
+    // not count as consumed yet).
     let mut canister = CanisterState::new(
         SystemState::new_running_for_testing(
             CANISTER_ID,
@@ -2013,37 +2052,26 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
         SchedulerState::default(),
         CanisterSnapshots::default(),
     );
-    canister
-        .system_state
-        .consume_cycles(CompoundCycles::<Memory>::new(
-            Cycles::new(7_890),
-            CanisterCyclesCostSchedule::Normal,
-        ));
+    let memory_charge =
+        CompoundCycles::<Memory>::new(Cycles::new(7_890), CanisterCyclesCostSchedule::Normal);
+    canister.system_state.consume_cycles(memory_charge);
     canister
         .system_state
         .consume_cycles(CompoundCycles::<Instructions>::new(
             Cycles::new(123_456),
             CanisterCyclesCostSchedule::Normal,
         ));
-    let consumed_by_canister = canister.system_state.canister_metrics().consumed_cycles();
     let consumed_by_canister_monotonic = canister
         .system_state
         .canister_metrics()
         .consumed_cycles_monotonic();
-    assert!(consumed_by_canister_monotonic > NominalCycles::zero());
-    assert!(consumed_by_canister > consumed_by_canister_monotonic);
+    assert_eq!(consumed_by_canister_monotonic, memory_charge.nominal());
 
     // A running replica publishes the aggregate on every commit.
     let mut live = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
     live.metadata.subnet_metrics = metadata.subnet_metrics.clone();
     live.put_canister_state(canister.clone());
     live.refresh_consumed_cycles();
-    assert_eq!(
-        live.metadata
-            .subnet_metrics
-            .consumed_cycles_total_including_canisters(),
-        subnet_level + consumed_by_canister
-    );
     assert_eq!(
         live.metadata
             .subnet_metrics

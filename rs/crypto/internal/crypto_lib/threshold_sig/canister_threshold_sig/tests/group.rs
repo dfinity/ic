@@ -729,14 +729,14 @@ fn test_scalarbytes_deserialization_with_old_cbor_format() {
 
     for (curve, bytes) in &old_ser {
         let sb: EccScalarBytes =
-            serde_cbor::from_slice(bytes).expect("Failed to deserialize CBOR encoding");
+            serde_cbor_2::from_slice(bytes).expect("Failed to deserialize CBOR encoding");
 
         assert_eq!(*curve, sb.curve_type());
 
         // Confirm that (for now) the default serialization is the old format for K256 and Ed25519
         if *curve == EccCurveType::K256 || *curve == EccCurveType::Ed25519 {
             assert_eq!(
-                hex::encode(serde_cbor::to_vec(&sb).unwrap()),
+                hex::encode(serde_cbor_2::to_vec(&sb).unwrap()),
                 hex::encode(bytes)
             );
         }
@@ -753,14 +753,14 @@ fn test_scalarbytes_deserialization_compact_cbor_format() {
 
     for (curve, bytes) in &compact_ser {
         let sb: EccScalarBytes =
-            serde_cbor::from_slice(bytes).expect("Failed to deserialize CBOR encoding");
+            serde_cbor_2::from_slice(bytes).expect("Failed to deserialize CBOR encoding");
 
         assert_eq!(*curve, sb.curve_type());
 
         // Confirm that the new format is used for P256
         if *curve == EccCurveType::P256 {
             assert_eq!(
-                hex::encode(serde_cbor::to_vec(&sb).unwrap()),
+                hex::encode(serde_cbor_2::to_vec(&sb).unwrap()),
                 hex::encode(bytes)
             );
         }

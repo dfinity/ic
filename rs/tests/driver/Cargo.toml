@@ -14,7 +14,6 @@ bare_metal_deployment = { path = "../../ic_os/dev_test_tools/bare_metal_deployme
 bincode = { workspace = true }
 candid = { workspace = true }
 canister-test = { path = "../../rust_canisters/canister_test" }
-chrono = { workspace = true }
 clap = { workspace = true }
 config_tool = { path = "../../ic_os/config/tool", features = ["dev"] }
 config_types = { path = "../../ic_os/config/types" }
@@ -92,11 +91,11 @@ registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
 rsa = { workspace = true }
 serde = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 serde_regex = { workspace = true }
-serde_yaml = { workspace = true }
 setupos-image-config = { path = "../../ic_os/dev_test_tools/setupos-image-config" }
 slog = { workspace = true }
 slog-async = { workspace = true }
@@ -104,7 +103,7 @@ slog-term = { workspace = true }
 ssh2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["macros", "parsing"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }

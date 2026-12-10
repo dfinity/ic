@@ -26,7 +26,7 @@ use ic_types::{
     xnet::{RejectReason, RejectSignal, StreamFlags, StreamIndex},
 };
 use ic_types_cycles::{Cycles, CyclesUseCase, NominalCycles, NominalCyclesTesting};
-use serde_cbor::value::Value;
+use serde_cbor_2::value::Value;
 use std::collections::{BTreeMap, VecDeque};
 
 //
@@ -359,10 +359,7 @@ fn canonical_encoding_subnet_metrics() {
         metrics.threshold_signature_agreements =
             BTreeMap::from([(schnorr_key_id, 15), (ecdsa_key_id, 16)]);
 
-        metrics.refresh_consumed_cycles(
-            NominalCycles::new(50_000_000_000),
-            NominalCycles::new(30_000_000_000),
-        );
+        metrics.refresh_consumed_cycles(NominalCycles::new(30_000_000_000));
 
         assert_eq!(
             "A4 00 05 01 1A 00 50 00 00 02 A2 00 1B 00 00 00 29 E8 D6 08 00 01 00 03 19 10 68",
@@ -1409,10 +1406,10 @@ pub fn as_hex(buf: &[u8]) -> String {
 /// message, as helper for decoding tests.
 pub trait TestingProxyEncoder<T> {
     /// Encodes `t` into a vector, adding an extra field.
-    fn encode_with_extra_field(t: T) -> Result<Vec<u8>, serde_cbor::Error>;
+    fn encode_with_extra_field(t: T) -> Result<Vec<u8>, serde_cbor_2::Error>;
 
     /// Encodes `t` into a vector, removing the field with the given index.
-    fn encode_without_field(t: T, field: usize) -> Result<Vec<u8>, serde_cbor::Error>;
+    fn encode_without_field(t: T, field: usize) -> Result<Vec<u8>, serde_cbor_2::Error>;
 }
 
 impl<T, M> TestingProxyEncoder<T> for M
@@ -1420,7 +1417,7 @@ where
     T: Into<M> + std::fmt::Debug,
     M: serde::Serialize,
 {
-    fn encode_with_extra_field(t: T) -> Result<Vec<u8>, serde_cbor::Error> {
+    fn encode_with_extra_field(t: T) -> Result<Vec<u8>, serde_cbor_2::Error> {
         let add_field = |mut map: MapValue| {
             let prev = map.insert(Value::Integer(999), Value::Integer(999));
             assert!(
@@ -1433,7 +1430,7 @@ where
         encode_with_mutation(&t.into(), &add_field)
     }
 
-    fn encode_without_field(t: T, field: usize) -> Result<Vec<u8>, serde_cbor::Error> {
+    fn encode_without_field(t: T, field: usize) -> Result<Vec<u8>, serde_cbor_2::Error> {
         let remove_field = |mut map: MapValue| {
             map.remove(&Value::Integer(field as i128))
                 .unwrap_or_else(|| panic!("No such field: {field}"));
@@ -1449,16 +1446,16 @@ type MapValue = BTreeMap<Value, Value>;
 fn encode_with_mutation<T: serde::Serialize>(
     t: &T,
     mutate: &dyn Fn(MapValue) -> MapValue,
-) -> Result<Vec<u8>, serde_cbor::Error> {
-    let bytes = serde_cbor::ser::to_vec_packed(t)?;
-    let value: Value = serde_cbor::de::from_slice(&bytes)?;
+) -> Result<Vec<u8>, serde_cbor_2::Error> {
+    let bytes = serde_cbor_2::ser::to_vec_packed(t)?;
+    let value: Value = serde_cbor_2::de::from_slice(&bytes)?;
 
     let value = match value {
         Value::Map(map) => Value::Map(mutate(map)),
         other => panic!("Expected struct to serialize to a map, was {other:?}"),
     };
 
-    serde_cbor::ser::to_vec_packed(&value)
+    serde_cbor_2::ser::to_vec_packed(&value)
 }
 
 //
