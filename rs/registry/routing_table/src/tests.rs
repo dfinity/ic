@@ -446,7 +446,7 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
             subnet_test_id(SOURCE),
             subnet_test_id(DESTINATION),
             new_canister_id_ranges(migrated_ranges.clone()),
-            /* next_unallocated_canister_index = */ 0,
+            /* next_unallocated_canister_index = */ N,
         );
 
         // Step 3: Verify result(s).
