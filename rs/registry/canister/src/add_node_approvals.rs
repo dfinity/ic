@@ -1,10 +1,25 @@
 //! Approvals made by node operators with `approve_add_node`. An approval lets
-//! the node send `add_node` itself; see `AddNodePayload::node_operator_id`.
+//! the node send `add_node` itself.
 //!
-//! Approvals are transient state of the registration flow: the node operator
-//! approves a node while installing it, and the node registers moments later.
-//! If anything goes wrong, the node operator simply approves again. So
-//! approvals live in heap memory, not in the registry, and are lost on upgrade.
+//! How a node joins the Internet Computer, initially as an unassigned node:
+//!
+//! 1. The IC software is installed on the node.
+//! 2. On its first start, the node generates its key pairs. Its node ID is
+//!    derived from its node signing public key, so the ID cannot be known
+//!    ahead of time.
+//! 3. The node operator obtains the node's ID.
+//! 4. The node operator calls `approve_add_node` with that ID.
+//! 5. The node calls `add_node`, signed with its node signing key and naming
+//!    its node operator.
+//!
+//! Step 4 approves the `add_node` call in step 5, and this module records such
+//! approvals. Without step 4, `add_node` must be signed with the node
+//! operator's key, so that key has to be on the node. With approvals, it never
+//! has to leave the node operator.
+//!
+//! Approvals are transient: step 5 follows step 4 within moments, and if
+//! anything goes wrong, the node operator simply approves again. So approvals
+//! live in heap memory, not in the registry, and are lost on upgrade.
 
 use crate::rate_limits::NODE_OPERATOR_MAX_SPIKE;
 use ic_base_types::{NodeId, PrincipalId};
