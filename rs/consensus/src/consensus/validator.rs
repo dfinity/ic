@@ -3588,13 +3588,8 @@ pub mod test {
     /// The registry version at which the subnet split is scheduled in the tests below.
     const SUBNET_SPLIT_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(3);
 
-    /// Schedules a split of `subnet_id` into itself and [`DESTINATION_SUBNET_ID`] at
-    /// [`SUBNET_SPLIT_REGISTRY_VERSION`], by writing the CUP contents records the NNS would: one
-    /// for each of the two subnets, carrying a [`CupType::SubnetSplitting`] and initial DKG
-    /// transcripts for the nodes which the latest subnet records assign to that subnet.
-    ///
-    /// Only the source subnet's record is written if the registry has no record for the
-    /// destination subnet.
+    /// Schedules a split of [`SOURCE_DESTINATION_ID`] into itself and [`DESTINATION_SUBNET_ID`] at
+    /// [`SUBNET_SPLIT_REGISTRY_VERSION`], by writing CUPs for each subnet in the registry.
     fn schedule_subnet_split(
         registry_data_provider: &Arc<ProtoRegistryDataProvider>,
         registry: &FakeRegistryClient,
@@ -5620,11 +5615,6 @@ pub mod test {
     /// Builds a validator for `node_id`, running as the source subnet, and finalizes a summary
     /// block with the given subnet splitting status, without creating a CUP for it. Returns the
     /// dependencies and that summary block.
-    ///
-    /// The registry splits the source subnet at [`SUBNET_SPLIT_REGISTRY_VERSION`]: NODE_1 and
-    /// NODE_2 stay on it, while NODE_3 and NODE_4 move to the destination subnet. The summary
-    /// block's validation context has that registry version, unless the split is not scheduled
-    /// yet.
     fn set_up_subnet_split(
         pool_config: ArtifactPoolConfig,
         node_id: NodeId,
@@ -5650,14 +5640,6 @@ pub mod test {
         })
         .build();
 
-        // Report a state height above the CUP heights, so that CUPs are not held back waiting for
-        // the state to catch up.
-        dependencies
-            .state_manager
-            .get_mut()
-            .expect_latest_state_height()
-            .return_const(Height::new(1000));
-
         let pool = &mut dependencies.pool;
         pool.advance_round_normal_operation_no_cup_n(DKG_INTERVAL_LENGTH);
         // Insert the random beacon of the summary height, which a CUP for it refers to.
@@ -5665,52 +5647,55 @@ pub mod test {
         pool.insert_beacon_chain(&beacon, beacon.content.height);
 
         let mut proposal = pool.make_next_block();
-        let mut block = proposal.content.as_ref().clone();
-        block.context.registry_version = match summary_subnet_splitting_status {
+        let mut splitting_block = proposal.content.as_ref().clone();
+        splitting_block.context.registry_version = match summary_subnet_splitting_status {
             SubnetSplittingStatus::NotScheduled => INITIAL_REGISTRY_VERSION,
             SubnetSplittingStatus::Scheduled(_) | SubnetSplittingStatus::PostSplit(_) => {
                 SUBNET_SPLIT_REGISTRY_VERSION
             }
         };
         // The CUP maker only creates a share for the summary block once its state is certified.
-        block.context.certified_height = block.height;
-        let mut payload = block.payload.as_ref().as_summary().clone();
+        splitting_block.context.certified_height = splitting_block.height;
+        let mut payload = splitting_block.payload.as_ref().as_summary().clone();
         payload.dkg.subnet_splitting_status = summary_subnet_splitting_status;
-        block.payload = Payload::new(
+        splitting_block.payload = Payload::new(
             ic_types::crypto::crypto_hash,
             BlockPayload::Summary(payload),
         );
-        proposal.content = HashedBlock::new(ic_types::crypto::crypto_hash, block.clone());
+        proposal.content = HashedBlock::new(ic_types::crypto::crypto_hash, splitting_block.clone());
         pool.insert_validated(proposal.clone());
         pool.notarize(&proposal);
         pool.finalize(&proposal);
 
-        // Only split the source subnet once the chain is built, so that building it doesn't pick
-        // the split up. Like the NNS, write all the records of the split at a single registry
-        // version.
+        // The latest state is at the splitting height.
+        dependencies
+            .state_manager
+            .get_mut()
+            .expect_latest_state_height()
+            .return_const(splitting_block.height);
+
         let registry_data_provider = &dependencies.registry_data_provider;
-        let split_version = SUBNET_SPLIT_REGISTRY_VERSION.get();
         add_single_subnet_record(
             registry_data_provider,
-            split_version,
+            SUBNET_SPLIT_REGISTRY_VERSION.get(),
             SOURCE_SUBNET_ID,
             subnet_record(&[NODE_1, NODE_2]),
         );
         add_single_subnet_record(
             registry_data_provider,
-            split_version,
+            SUBNET_SPLIT_REGISTRY_VERSION.get(),
             DESTINATION_SUBNET_ID,
             subnet_record(&[NODE_3, NODE_4]),
         );
         add_subnet_list_record(
             registry_data_provider,
-            split_version,
+            SUBNET_SPLIT_REGISTRY_VERSION.get(),
             vec![SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID],
         );
         dependencies.registry.reload();
         schedule_subnet_split(registry_data_provider, &dependencies.registry);
 
-        (dependencies, block)
+        (dependencies, splitting_block)
     }
 
     enum MalformShare {
@@ -5885,8 +5870,9 @@ pub mod test {
     }
 
     /// Returns a CUP at the summary height following `summary_block`, with the given subnet
-    /// splitting status and registry version. For a node whose highest finalized summary block is
-    /// `summary_block`, this is a CUP of a chain it hasn't followed yet.
+    /// splitting status and registry version. This is used to simulate a node receiving a CUP of
+    /// higher height, either because of the skipped interval during a split or just because it is
+    /// lagging behind
     fn make_catch_up_package_above(
         summary_block: &Block,
         subnet_splitting_status: SubnetSplittingStatus,
@@ -5921,16 +5907,14 @@ pub mod test {
     /// summary block.
     #[derive(Copy, Clone, Debug)]
     enum CatchUpPackagePosition {
-        /// The genesis CUP.
+        /// A previous CUP.
         BelowSummary,
-        /// At the next summary height, with the given registry version.
+        /// Above the summary height, with the given registry version.
         AboveSummary(RegistryVersion),
     }
 
     /// Tests which subnet a node validates a CUP against, given its highest finalized summary
-    /// block. The node runs as the source subnet throughout. Nodes whose highest finalized summary
-    /// block is the `Scheduled` one are covered by
-    /// `validate_catch_up_package_during_subnet_splitting_test`.
+    /// block. The node runs as the source subnet throughout.
     #[rstest]
     // A node which didn't reach the `Scheduled` summary block of the split recognizes the split from
     // the registry.
@@ -5969,10 +5953,16 @@ pub mod test {
     )]
     // A node holding the post-split CUP of its new subnet follows that subnet, even while it still
     // runs as the source subnet.
+    #[case::source_node_after_split(
+        NODE_1,
+        SOURCE_POST_SPLIT,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.increment()),
+        SOURCE_SUBNET_ID
+    )]
     #[case::destination_node_after_split(
         NODE_3,
         DESTINATION_POST_SPLIT,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.increment()),
         DESTINATION_SUBNET_ID
     )]
     #[trace]
@@ -5987,14 +5977,14 @@ pub mod test {
                 ValidatorAndDependencies {
                     membership, pool, ..
                 },
-                summary_block,
+                splitting_block,
             ) = set_up_subnet_split(pool_config, node_id, summary_subnet_splitting_status);
             let pool_reader = PoolReader::new(&pool);
             let catch_up_package = match catch_up_package_position {
                 CatchUpPackagePosition::BelowSummary => pool_reader.get_highest_catch_up_package(),
                 CatchUpPackagePosition::AboveSummary(registry_version) => {
                     make_catch_up_package_above(
-                        &summary_block,
+                        &splitting_block,
                         SubnetSplittingStatus::NotScheduled,
                         registry_version,
                     )
@@ -6064,10 +6054,10 @@ pub mod test {
                     mut pool,
                     ..
                 },
-                summary_block,
+                splitting_block,
             ) = set_up_subnet_split(pool_config, validator_node_id, SPLIT_SCHEDULED);
             let catch_up_package = make_catch_up_package_above(
-                &summary_block,
+                &splitting_block,
                 cup_subnet_splitting_status,
                 SUBNET_SPLIT_REGISTRY_VERSION,
             );
