@@ -65,7 +65,7 @@ use icrc_ledger_types::icrc1::account::Account;
 use icrc_ledger_types::icrc21::errors::Icrc21Error;
 use icrc_ledger_types::icrc21::requests::ConsentMessageRequest;
 use icrc_ledger_types::icrc21::responses::ConsentInfo;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::TryFrom;
 use std::str::FromStr;
 use std::time::Duration;
@@ -316,6 +316,17 @@ async fn arm_deposit(
             .expect("BUG: a just-registered pair must report a Scanning status"),
     )
 }
+
+/// The asset kinds and outcomes [`record_registration`] counts under. The metric exports every
+/// combination from zero, so the first request of each kind shows up as an increase.
+const REGISTRATION_ASSETS: [&str; 2] = ["eth", "erc20"];
+const REGISTRATION_OUTCOMES: [&str; 5] = [
+    "armed",
+    "existing",
+    "watchlist_full",
+    "account_asset_limit",
+    "key_not_initialized",
+];
 
 /// Counts one deposit-address registration request for the
 /// `cketh_minter_deposit_registrations_total` metric.
@@ -1529,9 +1540,18 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                      of a pair already armed or awaiting a sweep, the others were refused. Resets \
                      on upgrade.",
                 )?;
-                for ((asset, outcome), count) in &s.deposit_registrations {
+                let mut counts: BTreeMap<_, u64> = REGISTRATION_ASSETS
+                    .iter()
+                    .flat_map(|asset| {
+                        REGISTRATION_OUTCOMES
+                            .iter()
+                            .map(move |outcome| ((*asset, *outcome), 0))
+                    })
+                    .collect();
+                counts.extend(&s.deposit_registrations);
+                for ((asset, outcome), count) in counts {
                     registrations = registrations
-                        .value(&[("asset", asset), ("outcome", outcome)], *count as f64)?;
+                        .value(&[("asset", asset), ("outcome", outcome)], count as f64)?;
                 }
                 w.encode_gauge(
                     "cketh_minter_last_balance_scan_age_seconds",

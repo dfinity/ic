@@ -202,6 +202,9 @@ mod deposit_eth {
             )
             .assert_contains_metric_matching(
                 r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="existing"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="erc20",outcome="watchlist_full"\} 0 \d+"#,
             );
 
         ckerc20
