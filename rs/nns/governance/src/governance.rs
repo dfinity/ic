@@ -35,10 +35,11 @@ use crate::{
         proposal_conversions::{ProposalDisplayOptions, proposal_data_to_info},
         v1::{
             ArchivedMonthlyNodeProviderRewards, Ballot, BlessAlternativeGuestOsVersion,
-            CreateServiceNervousSystem, Followees, GetNeuronsFundAuditInfoRequest,
-            GetNeuronsFundAuditInfoResponse, Governance as GovernanceProto, GovernanceError,
-            KnownNeuron, ListKnownNeuronsResponse, ManageNeuron, MonthlyNodeProviderRewards,
-            Motion, NetworkEconomics, NeuronState, NeuronsFundAuditInfo, NeuronsFundData,
+            CreateServiceNervousSystem, DateUtc as DateUtcPb, Followees,
+            GetNeuronsFundAuditInfoRequest, GetNeuronsFundAuditInfoResponse,
+            Governance as GovernanceProto, GovernanceError, KnownNeuron, ListKnownNeuronsResponse,
+            ManageNeuron, MonthlyNodeProviderRewards, Motion, NetworkEconomics, NeuronState,
+            NeuronsFundAuditInfo, NeuronsFundData,
             NeuronsFundParticipation as NeuronsFundParticipationPb,
             NeuronsFundSnapshot as NeuronsFundSnapshotPb, NnsFunction, NodeProvider, Proposal,
             ProposalData, ProposalRewardStatus, ProposalStatus, RestoreAgingSummary, RewardEvent,
@@ -8264,7 +8265,7 @@ async fn call_deploy_new_sns(
 /// Returns the day after `date`.
 ///
 /// Panics if `date` is not a valid date.
-fn day_after(date: crate::pb::v1::DateUtc) -> DateUtc {
+fn day_after(date: DateUtcPb) -> DateUtc {
     let date = time::Date::try_from(DateUtc {
         year: Some(date.year),
         month: Some(date.month),

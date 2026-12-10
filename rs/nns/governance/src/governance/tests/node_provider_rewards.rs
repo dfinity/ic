@@ -1,10 +1,11 @@
 use crate::test_utils::MockRandomness;
 use crate::{
-    governance::Governance,
+    governance::{Governance, day_after},
     node_provider_rewards::DateRangeFilter,
-    pb::v1::MonthlyNodeProviderRewards,
+    pb::v1::{DateUtc as DateUtcPb, MonthlyNodeProviderRewards},
     test_utils::{MockEnvironment, StubCMC, StubIcpLedger},
 };
+use ic_node_rewards_canister_api::DateUtc;
 use std::sync::Arc;
 
 #[test]
@@ -167,10 +168,6 @@ fn test_list_node_provider_rewards_api_with_paging_and_filters() {
 
 #[test]
 fn test_day_after() {
-    use crate::governance::day_after;
-    use crate::pb::v1::DateUtc;
-    use ic_node_rewards_canister_api::DateUtc as ApiDateUtc;
-
     for ((year, month, day), expected) in [
         ((2025, 12, 31), (2026, 1, 1)),
         ((2024, 2, 28), (2024, 2, 29)),
@@ -181,8 +178,8 @@ fn test_day_after() {
         ((2025, 6, 15), (2025, 6, 16)),
     ] {
         assert_eq!(
-            day_after(DateUtc { year, month, day }),
-            ApiDateUtc {
+            day_after(DateUtcPb { year, month, day }),
+            DateUtc {
                 year: Some(expected.0),
                 month: Some(expected.1),
                 day: Some(expected.2),
@@ -194,7 +191,7 @@ fn test_day_after() {
 #[test]
 #[should_panic]
 fn test_day_after_invalid_date() {
-    crate::governance::day_after(crate::pb::v1::DateUtc {
+    day_after(DateUtcPb {
         year: 2023,
         month: 2,
         day: 29,
