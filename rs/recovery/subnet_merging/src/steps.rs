@@ -1,6 +1,6 @@
 use crate::{
     admin_helper::get_propose_recovery_cup_command,
-    layout::Layout,
+    layout::{Layout, SubmitMergeRegistryVersions},
     readiness,
     subnet_merging::TargetSubnet,
     utils::{
@@ -11,7 +11,7 @@ use crate::{
 use ic_base_types::{RegistryVersion, SubnetId};
 use ic_cup_explorer::get_cup;
 use ic_interfaces_registry::RegistryClient;
-use ic_protobuf::types::v1 as pb;
+use ic_protobuf::{registry::subnet::v1::catch_up_package_contents::CupType, types::v1 as pb};
 use ic_recovery::{
     IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
     admin_helper::AdminHelper,
@@ -1076,9 +1076,14 @@ impl Step for CheckRegistryVersionOnAllSubnetsStep {
 /// Waits until the registry no longer holds the source subnet, i.e. until the
 /// proposal deleting it has been executed. `ic-admin` returns once the proposal
 /// is submitted, which does not mean that it is adopted and executed.
+///
+/// Then records the registry versions that the subnet merging canister takes
+/// with the merge, which only the registry holds from then on.
 pub(crate) struct CheckSourceSubnetDeletedStep {
     pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
     pub(crate) registry_helper: RegistryHelper,
+    pub(crate) layout: Layout,
     pub(crate) timeout: Duration,
     pub(crate) poll_interval: Duration,
     pub(crate) logger: Logger,
@@ -1087,7 +1092,8 @@ pub(crate) struct CheckSourceSubnetDeletedStep {
 impl Step for CheckSourceSubnetDeletedStep {
     fn descr(&self) -> String {
         format!(
-            "Wait until the registry no longer holds subnet {}.",
+            "Wait until the registry no longer holds subnet {}, and record the registry versions \
+             that the subnet merging canister takes with the merge.",
             self.source_subnet_id,
         )
     }
@@ -1114,8 +1120,76 @@ impl Step for CheckSourceSubnetDeletedStep {
             self.logger,
             "Subnet {source_subnet_id} is gone from the registry as of version {registry_version}"
         );
+
+        let destination_subnet_id = self.destination_subnet_id;
+        let registry_versions = submit_merge_registry_versions(
+            &*self.registry_helper.registry_client(),
+            source_subnet_id,
+            destination_subnet_id,
+            registry_version,
+        )?;
+        self.layout
+            .write_submit_merge_registry_versions(source_subnet_id, registry_versions)?;
+        info!(
+            self.logger,
+            "Recorded in {} that subnet {destination_subnet_id} was recovered from the merged \
+             state at registry version {} and that subnet {source_subnet_id} was deleted at \
+             registry version {}",
+            self.layout.submit_merge_registry_versions_file().display(),
+            registry_versions.merged_registry_version,
+            registry_versions.source_deletion_registry_version,
+        );
         Ok(())
     }
+}
+
+/// The registry versions that the subnet merging canister takes with the
+/// merge, as of `registry_version`: the versions at which the
+/// `catch_up_package_contents` registry records of the destination and source
+/// subnets last changed, which have to be the recovery of the destination
+/// subnet and the deletion of the source subnet.
+fn submit_merge_registry_versions(
+    registry_client: &dyn RegistryClient,
+    source_subnet_id: SubnetId,
+    destination_subnet_id: SubnetId,
+    registry_version: RegistryVersion,
+) -> RecoveryResult<SubmitMergeRegistryVersions> {
+    let cup_contents = |subnet_id: SubnetId| {
+        registry_client
+            .get_cup_contents(subnet_id, registry_version)
+            .map_err(|err| {
+                RecoveryError::RegistryError(format!(
+                    "Failed to read the CUP contents of subnet {subnet_id} at registry version \
+                     {registry_version}: {err}"
+                ))
+            })
+    };
+
+    let recovery = cup_contents(destination_subnet_id)?;
+    let recovered = recovery
+        .value
+        .as_ref()
+        .is_some_and(|contents| matches!(contents.cup_type, Some(CupType::Recovery(_))));
+    if !recovered {
+        return Err(RecoveryError::RegistryError(format!(
+            "The CUP contents of subnet {destination_subnet_id} at registry version \
+             {registry_version}, last changed at version {}, are not for a recovery",
+            recovery.version
+        )));
+    }
+
+    let deletion = cup_contents(source_subnet_id)?;
+    if deletion.value.is_some() {
+        return Err(RecoveryError::RegistryError(format!(
+            "The registry holds CUP contents of subnet {source_subnet_id} at version \
+             {registry_version}"
+        )));
+    }
+
+    Ok(SubmitMergeRegistryVersions {
+        merged_registry_version: recovery.version.get(),
+        source_deletion_registry_version: deletion.version.get(),
+    })
 }
 
 /// Fails unless the registry records `subnet_id` as deleted at

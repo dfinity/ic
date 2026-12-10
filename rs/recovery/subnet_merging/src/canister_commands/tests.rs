@@ -254,6 +254,64 @@ fn artifact_files_are_named_as_in_the_recovery_directory() {
         artifact_files(Path::new("/dir"), &subnets)[0].1,
         PathBuf::from(format!("/dir/halting_cup_{s}.pb"))
     );
+    assert_eq!(
+        files_to_download(&subnets),
+        [
+            PathBuf::from(format!("halting_cup_{s}.pb")),
+            PathBuf::from(format!("{s}.manifest")),
+            PathBuf::from(format!("halting_cup_{d}.pb")),
+            PathBuf::from(format!("{d}.manifest")),
+            PathBuf::from("submit_merge_registry_versions.json"),
+        ]
+    );
+}
+
+#[test]
+fn registry_versions_default_to_the_recorded_ones() {
+    let s = SubnetId::from(ic_base_types::PrincipalId::new_subnet_test_id(1));
+    let other = SubnetId::from(ic_base_types::PrincipalId::new_subnet_test_id(2));
+    let dir = tempfile::tempdir().unwrap();
+    let versions =
+        |merged_registry_version, source_deletion_registry_version| SubmitMergeRegistryVersions {
+            merged_registry_version,
+            source_deletion_registry_version,
+        };
+
+    // Nothing is recorded: both versions have to be given.
+    assert_eq!(
+        registry_versions(dir.path(), s, Some(1), Some(2)),
+        Ok(versions(1, 2))
+    );
+    for (merged, deletion) in [(None, None), (Some(1), None), (None, Some(2))] {
+        let err = registry_versions(dir.path(), s, merged, deletion).unwrap_err();
+        assert!(err.contains("--merged-registry-version"), "{err}");
+        assert!(err.contains("--source-deletion-registry-version"), "{err}");
+    }
+
+    Layout::at(dir.path().to_path_buf())
+        .write_submit_merge_registry_versions(s, versions(42, 45))
+        .unwrap();
+
+    assert_eq!(
+        registry_versions(dir.path(), s, None, None),
+        Ok(versions(42, 45))
+    );
+    assert_eq!(
+        registry_versions(dir.path(), s, Some(1), None),
+        Ok(versions(1, 45))
+    );
+    assert_eq!(
+        registry_versions(dir.path(), s, None, Some(2)),
+        Ok(versions(42, 2))
+    );
+    assert_eq!(
+        registry_versions(dir.path(), s, Some(1), Some(2)),
+        Ok(versions(1, 2))
+    );
+
+    // The versions recorded for the merge of another subnet are not used.
+    let err = registry_versions(dir.path(), other, None, None).unwrap_err();
+    assert!(err.contains("not for subnet"), "{err}");
 }
 
 /// Writes `bytes` to a file and reads them as a CUP artifact.

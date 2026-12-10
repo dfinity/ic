@@ -52,9 +52,13 @@ artifacts are kept on the heap and discarded by upgrades of the canister.
 The subnet merging tool (`rs/recovery/subnet_merging`) uploads the artifacts
 that its `merge` command leaves in its recovery directory and submits the merge
 with its `upload-artifact-and-submit-merge` command, which signs its calls with
-a key in a PEM file or with an HSM. If `merge` ran on a node, its
-`download-artifacts` command first downloads the artifacts from the node over
-SSH, so that they can be uploaded from a machine with the HSM.
+a key in a PEM file or with an HSM. Once the source subnet is deleted, `merge`
+also records `merged_registry_version` and `source_deletion_registry_version`
+(see below) in its recovery directory (`submit_merge_registry_versions.json`),
+which the merge is submitted with unless other ones are given. If `merge` ran
+on a node, its `download-artifacts` command first downloads the artifacts and
+these registry versions from the node over SSH, so that the artifacts can be
+uploaded from a machine with the HSM.
 
 Once the NNS has recovered the destination subnet from the merged state and
 deleted the source subnet, a whitelisted principal calls `submit_merge`, which

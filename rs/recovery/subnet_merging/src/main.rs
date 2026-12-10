@@ -51,12 +51,14 @@ enum Subcommand {
     /// Perform Subnet Merging
     Merge(MergeArgs),
     /// Download the artifacts of a merge, i.e. the CUPs the two subnets halted
-    /// at and the manifests of their states, from the recovery directory of the
-    /// `merge` command on a node to a local directory, over SSH.
+    /// at and the manifests of their states, and the registry versions the
+    /// merge is submitted with, from the recovery directory of the `merge`
+    /// command on a node to a local directory, over SSH.
     DownloadArtifacts(DownloadArtifactsArgs),
     /// Upload the artifacts of a merge, as the `merge` command leaves them in
     /// its recovery directory, to the subnet merging canister and submit the
-    /// merge, which the canister records if the artifacts and the registry
+    /// merge, with the registry versions that the `merge` command recorded
+    /// there. The canister records the merge if the artifacts and the registry
     /// show that the destination subnet was recovered from the merged state.
     UploadArtifactAndSubmitMerge(UploadArtifactAndSubmitMergeArgs),
 }

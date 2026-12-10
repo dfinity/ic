@@ -130,7 +130,8 @@ pub enum StepType {
     /// Submit a proposal to delete the source subnet.
     DeleteSourceSubnet,
     /// Wait until the registry no longer holds the source subnet, i.e. until
-    /// the proposal deleting it has been executed.
+    /// the proposal deleting it has been executed, and record the registry
+    /// versions that the subnet merging canister takes with the merge.
     CheckRegistryForSourceSubnetDeletion,
     /// Start the crypto vault and orchestrator on the source download node so it can
     /// observe the deletion, remove its subnet state and accept a new assignment.
@@ -939,7 +940,9 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             .into(),
             StepType::CheckRegistryForSourceSubnetDeletion => CheckSourceSubnetDeletedStep {
                 source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
                 registry_helper: self.recovery.registry_helper.clone(),
+                layout: self.layout.clone(),
                 timeout: Duration::from_secs(self.params.registry_timeout_secs),
                 poll_interval: Duration::from_secs(self.params.poll_interval_secs),
                 logger: self.recovery.logger.clone(),

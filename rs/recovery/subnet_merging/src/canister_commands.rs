@@ -1,13 +1,14 @@
-//! The commands downloading the artifacts of a subnet merge from the recovery
-//! directory of the `merge` command on a node, uploading them to the subnet
-//! merging canister (`rs/subnet_merging_canister`) and submitting the merge to
-//! it, so that the canister records the merge (see the README of the canister).
+//! The commands downloading the artifacts of a subnet merge, and the registry
+//! versions the merge is submitted with, from the recovery directory of the
+//! `merge` command on a node, uploading the artifacts to the subnet merging
+//! canister (`rs/subnet_merging_canister`) and submitting the merge to it, so
+//! that the canister records the merge (see the README of the canister).
 //!
 //! Calls are signed with the key in a PEM file or with an HSM, selected by the
 //! same arguments as for `ic-admin`, except that the PIN of the HSM is asked
 //! for if it is not given.
 
-use crate::layout::Layout;
+use crate::layout::{Layout, SubmitMergeRegistryVersions};
 
 use candid::{Decode, Encode, Principal};
 use clap::Args;
@@ -119,8 +120,8 @@ pub struct DownloadArtifactsArgs {
     #[clap(long)]
     pub admin_key_file: Option<PathBuf>,
 
-    /// The local directory to download the artifacts to, under the names they
-    /// have on the node. Created if it does not exist.
+    /// The local directory to download the artifacts and the registry versions
+    /// to, under the names they have on the node. Created if it does not exist.
     #[clap(long)]
     pub target_dir: PathBuf,
 }
@@ -133,22 +134,25 @@ pub struct UploadArtifactAndSubmitMergeArgs {
     #[clap(flatten)]
     pub subnets: SubnetArgs,
 
-    /// The directory holding the artifacts of the merge, under the names the
-    /// `merge` command gives them in its recovery directory: that recovery
-    /// directory itself (the `recovery` subdirectory of the `--dir` of
-    /// `merge`), or the target directory of `download-artifacts`.
+    /// The directory holding the artifacts of the merge and the registry
+    /// versions it is submitted with, under the names the `merge` command
+    /// gives them in its recovery directory: that recovery directory itself
+    /// (the `recovery` subdirectory of the `--dir` of `merge`), or the target
+    /// directory of `download-artifacts`.
     #[clap(long)]
     pub artifacts_dir: PathBuf,
 
     /// The registry version at which the destination subnet was recovered from
     /// the merged state, i.e. at which its `catch_up_package_contents` registry
-    /// record was changed for the recovery.
+    /// record was changed for the recovery. By default, the one that the
+    /// `merge` command recorded in the artifacts directory.
     #[clap(long)]
-    pub merged_registry_version: u64,
+    pub merged_registry_version: Option<u64>,
 
-    /// The registry version at which the source subnet was deleted.
+    /// The registry version at which the source subnet was deleted. By default,
+    /// the one that the `merge` command recorded in the artifacts directory.
     #[clap(long)]
-    pub source_deletion_registry_version: u64,
+    pub source_deletion_registry_version: Option<u64>,
 }
 
 /// The artifacts of the merge of `subnets` and the files holding them in
@@ -172,8 +176,55 @@ fn artifact_files(dir: &Path, subnets: &SubnetArgs) -> [(Artifact, PathBuf); 4] 
     ]
 }
 
-/// Downloads the artifacts of a merge from the recovery directory of the
-/// `merge` command on a node, over SSH, and checks that they can be read.
+/// The registry versions to submit a merge with: the given ones, and for those
+/// that are not given, the ones that the `merge` command recorded in
+/// `artifacts_dir` for the merge of `source_subnet_id`.
+fn registry_versions(
+    artifacts_dir: &Path,
+    source_subnet_id: SubnetId,
+    merged_registry_version: Option<u64>,
+    source_deletion_registry_version: Option<u64>,
+) -> Result<SubmitMergeRegistryVersions, String> {
+    if let (Some(merged_registry_version), Some(source_deletion_registry_version)) =
+        (merged_registry_version, source_deletion_registry_version)
+    {
+        return Ok(SubmitMergeRegistryVersions {
+            merged_registry_version,
+            source_deletion_registry_version,
+        });
+    }
+    let recorded = Layout::at(artifacts_dir.to_path_buf())
+        .read_submit_merge_registry_versions(source_subnet_id)
+        .map_err(|err| {
+            format!(
+                "{err}. Without the registry versions that the `merge` command records once \
+                 the source subnet is deleted, pass --merged-registry-version and \
+                 --source-deletion-registry-version"
+            )
+        })?;
+    Ok(SubmitMergeRegistryVersions {
+        merged_registry_version: merged_registry_version
+            .unwrap_or(recorded.merged_registry_version),
+        source_deletion_registry_version: source_deletion_registry_version
+            .unwrap_or(recorded.source_deletion_registry_version),
+    })
+}
+
+/// The files that `download_artifacts` downloads, relative to the recovery
+/// directory of the `merge` command: the artifacts of the merge and the
+/// registry versions it is submitted with.
+fn files_to_download(subnets: &SubnetArgs) -> Vec<PathBuf> {
+    let recovery_dir = Path::new("");
+    artifact_files(recovery_dir, subnets)
+        .into_iter()
+        .map(|(_, file)| file)
+        .chain([Layout::at(recovery_dir.to_path_buf()).submit_merge_registry_versions_file()])
+        .collect()
+}
+
+/// Downloads the artifacts of a merge and the registry versions it is submitted
+/// with from the recovery directory of the `merge` command on a node, over
+/// SSH, and checks that they can be read.
 pub fn download_artifacts(args: DownloadArtifactsArgs, logger: &Logger) -> Result<(), String> {
     let recovery_dir = args.dir.join(RECOVERY_DIRECTORY_NAME);
     let ssh_helper = SshHelper::new(
@@ -183,12 +234,11 @@ pub fn download_artifacts(args: DownloadArtifactsArgs, logger: &Logger) -> Resul
         false, // require_confirmation: run commands without asking first
         args.admin_key_file.clone(),
     );
-    // The files relative to the recovery directory.
-    let includes = artifact_files(Path::new(""), &args.subnets).map(|(_, file)| file);
+    let includes = files_to_download(&args.subnets);
     info!(
         logger,
-        "Downloading the artifacts of the merge of subnet {} into subnet {} from {} on node {} \
-         to {}",
+        "Downloading the artifacts and registry versions of the merge of subnet {} into subnet \
+         {} from {} on node {} to {}",
         args.subnets.source_subnet_id,
         args.subnets.destination_subnet_id,
         recovery_dir.display(),
@@ -214,14 +264,27 @@ pub fn download_artifacts(args: DownloadArtifactsArgs, logger: &Logger) -> Resul
             bytes.len()
         );
     }
+    let layout = Layout::at(args.target_dir.clone());
+    let registry_versions = layout
+        .read_submit_merge_registry_versions(args.subnets.source_subnet_id)
+        .map_err(|err| err.to_string())?;
+    info!(
+        logger,
+        "Downloaded the registry versions to {} (merged registry version {}, source deletion \
+         registry version {})",
+        layout.submit_merge_registry_versions_file().display(),
+        registry_versions.merged_registry_version,
+        registry_versions.source_deletion_registry_version,
+    );
     Ok(())
 }
 
 /// Uploads the artifacts of a merge to the subnet merging canister, then
 /// submits the merge and logs the merge that the canister records.
 ///
-/// All artifacts are read before any is uploaded, so that a missing or
-/// malformed one fails the command before it stages anything.
+/// All artifacts and the registry versions are read before any artifact is
+/// uploaded, so that a missing or malformed one fails the command before it
+/// stages anything.
 pub fn upload_artifacts_and_submit_merge(
     args: UploadArtifactAndSubmitMergeArgs,
     logger: &Logger,
@@ -233,13 +296,22 @@ pub fn upload_artifacts_and_submit_merge(
             Ok((artifact, file, bytes))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let SubmitMergeRegistryVersions {
+        merged_registry_version,
+        source_deletion_registry_version,
+    } = registry_versions(
+        &args.artifacts_dir,
+        args.subnets.source_subnet_id,
+        args.merged_registry_version,
+        args.source_deletion_registry_version,
+    )?;
     let canister = CanisterClient::new(&args.canister)?;
     let sender = canister.sender()?;
     let submit_args = SubmitMergeArgs {
         source_subnet_id: args.subnets.source_subnet_id.get().0,
         destination_subnet_id: args.subnets.destination_subnet_id.get().0,
-        merged_registry_version: args.merged_registry_version,
-        source_deletion_registry_version: args.source_deletion_registry_version,
+        merged_registry_version,
+        source_deletion_registry_version,
     };
 
     block_on(async {
@@ -261,8 +333,8 @@ pub fn upload_artifacts_and_submit_merge(
              deletion registry version {}) to the subnet merging canister {} as {sender}",
             args.subnets.source_subnet_id,
             args.subnets.destination_subnet_id,
-            args.merged_registry_version,
-            args.source_deletion_registry_version,
+            merged_registry_version,
+            source_deletion_registry_version,
             canister.canister_id,
         );
         canister

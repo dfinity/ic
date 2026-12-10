@@ -45,13 +45,14 @@ Runbook::
 5. Install the subnet merging canister on the System subnet other than the NNS
    subnet. Run the `download-artifacts` command of the tool in the test driver
    to download the artifacts of the merge (the CUPs `S` and `D` halted at and
-   the manifests of their states, as left by the tool on the node of `D`) over
-   SSH, and then its `upload-artifact-and-submit-merge` command, with the
-   registry versions at which `D` was recovered and `S` was deleted, to upload
-   them and submit the merge. Check that the downloaded artifacts are the ones
-   on the node of `D`, and that `get_merge` returns parts of the halting CUPs
-   the tool recorded and of a merged CUP at the height of the merged
-   checkpoint.
+   the manifests of their states) and the registry versions at which `D` was
+   recovered and `S` was deleted, as left by the tool on the node of `D`, over
+   SSH, and then its `upload-artifact-and-submit-merge` command to upload the
+   artifacts and submit the merge with these registry versions. Check that the
+   downloaded files are the ones on the node of `D`, and that `get_merge`
+   returns parts of the halting CUPs the tool recorded, of a merged CUP at the
+   height of the merged checkpoint, and the registry versions at which the
+   registry recovered `D` and deleted `S`.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
 deleting `S`, the recovery CUP of `D` is at the merged state it assembled
@@ -506,9 +507,9 @@ fn nns_registry_helper(env: &TestEnv) -> RegistryHelper {
 /// Step 5: install the subnet merging canister on the System subnet other than
 /// the NNS subnet, download the artifacts of the merge from `d_node`, upload
 /// them to the canister and submit the merge with the subnet merging tool run
-/// by the test driver, and check the downloaded artifacts against the ones on
+/// by the test driver, and check the downloaded files against the ones on
 /// `d_node`, and what `get_merge` returns against the halting CUPs the tool
-/// recorded on `d_node`.
+/// recorded on `d_node` and the registry.
 fn check_subnet_merging_canister(
     env: &TestEnv,
     runtime: &Runtime,
@@ -538,7 +539,8 @@ fn check_subnet_merging_canister(
     };
     // The last changes of the CUP contents of `D` and `S` in the registry are
     // the recovery of `D` from the merged state and the deletion of `S`, at
-    // the registry versions that the canister takes with the artifacts.
+    // the registry versions that the tool has to have recorded on the node and
+    // submitted the merge with.
     let merged_registry_version = cup_contents(d, latest_version.get()).version.get();
     let source_deletion_registry_version = cup_contents(s, latest_version.get()).version.get();
 
@@ -625,10 +627,6 @@ fn check_subnet_merging_canister(
             .args(&subnet_args)
             .arg("--artifacts-dir")
             .arg(&artifacts_dir)
-            .arg("--merged-registry-version")
-            .arg(merged_registry_version.to_string())
-            .arg("--source-deletion-registry-version")
-            .arg(source_deletion_registry_version.to_string())
             .arg("--url")
             .arg(node.get_public_url().as_str())
             .arg("--canister-id")
@@ -655,13 +653,14 @@ fn check_subnet_merging_canister(
         "The subnet merging canister recorded the merge: {merge:?}"
     );
 
-    // `download-artifacts` downloaded the artifacts as the tool left them on
-    // the node.
+    // `download-artifacts` downloaded the artifacts and the registry versions
+    // as the tool left them on the node.
     for file in [
         format!("halting_cup_{s}.pb"),
         format!("{s}.manifest"),
         format!("halting_cup_{d}.pb"),
         format!("{d}.manifest"),
+        "submit_merge_registry_versions.json".to_string(),
     ] {
         // Prints the bytes of the file as hex digits.
         let script = format!("sudo od -An -v -tx1 {NODE_DATA_DIR}/recovery/{file} | tr -d ' \\n'");
