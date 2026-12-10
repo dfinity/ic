@@ -309,8 +309,8 @@ pub fn routing_table_split_subnet_or_panic(
             routing_table_insert_subnet(routing_table, subnet_id, next_unallocated_canister_index)
                 .unwrap_or_else(|err| {
                     panic!(
-                        "Failed to insert a fresh range of subnet {subnet_id} into the routing \
-                        table: {err:?}"
+                        "Failed to add a new canister range for subnet {subnet_id} into the \
+                        routing table: {err:?}"
                     )
                 });
     }
