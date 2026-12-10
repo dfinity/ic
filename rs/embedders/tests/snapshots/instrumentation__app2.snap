@@ -1,6 +1,5 @@
 ---
 source: rs/embedders/tests/instrumentation.rs
-assertion_line: 65
 expression: out
 ---
 (module
@@ -9,16 +8,14 @@ expression: out
   (type (;2;) (func (param i32 i32) (result i32)))
   (type (;3;) (func (param i64 i64 i32) (result i64)))
   (type (;4;) (func (param i32)))
-  (type (;5;) (func (param i64 i64 i64)))
-  (type (;6;) (func (param i64 i64 i64 i32)))
-  (type (;7;) (func (param i32 i32 i32) (result i32 i32 i32)))
-  (type (;8;) (func (param i32 i32) (result i32 i32)))
+  (type (;5;) (func (param i64 i64 i64 i32)))
+  (type (;6;) (func (param i32 i32 i32) (result i32 i32 i32)))
+  (type (;7;) (func (param i32 i32) (result i32 i32)))
   (import "__" "out_of_instructions" (func (;0;) (type 1)))
   (import "__" "try_grow_wasm_memory" (func (;1;) (type 2) (param i32 i32) (result i32)))
   (import "__" "try_grow_stable_memory" (func (;2;) (type 3) (param i64 i64 i32) (result i64)))
   (import "__" "internal_trap" (func (;3;) (type 4) (param i32)))
-  (import "__" "stable_read_first_access" (func (;4;) (type 5) (param i64 i64 i64)))
-  (import "__" "check_heap_bulk_access" (func (;5;) (type 6) (param i64 i64 i64 i32)))
+  (import "__" "check_heap_bulk_access" (func (;4;) (type 5) (param i64 i64 i64 i32)))
   (memory (;0;) i64 0 8192000)
   (memory (;1;) 2000 2000)
   (global (;0;) (mut i64) i64.const 0)
@@ -34,7 +31,7 @@ expression: out
   (export "canister counter_dirty_pages" (global 1))
   (export "canister counter_accessed_pages" (global 2))
   (export "canister heap_page_budget" (global 3))
-  (func $compute (;6;) (type 0) (param $count i64) (result i64)
+  (func $compute (;5;) (type 0) (param $count i64) (result i64)
     (local $reg i64)
     global.get 0
     i64.const 16
@@ -120,7 +117,7 @@ expression: out
     global.set 0
     local.get $reg
   )
-  (func $tenfold (;7;) (type 0) (param i64) (result i64)
+  (func $tenfold (;6;) (type 0) (param i64) (result i64)
     global.get 0
     i64.const 4
     i64.sub
@@ -135,7 +132,7 @@ expression: out
     local.get 0
     i64.mul
   )
-  (func $inc (;8;) (type 0) (param i64) (result i64)
+  (func $inc (;7;) (type 0) (param i64) (result i64)
     global.get 0
     i64.const 4
     i64.sub
@@ -150,7 +147,7 @@ expression: out
     i64.const 1
     i64.add
   )
-  (func (;9;) (type 0) (param i64) (result i64)
+  (func (;8;) (type 0) (param i64) (result i64)
     (local i64)
     global.get 0
     local.get 0
@@ -172,10 +169,10 @@ expression: out
     end
     local.get 0
   )
-  (func (;10;) (type 7) (param i32 i32 i32) (result i32 i32 i32)
+  (func (;9;) (type 6) (param i32 i32 i32) (result i32 i32 i32)
     local.get 2
     i64.extend_i32_u
-    call 9
+    call 8
     drop
     local.get 2
     i64.extend_i32_u
@@ -195,16 +192,16 @@ expression: out
       local.get 2
       i64.extend_i32_u
       i32.const 1
-      call 5
+      call 4
     end
     local.get 0
     local.get 1
     local.get 2
   )
-  (func (;11;) (type 7) (param i32 i32 i32) (result i32 i32 i32)
+  (func (;10;) (type 6) (param i32 i32 i32) (result i32 i32 i32)
     local.get 2
     i64.extend_i32_u
-    call 9
+    call 8
     drop
     local.get 2
     i64.extend_i32_u
@@ -221,16 +218,16 @@ expression: out
       local.get 2
       i64.extend_i32_u
       i32.const 0
-      call 5
+      call 4
     end
     local.get 0
     local.get 1
     local.get 2
   )
-  (func (;12;) (type 7) (param i32 i32 i32) (result i32 i32 i32)
+  (func (;11;) (type 6) (param i32 i32 i32) (result i32 i32 i32)
     local.get 2
     i64.extend_i32_u
-    call 9
+    call 8
     drop
     local.get 2
     i64.extend_i32_u
@@ -247,13 +244,13 @@ expression: out
       local.get 2
       i64.extend_i32_u
       i32.const 0
-      call 5
+      call 4
     end
     local.get 0
     local.get 1
     local.get 2
   )
-  (func (;13;) (type 8) (param i32 i32) (result i32 i32)
+  (func (;12;) (type 7) (param i32 i32) (result i32 i32)
     (local i32 i32 i32 i32)
     local.get 0
     local.get 1
@@ -302,4 +299,3 @@ expression: out
     i32.sub
   )
 )
-
