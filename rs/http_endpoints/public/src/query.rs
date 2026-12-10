@@ -30,7 +30,7 @@ use ic_interfaces::{
 };
 use ic_interfaces_registry::RegistryClient;
 use ic_logger::{ReplicaLogger, error};
-use ic_nns_delegation_manager::{CanisterRangesCheck, CanisterRangesFilter, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesCheck, NNSDelegationReader};
 use ic_registry_client_helpers::crypto::root_of_trust::RegistryRootOfTrustProvider;
 use ic_types::{
     CanisterId, NodeId, PrincipalId, SubnetId,
@@ -315,7 +315,7 @@ pub(crate) async fn query(
         Version::V3 => {
             CanisterRangesCheck::CanisterInTree(CanisterId::unchecked_from_principal(id))
         }
-        Version::SubnetV3 => CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
+        Version::SubnetV3 => CanisterRangesCheck::NoCheck,
     };
     let query_execution_input = QueryExecutionInput {
         query: user_query.clone(),

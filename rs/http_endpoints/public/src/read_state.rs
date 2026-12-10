@@ -23,7 +23,7 @@ use ic_interfaces::time_source::{SysTimeSource, TimeSource};
 use ic_interfaces_registry::RegistryClient;
 use ic_interfaces_state_manager::{CertifiedStateSnapshot, StateReader};
 use ic_logger::ReplicaLogger;
-use ic_nns_delegation_manager::{CanisterRangesCheck, CanisterRangesFilter, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesCheck, NNSDelegationReader};
 use ic_registry_client_helpers::crypto::root_of_trust::RegistryRootOfTrustProvider;
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{ReplicatedState, canister_state::execution_state::CustomSectionType};
@@ -53,8 +53,9 @@ pub enum Target {
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Version {
-    /// Endpoint with the NNS delegation using the flat format of the canister ranges.
-    /// `/subnet/<subnet_id>/canister_ranges` path is allowed
+    /// Endpoint with the NNS delegation using the tree format of the canister ranges (for
+    /// `Target::Canister`) or with all canister ranges pruned out (for `Target::Subnet`).
+    /// Explicitly requesting `/subnet/<subnet_id>/canister_ranges` path is allowed
     V2,
     /// Endpoint with the NNS delegation using the tree format of the canister ranges (for
     /// `Target::Canister`) or with all canister ranges pruned out (for `Target::Subnet`).
@@ -292,15 +293,11 @@ pub(crate) async fn read_state(
             (Version::V2, Target::Canister) => {
                 CanisterRangesCheck::CanisterInFlat(effective_canister_id)
             }
-            (Version::V2, Target::Subnet) => {
-                CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat)
-            }
+            (Version::V2, Target::Subnet) => CanisterRangesCheck::NoCheck,
             (Version::V3, Target::Canister) => {
                 CanisterRangesCheck::CanisterInTree(effective_canister_id)
             }
-            (Version::V3, Target::Subnet) => {
-                CanisterRangesCheck::NoCheck(CanisterRangesFilter::None)
-            }
+            (Version::V3, Target::Subnet) => CanisterRangesCheck::NoCheck,
         };
         let delegation_from_nns = match verified_delegation_source
             .get_delegation(canister_ranges_check, certified_state_reader.get_state())

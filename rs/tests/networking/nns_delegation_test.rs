@@ -17,7 +17,7 @@ Runbook::
 Success::
 . NNS subnet doesn't attach any delegations to the responses.
 . Application subnets refresh delegations once in a while.
-. Responses to `api/v2/subnet/{subnet_id}/read_state` have valid delegations with canister ranges in the flat format.
+. Responses to `api/v2/subnet/{subnet_id}/read_state` have valid delegations without any canister ranges.
 . Responses to `api/v3/subnet/{subnet_id}/read_state` have valid delegations without any canister ranges.
 . Responses to `api/v2/canister/{canister_id}/read_state` have valid delegations with canister ranges in the flat format.
 . Responses to `api/v3/canister/{canister_id}/read_state` have valid delegations with canister ranges in the tree format.
@@ -273,7 +273,7 @@ async fn get_nns_delegation_timestamp(
     Some(leb128::read::unsigned(&mut std::io::Cursor::new(timestamp)).unwrap())
 }
 
-/// Responses to `api/v2/subnet/{subnet_id}/read_state` have valid delegations with canister ranges in the flat format.
+/// Responses to `api/v2/subnet/{subnet_id}/read_state` have valid delegations without any canister ranges.
 fn subnet_read_state_v2_returns_correct_delegation(env: TestEnv, subnet_type: SubnetType) {
     let (subnet, node) = get_subnet_and_node(&env, subnet_type);
 
@@ -290,11 +290,11 @@ fn subnet_read_state_v2_returns_correct_delegation(env: TestEnv, subnet_type: Su
         subnet.subnet_id,
         subnet_type,
         None,
-        CertificateDelegationFormat::Flat,
+        CertificateDelegationFormat::Pruned,
     );
 }
 
-/// Responses to `api/v3/subnet/{subnet_id}/read_state` have valid delegations with canister ranges in the flat format.
+/// Responses to `api/v3/subnet/{subnet_id}/read_state` have valid delegations without any canister ranges.
 fn subnet_read_state_v3_returns_correct_delegation(env: TestEnv, subnet_type: SubnetType) {
     let (subnet, node) = get_subnet_and_node(&env, subnet_type);
 

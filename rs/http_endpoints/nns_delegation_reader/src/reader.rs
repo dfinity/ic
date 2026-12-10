@@ -35,9 +35,7 @@ pub enum CanisterRangesFilter {
     None,
 }
 
-/// The canister ranges to serve a delegation with after the given check passed: the
-/// location which was checked, or the explicitly requested ranges for
-/// [`CanisterRangesCheck::NoCheck`].
+/// The canister ranges to serve a delegation with after the given check passed.
 impl From<CanisterRangesCheck> for CanisterRangesFilter {
     fn from(ranges_check: CanisterRangesCheck) -> Self {
         match ranges_check {
@@ -46,7 +44,7 @@ impl From<CanisterRangesCheck> for CanisterRangesFilter {
             CanisterRangesCheck::CanisterInTree(canister_id) => {
                 CanisterRangesFilter::Tree(canister_id)
             }
-            CanisterRangesCheck::NoCheck(canister_ranges_filter) => canister_ranges_filter,
+            CanisterRangesCheck::NoCheck => CanisterRangesFilter::None,
         }
     }
 }
@@ -741,13 +739,7 @@ mod tests {
         true,
         false
     )]
-    #[case::no_check_flat(CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat), false, true)]
-    #[case::no_check_tree(
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Tree(CanisterId::from(150))),
-        true,
-        false
-    )]
-    #[case::no_check_none(CanisterRangesCheck::NoCheck(CanisterRangesFilter::None), false, false)]
+    #[case::no_check(CanisterRangesCheck::NoCheck, false, false)]
     fn build_verified_serves_the_requested_ranges(
         #[case] canister_ranges_check: CanisterRangesCheck,
         #[case] expects_tree_ranges: bool,
@@ -820,18 +812,7 @@ mod tests {
         CanisterRangesCheck::CanisterInTree(CanisterId::from(150)),
         CertificateDelegationFormat::Tree
     )]
-    #[case::no_check_flat(
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat),
-        CertificateDelegationFormat::Flat
-    )]
-    #[case::no_check_tree(
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Tree(CanisterId::from(150))),
-        CertificateDelegationFormat::Tree
-    )]
-    #[case::no_check_none(
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
-        CertificateDelegationFormat::Pruned
-    )]
+    #[case::no_check(CanisterRangesCheck::NoCheck, CertificateDelegationFormat::Pruned)]
     fn snapshot_serves_the_verified_delegation_with_its_format(
         #[case] canister_ranges_check: CanisterRangesCheck,
         #[case] expected_format: CertificateDelegationFormat,
