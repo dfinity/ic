@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "7b131279457368bb3ba20f6ea15dd3f5ebb2bbc5a010d2d96ee809e3ceed4e1f",
+  "checksum": "23739c65259609679c05de7fcb51a6361b354bd294a75d3a0918f316a3eb0aa2",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -23879,7 +23879,7 @@
             "target": "p384"
           },
           {
-            "id": "p521 0.14.0",
+            "id": "p521 0.14.1",
             "target": "p521"
           },
           {
@@ -38181,7 +38181,7 @@
       ],
       "version": "0.14.0"
     },
-    "p521 0.14.0": {
+    "p521 0.14.1": {
       "common_attrs": {
         "crate_features": [
           "arithmetic",
@@ -38218,8 +38218,8 @@
       "package_url": "https://github.com/RustCrypto/elliptic-curves",
       "repository": {
         "Http": {
-          "sha256": "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449",
-          "url": "https://static.crates.io/crates/p521/0.14.0/download"
+          "sha256": "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08",
+          "url": "https://static.crates.io/crates/p521/0.14.1/download"
         }
       },
       "targets": [
@@ -38230,7 +38230,7 @@
           }
         }
       ],
-      "version": "0.14.0"
+      "version": "0.14.1"
     },
     "page_size 0.6.0": {
       "common_attrs": {
