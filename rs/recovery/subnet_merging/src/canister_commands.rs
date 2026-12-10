@@ -46,7 +46,7 @@ mod tests;
 
 /// The size of the chunks artifacts are uploaded in, below the size limit of
 /// ingress messages.
-const CHUNK_SIZE: usize = 1 << 20;
+const CHUNK_SIZE: usize = 1 << 20; // 1 MiB
 
 /// Where the subnet merging canister is, and what calls to it are signed with.
 #[derive(Clone, Debug, Args)]
