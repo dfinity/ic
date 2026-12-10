@@ -975,8 +975,7 @@ impl SchedulerImpl {
     /// destination canister has room for them.
     ///
     /// Requests to the management canister are moved into the subnet input queues,
-    /// to be executed in the next iteration. Responses to the subnet take the slow
-    /// path through message routing.
+    /// to be executed in the next iteration.
     pub fn induct_messages_on_same_subnet(&self, state: &mut ReplicatedState) {
         // Compute subnet available memory *before* taking out the canisters.
         let mut subnet_available_guaranteed_response_memory = self
@@ -1026,14 +1025,11 @@ impl SchedulerImpl {
             inducted_messages_to_self +=
                 messages_before_induction.saturating_sub(messages_after_induction);
 
-            let messages_before_induction = source_canister
-                .system_state
-                .queues()
-                .output_queues_message_count();
             source_canister
                 .system_state
                 .output_queues_for_each(|canister_id, msg| {
                     if canister_id.get_ref() == own_subnet_id.get_ref() {
+                        // The management canister makes no calls, so it is only sent requests.
                         let RequestOrResponse::Request(request) = msg else {
                             return Err(());
                         };
@@ -1062,7 +1058,7 @@ impl SchedulerImpl {
                                 own_subnet_type,
                                 InputQueueType::LocalSubnet,
                             )
-                            .map(|_| ())
+                            .map(|_| inducted_messages_to_others += 1)
                             .map_err(|(err, msg)| {
                                 error!(
                                     self.log,
@@ -1074,15 +1070,8 @@ impl SchedulerImpl {
                         None => Err(()),
                     }
                 });
-            let messages_after_induction = source_canister
-                .system_state
-                .queues()
-                .output_queues_message_count();
-            inducted_messages_to_others +=
-                messages_before_induction.saturating_sub(messages_after_induction);
             state.put_canister_state(source_canister_arc);
         }
-        inducted_messages_to_others -= inducted_messages_to_subnet;
 
         self.metrics
             .inducted_messages
