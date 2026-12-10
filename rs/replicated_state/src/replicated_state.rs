@@ -1131,6 +1131,31 @@ impl ReplicatedState {
         }
     }
 
+    /// Pushes a request from a local canister to the management canister into
+    /// the subnet input queues.
+    ///
+    /// Unlike `push_input()`, does not look the sender up in the canister
+    /// states, so the sender may be taken out of them.
+    pub fn push_local_subnet_request(
+        &mut self,
+        mut request: Arc<Request>,
+        subnet_available_guaranteed_response_memory: &mut i64,
+    ) -> Result<(), (StateError, RequestOrResponse)> {
+        debug_assert_eq!(
+            request.receiver.get_ref(),
+            self.metadata.own_subnet_id.get_ref()
+        );
+        Request::cache_effective_canister_id(&mut request);
+        push_input(
+            &mut self.subnet_queues,
+            RequestOrResponse::Request(request),
+            subnet_available_guaranteed_response_memory,
+            self.metadata.own_subnet_type,
+            InputQueueType::LocalSubnet,
+        )
+        .map(|_| ())
+    }
+
     /// Pushes an ingress message into the induction pool (canister or subnet
     /// ingress queue).
     pub fn push_ingress(&mut self, msg: Ingress) -> Result<(), IngressInductionError> {

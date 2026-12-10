@@ -4,6 +4,7 @@ use super::super::test_utilities::{SchedulerTestBuilder, ingress, on_response, o
 use super::super::*;
 use super::zero_instruction_overhead_config;
 use ic_config::subnet_config::SchedulerConfig;
+use ic_management_canister_types_private::{EmptyBlob, Method, Payload as _};
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::testing::OutputRequestBuilder;
 use ic_types::messages::MAX_RESPONSE_COUNT_BYTES;
@@ -83,6 +84,49 @@ fn induct_messages_on_same_subnet_handles_foreign_subnet() {
         1
     );
     assert_eq!(test.state().metadata.subnet_metrics.num_canisters, 1);
+}
+
+/// `induct_messages_on_same_subnet()` moves a request to the management canister
+/// of the own subnet into the subnet input queues, where the next drain picks it
+/// up in the same round.
+#[test]
+fn induct_messages_on_same_subnet_moves_management_calls() {
+    let mut test = SchedulerTestBuilder::new().build();
+
+    let caller = test.create_canister();
+    let request = OutputRequestBuilder::default()
+        .sender(caller)
+        .receiver(CanisterId::from(test.state().metadata.own_subnet_id))
+        .method_name(Method::RawRand)
+        .method_payload(EmptyBlob.encode())
+        .build();
+    test.canister_state_mut(caller)
+        .push_output_request(request, UNIX_EPOCH)
+        .unwrap();
+
+    test.induct_messages_on_same_subnet();
+    assert!(!test.canister_state(caller).has_output());
+    assert_eq!(test.state().subnet_queues().input_queues_message_count(), 1);
+    assert_eq!(
+        test.scheduler()
+            .metrics
+            .inducted_messages
+            .with_label_values(&["subnet"])
+            .get(),
+        1
+    );
+
+    // Draining the subnet queues postpones the `raw_rand` request.
+    let state = test.drain_subnet_messages();
+    assert_eq!(state.subnet_queues().input_queues_message_count(), 0);
+    assert_eq!(
+        state
+            .metadata
+            .subnet_call_context_manager
+            .raw_rand_contexts
+            .len(),
+        1
+    );
 }
 
 /// Creates state with one canister. The canister has a message for itself.

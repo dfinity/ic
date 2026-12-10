@@ -3192,7 +3192,8 @@ impl StateMachine {
     }
 
     /// Checks whether the state machine has any in-flight messages (paused, in
-    /// ingress queues, canister queues, streams or refund pool).
+    /// ingress queues, canister queues, streams or refund pool) or postponed
+    /// `raw_rand` requests.
     pub fn has_inflight_messages(&self) -> bool {
         let state = self.state_manager.get_latest_state().take();
         state.canisters_iter().any(|canister| {
@@ -3202,7 +3203,13 @@ impl StateMachine {
                 || canister.next_execution() != NextExecution::None
         }) || state.subnet_queues().has_input()
             || state.subnet_queues().has_output()
-            // Should also look at the `SubnetCallContextManager`, but that's likely overkill.
+            || !state
+                .metadata
+                .subnet_call_context_manager
+                .raw_rand_contexts
+                .is_empty()
+            // Should also look at the rest of the `SubnetCallContextManager`, but that's
+            // likely overkill.
             || !state.refunds().is_empty()
             || state
                 .streams()

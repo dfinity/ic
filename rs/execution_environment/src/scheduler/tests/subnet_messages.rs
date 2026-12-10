@@ -246,6 +246,91 @@ fn scheduler_executes_postponed_raw_rand_requests() {
     );
 }
 
+/// A `raw_rand` request drained from the subnet queues is answered at the start
+/// of the next round.
+#[test]
+fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
+    let canister_id = canister_test_id(2);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        EmptyBlob.encode(),
+        Cycles::new(0),
+        canister_id,
+        InputQueueType::LocalSubnet,
+    );
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    let raw_rand_contexts = &test
+        .state()
+        .metadata
+        .subnet_call_context_manager
+        .raw_rand_contexts;
+    assert_eq!(raw_rand_contexts.len(), 1);
+    assert_eq!(raw_rand_contexts[0].execution_round_id, test.last_round());
+    assert!(!test.state().subnet_queues().has_output());
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .raw_rand_contexts
+            .is_empty()
+    );
+    assert!(test.state().subnet_queues().has_output());
+}
+
+/// Postponed `raw_rand` requests are answered in a round that is skipped because
+/// the heap delta limit is reached.
+#[test]
+fn scheduler_answers_postponed_raw_rand_requests_in_skipped_rounds() {
+    let canister_id = canister_test_id(2);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .with_scheduler_config(SchedulerConfig {
+            subnet_heap_delta_capacity: NumBytes::from(10),
+            ..SchedulerConfig::application_subnet()
+        })
+        .build();
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        EmptyBlob.encode(),
+        Cycles::new(0),
+        canister_id,
+        InputQueueType::LocalSubnet,
+    );
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .raw_rand_contexts
+            .len(),
+        1
+    );
+
+    test.state_mut().metadata.heap_delta_estimate = NumBytes::from(100);
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.scheduler()
+            .metrics
+            .round_skipped_due_to_current_heap_delta_above_limit
+            .get(),
+        1
+    );
+    assert!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .raw_rand_contexts
+            .is_empty()
+    );
+    assert!(test.state().subnet_queues().has_output());
+}
+
 /// `drain_subnet_queues` skips the input queues with subnet calls that count
 /// toward the round limit, after the instruction limit was reached.
 #[test]
