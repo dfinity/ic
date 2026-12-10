@@ -50,7 +50,7 @@ struct VersionedEncoding<T> {
     version_range: RangeInclusive<CertificationVersion>,
     name: &'static str,
     // Closure that invokes `CborProxyEncoder::proxy_encode()`. See above for why.
-    encode: fn((&T, CertificationVersion)) -> Result<Vec<u8>, serde_cbor::Error>,
+    encode: fn((&T, CertificationVersion)) -> Result<Vec<u8>, serde_cbor_2::Error>,
     // Closure that invokes `CborProxyDecoder::proxy_decode()`. See above for why.
     decode: fn(&[u8]) -> Result<T, ProxyDecodeError>,
 }
@@ -60,7 +60,7 @@ impl<T> VersionedEncoding<T> {
     fn new(
         version_range: RangeInclusive<CertificationVersion>,
         name: &'static str,
-        encode: fn((&T, CertificationVersion)) -> Result<Vec<u8>, serde_cbor::Error>,
+        encode: fn((&T, CertificationVersion)) -> Result<Vec<u8>, serde_cbor_2::Error>,
         decode: fn(&[u8]) -> Result<T, ProxyDecodeError>,
     ) -> VersionedEncoding<T> {
         Self {

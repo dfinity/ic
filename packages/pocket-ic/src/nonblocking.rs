@@ -1676,7 +1676,7 @@ impl PocketIc {
         };
 
         let mut serialized_bytes = Vec::new();
-        let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+        let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
         serializer.self_describe().unwrap();
         envelope.serialize(&mut serializer).unwrap();
 
@@ -1690,14 +1690,14 @@ impl PocketIc {
             .await
             .unwrap();
         let read_state_response: ReadStateResponse =
-            serde_cbor::from_slice(&resp.bytes().await.unwrap()).ok()?;
-        let cert: Certificate = serde_cbor::from_slice(&read_state_response.certificate).unwrap();
+            serde_cbor_2::from_slice(&resp.bytes().await.unwrap()).ok()?;
+        let cert: Certificate = serde_cbor_2::from_slice(&read_state_response.certificate).unwrap();
 
         let metrics = match cert.tree.lookup_path(path) {
             LookupResult::Found(value) => Some(value),
             _ => None,
         }?;
-        serde_cbor::from_slice(metrics).unwrap()
+        serde_cbor_2::from_slice(metrics).unwrap()
     }
 
     /// This (asynchronous) drop function must be called to drop the PocketIc instance.

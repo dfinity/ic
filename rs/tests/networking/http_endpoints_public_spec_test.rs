@@ -67,7 +67,7 @@ use ic_utils::interfaces::ManagementCanister;
 use ic_utils::interfaces::management_canister::builders::CanisterInstallMode;
 use maplit::btreemap;
 use reqwest::{Response, StatusCode};
-use serde_cbor::Value;
+use serde_cbor_2::Value;
 use slog::{Logger, info};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -313,7 +313,7 @@ fn malformed_http_request(env: TestEnv) {
                         btreemap! {Value::Text("content".to_string()) => Value::Map(content) },
                     )
                 };
-                let bytes = serde_cbor::to_vec(&envelope(valid_content.clone())).unwrap();
+                let bytes = serde_cbor_2::to_vec(&envelope(valid_content.clone())).unwrap();
                 let client = reqwest::Client::builder()
                     .danger_accept_invalid_certs(true)
                     .build()
@@ -336,7 +336,7 @@ fn malformed_http_request(env: TestEnv) {
                             .danger_accept_invalid_certs(true)
                             .build()
                             .unwrap();
-                        let bytes = serde_cbor::to_vec(&envelope(content)).unwrap();
+                        let bytes = serde_cbor_2::to_vec(&envelope(content)).unwrap();
                         let resp = client
                             .post(url)
                             .header("Content-Type", "application/cbor")

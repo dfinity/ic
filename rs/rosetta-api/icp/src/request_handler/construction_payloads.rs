@@ -120,7 +120,7 @@ pub(crate) fn validate_request_ingress_expiry_pairs(
 /// Validate the size of a canister update, including all of its
 /// variable-length fields, before it is cloned for every ingress expiry.
 pub(crate) fn validate_update_size(update: &HttpCanisterUpdate) -> Result<(), ApiError> {
-    let update_len = serde_cbor::to_vec(update)
+    let update_len = serde_cbor_2::to_vec(update)
         .map_err(|err| {
             ApiError::internal_error(format!("Serialization of the update failed: {err:?}"))
         })?

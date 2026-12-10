@@ -2286,8 +2286,8 @@ fn prune_witness_exceed_recursion_depth() {
     for depth in [MAX_HASH_TREE_DEPTH + 1, MAX_HASH_TREE_DEPTH + 10] {
         let witness = witness_of_depth(depth);
         assert_matches!(
-            serde_cbor::from_slice::<Witness>(
-                serde_cbor::to_vec(&witness)
+            serde_cbor_2::from_slice::<Witness>(
+                serde_cbor_2::to_vec(&witness)
                     .expect("failed to serialize witness")
                     .as_slice()
             ),

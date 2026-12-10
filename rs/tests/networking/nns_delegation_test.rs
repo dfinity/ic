@@ -259,7 +259,7 @@ async fn get_nns_delegation_timestamp(
         .expect("The node is up and running and should respond to the request")
         .delegation?;
 
-    let parsed_delegation: Certificate = serde_cbor::from_slice(&delegation.certificate)
+    let parsed_delegation: Certificate = serde_cbor_2::from_slice(&delegation.certificate)
         .expect("Should return a certificate which can be deserialized");
     let tree = LabeledTree::try_from(parsed_delegation.tree)
         .expect("Should return a state tree which can be parsed");
@@ -282,7 +282,7 @@ fn subnet_read_state_v2_returns_correct_delegation(env: TestEnv, subnet_type: Su
         format!("api/v2/subnet/{}/read_state", subnet.subnet_id),
         sign_envelope(&read_state_content()),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -303,7 +303,7 @@ fn subnet_read_state_v3_returns_correct_delegation(env: TestEnv, subnet_type: Su
         format!("api/v3/subnet/{}/read_state", subnet.subnet_id),
         sign_envelope(&read_state_content()),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -325,7 +325,7 @@ fn canister_read_state_v2_returns_correct_delegation(env: TestEnv, subnet_type: 
         format!("api/v2/canister/{canister_id}/read_state"),
         sign_envelope(&read_state_content()),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -347,7 +347,7 @@ fn canister_read_state_v3_returns_correct_delegation(env: TestEnv, subnet_type: 
         format!("api/v3/canister/{canister_id}/read_state"),
         sign_envelope(&read_state_content()),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -370,7 +370,7 @@ fn canister_read_state_v3_management_canister_returns_correct_delegation(
         format!("api/v3/canister/{}/read_state", CanisterId::ic_00()),
         sign_envelope(&read_state_content()),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -399,7 +399,7 @@ fn call_v3_returns_correct_delegation(env: TestEnv, subnet_type: SubnetType) {
         format!("api/v3/canister/{canister_id}/call"),
         sign_envelope(&call_content(canister_id)),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -421,7 +421,7 @@ fn call_v4_returns_correct_delegation(env: TestEnv, subnet_type: SubnetType) {
         format!("api/v4/canister/{canister_id}/call"),
         sign_envelope(&call_content(canister_id)),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -461,7 +461,7 @@ fn call_v4_management_canister_returns_correct_delegation(env: TestEnv, subnet_t
         format!("api/v4/canister/{canister_id}/call"),
         sign_envelope(&call_content),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.certificate).unwrap();
 
     validate_delegation(
         &env,
@@ -492,7 +492,7 @@ fn query_v2_passes_correct_delegation_to_canister(env: TestEnv, subnet_type: Sub
         format!("api/v2/canister/{canister_id}/query"),
         sign_envelope(&query_content(canister_id, arg)),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.reply.arg).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.reply.arg).unwrap();
 
     validate_delegation(
         &env,
@@ -516,7 +516,7 @@ fn query_v3_passes_correct_delegation_to_canister(env: TestEnv, subnet_type: Sub
         format!("api/v3/canister/{canister_id}/query"),
         sign_envelope(&query_content(canister_id, arg)),
     ));
-    let certificate: Certificate = serde_cbor::from_slice(&response.reply.arg).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&response.reply.arg).unwrap();
 
     validate_delegation(
         &env,
@@ -582,7 +582,7 @@ fn sign_envelope(content: &EnvelopeContent) -> Vec<u8> {
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 
@@ -625,7 +625,7 @@ fn validate_delegation(
     )
     .expect("Should receive a valid delegation certificate: {err:?}");
 
-    let parsed_delegation: Certificate = serde_cbor::from_slice(&delegation.certificate)
+    let parsed_delegation: Certificate = serde_cbor_2::from_slice(&delegation.certificate)
         .expect("Should return a certificate which can be deserialized");
     let tree = LabeledTree::try_from(parsed_delegation.tree)
         .expect("Should return a state tree which can be parsed");
@@ -747,7 +747,7 @@ where
         ));
     }
 
-    serde_cbor::from_slice(&response)
+    serde_cbor_2::from_slice(&response)
         .map_err(|err| format!("Failed to deserialize response: {err:?}. Response: {response:?}",))
 }
 

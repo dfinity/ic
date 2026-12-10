@@ -908,7 +908,7 @@ semver = { version = "1.0.9", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
-serde_cbor = "0.11.2"
+serde_cbor_2 = "0.13.0"
 serde_json = { version = "^1.0.157" }
 serde_regex = "1.1.0"
 serde_with = "3.21.0"

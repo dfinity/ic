@@ -28,7 +28,7 @@ use ic_validator::{
     CanisterIdSet, HttpRequestVerifier, HttpRequestVerifierImpl, RequestValidationError,
 };
 use serde::{Deserialize, Serialize};
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::sync::Arc;
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::timeout;
@@ -105,7 +105,7 @@ pub fn cors_layer() -> CorsLayer {
 
 /// Convert an object into CBOR binary.
 pub(crate) fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
-    let mut ser = serde_cbor::Serializer::new(Vec::new());
+    let mut ser = serde_cbor_2::Serializer::new(Vec::new());
     ser.self_describe().expect("Could not write magic tag.");
     r.serialize(&mut ser).expect("Serialization failed.");
     ser.into_inner()
@@ -123,7 +123,7 @@ where
         // Use a small initial capacity of 128 bytes like serde_json::to_vec
         // https://docs.rs/serde_json/1.0.82/src/serde_json/ser.rs.html#2189
         let buf = Vec::with_capacity(128);
-        let mut ser = serde_cbor::Serializer::new(buf);
+        let mut ser = serde_cbor_2::Serializer::new(buf);
         ser.self_describe().expect("Could not write magic tag.");
         match &self.0.serialize(&mut ser) {
             Ok(()) => (
@@ -170,7 +170,7 @@ where
             let bytes = Bytes::from_request(req, state)
                 .await
                 .map_err(|e| (e.status(), e.body_text()))?;
-            match serde_cbor::from_slice(&bytes) {
+            match serde_cbor_2::from_slice(&bytes) {
                 Ok(value) => Ok(Cbor(value)),
                 Err(err) => Err((
                     StatusCode::BAD_REQUEST,
@@ -331,7 +331,7 @@ pub(crate) mod test {
     use maplit::btreemap;
     use pretty_assertions::assert_eq;
     use serde::Serialize;
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     #[test]
     fn test_cbor_response() {
@@ -354,7 +354,7 @@ pub(crate) mod test {
     where
         for<'de> T: Serialize,
     {
-        assert_eq!(serde_cbor::value::to_value(obj).unwrap(), val)
+        assert_eq!(serde_cbor_2::value::to_value(obj).unwrap(), val)
     }
 
     pub(crate) fn text(text: &'static str) -> Value {

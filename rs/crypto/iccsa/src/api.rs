@@ -97,7 +97,7 @@ fn parse_signature_bytes(sig: &SignatureBytes) -> CryptoResult<Signature> {
         });
     }
 
-    serde_cbor::from_slice::<Signature>(&sig.0).map_err(|err| CryptoError::MalformedSignature {
+    serde_cbor_2::from_slice::<Signature>(&sig.0).map_err(|err| CryptoError::MalformedSignature {
         algorithm: AlgorithmId::IcCanisterSignature,
         sig_bytes: sig.0.clone(),
         internal_error: format!("failed to parse signature CBOR: {err}"),

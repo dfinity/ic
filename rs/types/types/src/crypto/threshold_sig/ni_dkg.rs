@@ -354,7 +354,7 @@ impl From<&NiDkgTranscript> for InitialNiDkgTranscriptRecord {
                 .map(|node| node.get().into_vec())
                 .collect(),
             registry_version: transcript.registry_version.get(),
-            internal_csp_transcript: serde_cbor::to_vec(&transcript.internal_csp_transcript)
+            internal_csp_transcript: serde_cbor_2::to_vec(&transcript.internal_csp_transcript)
                 .expect("failed to serialize CSP NI-DKG transcript to CBOR"),
         }
     }

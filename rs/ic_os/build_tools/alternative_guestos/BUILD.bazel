@@ -16,7 +16,7 @@ rust_binary(
         "@crate_index//:clap",
         "@crate_index//:ic-agent",
         "@crate_index//:ic-certification",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:serde_json",
         "@crate_index//:tokio",
     ],

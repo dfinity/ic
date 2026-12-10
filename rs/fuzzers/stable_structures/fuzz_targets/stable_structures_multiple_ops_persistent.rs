@@ -87,7 +87,7 @@ fuzz_target!(|ops: Vec<StableStructOperation>| {
         // operations dump
         OPS.with(|store| {
             let buffer =
-                serde_cbor::ser::to_vec::<Vec<StableStructOperation>>(store.borrow().as_ref())
+                serde_cbor_2::ser::to_vec::<Vec<StableStructOperation>>(store.borrow().as_ref())
                     .unwrap();
             let file_name = format!("ops_{}.txt", timestamp_nanos);
             DIR.with(|dir| {

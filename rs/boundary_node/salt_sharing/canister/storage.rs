@@ -5,7 +5,7 @@ use ic_stable_structures::{
     storable::Bound,
 };
 use serde::{Deserialize, Serialize};
-use serde_cbor::{from_slice, to_vec};
+use serde_cbor_2::{from_slice, to_vec};
 use std::{borrow::Cow, cell::RefCell, collections::HashSet};
 
 pub type Timestamp = u64;
@@ -129,5 +129,22 @@ mod tests {
             BTreeMap0_6::init(mm.get(MemoryId0_6::new(0)));
         let stored = salt.get(&()).unwrap().0;
         assert_eq!((stored.salt, stored.salt_id), (vec![4, 5, 6], 8));
+    }
+
+    // The salt in stable memory keeps its CBOR encoding.
+    #[test]
+    fn storable_salt_keeps_its_encoding() {
+        let salt = StorableSalt {
+            salt: vec![1, 2, 255],
+            salt_id: 1_700_000_000_000_000_000,
+        };
+        let encoded = salt.to_bytes();
+        let hex: String = encoded.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            hex,
+            "a26473616c7483010218ff6773616c745f69641b17979cfe362a0000"
+        );
+        let decoded = StorableSalt::from_bytes(encoded);
+        assert_eq!((decoded.salt, decoded.salt_id), (salt.salt, salt.salt_id));
     }
 }

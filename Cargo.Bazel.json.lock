@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "99a6302b610ad0c04f3177e631580bd89c610b50edd471dd1c5c96d09d5dc5a0",
+  "checksum": "7b131279457368bb3ba20f6ea15dd3f5ebb2bbc5a010d2d96ee809e3ceed4e1f",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -17095,8 +17095,8 @@
             "target": "serde_bytes"
           },
           {
-            "id": "serde_cbor 0.11.2",
-            "target": "serde_cbor"
+            "id": "serde_cbor_2 0.13.0",
+            "target": "serde_cbor_2"
           },
           {
             "id": "serde_json 1.0.157",
@@ -49260,6 +49260,49 @@
       ],
       "version": "0.11.2"
     },
+    "serde_cbor_2 0.13.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "half 2.7.1",
+            "target": "half"
+          },
+          {
+            "id": "serde 1.0.230",
+            "target": "serde"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "serde_cbor_2",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "serde_cbor_2",
+      "package_url": "https://github.com/kanidm/cbor",
+      "repository": {
+        "Http": {
+          "sha256": "34aec2709de9078e077090abd848e967abab63c9fb3fdb5d4799ad359d8d482c",
+          "url": "https://static.crates.io/crates/serde_cbor_2/0.13.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "serde_cbor_2",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.13.0"
+    },
     "serde_core 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -65488,7 +65531,7 @@
     "serde-bytes-repr 0.3.0",
     "serde-saphyr 3.0.0",
     "serde_bytes 0.11.19",
-    "serde_cbor 0.11.2",
+    "serde_cbor_2 0.13.0",
     "serde_json 1.0.157",
     "serde_regex 1.2.0",
     "serde_with 3.25.0",

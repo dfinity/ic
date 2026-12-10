@@ -702,7 +702,7 @@ dependencies = [
  "ic-certification 3.2.0",
  "ic-nns-constants",
  "ic-nns-governance-api",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -719,7 +719,7 @@ dependencies = [
  "ic-nns-governance-api",
  "ic-nns-governance-conversions",
  "ic-protobuf",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "tokio",
 ]
@@ -2886,7 +2886,7 @@ dependencies = [
  "ic_consensus_threshold_sig_system_test_utils",
  "registry-canister",
  "reqwest",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "tokio",
  "url",
@@ -3619,7 +3619,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -4811,7 +4811,7 @@ dependencies = [
  "registry-canister",
  "reqwest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "tokio",
  "tokio-util",
@@ -4920,7 +4920,7 @@ dependencies = [
  "icrc-ledger-types",
  "leb128",
  "on_wire",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -6519,7 +6519,7 @@ dependencies = [
  "prost",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "tempfile",
@@ -6708,7 +6708,7 @@ dependencies = [
  "rustls",
  "salt-sharing-api",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "sha3 0.10.9",
  "simple_moving_average",
@@ -6744,7 +6744,7 @@ dependencies = [
  "ic-types",
  "reqwest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "tokio",
  "wat",
@@ -7027,7 +7027,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "rustls",
- "serde_cbor",
+ "serde_cbor_2",
  "tokio",
  "tokio-test",
  "tower",
@@ -7201,7 +7201,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "tempfile",
@@ -7365,7 +7365,7 @@ dependencies = [
  "rand 0.10.4",
  "rstest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "tree-deserializer",
 ]
 
@@ -7394,7 +7394,7 @@ dependencies = [
  "leb128",
  "rand 0.10.4",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -7740,7 +7740,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "rayon",
  "rstest",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "slog-async",
  "slog-envlogger",
@@ -8155,7 +8155,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "simple_asn1",
 ]
 
@@ -8187,7 +8187,7 @@ dependencies = [
  "ic-ed25519 0.7.0",
  "ic-secp256r1",
  "ic-types",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -8257,7 +8257,7 @@ dependencies = [
  "proptest",
  "proptest-derive",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "wycheproof",
  "zeroize",
@@ -8378,7 +8378,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "slog-async",
  "strum 0.28.0",
@@ -8435,7 +8435,7 @@ dependencies = [
  "ic-crypto-internal-test-vectors",
  "ic-protobuf",
  "ic-types",
- "serde_cbor",
+ "serde_cbor_2",
  "tempfile",
  "tokio",
 ]
@@ -8479,7 +8479,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "zeroize",
 ]
 
@@ -8526,7 +8526,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum_macros 0.28.0",
  "subtle",
  "zeroize",
@@ -8559,7 +8559,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "subtle",
@@ -8597,7 +8597,7 @@ dependencies = [
  "rand 0.10.4",
  "rcgen 0.14.10",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "time",
  "x509-parser",
  "zeroize",
@@ -8611,7 +8611,7 @@ dependencies = [
  "ic-protobuf",
  "phantom_newtype",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "thiserror 2.0.21",
@@ -8687,7 +8687,7 @@ version = "0.9.0"
 dependencies = [
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "zeroize",
 ]
 
@@ -8922,7 +8922,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -9042,7 +9042,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "test-strategy",
  "thiserror 2.0.21",
 ]
@@ -9496,7 +9496,7 @@ dependencies = [
  "scoped_threadpool",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "strum 0.28.0",
  "tempfile",
@@ -9740,7 +9740,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "tempfile",
  "tokio",
  "tokio-io-timeout",
@@ -9761,7 +9761,7 @@ dependencies = [
  "ic-http-endpoints-public",
  "ic-types",
  "reqwest",
- "serde_cbor",
+ "serde_cbor_2",
  "tokio",
  "url",
 ]
@@ -10165,7 +10165,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "strum 0.28.0",
  "strum_macros 0.28.0",
@@ -10980,7 +10980,7 @@ dependencies = [
  "num-traits",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
 ]
@@ -11139,7 +11139,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
  "tempfile",
@@ -11178,7 +11178,7 @@ dependencies = [
  "pretty_assertions",
  "registry-canister",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "sns-treasury-manager",
  "tempfile",
  "thiserror 2.0.21",
@@ -11694,7 +11694,7 @@ dependencies = [
  "lazy_static",
  "pocket-ic",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "tempfile",
  "tokio",
 ]
@@ -11832,7 +11832,7 @@ dependencies = [
  "rcgen 0.14.10",
  "rstest",
  "rustls",
- "serde_cbor",
+ "serde_cbor_2",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -11856,7 +11856,7 @@ dependencies = [
  "ic-types",
  "rstest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "tokio",
 ]
 
@@ -12263,7 +12263,7 @@ dependencies = [
  "rewards-calculation",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "tempfile",
  "time",
@@ -12709,7 +12709,7 @@ dependencies = [
  "ic-crypto-tree-hash",
  "ic-types",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "tree-deserializer",
 ]
 
@@ -12750,7 +12750,7 @@ dependencies = [
  "prost",
  "reqwest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "slog",
  "slog-async",
@@ -12878,7 +12878,7 @@ dependencies = [
  "ic-registry-routing-table",
  "ic-registry-subnet-features",
  "ic-types",
- "serde_cbor",
+ "serde_cbor_2",
  "thiserror 2.0.21",
 ]
 
@@ -13437,7 +13437,7 @@ dependencies = [
  "rayon",
  "scoped_threadpool",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "static_assertions",
  "strum 0.28.0",
  "strum_macros 0.28.0",
@@ -13537,7 +13537,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "strum 0.28.0",
  "strum_macros 0.28.0",
@@ -13656,7 +13656,7 @@ dependencies = [
  "ic_principal",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "sha2 0.11.3",
 ]
 
@@ -14401,7 +14401,7 @@ dependencies = [
  "rand 0.10.4",
  "rcgen 0.14.10",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "slog-term",
  "tempfile",
@@ -14661,7 +14661,7 @@ dependencies = [
  "ic-state-tool",
  "ic-test-utilities-tmpdir",
  "ic-types",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "url",
 ]
@@ -14776,7 +14776,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "serde_regex",
  "setupos-image-config",
@@ -14890,7 +14890,7 @@ dependencies = [
  "nix 0.32.0",
  "rusty-fork",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "socket2",
  "tempfile",
  "wasmprinter",
@@ -15093,7 +15093,7 @@ dependencies = [
  "ic-protobuf",
  "prost",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
 ]
 
@@ -15147,7 +15147,7 @@ dependencies = [
  "ic-types-cycles",
  "ic-types-test-utils",
  "rand 0.10.4",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -15363,7 +15363,7 @@ dependencies = [
  "rstest",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "serde_with",
  "strum 0.28.0",
@@ -15381,7 +15381,7 @@ dependencies = [
  "ic-protobuf",
  "ic-utils-thousands",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "strum 0.28.0",
  "strum_macros 0.28.0",
 ]
@@ -15516,7 +15516,7 @@ dependencies = [
  "mockall",
  "rand 0.10.4",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "simple_asn1",
  "thiserror 2.0.21",
@@ -15991,7 +15991,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "registry-canister",
  "reqwest",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "slog",
  "ssh2",
@@ -16071,7 +16071,7 @@ dependencies = [
  "rsa",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "simple_asn1",
  "slog",
@@ -16209,7 +16209,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "strum_macros 0.28.0",
  "tempfile",
 ]
@@ -17115,7 +17115,7 @@ dependencies = [
  "ic-cdk",
  "ic-certified-map",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "sha2 0.11.3",
 ]
 
@@ -17245,7 +17245,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
 ]
 
 [[package]]
@@ -18192,7 +18192,7 @@ dependencies = [
  "ic_consensus_system_test_utils",
  "regex",
  "reqwest",
- "serde_cbor",
+ "serde_cbor_2",
  "slog",
  "tempfile",
 ]
@@ -18319,7 +18319,7 @@ dependencies = [
  "rejoin-test-lib",
  "reqwest",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "slog",
  "time",
@@ -19129,7 +19129,7 @@ dependencies = [
  "rstest",
  "rustls",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "sev",
  "sev_guest",
@@ -19765,7 +19765,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_bytes",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "sha2 0.11.3",
  "slog",
@@ -19874,7 +19874,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "slog",
  "strum 0.28.0",
@@ -20866,7 +20866,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "rate-limits-api",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "strum 0.28.0",
  "thiserror 2.0.21",
@@ -21499,7 +21499,7 @@ dependencies = [
  "reqwest",
  "rosetta-core",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "slog",
  "tokio",
@@ -21923,7 +21923,7 @@ dependencies = [
  "prometheus",
  "salt-sharing-api",
  "serde",
- "serde_cbor",
+ "serde_cbor_2",
  "serde_json",
  "time",
 ]
@@ -22248,6 +22248,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bef2ebfde456fb76bbcf9f59315333decc4fda0b2b44b420243c11e0f5ec1f5"
 dependencies = [
  "half 1.8.3",
+ "serde",
+]
+
+[[package]]
+name = "serde_cbor_2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34aec2709de9078e077090abd848e967abab63c9fb3fdb5d4799ad359d8d482c"
+dependencies = [
+ "half 2.7.1",
  "serde",
 ]
 
