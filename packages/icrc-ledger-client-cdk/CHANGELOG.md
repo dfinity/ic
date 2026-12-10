@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Bump icrc-ledger-client dependency to v0.3.0.
+- Bump ic-cdk version to v0.20.3.
 
 ## 0.2.0
 
