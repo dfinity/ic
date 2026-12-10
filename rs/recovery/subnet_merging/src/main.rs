@@ -134,6 +134,8 @@ fn main() {
 
     let result = match args.subcommand {
         Subcommand::Merge(merge_args) => {
+            // A step of a merge that fails logs its error and is retried,
+            // unless the user declines, so that `do_merge` returns no error.
             do_merge(merge_args, logger.clone());
             Ok(())
         }

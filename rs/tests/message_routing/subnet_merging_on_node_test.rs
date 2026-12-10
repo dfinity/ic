@@ -13,9 +13,10 @@ with the merged state, from which the replica on the node then starts, waits
 until its own node reports the recovery CUP, unhalts the destination subnet,
 and deletes the subnet that is merged away. Also verify that the subnet merging
 canister (`rs/subnet_merging_canister`), installed on a System subnet other
-than the NNS subnet, records the merge once the tool, run by the test driver,
-downloads the artifacts it left on the node, uploads them to the canister and
-submits the merge.
+than the NNS subnet, records the merge, i.e. accepts it and returns it from
+`get_merge` from then on, once the tool, run by the test driver, downloads the
+artifacts it left on the node, uploads them to the canister and submits the
+merge.
 
 The subnet that is merged away is called `S`, and the Application subnet it is
 merged into is called `D`.
@@ -47,9 +48,10 @@ Runbook::
    the manifests of their states, as left by the tool on the node of `D`) over
    SSH, and then its `upload-artifact-and-submit-merge` command, with the
    registry versions at which `D` was recovered and `S` was deleted, to upload
-   them and submit the merge. Check that `get_merge` returns parts of the
-   halting CUPs the tool recorded and of a merged CUP at the height of the
-   merged checkpoint.
+   them and submit the merge. Check that the downloaded artifacts are the ones
+   on the node of `D`, and that `get_merge` returns parts of the halting CUPs
+   the tool recorded and of a merged CUP at the height of the merged
+   checkpoint.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
 deleting `S`, the recovery CUP of `D` is at the merged state it assembled
@@ -504,8 +506,9 @@ fn nns_registry_helper(env: &TestEnv) -> RegistryHelper {
 /// Step 5: install the subnet merging canister on the System subnet other than
 /// the NNS subnet, download the artifacts of the merge from `d_node`, upload
 /// them to the canister and submit the merge with the subnet merging tool run
-/// by the test driver, and check what `get_merge` returns against the halting
-/// CUPs the tool recorded on `d_node`.
+/// by the test driver, and check the downloaded artifacts against the ones on
+/// `d_node`, and what `get_merge` returns against the halting CUPs the tool
+/// recorded on `d_node`.
 fn check_subnet_merging_canister(
     env: &TestEnv,
     runtime: &Runtime,
@@ -652,8 +655,33 @@ fn check_subnet_merging_canister(
         "The subnet merging canister recorded the merge: {merge:?}"
     );
 
+    // `download-artifacts` downloaded the artifacts as the tool left them on
+    // the node.
+    for file in [
+        format!("halting_cup_{s}.pb"),
+        format!("{s}.manifest"),
+        format!("halting_cup_{d}.pb"),
+        format!("{d}.manifest"),
+    ] {
+        // Prints the bytes of the file as hex digits.
+        let script = format!("sudo od -An -v -tx1 {NODE_DATA_DIR}/recovery/{file} | tr -d ' \\n'");
+        let on_node = d_node
+            .block_on_bash_script(&script)
+            .unwrap_or_else(|e| panic!("failed to run `{script}` on the node of D: {e}"));
+        let on_node = hex::decode(on_node.trim())
+            .unwrap_or_else(|e| panic!("`{script}` did not print hex digits: {e}"));
+        let path = artifacts_dir.join(&file);
+        let downloaded = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        assert!(
+            downloaded == on_node,
+            "the downloaded {} differs from {file} on the node of D",
+            path.display()
+        );
+    }
+
     // The parts of the halting CUPs are those of the CUPs the tool recorded on
-    // the node, as downloaded.
+    // the node, which the downloaded CUPs are equal to.
     let halting_cup = |subnet_id: SubnetId| {
         let path = artifacts_dir.join(format!("halting_cup_{subnet_id}.pb"));
         let cup = get_cup(&path)

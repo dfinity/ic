@@ -4,7 +4,8 @@
 //! it, so that the canister records the merge (see the README of the canister).
 //!
 //! Calls are signed with the key in a PEM file or with an HSM, selected by the
-//! same arguments as for `ic-admin`.
+//! same arguments as for `ic-admin`, except that the PIN of the HSM is asked
+//! for if it is not given.
 
 use crate::layout::Layout;
 
@@ -19,7 +20,7 @@ use ic_base_types::SubnetId;
 use ic_crypto_utils_threshold_sig_der::{parse_threshold_sig_key_from_pem_file, public_key_to_der};
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    RECOVERY_DIRECTORY_NAME,
+    RECOVERY_DIRECTORY_NAME, cli,
     file_sync_helper::create_dir,
     ssh_helper::SshHelper,
     util::{SshUser, block_on, subnet_id_from_str},
@@ -69,7 +70,7 @@ pub struct CanisterArgs {
     pub secret_key_pem: Option<PathBuf>,
 
     /// Sign calls with an HSM, through `pkcs11-tool`.
-    #[clap(long, requires_all = ["hsm_slot", "hsm_key_id", "hsm_pin"])]
+    #[clap(long, requires_all = ["hsm_slot", "hsm_key_id"])]
     pub use_hsm: bool,
 
     /// The slot of the HSM key. Required if `--use-hsm` is set.
@@ -80,7 +81,8 @@ pub struct CanisterArgs {
     #[clap(long = "key-id", requires = "use_hsm")]
     pub hsm_key_id: Option<String>,
 
-    /// The PIN unlocking the HSM. Required if `--use-hsm` is set.
+    /// The PIN unlocking the HSM. If `--use-hsm` is set without it, the
+    /// command asks for the PIN, which keeps the PIN out of the shell history.
     #[clap(long = "pin", requires = "use_hsm")]
     pub hsm_pin: Option<String>,
 }
@@ -177,7 +179,7 @@ pub fn download_artifacts(args: DownloadArtifactsArgs, logger: &Logger) -> Resul
         logger.clone(),
         SshUser::Admin,
         args.node_ip,
-        false,
+        false, // require_confirmation: run commands without asking first
         args.admin_key_file.clone(),
     );
     // The files relative to the recovery directory.
@@ -230,7 +232,7 @@ pub fn upload_artifacts_and_submit_merge(
             Ok((artifact, file, bytes))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let canister = CanisterClient::new(&args.canister)?;
+    let canister = CanisterClient::new(&args.canister, logger)?;
     let sender = canister.sender()?;
     let submit_args = SubmitMergeArgs {
         source_subnet_id: args.subnets.source_subnet_id.get().0,
@@ -296,10 +298,13 @@ trait Staging {
 /// Uploads `bytes` as `artifact`, in chunks of `CHUNK_SIZE`, starting after
 /// the bytes of `artifact` staged already.
 ///
-/// If bytes of the artifact are staged already, e.g. by an earlier upload that
-/// failed midway, only the rest of the artifact is uploaded. If the staged
-/// bytes are not a prefix of the artifact, the canister rejects the merge on
-/// submission (`clear_staged` discards all staged artifacts).
+/// Bytes of the artifact that are staged already, e.g. by an earlier upload
+/// that failed midway, are taken to be the first bytes of `bytes`, and only
+/// the rest of `bytes` is uploaded. The staged bytes cannot be compared with
+/// `bytes`, as the canister only returns how many there are. If they are other
+/// bytes, e.g. of another file, the staged artifact is neither file, and
+/// `submit_merge` rejects it. Then all staged artifacts have to be discarded,
+/// by calling `clear_staged` of the canister, and uploaded again.
 async fn upload(
     canister: &impl Staging,
     artifact: Artifact,
@@ -355,9 +360,9 @@ fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
         Artifact::SourceCup | Artifact::DestinationCup => {
             let bytes = std::fs::read(file)
                 .map_err(|err| format!("failed to read {}: {err}", file.display()))?;
-            // The protobuf holds the content of the CUP as bytes, all of whose
-            // fields are optional, so that even an empty file decodes as one.
-            // Converting it decodes the content too, and checks its integrity.
+            // Decoding the protobuf does not show that the file holds a CUP:
+            // every file whose bytes are well-formed protobuf decodes, even an
+            // empty one. Converting the protobuf does.
             pb::CatchUpPackage::decode(bytes.as_slice())
                 .map_err(|err| err.to_string())
                 .and_then(|proto| CatchUpPackage::try_from(&proto).map_err(|err| err.to_string()))
@@ -367,11 +372,12 @@ fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
                         file.display()
                     )
                 })?;
-            // The file is uploaded as it is: the signature of a CUP signs the
-            // bytes of its content.
             Ok(bytes)
         }
         Artifact::SourceManifest | Artifact::DestinationManifest => {
+            // The file holds the manifest as text, while the canister takes
+            // its protobuf encoding, which the root hash of a manifest, i.e.
+            // the state hash of a CUP, is computed from.
             let reader = File::open(file)
                 .map_err(|err| format!("failed to open {}: {err}", file.display()))?;
             let (version, file_table, chunk_table, _) = parse_manifest(reader)
@@ -396,10 +402,10 @@ struct CanisterClient {
 }
 
 impl CanisterClient {
-    fn new(args: &CanisterArgs) -> Result<Self, String> {
+    fn new(args: &CanisterArgs, logger: &Logger) -> Result<Self, String> {
         let agent = Agent::builder()
             .with_url(args.url.as_str())
-            .with_boxed_identity(identity(args)?)
+            .with_boxed_identity(identity(args, logger)?)
             .build()
             .map_err(|err| format!("failed to build an agent: {err}"))?;
         // Without a root key, the agent verifies responses against the mainnet
@@ -432,10 +438,6 @@ impl CanisterClient {
             .map_err(|err| format!("the call of {method} failed: {err}"))
     }
 
-    /// Calls the query `method` as an update, so that it reads the state that
-    /// the subnet agreed on, which reflects every update that completed
-    /// before. A query may be answered by a replica that lags behind, e.g.
-    /// one that has not executed the last chunk appended yet.
     async fn replicated_query(&self, method: &str, arg: Vec<u8>) -> Result<Vec<u8>, String> {
         self.update(method, arg).await
     }
@@ -461,19 +463,22 @@ impl Staging for CanisterClient {
     }
 }
 
-/// The identity that calls are signed with.
-fn identity(args: &CanisterArgs) -> Result<Box<dyn Identity>, String> {
+/// The identity that calls are signed with. Asks for the PIN of the HSM if
+/// calls are signed with an HSM and `args` holds no PIN.
+fn identity(args: &CanisterArgs, logger: &Logger) -> Result<Box<dyn Identity>, String> {
     if args.use_hsm {
         let required = |value: &Option<String>, arg: &str| {
             value
                 .clone()
                 .ok_or_else(|| format!("{arg} is required if --use-hsm is set"))
         };
-        return Ok(Box::new(HsmIdentity::new(
-            required(&args.hsm_slot, "--slot")?,
-            required(&args.hsm_key_id, "--key-id")?,
-            required(&args.hsm_pin, "--pin")?,
-        )?));
+        let slot = required(&args.hsm_slot, "--slot")?;
+        let key_id = required(&args.hsm_key_id, "--key-id")?;
+        let pin = args
+            .hsm_pin
+            .clone()
+            .unwrap_or_else(|| cli::read(logger, "Enter the HSM PIN: "));
+        return Ok(Box::new(HsmIdentity::new(slot, key_id, pin)?));
     }
     let path = args
         .secret_key_pem
@@ -518,7 +523,8 @@ impl Drop for AttachedHsm {
 }
 
 /// An identity whose key is on an HSM, which signs through `pkcs11-tool` like
-/// `ic-admin --use-hsm` does.
+/// `ic-admin --use-hsm` does. The HSM signer of `ic-admin` is for the agent of
+/// `ic_canister_client`, not for `ic_agent`, and panics on errors.
 struct HsmIdentity {
     slot: String,
     key_id: String,

@@ -9,10 +9,12 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 struct FakeCanister {
     staged: RefCell<BTreeMap<Artifact, Vec<u8>>>,
-    /// The offsets and lengths of the chunks appended, in order.
+    /// The offsets and lengths of the chunks appended, in order. Their
+    /// artifacts are not recorded, as every test that checks the chunks
+    /// appended uploads a single artifact.
     appended: RefCell<Vec<(u64, usize)>>,
-    /// If set, the number of further calls of `append_chunk` that succeed
-    /// before one fails, staging nothing.
+    /// Mocks a failure of `append_chunk`: if set, the number of further calls
+    /// of `append_chunk` that succeed before one fails, staging nothing.
     calls_before_failure: Cell<Option<usize>>,
 }
 
@@ -298,6 +300,43 @@ fn rejects_a_cup_whose_content_does_not_decode() {
             err.contains("does not hold a protobuf encoded CUP"),
             "{err}"
         );
+    }
+}
+
+#[derive(Debug, clap::Parser)]
+struct CanisterCommand {
+    #[clap(flatten)]
+    canister: CanisterArgs,
+}
+
+fn parse_canister_args(args: &[&str]) -> Result<CanisterArgs, clap::Error> {
+    use clap::Parser;
+    let args = ["command", "--canister-id", "aaaaa-aa"].iter().chain(args);
+    CanisterCommand::try_parse_from(args).map(|command| command.canister)
+}
+
+#[test]
+fn takes_a_pem_file_or_an_hsm_with_an_optional_pin() {
+    let args = parse_canister_args(&["--secret-key-pem", "key.pem"]).unwrap();
+    assert!(!args.use_hsm);
+
+    let hsm = ["--use-hsm", "--slot", "0", "--key-id", "01"];
+    let args = parse_canister_args(&hsm).unwrap();
+    assert!(args.use_hsm);
+    assert_eq!(args.hsm_pin, None);
+
+    let args = parse_canister_args(&[&hsm[..], &["--pin", "246813"]].concat()).unwrap();
+    assert_eq!(args.hsm_pin, Some("246813".to_string()));
+
+    for rejected in [
+        &[][..],
+        &["--use-hsm"],
+        &["--use-hsm", "--slot", "0"],
+        &["--use-hsm", "--key-id", "01"],
+        &["--secret-key-pem", "key.pem", "--pin", "246813"],
+        &[&hsm[..], &["--secret-key-pem", "key.pem"]].concat(),
+    ] {
+        assert!(parse_canister_args(rejected).is_err(), "{rejected:?}");
     }
 }
 
