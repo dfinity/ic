@@ -75,7 +75,7 @@ macro_rules! non_adjacent_form_transformation_is_correct_full_domain_test_factor
     // $t is the input type
     // $r is the result type
     ($t:ty, $r:ty) => {
-        ::paste::paste! {
+        ::pastey::paste! {
             #[test]
                 pub fn [<non_adjacent_form_transformation_is_correct_ $t _full_domain>]() -> CanisterThresholdResult<()> {
                 let scalars: Vec<$t> = ($t::MIN..=$t::MAX).collect();

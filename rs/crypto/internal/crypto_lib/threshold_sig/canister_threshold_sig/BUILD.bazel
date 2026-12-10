@@ -11,7 +11,7 @@ rust_library(
     proc_macro_deps = [
         # Keep sorted.
         "//rs/crypto/internal/crypto_lib/threshold_sig/canister_threshold_sig/fe-derive",
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
         "@crate_index//:strum_macros",
     ],
     rustc_flags = select({
@@ -49,7 +49,7 @@ rust_test(
     proc_macro_deps = [
         # Keep sorted.
         "//rs/crypto/internal/crypto_lib/threshold_sig/canister_threshold_sig/fe-derive",
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
         "@crate_index//:strum_macros",
     ],
     deps = [
@@ -88,7 +88,7 @@ rust_test_suite(
     proc_macro_deps = [
         # Keep sorted.
         "//rs/crypto/internal/crypto_lib/threshold_sig/canister_threshold_sig/fe-derive",
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
         "@crate_index//:strum_macros",
     ],
     deps = [

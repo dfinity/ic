@@ -11,9 +11,10 @@ use crate::{
 use ic_base_types::{RegistryVersion, SubnetId};
 use ic_cup_explorer::get_cup;
 use ic_interfaces_registry::RegistryClient;
+use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT};
 use ic_protobuf::{registry::subnet::v1::catch_up_package_contents::CupType, types::v1 as pb};
 use ic_recovery::{
-    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
+    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery,
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
@@ -44,6 +45,7 @@ use std::{
     net::{IpAddr, Ipv6Addr},
     path::{Path, PathBuf},
     process::Command,
+    thread::sleep,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -276,8 +278,8 @@ impl WaitForHaltingCupStep {
 ///
 /// Nor does a finished checkpoint imply a persisted manifest: the state manager
 /// computes the manifest of a checkpoint only after verifying it, and persists
-/// it to `states_metadata.pbuf` once computed. [ValidateCupStep] reads the
-/// manifest from there, and a replica stopped before persisting it does not
+/// it once computed (see `StateLayout::manifest_file`). [ValidateCupStep] reads
+/// the persisted manifest, and a replica stopped before persisting it does not
 /// persist it until it is restarted.
 pub(crate) struct StopReplicaAtHaltingCheckpointStep {
     pub(crate) subnet_id: SubnetId,
@@ -374,22 +376,36 @@ impl StopReplicaAtHaltingCheckpointStep {
         }
     }
 
-    /// Succeeds if the `states_metadata.pbuf` of the node holds the manifest of
-    /// the checkpoint at `height`. A remote node's file is copied to read it.
+    /// Succeeds if the node has persisted the manifest of the checkpoint at
+    /// `height`. A remote node's files that may hold it are copied to read them.
     fn check_manifest_persisted(&self, height: Height) -> RecoveryResult<()> {
-        let states_metadata = PathBuf::from(IC_DATA_PATH)
-            .join(IC_STATE)
-            .join(STATES_METADATA);
-        let readable_states_metadata = match &self.node {
-            ExecutionMode::Local => states_metadata,
+        let ic_state = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
+        let readable_ic_state = match &self.node {
+            ExecutionMode::Local => ic_state,
             ExecutionMode::Remote(ssh_helper) => {
-                let copy = self.layout.node_states_metadata_file(self.subnet_id);
-                ssh_helper.rsync(ssh_helper.remote_path(&states_metadata), &copy)?;
+                let copy = self.layout.node_ic_state_dir(self.subnet_id);
+                remove_dir(&copy)?;
+                for path in Recovery::get_state_includes_with_given_checkpoint(
+                    &StateLayout::checkpoint_name(height),
+                )
+                .into_iter()
+                .filter(|path| Recovery::is_manifest_path(path))
+                {
+                    let remote = ic_state.join(&path);
+                    if !self.node.path_exists(&remote)? {
+                        continue;
+                    }
+                    let local = copy.join(&path);
+                    if let Some(parent) = local.parent() {
+                        create_dir(parent)?;
+                    }
+                    ssh_helper.rsync(ssh_helper.remote_path(&remote), &local)?;
+                }
                 copy
             }
         };
 
-        if state_tool_helper::has_persisted_manifest(&readable_states_metadata, height)? {
+        if state_tool_helper::has_persisted_manifest(&readable_ic_state, height)? {
             Ok(())
         } else {
             Err(RecoveryError::UnexpectedError(format!(
@@ -532,7 +548,7 @@ impl Step for ValidateCupStep {
         let manifest_path = self.layout.actual_manifest_file(self.subnet_id);
 
         state_tool_helper::read_persisted_manifest(
-            &self.layout.states_metadata_file(self.target_subnet),
+            &self.layout.ic_state_dir(self.target_subnet),
             height,
             &manifest_path,
         )?;
@@ -809,8 +825,31 @@ fn check_time_is_past_halting_times(
     Ok(())
 }
 
+/// How long after the time of the CUP the source subnet halted at the recovery
+/// CUP of the destination subnet is stamped at the earliest.
+///
+/// The source subnet accepted ingress messages expiring up to `MAX_INGRESS_TTL`
+/// (plus a permitted drift) past that time, and the merged state does not
+/// remember which of them it executed. The blocks of the destination subnet
+/// following its recovery CUP are no older than that CUP, so stamping it this
+/// late makes every such message expired by the time the destination subnet,
+/// which hosts the canisters of the source subnet after the merge, could
+/// execute it again.
+const MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING: Duration =
+    Duration::from_secs(MAX_INGRESS_TTL.as_secs() + PERMITTED_DRIFT.as_secs());
+
+/// The earliest time the recovery CUP of the destination subnet may be stamped
+/// with, given the time of the CUP the source subnet halted at.
+fn earliest_recovery_cup_time(source_halting_time: Time) -> SystemTime {
+    UNIX_EPOCH
+        + Duration::from_nanos(source_halting_time.as_nanos_since_unix_epoch())
+        + MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING
+}
+
 /// Proposes the recovery CUP of the destination subnet at the merged state
-/// assembled by [MergeStatesStep].
+/// assembled by [MergeStatesStep], once
+/// [MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING] has passed since the time of
+/// the CUP the source subnet halted at.
 ///
 /// Its height and state hash are read when the step is described or executed
 /// rather than when it is created: a step that fails to be created is skipped,
@@ -863,6 +902,30 @@ impl ProposeRecoveryCupStep {
             .collect::<RecoveryResult<Vec<_>>>()?;
         check_time_is_past_halting_times(time, &halting_times)
     }
+
+    /// Sleeps until the clock of this machine reaches the time returned by
+    /// [earliest_recovery_cup_time] for the CUP the source subnet halted at.
+    fn wait_for_earliest_recovery_cup_time(&self) -> RecoveryResult<()> {
+        let source_halting_time =
+            get_batch_time_from_cup(&self.layout.halting_cup_file(self.source_subnet_id))?;
+        let earliest_time = earliest_recovery_cup_time(source_halting_time);
+        // Loops in case the clock of this machine is adjusted while sleeping.
+        while let Ok(remaining) = earliest_time.duration_since(SystemTime::now())
+            && !remaining.is_zero()
+        {
+            info!(
+                self.logger,
+                "Waiting {:?} until {:?} past the time {} of the CUP subnet {} halted at, so that \
+                 every ingress message it accepted has expired",
+                remaining,
+                MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING,
+                source_halting_time,
+                self.source_subnet_id,
+            );
+            sleep(remaining);
+        }
+        Ok(())
+    }
 }
 
 impl Step for ProposeRecoveryCupStep {
@@ -870,9 +933,13 @@ impl Step for ProposeRecoveryCupStep {
         let summary = format!(
             "Propose a recovery CUP for subnet {} at the height and state hash of the merged \
              state, whose manifest is {}, with its DKG run by the default initial DKG subnet (or the \
-             NNS subnet if none is set), which must be neither subnet of the merge.",
+             NNS subnet if none is set), which must be neither subnet of the merge. First wait until \
+             {:?} have passed since the time of the CUP subnet {} halted at, so that every ingress \
+             message it accepted has expired.",
             self.destination_subnet_id,
             self.layout.merged_state_manifest_file().display(),
+            MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING,
+            self.source_subnet_id,
         );
         // Like the description of any other proposal, this shows the command
         // that is about to run, except for its timestamp, which is taken anew
@@ -895,6 +962,7 @@ impl Step for ProposeRecoveryCupStep {
             self.source_subnet_id,
             self.destination_subnet_id,
         )?;
+        self.wait_for_earliest_recovery_cup_time()?;
         let time = SystemTime::now();
         self.check_time_is_past_halting_cups(time)?;
         let step = self.admin_step(time)?;

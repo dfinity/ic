@@ -14,7 +14,9 @@ dfn_candid = { path = "../../rust_canisters/dfn_candid" }
 hex = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
+ic-config = { path = "../../config" }
 ic_consensus_system_test_utils = { path = "../consensus/utils" }
+ic-error-types = { path = "../../../packages/ic-error-types" }
 ic-management-canister-types = { workspace = true }
 ic-protobuf = { path = "../../protobuf" }
 ic-recovery = { path = "../../recovery" }

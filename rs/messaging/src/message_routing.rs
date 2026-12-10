@@ -90,6 +90,7 @@ const STATUS_QUEUE_FULL: &str = "queue_full";
 const STATUS_SUCCESS: &str = "success";
 
 const PHASE_LOAD_STATE: &str = "load_state";
+const PHASE_BLOCKMAKER_METRICS: &str = "blockmaker_metrics";
 const PHASE_GARBAGE_COLLECT: &str = "garbage_collect";
 const PHASE_COMMIT: &str = "commit";
 
@@ -777,8 +778,8 @@ pub(crate) trait RegistryReader: Send {
     /// records of `own_subnet_id` and the execution settings at `registry_version`.
     ///
     /// Returns `Arc` clones of the cached values if they were previously read at
-    /// the same `registry_version`; otherwise reads the registry, caches the
-    /// results and returns them.
+    /// the same `registry_version` for the same `own_subnet_id`; otherwise reads
+    /// the registry, caches the results and returns them.
     ///
     /// # Warning
     /// If the registry is unavailable, this method loops until it becomes
@@ -794,10 +795,11 @@ pub(crate) trait RegistryReader: Send {
     );
 }
 
-/// The registry-derived values read at a given registry version, cached by
-/// [`RegistryReaderImpl`] so that repeated reads at the same version are cheap.
+/// The registry-derived values read at a given registry version for a given subnet,
+/// cached by [`RegistryReaderImpl`] so that repeated reads are cheap.
 struct CachedRegistryData {
     registry_version: RegistryVersion,
+    own_subnet_id: SubnetId,
     network_topology: Arc<NetworkTopology>,
     own_subnet_info: Arc<OwnSubnetInfo>,
     registry_execution_settings: Arc<RegistryExecutionSettings>,
@@ -805,13 +807,13 @@ struct CachedRegistryData {
 
 /// Implementation of [`RegistryReader`].
 ///
-/// Caches the values read at the most recent registry version, so that a
-/// subsequent read at the same version returns `Arc` clones of the cached
+/// Caches the values of the most recent read, so that a subsequent read at the
+/// same registry version for the same subnet returns `Arc` clones of the cached
 /// values instead of reading the registry again.
 struct RegistryReaderImpl<RegistryClient_: RegistryClient> {
     registry: Arc<RegistryClient_>,
     bitcoin_config: BitcoinConfig,
-    /// Cache holding the values read at the most recent registry version.
+    /// Cache holding the values of the most recent read.
     cache: RefCell<Option<CachedRegistryData>>,
     metrics: MessageRoutingMetrics,
     log: ReplicaLogger,
@@ -844,9 +846,11 @@ impl<RegistryClient_: RegistryClient> RegistryReader for RegistryReaderImpl<Regi
         Arc<OwnSubnetInfo>,
         Arc<RegistryExecutionSettings>,
     ) {
-        // Return the cached values if they were read at the requested version.
+        // Return the cached values if they were read at the requested version, for
+        // the requested subnet.
         if let Some(cached) = self.cache.borrow().as_ref()
             && cached.registry_version == registry_version
+            && cached.own_subnet_id == own_subnet_id
         {
             return (
                 Arc::clone(&cached.network_topology),
@@ -887,6 +891,7 @@ impl<RegistryClient_: RegistryClient> RegistryReader for RegistryReaderImpl<Regi
 
         *self.cache.borrow_mut() = Some(CachedRegistryData {
             registry_version,
+            own_subnet_id,
             network_topology: Arc::clone(&network_topology),
             own_subnet_info: Arc::clone(&own_subnet_info),
             registry_execution_settings: Arc::clone(&registry_execution_settings),
@@ -1515,6 +1520,7 @@ impl BatchProcessor for BatchProcessorImpl {
             CertificationScope::Metadata
         };
 
+        let blockmaker_metrics_timer = self.metrics.start_phase_timer(PHASE_BLOCKMAKER_METRICS);
         if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
             self.metrics.blocks_proposed_total.inc();
             self.metrics
@@ -1531,6 +1537,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 .blockmaker_metrics_time_series
                 .observe(batch.time, blockmaker_metrics);
         }
+        blockmaker_metrics_timer.observe_duration();
 
         let registry_version = batch.registry_version;
         let batch_summary = batch.batch_summary.clone();

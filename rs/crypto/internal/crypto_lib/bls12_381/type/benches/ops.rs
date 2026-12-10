@@ -1,7 +1,7 @@
 use criterion::*;
 use ic_crypto_internal_bls12_381_type::*;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
-use paste::paste;
+use pastey::paste;
 use rand::{CryptoRng, RngExt};
 use std::hint::black_box;
 use std::sync::Arc;
