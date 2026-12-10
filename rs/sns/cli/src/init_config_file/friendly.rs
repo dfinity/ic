@@ -258,6 +258,7 @@ pub(crate) struct InitialBalances {
 }
 
 #[derive(Eq, PartialEq, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NnsProposal {
     title: String,
     summary: String,
@@ -351,11 +352,6 @@ impl SnsConfigurationFile {
         let options = serde_saphyr::options! {
             // Read plain `null`, `~` and empty values of string fields as text.
             null_as_string: true,
-            // Read only the YAML 1.2 spellings of `true` and `false` as booleans.
-            strict_booleans: true,
-            // Pass repeated keys on to the configuration, which rejects repeated fields and
-            // ignores unknown keys in `NnsProposal`.
-            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
         };
         serde_saphyr::from_str_with_options(contents, options)
     }
