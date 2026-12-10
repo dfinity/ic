@@ -1,0 +1,20 @@
+name: OM Test 3 Refused Continue
+
+# Throwaway, for the branch test/om-env-refusal only. Its one job calls a
+# job that names open-messaging and has continue-on-error, as notify.yml's
+# job does. The called job must be refused before its first step; the run's
+# conclusion shows whether such a refusal can turn a calling run red.
+
+on:
+  push:
+    branches:
+      - test/om-env-refusal
+
+permissions: {}
+
+jobs:
+  call-refused:
+    name: E call of a refused job with continue-on-error
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/om-test-called-refused.yml

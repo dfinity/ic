@@ -1,0 +1,22 @@
+name: OM Test 4 Variables
+
+# Throwaway, for the branch test/om-env-refusal only, and only when the
+# throwaway environment om-test-vars exists (no branch rule, the variable
+# OM_TEST_VARIABLE with the value present, and the secret OM_TEST_SECRET
+# with the value om-test-secret-1). A called job that names an environment
+# with deployment false must read that environment's variable and secret,
+# as notify.yml's job reads the sender's address from one of the two. This
+# run must end green.
+
+on:
+  push:
+    branches:
+      - test/om-env-refusal
+
+permissions: {}
+
+jobs:
+  call-vars:
+    name: F call of a job that reads its environment's variable and secret
+    permissions: {}
+    uses: ./.github/workflows/om-test-called-vars.yml

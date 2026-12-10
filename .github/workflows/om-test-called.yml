@@ -1,0 +1,45 @@
+name: OM Test Called
+
+# Throwaway: notify.yml's shape without the test of the ref, without the
+# environment and without a post. It reports what reached the called job.
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: false
+      message:
+        type: string
+        required: true
+      untrusted:
+        type: string
+        required: false
+    secrets:
+      channel:
+        required: false
+
+permissions: {}
+
+jobs:
+  post:
+    name: Called job
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      id-token: write
+    steps:
+      - name: The id-token grant reached the called job
+        run: |
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::notice::id-token: granted"
+          else
+            echo "::error::id-token: not granted"
+            exit 1
+          fi
+      - name: What the caller passed
+        env:
+          MESSAGE: ${{ inputs.message }}
+        run: echo "::notice::message is ${MESSAGE}"

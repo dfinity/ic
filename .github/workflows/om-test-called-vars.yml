@@ -1,0 +1,39 @@
+name: OM Test Called Vars
+
+# Throwaway: a called job in the environment om-test-vars, with no
+# deployment, that must read the environment's variable and its secret:
+# notify.yml's job reads the sender's address from one of the two.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  post:
+    name: Reads its environment's variable and secret
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    environment:
+      name: om-test-vars
+      deployment: false
+    steps:
+      - env:
+          VALUE: ${{ vars.OM_TEST_VARIABLE }}
+          SECRET: ${{ secrets.OM_TEST_SECRET }}
+        run: |
+          status=0
+          if [ "$VALUE" = "present" ]; then
+            echo "::notice::the environment's variable was read"
+          else
+            echo "::error::the environment's variable was not read"
+            status=1
+          fi
+          if [ "$SECRET" = "om-test-secret-1" ]; then
+            echo "::notice::the environment's secret was read"
+          else
+            echo "::error::the environment's secret was not read"
+            status=1
+          fi
+          exit "$status"

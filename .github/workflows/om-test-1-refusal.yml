@@ -1,0 +1,90 @@
+name: OM Test 1 Refusal
+
+# Throwaway, for the branch test/om-env-refusal only: deleted with it, never
+# merged. It ends red by design: two jobs are refused and one job fails.
+#
+# A: GitHub must refuse both jobs that name open-messaging, before their
+#    first step: the environment admits master alone.
+# B: calls of a reusable workflow after a job that failed, in the two forms
+#    of the cut-over; the called job must run, see the id-token grant, and
+#    see the output of the failed job.
+# C: what a dependent job reads after a job timed out.
+
+on:
+  push:
+    branches:
+      - test/om-env-refusal
+
+permissions: {}
+
+jobs:
+  refused-with-deployment:
+    name: A1 refused, with a deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: open-messaging
+    steps:
+      - run: echo "::error::This step must never run." && exit 1
+
+  refused-without-deployment:
+    name: A2 refused, without a deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment:
+      name: open-messaging
+      deployment: false
+    steps:
+      - run: echo "::error::This step must never run." && exit 1
+
+  fails:
+    name: B0 fails after setting an output
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      value: ${{ steps.set.outputs.value }}
+    steps:
+      - id: set
+        run: echo "value=from-the-failed-job" >> "$GITHUB_OUTPUT"
+      - run: exit 1
+
+  # The form of sites 6 to 9.
+  call-after-failure:
+    name: B1 call after a failure
+    needs: fails
+    if: ${{ always() && needs.fails.result == 'failure' }}
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/om-test-called.yml
+    with:
+      channel: test
+      message: B1
+
+  # The form of sites 1, 3 and 4: an output of a job that failed, under !cancelled().
+  call-with-output:
+    name: B2 call with the output of a failed job
+    needs: fails
+    if: ${{ !cancelled() && needs.fails.outputs.value != '' }}
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/om-test-called.yml
+    with:
+      channel: test
+      message: ${{ needs.fails.outputs.value }}
+
+  times-out:
+    name: C0 times out
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 120
+
+  after-timeout:
+    name: C1 reads the result of a timeout
+    needs: times-out
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          RESULT: ${{ needs.times-out.result }}
+        run: echo "::notice::needs.times-out.result is ${RESULT}"

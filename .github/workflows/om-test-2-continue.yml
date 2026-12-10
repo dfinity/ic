@@ -1,0 +1,19 @@
+name: OM Test 2 Continue
+
+# Throwaway, for the branch test/om-env-refusal only. Nothing fails here but
+# a called job that has continue-on-error, as notify.yml's job has: this run
+# must end green.
+
+on:
+  push:
+    branches:
+      - test/om-env-refusal
+
+permissions: {}
+
+jobs:
+  call-failing:
+    name: D call of a failing job with continue-on-error
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/om-test-called-fails.yml

@@ -1,0 +1,24 @@
+name: OM Test Called Refused
+
+# Throwaway: notify.yml's job without the test of the ref and without a
+# post. On any branch but master the environment must refuse it.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  post:
+    name: Refused, with continue-on-error
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      id-token: write
+    environment:
+      name: open-messaging
+      deployment: false
+    steps:
+      - run: echo "::error::This step must never run." && exit 1
