@@ -58,7 +58,7 @@ use ic_interfaces_state_manager::{
 };
 use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT, SMALL_APP_SUBNET_MAX_SIZE};
 use ic_logger::replica_logger::test_logger;
-use ic_logger::{ReplicaLogger, error};
+use ic_logger::{ReplicaLogger, debug, error};
 use ic_management_canister_types_private::{
     self as ic00, CanisterIdRecord, CanisterLogRecord, CanisterSnapshotDataKind,
     CanisterSnapshotDataOffset, InstallCodeArgs, ListCanisterSnapshotArgs,
@@ -2057,6 +2057,12 @@ impl StateMachine {
         self.execute_payload(payload);
         self.local_query_execution_stats
             .set_epoch_from_height(self.state_manager.latest_state_height());
+
+        // Certify the state resulting from the round so that its outcome
+        // (e.g., the status of ingress messages processed in the round)
+        // is available to synchronous update calls (`/api/v4/.../call`)
+        // without waiting for another round.
+        self.certify_latest_state();
     }
 
     /// Reload registry derived from a *shared* registry data provider
@@ -2852,10 +2858,15 @@ impl StateMachine {
     /// in `Self::execute_round`. This method does not perform any validation
     /// and thus it should only be called on already validated `SignedIngress`.
     pub fn push_signed_ingress(&self, msg: SignedIngress) {
+        let message_id = msg.id();
         self.ingress_pool
             .write()
             .unwrap()
             .push(msg, self.get_time(), self.nodes[0].node_id);
+        debug!(
+            self.replica_logger,
+            "Pushed ingress message {} to the ingress pool.", message_id
+        );
     }
 
     /// Injects one response share per entry of `responses`, signed by the node it

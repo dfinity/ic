@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- The functions `PocketIc::auto_progress_with_artificial_delay` (blocking and nonblocking) to make progress automatically
+  with an additional artificial delay between subsequent rounds.
+- The field `log_file` of `StartServerParams` to append the logs of the PocketIC server (its stdout and stderr) to a file.
+
 ### Fixed
 - Downloading the PocketIC server now fails (and the partially written binary is removed) if the download returns an HTTP error status or the downloaded archive cannot be decompressed. Previously, such errors were silently ignored, leaving a corrupted binary behind.
 
