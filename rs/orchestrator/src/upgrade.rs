@@ -1485,6 +1485,20 @@ mod tests {
         test_scenario: UpgradeTestScenario,
         data_provider: Arc<dyn RegistryDataProvider>,
     ) -> Upgrade {
+        let registry_client = Arc::new(FakeRegistryClient::new(data_provider));
+        create_upgrade_with_registry_client_for_test(dir, logger, test_scenario, registry_client)
+            .await
+    }
+
+    /// Like [`create_upgrade_for_test`], but with the given registry client, which the test can
+    /// later update (with [`FakeRegistryClient::update_to_latest_version`]) to let the running
+    /// upgrade loop observe new registry versions, like the registry replicator does in production.
+    async fn create_upgrade_with_registry_client_for_test(
+        dir: &Path,
+        logger: ReplicaLogger,
+        test_scenario: UpgradeTestScenario,
+        registry_client: Arc<FakeRegistryClient>,
+    ) -> Upgrade {
         let UpgradeTestScenario {
             node_id,
             subnet_type,
@@ -1494,7 +1508,6 @@ mod tests {
         } = test_scenario.clone();
         let platform_version = test_scenario.platform_version();
 
-        let registry_client = Arc::new(FakeRegistryClient::new(data_provider));
         registry_client.update_to_latest_version();
         let registry = Arc::new(RegistryHelper::new(
             node_id,
@@ -3371,12 +3384,15 @@ mod tests {
 
         let mut checks_with_pre_split_local_cup = 0;
         // The second upgrade loop simulates an orchestrator restart over the same directories.
+        let mut last_upgrade_loop = None;
+        let mut last_registry_client = None;
         for iterations in [3, 2] {
-            let mut upgrade_loop = create_upgrade_for_test(
+            let registry_client = Arc::new(FakeRegistryClient::new(data_provider.clone()));
+            let mut upgrade_loop = create_upgrade_with_registry_client_for_test(
                 tmp_path,
                 ReplicaLogger::from(&logger),
                 test_scenario.clone(),
-                data_provider.clone(),
+                Arc::clone(&registry_client),
             )
             .await
             .with_subnet_aware_cup_verifier();
@@ -3392,7 +3408,13 @@ mod tests {
                 assert_eq!(local_cup().height(), local_cup_height);
                 assert!(upgrade_loop.is_replica_running());
             }
+
+            last_upgrade_loop = Some(upgrade_loop);
+            last_registry_client = Some(registry_client);
         }
+
+        let mut upgrade_loop = last_upgrade_loop.expect("the upgrade loop was started above");
+        let registry_client = last_registry_client.expect("the registry client was created above");
 
         // Recovery of the stuck subnet: a recovery CUP contents record overwrites the stuck
         // subnet's record.
@@ -3406,18 +3428,8 @@ mod tests {
             },
             [node_id],
         );
-
-        // Restart the orchestrator once more; this stands in for the registry replicator having
-        // fetched the new registry contents in the meantime.
-        let mut upgrade_loop = create_upgrade_for_test(
-            tmp_path,
-            ReplicaLogger::from(&logger),
-            test_scenario.clone(),
-            data_provider.clone(),
-        )
-        .await
-        .with_subnet_aware_cup_verifier();
-        assert!(upgrade_loop.is_replica_running());
+        // Simualte the registry replicator replicating the registry
+        registry_client.update_to_latest_version();
 
         // The first iteration builds and adopts the (unsigned) registry CUP of our post-split
         // subnet and restarts the replica, like for any recovery.
@@ -3559,12 +3571,15 @@ mod tests {
 
         let mut checks_without_local_cup = 0;
         // The second upgrade loop simulates an orchestrator restart over the same directories.
+        let mut last_upgrade_loop = None;
+        let mut last_registry_client = None;
         for iterations in [3, 2] {
-            let mut upgrade_loop = create_upgrade_for_test(
+            let registry_client = Arc::new(FakeRegistryClient::new(data_provider.clone()));
+            let mut upgrade_loop = create_upgrade_with_registry_client_for_test(
                 tmp_path,
                 ReplicaLogger::from(&logger),
                 test_scenario.clone(),
-                data_provider.clone(),
+                Arc::clone(&registry_client),
             )
             .await
             .with_subnet_aware_cup_verifier();
@@ -3584,7 +3599,13 @@ mod tests {
                 assert!(!local_cup_path.exists());
                 assert!(!upgrade_loop.is_replica_running());
             }
+
+            last_upgrade_loop = Some(upgrade_loop);
+            last_registry_client = Some(registry_client);
         }
+
+        let mut upgrade_loop = last_upgrade_loop.expect("the upgrade loop was started above");
+        let registry_client = last_registry_client.expect("the registry client was created above");
 
         // Recovery of the stuck destination subnet: a recovery CUP contents record overwrites
         // its subnet splitting record.
@@ -3598,18 +3619,8 @@ mod tests {
             },
             [node_id],
         );
-
-        // Restart the orchestrator once more; this stands in for the registry replicator having
-        // fetched the new registry contents in the meantime.
-        let mut upgrade_loop = create_upgrade_for_test(
-            tmp_path,
-            ReplicaLogger::from(&logger),
-            test_scenario.clone(),
-            data_provider.clone(),
-        )
-        .await
-        .with_subnet_aware_cup_verifier();
-        assert!(!upgrade_loop.is_replica_running());
+        // Simualte the registry replicator replicating the registry
+        registry_client.update_to_latest_version();
 
         // The first iteration builds and adopts the (unsigned) registry CUP of the destination
         // subnet and starts the replica.
