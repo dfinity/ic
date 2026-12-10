@@ -109,7 +109,8 @@ pub enum StepType {
     /// manifest against the expected one.
     MergeStates,
     /// Load the merged state from its checkpoint, without modifying it, and
-    /// check that the invariants of the replicated state hold for it.
+    /// check that the invariants of the replicated state hold for it and that
+    /// it does not exceed any capacity of the destination subnet.
     CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.
@@ -413,9 +414,8 @@ impl SubnetMerging {
             // destination subnet.
             is_halted: _,
             halt_at_cup_height: _,
-            // Capacity, not checked yet: a follow-up is to load the merged
-            // state into a `StateMachine` with the destination subnet's
-            // settings and check that the merged state is fine there.
+            // Capacity, checked against the merged state by
+            // `CheckMergedStateInvariants`.
             max_number_of_canisters: _,
             resource_limits: _,
             // Settings of each subnet on its own: the merged subnet keeps those
@@ -890,6 +890,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             StepType::CheckMergedStateInvariants => CheckMergedStateInvariantsStep {
                 source_subnet_id: self.params.source_subnet_id,
                 destination_subnet_id: self.params.destination_subnet_id,
+                registry_helper: self.recovery.registry_helper.clone(),
                 layout: self.layout.clone(),
                 logger: self.recovery.logger.clone(),
             }

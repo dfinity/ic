@@ -688,8 +688,11 @@ impl Step for MergeStatesStep {
 }
 
 /// Checks that the invariants of the replicated state hold for the merged state
-/// assembled by [MergeStatesStep], by loading it from its checkpoint without
-/// modifying it.
+/// assembled by [MergeStatesStep], and that the merged state does not exceed any
+/// capacity of the destination subnet (number of canisters, memory, compute
+/// allocation), by loading it from its checkpoint without modifying it. The
+/// capacities are those of the destination subnet's settings in the latest
+/// registry version.
 ///
 /// The manifest check of [MergeStatesStep] ties the merged state to the states
 /// the two subnets halted at, but not that a replica can load and run it: the
@@ -698,6 +701,7 @@ impl Step for MergeStatesStep {
 pub(crate) struct CheckMergedStateInvariantsStep {
     pub(crate) source_subnet_id: SubnetId,
     pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) registry_helper: RegistryHelper,
     pub(crate) layout: Layout,
     pub(crate) logger: Logger,
 }
@@ -706,8 +710,10 @@ impl Step for CheckMergedStateInvariantsStep {
     fn descr(&self) -> String {
         format!(
             "Load the merged state from its checkpoint in {}, without modifying it, and check \
-             that the invariants of the replicated state hold for it.",
+             that the invariants of the replicated state hold for it and that it does not \
+             exceed any capacity of the destination subnet {}.",
             self.layout.merged_checkpoints_dir().display(),
+            self.destination_subnet_id,
         )
     }
 
@@ -725,11 +731,24 @@ impl Step for CheckMergedStateInvariantsStep {
             )));
         }
 
+        let destination_subnet_id = self.destination_subnet_id;
+        let (registry_version, subnet_record) = self
+            .registry_helper
+            .get_subnet_record(destination_subnet_id)?;
+        let Some(subnet_record) = subnet_record else {
+            return Err(RecoveryError::RegistryError(format!(
+                "No record of subnet {destination_subnet_id} at registry version \
+                 {registry_version}"
+            )));
+        };
+
         info!(
             self.logger,
-            "Checking the invariants of the merged state at height {height}"
+            "Checking the invariants of the merged state at height {height}, and its capacities \
+             against the settings of subnet {destination_subnet_id} at registry version \
+             {registry_version}"
         );
-        state_tool_helper::check_state_invariants(&checkpoint, &self.logger)?;
+        state_tool_helper::check_state_invariants(&checkpoint, &subnet_record, &self.logger)?;
         info!(
             self.logger,
             "The invariants hold for the merged state at height {height}"
