@@ -26,11 +26,11 @@ use ic_recovery::{
     ssh_helper::SshHelper,
     util::{SshUser, block_on, subnet_id_from_str},
 };
-use ic_state_manifest::{Manifest, encode_manifest};
+use ic_state_manifest::{Manifest, encode_manifest, validate_manifest};
 use ic_state_tool::commands::verify_manifest::parse_manifest;
 use ic_subnet_merging_canister::{AppendChunkArgs, Artifact, Merge, SubmitMergeArgs};
 use ic_sys::utility_command::UtilityCommand;
-use ic_types::consensus::CatchUpPackage;
+use ic_types::{CryptoHashOfState, consensus::CatchUpPackage, crypto::CryptoHash};
 use prost::Message;
 use slog::{Logger, info, warn};
 use url::Url;
@@ -453,13 +453,18 @@ fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
             // the state hash of a CUP, is computed from.
             let reader = File::open(file)
                 .map_err(|err| format!("failed to open {}: {err}", file.display()))?;
-            let (version, file_table, chunk_table, _) = parse_manifest(reader)
+            let (version, file_table, chunk_table, root_hash) = parse_manifest(reader)
                 .map_err(|err| format!("failed to parse the manifest {}: {err}", file.display()))?;
-            Ok(encode_manifest(&Manifest::new(
-                version,
-                file_table,
-                chunk_table,
-            )))
+            let manifest = Manifest::new(version, file_table, chunk_table);
+            // The file also holds the root hash of the manifest, which the
+            // manifest only has if none of its files or chunks is missing or
+            // changed.
+            validate_manifest(
+                &manifest,
+                &CryptoHashOfState::from(CryptoHash::from(root_hash.to_vec())),
+            )
+            .map_err(|err| format!("the manifest {} is invalid: {err}", file.display()))?;
+            Ok(encode_manifest(&manifest))
         }
     }
 }
