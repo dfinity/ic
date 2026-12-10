@@ -265,8 +265,10 @@ pub fn routing_table_insert_subnet(
 ///  * the given ranges are rerouted from source to destination
 ///  * each of the two subnets is assigned a fresh range to allocate new canister IDs from
 ///
-/// The source subnet gets a fresh range too, because the range that it allocated canister IDs
-/// from so far may have been migrated, partially or entirely, to the destination subnet.
+/// As the registry canister, we cannot know what canister IDs the subnet has allocated so far, and
+/// the range that it allocated them from may have been migrated, partially or entirely, to the
+/// destination subnet. The source subnet thus gets a fresh range too to allocate new canisters
+/// from.
 ///
 /// Replicas only allocate canister IDs from a fresh range of the fixed size 2^20, so this function
 /// ensures that neither of them merges with the routing table's last range.
