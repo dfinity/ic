@@ -286,16 +286,21 @@ impl SchedulerImpl {
                 break;
             }
             if let Some(msg) = state.pop_subnet_input() {
-                if let SubnetMessage::Request(request) = &msg
-                    && is_raw_rand(request)
-                {
-                    let time = state.time();
-                    state
-                        .metadata
-                        .subnet_call_context_manager
-                        .push_raw_rand_request(request.as_ref().clone(), current_round, time);
-                    continue;
-                }
+                // A valid `raw_rand` request is postponed without its payload; an
+                // invalid one is executed (and rejected) right away.
+                let msg = match msg {
+                    SubnetMessage::Request(request) if is_valid_raw_rand(&request) => {
+                        let mut request = Arc::unwrap_or_clone(request);
+                        request.method_payload = raw_rand_payload();
+                        let time = state.time();
+                        state
+                            .metadata
+                            .subnet_call_context_manager
+                            .push_raw_rand_request(request, current_round, time);
+                        continue;
+                    }
+                    msg => msg,
+                };
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
                     msg,
                     state,
@@ -1045,14 +1050,14 @@ impl SchedulerImpl {
                         };
                         state
                             .push_local_subnet_request(
-                                Arc::clone(request),
+                                request,
                                 &mut subnet_available_guaranteed_response_memory,
                             )
-                            .map_err(|(err, msg)| {
+                            .map_err(|err| {
                                 error!(
                                     self.log,
                                     "Inducting {:?} on same subnet failed with error '{}'.",
-                                    &msg,
+                                    request,
                                     &err
                                 );
                             })?;
@@ -1879,12 +1884,20 @@ fn execute_canisters_on_thread(
     }
 }
 
-/// Returns `true` if `request` calls the management canister's `raw_rand`.
-fn is_raw_rand(request: &Request) -> bool {
+/// Returns `true` if `request` calls the management canister's `raw_rand` with a
+/// valid argument.
+fn is_valid_raw_rand(request: &Request) -> bool {
+    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
     matches!(
         Ic00Method::from_str(&request.method_name),
         Ok(Ic00Method::RawRand)
-    )
+    ) && EmptyBlob::decode(&request.method_payload).is_ok()
+}
+
+/// Returns the canonical encoding of `raw_rand`'s (empty) argument.
+fn raw_rand_payload() -> Vec<u8> {
+    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
+    EmptyBlob.encode()
 }
 
 /// Checks whether a subnet message can be executed.

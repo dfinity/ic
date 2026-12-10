@@ -129,6 +129,31 @@ fn induct_messages_on_same_subnet_moves_management_calls() {
     );
 }
 
+/// A request to the management canister that does not fit into the subnet's
+/// guaranteed response message memory stays in the caller's output queue.
+#[test]
+fn induct_messages_on_same_subnet_leaves_management_calls_that_do_not_fit() {
+    // Only enough memory for the response slot that the request below reserves.
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_guaranteed_response_message_memory(MAX_RESPONSE_COUNT_BYTES as u64)
+        .build();
+
+    let caller = test.create_canister();
+    let request = OutputRequestBuilder::default()
+        .sender(caller)
+        .receiver(CanisterId::from(test.state().metadata.own_subnet_id))
+        .method_name(Method::RawRand)
+        .method_payload(EmptyBlob.encode())
+        .build();
+    test.canister_state_mut(caller)
+        .push_output_request(request, UNIX_EPOCH)
+        .unwrap();
+
+    test.induct_messages_on_same_subnet();
+    assert!(test.canister_state(caller).has_output());
+    assert_eq!(test.state().subnet_queues().input_queues_message_count(), 0);
+}
+
 /// Creates state with one canister. The canister has a message for itself.
 /// in its output queue. Ensures that `induct_messages_on_same_subnet()`
 /// moves the message.

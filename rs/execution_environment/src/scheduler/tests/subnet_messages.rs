@@ -283,6 +283,51 @@ fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
     assert!(test.state().subnet_queues().has_output());
 }
 
+/// A `raw_rand` request with a valid payload is postponed without its payload; one
+/// with an invalid payload is rejected right away.
+#[test]
+fn scheduler_postpones_only_valid_raw_rand_requests() {
+    let valid_sender = canister_test_id(2);
+    let invalid_sender = canister_test_id(3);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    // Decoding an empty blob skips extra arguments, so this payload is valid.
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        Encode!(&vec![7_u8; 1_000]).unwrap(),
+        Cycles::new(0),
+        valid_sender,
+        InputQueueType::LocalSubnet,
+    );
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        vec![7_u8; 1_000],
+        Cycles::new(0),
+        invalid_sender,
+        InputQueueType::LocalSubnet,
+    );
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+
+    let raw_rand_contexts = &test
+        .state()
+        .metadata
+        .subnet_call_context_manager
+        .raw_rand_contexts;
+    assert_eq!(raw_rand_contexts.len(), 1);
+    assert_eq!(raw_rand_contexts[0].request.sender, valid_sender);
+    assert_eq!(
+        raw_rand_contexts[0].request.method_payload,
+        EmptyBlob.encode()
+    );
+    // The reject for the invalid request.
+    assert_eq!(
+        test.state().subnet_queues().output_queues_message_count(),
+        1
+    );
+}
+
 /// Postponed `raw_rand` requests are answered in a round that is skipped because
 /// the heap delta limit is reached.
 #[test]
