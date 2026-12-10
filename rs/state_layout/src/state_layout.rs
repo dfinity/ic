@@ -409,6 +409,9 @@ pub struct StateLayout {
     checkpoint_ref_registry: Arc<Mutex<BTreeMap<Height, CheckpointRefData>>>,
     checkpoint_removal_sender: Sender<CheckpointRemovalRequest>,
     _checkpoint_removal_handle: Arc<JoinOnDrop<()>>,
+    /// The first error of a `syncfs` of the state's filesystem, if any; its
+    /// mutex serializes them (see `syncfs()`).
+    syncfs_error: Arc<Mutex<Option<Error>>>,
 }
 
 pub struct TipHandler {
@@ -688,6 +691,7 @@ impl StateLayout {
             checkpoint_ref_registry: Arc::new(Mutex::new(BTreeMap::new())),
             checkpoint_removal_sender,
             _checkpoint_removal_handle: Arc::new(checkpoint_removal_handle),
+            syncfs_error: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -769,8 +773,30 @@ impl StateLayout {
     }
 
     /// `syncfs` the filesystem holding the state.
+    ///
+    /// Fails if any earlier `syncfs` of it through this layout, its clones or
+    /// its checkpoints failed: `syncfs` reports each writeback error only once
+    /// (one on a file opened after another call reported it succeeds), so an
+    /// error that a caller only logs (e.g. the tip thread's background `syncfs`)
+    /// would otherwise not stop a checkpoint from being marked verified.
     pub fn syncfs(&self) -> std::io::Result<()> {
-        syncfs(&self.root)
+        let file = std::fs::File::open(&self.root)?;
+        self.serialized_syncfs(|| syncfs(&file))
+    }
+
+    /// Runs `sync`, a `syncfs` of the state's filesystem, and records its error;
+    /// or fails without running it if an earlier one failed. Serialized with the
+    /// others, so that none runs between another's `syncfs` and its recording the
+    /// error.
+    fn serialized_syncfs(&self, sync: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+        let mut first_error = self.syncfs_error.lock().unwrap();
+        if let Some(err) = first_error.as_ref() {
+            return Err(Error::new(
+                err.kind(),
+                format!("an earlier syncfs failed: {err}"),
+            ));
+        }
+        sync().inspect_err(|err| *first_error = Some(Error::new(err.kind(), err.to_string())))
     }
 
     /// Returns the path to the temporary directory.
@@ -2065,7 +2091,8 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
     }
 
     /// Recursively set permissions to readonly for all files under the checkpoint.
-    /// If `perform_sync` is true, also syncs files to disk.
+    /// If `perform_sync` is true, also syncs files to disk (failing if an earlier
+    /// `syncfs` failed, see `StateLayout::syncfs()`).
     /// Returns counts of files traversed and files made readonly for monitoring.
     pub fn mark_files_readonly_and_sync(
         &self,
@@ -2117,13 +2144,11 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
 
         #[cfg(target_os = "linux")]
         if perform_sync {
-            let f = std::fs::File::open(checkpoint_path).map_err(convert_io_err)?;
-            use std::os::fd::AsRawFd;
-            unsafe {
-                if libc::syncfs(f.as_raw_fd()) == -1 {
-                    return Err(convert_io_err(std::io::Error::last_os_error()));
-                }
+            match &self.0.state_layout {
+                Some(state_layout) => state_layout.syncfs(),
+                None => std::fs::File::open(checkpoint_path).and_then(|file| syncfs(&file)),
             }
+            .map_err(convert_io_err)?;
         }
         Ok(ReadonlyMarkingResult {
             files_traversed,
@@ -3080,12 +3105,11 @@ fn mark_readonly_if_file(path: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Synchronizes the filesystem containing the given path.
+/// Synchronizes the filesystem containing the given file.
 ///
 /// On Linux, this uses `syncfs` to synchronize the entire filesystem. On other
 /// platforms it falls back to `File::sync_all()`.
-fn syncfs<P: AsRef<Path>>(path: P) -> std::io::Result<()> {
-    let f = std::fs::File::open(&path)?;
+fn syncfs(f: &std::fs::File) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;

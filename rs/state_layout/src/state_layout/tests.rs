@@ -707,6 +707,65 @@ fn test_can_remove_unverified_marker_file_twice() {
 }
 
 #[test]
+fn syncfs_fails_after_an_earlier_syncfs_failed() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let root_path = tempdir.path().to_path_buf();
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout = StateLayout::try_new(log, root_path.clone(), &metrics_registry).unwrap();
+        state_layout.syncfs().unwrap();
+
+        // Failing to open the state's root is not a `syncfs` error.
+        let moved_root_path = tempdir.path().with_extension("moved");
+        std::fs::rename(&root_path, &moved_root_path).unwrap();
+        assert!(state_layout.syncfs().is_err());
+        std::fs::rename(&moved_root_path, &root_path).unwrap();
+        state_layout.syncfs().unwrap();
+
+        #[cfg(target_os = "linux")]
+        let checkpoint = {
+            let height = Height::new(1);
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                state_layout.state_sync_scratchpad(height),
+                height,
+            )
+            .unwrap();
+            File::create(scratchpad_layout.raw_path().join(SYSTEM_METADATA_FILE)).unwrap();
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, height)
+                .unwrap()
+                .as_readonly()
+        };
+
+        // E.g. the tip thread's background `syncfs`, which only logs its error.
+        assert!(
+            state_layout
+                .serialized_syncfs(|| Err(Error::other("writeback failed")))
+                .is_err()
+        );
+
+        // Every later `syncfs` fails, without syncing, through any clone.
+        assert!(
+            state_layout
+                .clone()
+                .serialized_syncfs(|| panic!("synced after a failed syncfs"))
+                .is_err()
+        );
+        assert!(state_layout.syncfs().is_err());
+        // Including the checkpoint's, so it stays unverified.
+        #[cfg(target_os = "linux")]
+        {
+            assert!(
+                checkpoint
+                    .finalize_and_remove_unverified_marker(None)
+                    .is_err()
+            );
+            assert!(!checkpoint.is_checkpoint_verified());
+        }
+    });
+}
+
+#[test]
 fn test_state_sync_checkpoint_stays_unverified_between_marker_removals() {
     // `finalize_and_remove_unverified_marker` removes the unverified marker before the state sync marker.
     // Readers on other threads, like the state sync advert loop calling `verified_or_state_sync_checkpoint_heights`,
