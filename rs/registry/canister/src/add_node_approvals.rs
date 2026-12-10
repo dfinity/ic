@@ -77,8 +77,6 @@ pub(crate) fn insert_add_node_approval(
     });
 }
 
-/// Whether `node_operator_id` approved `node_id` and that approval is still
-/// valid at `now`.
 pub(crate) fn is_add_node_approved(
     node_operator_id: PrincipalId,
     node_id: NodeId,
