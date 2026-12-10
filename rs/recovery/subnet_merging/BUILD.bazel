@@ -77,6 +77,7 @@ rust_test(
         "//rs/registry/keys",
         "//rs/registry/proto_data_provider",
         "//rs/replicated_state",
+        "//rs/test_utilities/consensus",
         "@crate_index//:tempfile",
     ],
 )

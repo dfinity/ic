@@ -14985,6 +14985,7 @@ dependencies = [
  "ic-subnet-merging-canister",
  "ic-subnet-tools",
  "ic-sys",
+ "ic-test-utilities-consensus",
  "ic-types",
  "prometheus-parse",
  "prost",

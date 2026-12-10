@@ -1,4 +1,6 @@
 use super::*;
+use ic_test_utilities_consensus::{fake::Fake, make_genesis};
+use ic_types::consensus::dkg::DkgSummary;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -252,6 +254,53 @@ fn artifact_files_are_named_as_in_the_recovery_directory() {
     );
 }
 
+/// Writes `bytes` to a file and reads them as a CUP artifact.
+fn read_cup(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cup.pb");
+    std::fs::write(&file, bytes).unwrap();
+    read_artifact(Artifact::SourceCup, &file)
+}
+
+#[test]
+fn reads_a_cup_as_its_file_holds_it() {
+    let bytes = pb::CatchUpPackage::from(make_genesis(DkgSummary::fake())).encode_to_vec();
+
+    assert_eq!(read_cup(&bytes), Ok(bytes));
+}
+
+#[test]
+fn rejects_a_cup_whose_content_does_not_decode() {
+    let cup = pb::CatchUpPackage::from(make_genesis(DkgSummary::fake()));
+    let without_content = pb::CatchUpPackage {
+        content: vec![],
+        ..cup.clone()
+    };
+    let with_malformed_content = pb::CatchUpPackage {
+        content: vec![0xff; 8],
+        ..cup.clone()
+    };
+    let without_signer = pb::CatchUpPackage {
+        signer: None,
+        ..cup
+    };
+
+    for bytes in [
+        // An empty file decodes as a protobuf without any field set.
+        vec![],
+        vec![0xff; 8],
+        without_content.encode_to_vec(),
+        with_malformed_content.encode_to_vec(),
+        without_signer.encode_to_vec(),
+    ] {
+        let err = read_cup(&bytes).unwrap_err();
+        assert!(
+            err.contains("does not hold a protobuf encoded CUP"),
+            "{err}"
+        );
+    }
+}
+
 #[test]
 fn hsm_errors_do_not_reveal_the_pin() {
     let identity = HsmIdentity {
@@ -259,6 +308,7 @@ fn hsm_errors_do_not_reveal_the_pin() {
         key_id: "01".to_string(),
         pin: "246813".to_string(),
         public_key: vec![],
+        _attached: AttachedHsm,
     };
     let command = UtilityCommand::sign_message(vec![], Some("0"), Some("246813"), Some("01"));
     let err = format!("Error while running '{command}': CKR_PIN_INCORRECT");

@@ -28,6 +28,7 @@ use ic_state_manifest::{Manifest, encode_manifest};
 use ic_state_tool::commands::verify_manifest::parse_manifest;
 use ic_subnet_merging_canister::{AppendChunkArgs, Artifact, Merge, SubmitMergeArgs};
 use ic_sys::utility_command::UtilityCommand;
+use ic_types::consensus::CatchUpPackage;
 use prost::Message;
 use slog::{Logger, info, warn};
 use url::Url;
@@ -354,12 +355,20 @@ fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
         Artifact::SourceCup | Artifact::DestinationCup => {
             let bytes = std::fs::read(file)
                 .map_err(|err| format!("failed to read {}: {err}", file.display()))?;
-            pb::CatchUpPackage::decode(bytes.as_slice()).map_err(|err| {
-                format!(
-                    "{} does not hold a protobuf encoded CUP: {err}",
-                    file.display()
-                )
-            })?;
+            // The protobuf holds the content of the CUP as bytes, all of whose
+            // fields are optional, so that even an empty file decodes as one.
+            // Converting it decodes the content too, and checks its integrity.
+            pb::CatchUpPackage::decode(bytes.as_slice())
+                .map_err(|err| err.to_string())
+                .and_then(|proto| CatchUpPackage::try_from(&proto).map_err(|err| err.to_string()))
+                .map_err(|err| {
+                    format!(
+                        "{} does not hold a protobuf encoded CUP: {err}",
+                        file.display()
+                    )
+                })?;
+            // The file is uploaded as it is: the signature of a CUP signs the
+            // bytes of its content.
             Ok(bytes)
         }
         Artifact::SourceManifest | Artifact::DestinationManifest => {
@@ -488,6 +497,26 @@ fn identity(args: &CanisterArgs) -> Result<Box<dyn Identity>, String> {
         })
 }
 
+/// Keeps the USB HSM attached for as long as it lives.
+///
+/// On GuestOS, the USB HSM is plugged into the host, which hands it to the
+/// guest only while the guest asks for it. Anywhere else, the HSM is plugged
+/// into the machine itself, and attaching and detaching it do nothing.
+struct AttachedHsm;
+
+impl AttachedHsm {
+    fn attach() -> Self {
+        UtilityCommand::try_to_attach_hsm();
+        Self
+    }
+}
+
+impl Drop for AttachedHsm {
+    fn drop(&mut self) {
+        UtilityCommand::try_to_detach_hsm();
+    }
+}
+
 /// An identity whose key is on an HSM, which signs through `pkcs11-tool` like
 /// `ic-admin --use-hsm` does.
 struct HsmIdentity {
@@ -496,10 +525,14 @@ struct HsmIdentity {
     pin: String,
     /// The DER encoded public key.
     public_key: Vec<u8>,
+    /// The HSM stays attached for all calls of a command, rather than being
+    /// attached for each signature, as attaching it takes seconds.
+    _attached: AttachedHsm,
 }
 
 impl HsmIdentity {
     fn new(slot: String, key_id: String, pin: String) -> Result<Self, String> {
+        let attached = AttachedHsm::attach();
         let public_key = UtilityCommand::read_public_key(Some(&slot), Some(&key_id))
             .execute()
             .map_err(|err| format!("failed to read the public key from the HSM: {err}"))?;
@@ -508,6 +541,7 @@ impl HsmIdentity {
             key_id,
             pin,
             public_key,
+            _attached: attached,
         })
     }
 
