@@ -13,6 +13,6 @@ pub mod registry;
 pub mod registry_lifecycle;
 pub mod storage;
 
+mod add_node_approvals;
 pub(crate) mod invariants;
-mod node_registration_approvals;
 mod rate_limits;

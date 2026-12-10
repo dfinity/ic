@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use crate::{
-    common::LOG_PREFIX, mutations::node_management::common::get_node_operator_record,
-    node_registration_approvals::approve_node_registration, registry::Registry,
+    add_node_approvals::insert_add_node_approval, common::LOG_PREFIX,
+    mutations::node_management::common::get_node_operator_record, registry::Registry,
 };
 #[cfg(target_arch = "wasm32")]
 use dfn_core::println;
@@ -39,7 +39,7 @@ impl Registry {
             format!("{LOG_PREFIX}do_approve_add_node: Aborting node approval: {err}")
         })?;
 
-        approve_node_registration(caller_id, node_id, now);
+        insert_add_node_approval(caller_id, node_id, now);
         Ok(())
     }
 }
@@ -48,10 +48,8 @@ impl Registry {
 mod tests {
     use super::*;
     use crate::{
+        add_node_approvals::{APPROVAL_LIFETIME, get_add_node_approval_expiration_time},
         common::test_helpers::invariant_compliant_registry,
-        node_registration_approvals::{
-            APPROVAL_LIFETIME, get_node_registration_approval_expiration_time,
-        },
     };
     use ic_protobuf::registry::node_operator::v1::NodeOperatorRecord;
     use ic_registry_keys::make_node_operator_record_key;
@@ -87,7 +85,7 @@ mod tests {
         // Step 3: Verify results.
         assert_eq!(result, Ok(()));
         assert_eq!(
-            get_node_registration_approval_expiration_time(node_operator_id, node_id),
+            get_add_node_approval_expiration_time(node_operator_id, node_id),
             Some(now + APPROVAL_LIFETIME),
         );
     }
@@ -114,7 +112,7 @@ mod tests {
         assert!(error.contains("not found"), "{error}");
         assert!(error.contains(&stranger_id.to_string()), "{error}");
         assert_eq!(
-            get_node_registration_approval_expiration_time(stranger_id, node_id),
+            get_add_node_approval_expiration_time(stranger_id, node_id),
             None,
         );
     }

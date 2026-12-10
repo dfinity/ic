@@ -20,6 +20,7 @@ use std::fmt::Display;
 use std::net::SocketAddr;
 use std::time::SystemTime;
 
+use crate::add_node_approvals::{is_add_node_approved, remove_add_node_approval};
 use crate::mutations::node_management::common::{
     get_node_operator_nodes, get_node_reward_type_for_node,
 };
@@ -29,9 +30,6 @@ use crate::mutations::node_management::{
         scan_for_nodes_by_ip,
     },
     do_remove_node_directly::RemoveNodeDirectlyPayload,
-};
-use crate::node_registration_approvals::{
-    is_node_registration_approved, remove_node_registration_approval,
 };
 use crate::rate_limits::{commit_add_node_capacity, try_reserve_add_node_capacity};
 use ic_nervous_system_time_helpers::now_system_time;
@@ -256,7 +254,7 @@ impl Registry {
         // Check invariants and then apply mutations
         self.maybe_apply_mutation_internal(mutations);
 
-        remove_node_registration_approval(node_operator_id, node_id);
+        remove_add_node_approval(node_operator_id, node_id);
 
         println!("{LOG_PREFIX}do_add_node finished: {payload:?}");
 
@@ -405,7 +403,7 @@ fn try_get_node_operator_id_for_add_node(
         ));
     }
 
-    if !is_node_registration_approved(node_operator_id, node_id, now) {
+    if !is_add_node_approved(node_operator_id, node_id, now) {
         return Err(format!(
             "Node operator {node_operator_id} has no active approval for node {node_id}. \
              The node operator must call approve_add_node."
@@ -500,13 +498,12 @@ fn now() -> Result<Time, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::add_node_approvals::{
+        APPROVAL_LIFETIME, get_add_node_approval_expiration_time, insert_add_node_approval,
+    };
     use crate::common::test_helpers::{
         invariant_compliant_registry, prepare_registry_with_nodes,
         registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
-    };
-    use crate::node_registration_approvals::{
-        APPROVAL_LIFETIME, approve_node_registration,
-        get_node_registration_approval_expiration_time,
     };
     use crate::rate_limits::get_available_add_node_capacity;
     use attestation::{LAUNCH_MEASUREMENT_LEN, SevAttestationPackage};
@@ -1725,7 +1722,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator();
         let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
+        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
@@ -1735,7 +1732,7 @@ mod tests {
         let node_record = registry.get_node_or_panic(*NODE_ID);
         assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
         assert_eq!(
-            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
+            get_add_node_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
         );
     }
@@ -1766,7 +1763,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator();
         let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let approval_time = now_system_time();
-        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, approval_time);
+        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, approval_time);
 
         // Act
         let result = registry.do_add_node_(
@@ -1788,7 +1785,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator();
         let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(other_node_operator_id, *NODE_ID, now);
+        insert_add_node_approval(other_node_operator_id, *NODE_ID, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
@@ -1806,7 +1803,7 @@ mod tests {
         let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         payload.node_operator_id = None;
         let now = now_system_time();
-        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
+        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
@@ -1816,7 +1813,7 @@ mod tests {
         let node_record = registry.get_node(*NODE_ID).unwrap();
         assert_eq!(node_record.node_operator_id, NODE_OPERATOR_ID.to_vec());
         assert_eq!(
-            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
+            get_add_node_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             None
         );
     }
@@ -1827,7 +1824,7 @@ mod tests {
         let mut registry = registry_with_type1_node_operator();
         let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let now = now_system_time();
-        approve_node_registration(*NODE_OPERATOR_ID, *NODE_ID, now);
+        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
 
         // Act
         let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
@@ -1837,7 +1834,7 @@ mod tests {
         assert!(error.contains("must be signed by the node"), "{error}");
         assert!(registry.get_node(*NODE_ID).is_none());
         assert_eq!(
-            get_node_registration_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
+            get_add_node_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
             Some(now + APPROVAL_LIFETIME)
         );
     }
