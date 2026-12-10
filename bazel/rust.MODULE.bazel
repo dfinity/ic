@@ -1398,6 +1398,15 @@ crate.spec(
     version = "^0.3.0",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "deserialize",
+        "serialize",
+    ],
+    package = "serde-saphyr",
+    version = "^3.0.0",
+)
+crate.spec(
     package = "serde_bytes",
     version = "^0.11.15",
 )
@@ -1416,10 +1425,6 @@ crate.spec(
 crate.spec(
     package = "serde_with",
     version = "^3.21.0",
-)
-crate.spec(
-    package = "serde_yaml",
-    version = "^0.9.33",
 )
 crate.spec(
     default_features = False,
