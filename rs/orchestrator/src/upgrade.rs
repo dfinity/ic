@@ -1374,6 +1374,38 @@ mod tests {
         InitialNiDkgTranscriptRecord::from(transcript)
     }
 
+    /// Makes CUP contents of the given type for a subnet with the given membership.
+    fn make_cup_contents(
+        membership: &[NodeId],
+        transcripts_registry_version: RegistryVersion,
+        cup_type: CupType,
+    ) -> CatchUpPackageContents {
+        let rng = &mut reproducible_rng();
+        let mut target_id_bytes = [0_u8; 32];
+        rng.fill_bytes(&mut target_id_bytes);
+        let target_id = NiDkgTargetId::new(target_id_bytes);
+
+        let high_initial_transcript = initial_ni_dkg_transcript_for_tests(
+            target_id,
+            membership,
+            transcripts_registry_version,
+            NiDkgTag::HighThreshold,
+        );
+        let low_initial_transcript = initial_ni_dkg_transcript_for_tests(
+            target_id,
+            membership,
+            transcripts_registry_version,
+            NiDkgTag::LowThreshold,
+        );
+
+        CatchUpPackageContents {
+            initial_ni_dkg_transcript_high_threshold: Some(high_initial_transcript),
+            initial_ni_dkg_transcript_low_threshold: Some(low_initial_transcript),
+            cup_type: Some(cup_type),
+            ..Default::default()
+        }
+    }
+
     fn add_registry_cup_to_provider(
         data_provider: &ProtoRegistryDataProvider,
         registry_version: RegistryVersion,
@@ -1382,38 +1414,17 @@ mod tests {
     ) {
         let membership_vec = membership.into_iter().collect::<Vec<_>>();
 
-        let rng = &mut reproducible_rng();
-        let mut target_id_bytes = [0_u8; 32];
-        rng.fill_bytes(&mut target_id_bytes);
-        let target_id = NiDkgTargetId::new(target_id_bytes);
-
-        let high_initial_transcript = initial_ni_dkg_transcript_for_tests(
-            target_id,
-            &membership_vec,
-            cup_scenario.registry_version,
-            NiDkgTag::HighThreshold,
-        );
-        let low_initial_transcript = initial_ni_dkg_transcript_for_tests(
-            target_id,
-            &membership_vec,
-            cup_scenario.registry_version,
-            NiDkgTag::LowThreshold,
-        );
-
-        let cup_contents = CatchUpPackageContents {
-            initial_ni_dkg_transcript_high_threshold: Some(high_initial_transcript),
-            initial_ni_dkg_transcript_low_threshold: Some(low_initial_transcript),
-            cup_type: if cup_scenario.height == Height::from(0) {
-                Some(CupType::Genesis(GenesisArgs {}))
-            } else {
-                Some(CupType::Recovery(RecoveryArgs {
-                    height: cup_scenario.height.get(),
-                    time: 123,
-                    state_hash: CryptoHash::for_test().into_vec(),
-                }))
-            },
-            ..Default::default()
+        let cup_type = if cup_scenario.height == Height::from(0) {
+            CupType::Genesis(GenesisArgs {})
+        } else {
+            CupType::Recovery(RecoveryArgs {
+                height: cup_scenario.height.get(),
+                time: 123,
+                state_hash: CryptoHash::for_test().into_vec(),
+            })
         };
+        let cup_contents =
+            make_cup_contents(&membership_vec, cup_scenario.registry_version, cup_type);
 
         data_provider
             .add(
@@ -2888,6 +2899,13 @@ mod tests {
         .unwrap()
     }
 
+    /// The warning logged when the CUP served at `server_addr` (e.g. by [`start_cup_server`]) fails
+    /// verification. Counting it per server tells which peers were selected, as long as their CUPs
+    /// fail verification.
+    fn peer_cup_rejection_at(server_addr: SocketAddr) -> String {
+        format!("Failed to verify CUP from peer at url https://{server_addr}/")
+    }
+
     /// Asserts on the drained `logs` that the replica was restarted exactly `expected_restarts`
     /// times due to the changed subnet ID after a split.
     fn assert_n_post_split_restarts(
@@ -3351,7 +3369,7 @@ mod tests {
             OrchestratorControlFlow::Assigned(SOURCE_SUBNET_ID)
         };
 
-        let mut total_iterations = 0;
+        let mut checks_with_pre_split_local_cup = 0;
         // The second upgrade loop simulates an orchestrator restart over the same directories.
         for iterations in [3, 2] {
             let mut upgrade_loop = create_upgrade_for_test(
@@ -3365,7 +3383,7 @@ mod tests {
             assert!(upgrade_loop.is_replica_running());
 
             for _ in 0..iterations {
-                total_iterations += 1;
+                checks_with_pre_split_local_cup += 1;
                 assert_eq!(upgrade_loop.check().await.unwrap(), held_flow);
                 assert_eq!(
                     upgrade_loop.subnet_assignment(),
@@ -3403,7 +3421,7 @@ mod tests {
 
         // The first iteration builds and adopts the (unsigned) registry CUP of our post-split
         // subnet and restarts the replica, like for any recovery.
-        total_iterations += 1;
+        checks_with_pre_split_local_cup += 1;
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(stuck_subnet_id)
@@ -3419,8 +3437,8 @@ mod tests {
         );
         assert!(upgrade_loop.is_replica_running());
 
-        // A further iteration is a no-op: in particular, the replica is not restarted again.
-        total_iterations += 1;
+        // A further iteration is a no-op: in particular, the replica is not restarted again, and
+        // the counter of peer CUP rejections does not increase anymore.
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(stuck_subnet_id)
@@ -3433,7 +3451,7 @@ mod tests {
         // accepts it, as it is a legitimate CUP of its own subnet. Neither ever adopts the healthy
         // half's CUPs, and the replica is restarted exactly once, by the recovery.
         let expected_rejections = if moves_to_destination {
-            total_iterations
+            checks_with_pre_split_local_cup
         } else {
             0
         };
@@ -3441,7 +3459,12 @@ mod tests {
             .has_exactly_n_messages_containing(
                 expected_rejections,
                 &Level::Warning,
-                "Failed to verify CUP from peer",
+                &peer_cup_rejection_at(stuck_server_addr),
+            )
+            .has_exactly_n_messages_containing(
+                0,
+                &Level::Warning,
+                &peer_cup_rejection_at(healthy_server_addr),
             )
             .has_exactly_n_messages_containing(
                 usize::from(moves_to_destination),
@@ -3517,14 +3540,15 @@ mod tests {
             .add(
                 &make_catch_up_package_contents_key(DESTINATION_SUBNET_ID),
                 SPLIT_REGISTRY_VERSION,
-                Some(CatchUpPackageContents {
-                    cup_type: Some(CupType::SubnetSplitting(SubnetSplittingArgs {
+                Some(make_cup_contents(
+                    &[node_id],
+                    SPLIT_REGISTRY_VERSION - RegistryVersion::from(1),
+                    CupType::SubnetSplitting(SubnetSplittingArgs {
                         destination_subnet_id: Some(ic_types::subnet_id_into_protobuf(
                             DESTINATION_SUBNET_ID,
                         )),
-                    })),
-                    ..Default::default()
-                }),
+                    }),
+                )),
             )
             .unwrap();
 
@@ -3533,7 +3557,7 @@ mod tests {
         let local_cup_path = tmp_path.join("cups").join("cup.types.v1.CatchUpPackage.pb");
         let logger = InMemoryReplicaLogger::new();
 
-        let mut total_iterations = 0;
+        let mut checks_without_local_cup = 0;
         // The second upgrade loop simulates an orchestrator restart over the same directories.
         for iterations in [3, 2] {
             let mut upgrade_loop = create_upgrade_for_test(
@@ -3547,7 +3571,7 @@ mod tests {
             assert!(!upgrade_loop.is_replica_running());
 
             for _ in 0..iterations {
-                total_iterations += 1;
+                checks_without_local_cup += 1;
                 assert_matches!(
                     upgrade_loop.check().await,
                     Err(OrchestratorError::MakeRegistryCupError(subnet_id, _))
@@ -3589,7 +3613,7 @@ mod tests {
 
         // The first iteration builds and adopts the (unsigned) registry CUP of the destination
         // subnet and starts the replica.
-        total_iterations += 1;
+        checks_without_local_cup += 1;
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(DESTINATION_SUBNET_ID)
@@ -3606,8 +3630,8 @@ mod tests {
         );
         assert!(upgrade_loop.is_replica_running());
 
-        // A further iteration is a no-op: in particular, the replica is not restarted.
-        total_iterations += 1;
+        // A further iteration is a no-op: in particular, the replica is not restarted, and the
+        // counter of peer CUP rejections does not increase anymore.
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(DESTINATION_SUBNET_ID)
@@ -3621,9 +3645,14 @@ mod tests {
         // restarted.
         LogEntriesAssert::assert_that(logger.drain_logs())
             .has_exactly_n_messages_containing(
-                total_iterations,
+                checks_without_local_cup,
                 &Level::Warning,
-                "Failed to verify CUP from peer",
+                &peer_cup_rejection_at(stuck_server_addr),
+            )
+            .has_exactly_n_messages_containing(
+                0,
+                &Level::Warning,
+                &peer_cup_rejection_at(healthy_server_addr),
             )
             .has_exactly_n_messages_containing(0, &Level::Info, "is for a different subnet")
             .has_exactly_n_messages_containing(0, &Level::Info, "Subnet ID changed from")
