@@ -1855,7 +1855,7 @@ crate.spec(
         "wasmparser",
     ],
     package = "wasm-encoder",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -1863,15 +1863,15 @@ crate.spec(
         "wasmparser",
     ],
     package = "wasm-smith",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmparser",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmprinter",
-    version = "^0.254.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -1883,15 +1883,15 @@ crate.spec(
         "runtime",
     ],
     package = "wasmtime",
-    version = "^48.0.11",
+    version = "^51.0.1",
 )
 crate.spec(
     package = "wast",
-    version = "^254.0.0",
+    version = "^263.0.0",
 )
 crate.spec(
     package = "wat",
-    version = "~1.254.0",
+    version = "~1.263.0",
 )
 crate.spec(
     package = "webpki-roots",

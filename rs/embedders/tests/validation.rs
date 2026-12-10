@@ -1382,7 +1382,12 @@ fn incorrect_wasm_code_size_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //
@@ -1431,7 +1436,12 @@ fn wasm_with_multiple_code_sections_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //
