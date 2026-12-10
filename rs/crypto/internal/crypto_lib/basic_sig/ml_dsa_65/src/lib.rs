@@ -1,7 +1,9 @@
 //! ML-DSA-65 signatures (FIPS 204) for user signatures on ingress messages.
 //!
-//! Signatures are pure ML-DSA with the empty context string. The cryptography is
-//! AWS-LC's, via `aws-lc-rs`.
+//! Signatures are pure ML-DSA with the empty context string. Public keys are
+//! encoded as SubjectPublicKeyInfo with the `id-ml-dsa-65` algorithm identifier
+//! and absent parameters (RFC 9881). The cryptography is AWS-LC's, via
+//! `aws-lc-rs`.
 #![forbid(unsafe_code)]
 
 use aws_lc_rs::signature::{KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, ParsedPublicKey, PqdsaKeyPair};
@@ -17,6 +19,26 @@ pub const SIGNATURE_BYTES: usize = 3309;
 /// Byte length of the seed ξ that ML-DSA key generation expands into a key pair.
 pub const SEED_BYTES: usize = 32;
 
+/// DER encoding of everything in an ML-DSA-65 SubjectPublicKeyInfo that precedes
+/// the raw public key.
+///
+/// All lengths are fixed, so every RFC 9881 ML-DSA-65 key is this prefix followed
+/// by the [`PUBLIC_KEY_BYTES`] raw key bytes.
+#[rustfmt::skip]
+pub const DER_PREFIX: [u8; 22] = [
+    // SEQUENCE, 1970 bytes
+    0x30, 0x82, 0x07, 0xB2,
+    // SEQUENCE (AlgorithmIdentifier), 11 bytes
+    0x30, 0x0B,
+    // OBJECT IDENTIFIER 2.16.840.1.101.3.4.3.18 (id-ml-dsa-65), no parameters
+    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12,
+    // BIT STRING, 1953 bytes, no unused bits
+    0x03, 0x82, 0x07, 0xA1, 0x00,
+];
+
+/// Byte length of the DER-encoded SubjectPublicKeyInfo of an ML-DSA-65 key.
+pub const DER_BYTES: usize = DER_PREFIX.len() + PUBLIC_KEY_BYTES;
+
 /// An ML-DSA-65 public key, usable for signature verification.
 #[derive(Clone)]
 pub struct PublicKey {
@@ -24,6 +46,21 @@ pub struct PublicKey {
 }
 
 impl PublicKey {
+    /// Parses a DER-encoded SubjectPublicKeyInfo as specified in RFC 9881.
+    ///
+    /// Only the canonical encoding is accepted: [`DER_PREFIX`] followed by the raw
+    /// key. Every key therefore has exactly one accepted encoding, which keeps the
+    /// self-authenticating principal derived from these bytes unique.
+    pub fn from_der_spki(bytes: &[u8]) -> CryptoResult<Self> {
+        match bytes.strip_prefix(&DER_PREFIX) {
+            Some(raw) if bytes.len() == DER_BYTES => Self::from_raw(raw),
+            _ => Err(malformed_public_key(
+                bytes,
+                format!("expected {DER_BYTES} bytes starting with the ML-DSA-65 SPKI prefix"),
+            )),
+        }
+    }
+
     /// Parses a raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn from_raw(bytes: &[u8]) -> CryptoResult<Self> {
         // `ParsedPublicKey::new` also accepts DER, so the length check is what
@@ -42,6 +79,11 @@ impl PublicKey {
     /// Returns the raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn serialize_raw(&self) -> Vec<u8> {
         self.key.as_ref().to_vec()
+    }
+
+    /// Returns the DER-encoded SubjectPublicKeyInfo as specified in RFC 9881.
+    pub fn serialize_der(&self) -> Vec<u8> {
+        [DER_PREFIX.as_slice(), self.key.as_ref()].concat()
     }
 
     /// Verifies a pure ML-DSA-65 signature on `message` with the empty context.
