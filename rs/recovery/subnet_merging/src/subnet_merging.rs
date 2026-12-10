@@ -5,11 +5,12 @@ use crate::{
     },
     layout::Layout,
     steps::{
-        CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
-        CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
-        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        CheckCoolingDownStep, CheckMergeReadinessStep, CheckMergedStateInvariantsStep,
+        CheckRegistryVersionOnAllSubnetsStep, CheckRoutingTableStep, CheckSourceSubnetDeletedStep,
+        ComputeExpectedMergedManifestStep, DownloadStateStep, MergeStatesStep,
+        ProposeRecoveryCupStep, RestartDestinationReplicaStep, StartSourceNodeStep,
+        StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep, ValidateCupStep,
+        WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -107,6 +108,9 @@ pub enum StepType {
     /// Assemble the merged state from the two downloaded states, and check its
     /// manifest against the expected one.
     MergeStates,
+    /// Load the merged state from its checkpoint, without modifying it, and
+    /// check that the invariants of the replicated state hold for it.
+    CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.
     MergeSubnets,
@@ -791,6 +795,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             | StepType::ValidateDestinationSubnetCup
             | StepType::ComputeExpectedMergedManifest
             | StepType::MergeStates
+            | StepType::CheckMergedStateInvariants
             | StepType::MergeSubnets
             | StepType::CheckRegistryForRoutingTableEntry
             | StepType::ProposeCupForDestinationSubnet
@@ -875,6 +880,14 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             .into(),
 
             StepType::MergeStates => MergeStatesStep {
+                source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
+                layout: self.layout.clone(),
+                logger: self.recovery.logger.clone(),
+            }
+            .into(),
+
+            StepType::CheckMergedStateInvariants => CheckMergedStateInvariantsStep {
                 source_subnet_id: self.params.source_subnet_id,
                 destination_subnet_id: self.params.destination_subnet_id,
                 layout: self.layout.clone(),

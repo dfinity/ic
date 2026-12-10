@@ -687,6 +687,58 @@ impl Step for MergeStatesStep {
     }
 }
 
+/// Checks that the invariants of the replicated state hold for the merged state
+/// assembled by [MergeStatesStep], by loading it from its checkpoint without
+/// modifying it.
+///
+/// The manifest check of [MergeStatesStep] ties the merged state to the states
+/// the two subnets halted at, but not that a replica can load and run it: the
+/// two states are combined file by file, so nothing checks that their parts
+/// add up to a valid state until a replica of the destination subnet loads it.
+pub(crate) struct CheckMergedStateInvariantsStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) layout: Layout,
+    pub(crate) logger: Logger,
+}
+
+impl Step for CheckMergedStateInvariantsStep {
+    fn descr(&self) -> String {
+        format!(
+            "Load the merged state from its checkpoint in {}, without modifying it, and check \
+             that the invariants of the replicated state hold for it.",
+            self.layout.merged_checkpoints_dir().display(),
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        let height = merged_state_height(
+            &self.layout,
+            self.source_subnet_id,
+            self.destination_subnet_id,
+        )?;
+        let checkpoint = self.layout.merged_checkpoint_dir(height);
+        if !checkpoint.is_dir() {
+            return Err(RecoveryError::UnexpectedError(format!(
+                "the merged checkpoint {} was not assembled",
+                checkpoint.display()
+            )));
+        }
+
+        info!(
+            self.logger,
+            "Checking the invariants of the merged state at height {height}"
+        );
+        state_tool_helper::check_state_invariants(&checkpoint, &self.logger)?;
+        info!(
+            self.logger,
+            "The invariants hold for the merged state at height {height}"
+        );
+
+        Ok(())
+    }
+}
+
 /// Overlay files retain the heights at which either subnet wrote them. The
 /// recovery height must exceed both halting heights so that subsequent writes
 /// take precedence over all imported overlays when the page maps are reloaded.

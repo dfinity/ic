@@ -14510,6 +14510,7 @@ dependencies = [
  "ic-state-manager",
  "ic-types",
  "prost",
+ "scoped_threadpool",
  "slog",
  "slog-term",
  "tempfile",

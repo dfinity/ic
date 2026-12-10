@@ -26,6 +26,7 @@ ic-state-layout = { path = "../state_layout" }
 ic-state-manager = { path = "../state_manager" }
 ic-types = { path = "../types/types" }
 prost = { workspace = true }
+scoped_threadpool = { workspace = true }
 slog = { workspace = true }
 slog-term = { workspace = true }
 
