@@ -413,6 +413,7 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
     const SOURCE: u64 = 1;
     const DESTINATION: u64 = 3;
     const N: u64 = CANISTER_IDS_PER_SUBNET;
+    let original_routing_table = new_routing_table(vec![((0, N - 1), SOURCE)]);
 
     for (migrated_ranges, expected_routing_table) in [
         // The source subnet keeps the last range.
@@ -437,7 +438,7 @@ fn split_subnet_does_not_merge_fresh_ranges_with_last_range() {
         ),
     ] {
         // Step 1: Prepare the world.
-        let mut routing_table = new_routing_table(vec![((0, N - 1), SOURCE)]);
+        let mut routing_table = original_routing_table.clone();
 
         // Step 2: Run the code under test.
         let next_unallocated_canister_index = routing_table_split_subnet_or_panic(
