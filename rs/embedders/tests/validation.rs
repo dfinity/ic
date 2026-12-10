@@ -631,6 +631,34 @@ fn reject_too_many_name_section_entries() {
     );
 }
 
+/// The limit applies to the number of entries a name section declares, so a
+/// section declaring too many entries is rejected without parsing them.
+#[test]
+fn reject_too_many_declared_name_section_entries() {
+    use wasm_encoder::Encode;
+
+    // A function names subsection that declares `MAX_FUNCTIONS + 1` entries
+    // but contains none of them.
+    let mut function_names = vec![];
+    (MAX_FUNCTIONS + 1).encode(&mut function_names);
+    let mut data = vec![1 /* function names subsection id */];
+    function_names.len().encode(&mut data);
+    data.extend(function_names);
+    let mut module = wasm_encoder::Module::new();
+    module.section(&wasm_encoder::CustomSection {
+        name: Cow::Borrowed("name"),
+        data: Cow::Owned(data),
+    });
+    let wasm = BinaryEncodedWasm::new(module.finish());
+
+    assert_eq!(
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
+        Err(WasmValidationError::TooManyNameSectionEntries {
+            allowed: MAX_FUNCTIONS,
+        })
+    );
+}
+
 #[test]
 fn validating_many_exports_is_fast() {
     const NUM_EXPORTS: usize = 499_999;

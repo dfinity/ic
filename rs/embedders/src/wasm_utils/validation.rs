@@ -1870,7 +1870,10 @@ fn check_custom_sections_and_code_size(
                         // A malformed name section is reported later by Wasmtime.
                         let Ok(subsection) = subsection else { break };
                         if let wasmparser::Name::Function(map) = subsection {
-                            name_section_entries = name_section_entries.saturating_add(map.count());
+                            // The declared number of entries, read without
+                            // parsing the entries themselves.
+                            name_section_entries =
+                                name_section_entries.saturating_add(map.names.len());
                             if name_section_entries > MAX_FUNCTIONS {
                                 return Err(WasmValidationError::TooManyNameSectionEntries {
                                     allowed: MAX_FUNCTIONS,
