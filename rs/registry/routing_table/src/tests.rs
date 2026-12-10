@@ -387,7 +387,7 @@ fn split_subnet_assigns_fresh_ranges_to_both_subnets() {
         subnet_test_id(SOURCE),
         subnet_test_id(DESTINATION),
         new_canister_id_ranges(vec![(N / 2, N - 1)]),
-        /* next_unallocated_canister_index = */ 0,
+        /* next_unallocated_canister_index = */ 2 * N,
     );
 
     // Step 3: Verify result(s).
