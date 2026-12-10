@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "206521875aee3987d78ff54e892a8e40fc08365028518a4481aca9b3a30aabe3",
+  "checksum": "037e0a24d3f268cbd10c2433b2135c1eee2a51b2ee792c90b515cb65d735ed75",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -613,7 +613,7 @@
             "target": "regex_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -954,7 +954,7 @@
             "target": "regex_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -1617,13 +1617,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
@@ -1635,13 +1635,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -1772,7 +1772,7 @@
             "target": "schemars"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2098,7 +2098,7 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2173,7 +2173,7 @@
             "target": "alloy_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2222,7 +2222,7 @@
             "target": "crc"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2271,7 +2271,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2316,7 +2316,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2370,7 +2370,7 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2419,7 +2419,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2502,7 +2502,7 @@
             "target": "either"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2569,7 +2569,7 @@
             "target": "alloy_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -2645,7 +2645,7 @@
             "target": "ruint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2820,7 +2820,7 @@
             "target": "itertools"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -2866,7 +2866,7 @@
             "target": "alloy_primitives"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -3152,7 +3152,7 @@
             "target": "nybbles"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -3938,7 +3938,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -4053,7 +4053,7 @@
             "target": "itoa"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -4404,7 +4404,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -5556,7 +5556,7 @@
             "target": "pin_project_lite"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           },
           {
@@ -6440,7 +6440,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7152,7 +7152,7 @@
           },
           {
             "alias": "actual_serde",
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7225,7 +7225,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7350,7 +7350,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -7430,7 +7430,7 @@
             "target": "hex_conservative"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -8403,7 +8403,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -8690,7 +8690,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -9116,7 +9116,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -9168,7 +9168,7 @@
             "target": "ic_cdk"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -9293,7 +9293,7 @@
               "target": "pretty"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -9471,7 +9471,7 @@
             "target": "pretty"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -9541,7 +9541,7 @@
             "target": "regex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -9632,14 +9632,14 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -9691,7 +9691,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -10200,7 +10200,7 @@
               "target": "num_traits"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             }
           ],
@@ -10284,7 +10284,7 @@
             "target": "ciborium_ll"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -11175,7 +11175,7 @@
             "target": "pretty_assertions"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -11555,7 +11555,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
@@ -12186,7 +12186,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -12198,7 +12198,7 @@
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12316,7 +12316,7 @@
             "target": "rustc_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -12343,7 +12343,7 @@
         ],
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12509,7 +12509,7 @@
             "target": "cranelift_bitset"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -12521,7 +12521,7 @@
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -12898,7 +12898,7 @@
               "target": "regex"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -13760,7 +13760,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -14624,25 +14624,25 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -15361,7 +15361,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -15831,7 +15831,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -17069,7 +17069,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -18057,7 +18057,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -18333,7 +18333,7 @@
             "target": "rand_core"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -18604,7 +18604,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -18805,7 +18805,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19370,7 +19370,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19475,7 +19475,7 @@
             "target": "log"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -19526,7 +19526,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -19712,7 +19712,7 @@
             "target": "ic_canister_runtime"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -19784,7 +19784,7 @@
             "target": "num_bigint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -20416,7 +20416,7 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -20693,7 +20693,7 @@
             "target": "punycode"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -22520,7 +22520,7 @@
             "target": "pest"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -22715,7 +22715,7 @@
             "target": "foldhash"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -22771,7 +22771,7 @@
             "target": "foldhash"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -23036,7 +23036,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -24945,7 +24945,7 @@
               "target": "sec1"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -25255,7 +25255,7 @@
             "target": "scopeguard"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25426,7 +25426,7 @@
             "target": "datasize"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25463,7 +25463,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -25513,7 +25513,7 @@
             "target": "ic_error_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25581,7 +25581,7 @@
             "target": "lazy_static"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25700,7 +25700,7 @@
             "target": "pin_project_lite"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -25901,7 +25901,7 @@
             "target": "ic_management_canister_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26084,7 +26084,7 @@
             "target": "hex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26130,7 +26130,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26176,7 +26176,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26231,7 +26231,7 @@
             "target": "datasize"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26338,7 +26338,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26494,7 +26494,7 @@
             "target": "rustls"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26641,7 +26641,7 @@
             "target": "ic_representation_independent_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26817,7 +26817,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26858,7 +26858,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26900,7 +26900,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -26942,7 +26942,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27293,7 +27293,7 @@
             "target": "ciborium"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27347,7 +27347,7 @@
             "target": "leb128"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27429,7 +27429,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27608,7 +27608,7 @@
             "target": "rand_chacha"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27708,7 +27708,7 @@
             "target": "rustc_demangle"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27768,7 +27768,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -27927,7 +27927,7 @@
             "target": "rangemap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -27977,7 +27977,7 @@
             "target": "candid"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -28679,7 +28679,7 @@
             "target": "hashbrown"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -29231,7 +29231,7 @@
             "target": "rustls_pki_types"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -29286,7 +29286,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -29412,7 +29412,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -30689,7 +30689,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -30737,7 +30737,7 @@
             "target": "base64"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -30831,7 +30831,7 @@
               "target": "regex_syntax"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -32575,7 +32575,7 @@
             "target": "once_cell"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -33987,7 +33987,7 @@
             "target": "memmap2"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -35241,7 +35241,7 @@
             "target": "schemars"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -36009,7 +36009,7 @@
             "target": "num_traits"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -36120,7 +36120,7 @@
             "target": "rand"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -36670,7 +36670,7 @@
             "target": "ruint"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -40168,7 +40168,7 @@
             "target": "quick_xml"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -40645,7 +40645,7 @@
             "target": "cobs"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -44956,7 +44956,7 @@
             "target": "rustc_hash"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -45345,7 +45345,7 @@
               "target": "mime_guess"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -46369,7 +46369,7 @@
             "target": "alloy_rlp"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -46615,7 +46615,7 @@
             "target": "num_traits"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -47289,7 +47289,7 @@
             "target": "rcgen"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -47970,7 +47970,7 @@
             "target": "indexmap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -48031,7 +48031,7 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -48083,7 +48083,7 @@
             "target": "ref_cast"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -48556,7 +48556,7 @@
             "target": "secp256k1_sys"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -48964,7 +48964,7 @@
         "deps": [
           {
             "alias": "serde",
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -48995,7 +48995,7 @@
       ],
       "version": "1.0.28"
     },
-    "serde 1.0.229": {
+    "serde 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -49008,7 +49008,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -49018,7 +49018,7 @@
         ],
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -49034,8 +49034,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
-          "url": "https://static.crates.io/crates/serde/1.0.229/download"
+          "sha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+          "url": "https://static.crates.io/crates/serde/1.0.230/download"
         }
       },
       "targets": [
@@ -49052,7 +49052,7 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
     "serde-bytes-repr 0.3.0": {
       "common_attrs": {
@@ -49066,7 +49066,7 @@
             "target": "hex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49128,7 +49128,7 @@
             "target": "num_traits"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           },
           {
@@ -49176,14 +49176,14 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49228,7 +49228,7 @@
             "target": "half"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49271,7 +49271,7 @@
             "target": "half"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49302,7 +49302,7 @@
       ],
       "version": "0.13.0"
     },
-    "serde_core 1.0.229": {
+    "serde_core 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -49321,7 +49321,7 @@
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde_derive 1.0.229",
+                "id": "serde_derive 1.0.230",
                 "target": "serde_derive"
               }
             ]
@@ -49339,8 +49339,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-          "url": "https://static.crates.io/crates/serde_core/1.0.229/download"
+          "sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+          "url": "https://static.crates.io/crates/serde_core/1.0.230/download"
         }
       },
       "targets": [
@@ -49357,9 +49357,9 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
-    "serde_derive 1.0.229": {
+    "serde_derive 1.0.230": {
       "common_attrs": {
         "crate_features": [
           "default"
@@ -49391,8 +49391,8 @@
       "package_url": "https://github.com/serde-rs/serde",
       "repository": {
         "Http": {
-          "sha256": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
-          "url": "https://static.crates.io/crates/serde_derive/1.0.229/download"
+          "sha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+          "url": "https://static.crates.io/crates/serde_derive/1.0.230/download"
         }
       },
       "targets": [
@@ -49403,7 +49403,7 @@
           }
         }
       ],
-      "version": "1.0.229"
+      "version": "1.0.230"
     },
     "serde_derive_internals 0.29.1": {
       "common_attrs": {
@@ -49512,7 +49512,7 @@
               "target": "memchr"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             },
             {
@@ -49523,7 +49523,7 @@
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49574,14 +49574,14 @@
               "target": "itoa"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
           "selects": {
             "cfg(any())": [
               {
-                "id": "serde 1.0.229",
+                "id": "serde 1.0.230",
                 "target": "serde"
               }
             ]
@@ -49622,7 +49622,7 @@
             "target": "percent_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -49665,7 +49665,7 @@
             "target": "regex"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49746,7 +49746,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49793,7 +49793,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -49834,7 +49834,7 @@
         ],
         "deps": [
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -49934,7 +49934,7 @@
             "target": "ryu"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -49976,7 +49976,7 @@
             "target": "base16ct"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -50015,7 +50015,7 @@
             "target": "base16ct"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -51405,7 +51405,7 @@
             "target": "erased_serde"
           },
           {
-            "id": "serde_core 1.0.229",
+            "id": "serde_core 1.0.230",
             "target": "serde_core"
           }
         ],
@@ -51584,7 +51584,7 @@
             "target": "erased_serde"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -51835,7 +51835,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -53873,7 +53873,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -54342,7 +54342,7 @@
             "target": "rand"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -55272,7 +55272,7 @@
               "target": "powerfmt"
             },
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             },
             {
@@ -55524,7 +55524,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -56063,7 +56063,7 @@
             "target": "pin_project"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -56515,7 +56515,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -56565,7 +56565,7 @@
         ],
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -56642,7 +56642,7 @@
             "target": "indexmap"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -58002,7 +58002,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -58078,7 +58078,7 @@
             "target": "regex_automata"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -58481,7 +58481,7 @@
             "target": "regex_filtered"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -59059,14 +59059,14 @@
             "target": "percent_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
         "edition": "2018",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -59235,7 +59235,7 @@
         "deps": {
           "common": [
             {
-              "id": "serde_core 1.0.229",
+              "id": "serde_core 1.0.230",
               "target": "serde_core"
             }
           ],
@@ -59625,7 +59625,7 @@
               "target": "regex"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -60666,7 +60666,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60726,7 +60726,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60787,7 +60787,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60848,7 +60848,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -60993,7 +60993,7 @@
               "target": "rayon"
             },
             {
-              "id": "serde 1.0.229",
+              "id": "serde 1.0.230",
               "target": "serde"
             },
             {
@@ -61086,7 +61086,7 @@
             "target": "async_trait"
           },
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           },
           {
@@ -61208,7 +61208,7 @@
             "target": "semver"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -61249,7 +61249,7 @@
         "edition": "2024",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -61322,7 +61322,7 @@
             "target": "libm"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           }
         ],
@@ -64345,7 +64345,7 @@
             "target": "data_encoding"
           },
           {
-            "id": "serde 1.0.229",
+            "id": "serde 1.0.230",
             "target": "serde"
           },
           {
@@ -64356,7 +64356,7 @@
         "edition": "2021",
         "proc_macro_deps": [
           {
-            "id": "serde_derive 1.0.229",
+            "id": "serde_derive 1.0.230",
             "target": "serde_derive"
           }
         ]
@@ -65647,7 +65647,7 @@
     "scrypt 0.11.0",
     "security-framework 3.7.0",
     "semver 1.0.28",
-    "serde 1.0.229",
+    "serde 1.0.230",
     "serde-bytes-repr 0.3.0",
     "serde-saphyr 3.0.0",
     "serde_bytes 0.11.19",

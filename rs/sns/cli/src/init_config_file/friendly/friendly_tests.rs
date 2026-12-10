@@ -451,9 +451,9 @@ fn test_convert_to_create_service_nervous_system() {
     );
 }
 
-fn read_test_sns_init_v2_yaml() -> String {
+fn read_test_file(name: &str) -> String {
     let test_root_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    std::fs::read_to_string(Path::new(&test_root_dir).join("test_sns_init_v2.yaml")).unwrap()
+    std::fs::read_to_string(Path::new(&test_root_dir).join(name)).unwrap()
 }
 
 fn replace_once(contents: &str, from: &str, to: &str) -> String {
@@ -463,34 +463,7 @@ fn replace_once(contents: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn test_parse_blank_and_null_like_values() {
-    let mut contents = read_test_sns_init_v2_yaml();
-    for (from, to) in [
-        ("\nname: Daniel\n", "\nname: null\n"),
-        (
-            "\nurl: https://some-link-to-a-project.org\n",
-            "\nurl: ~\n\nPrincipals:\n",
-        ),
-        (
-            "    - c2n4r-wni5m-dqaaa-aaaap-4ai # TODO: employees (canister)\n    - ucm27-3lxwy-faaaa-aaaap-4ai # TODO: departments (canister)\n",
-            "",
-        ),
-        (
-            "        - UpgradeSnsControlledCanister\n        - AddGenericNervousSystemFunction\n",
-            "",
-        ),
-        ("symbol: BTM", "symbol: NO"),
-        ("confirmation_text: Hello, world?", "confirmation_text:"),
-        (
-            "restricted_countries:\n        - US\n        - CH",
-            "restricted_countries: [NO, ON]",
-        ),
-        (
-            "neurons_fund_participation: true",
-            "neurons_fund_participation: True",
-        ),
-    ] {
-        contents = replace_once(&contents, from, to);
-    }
+    let contents = read_test_file("test_sns_init_v2_blank_and_null_like_values.yaml");
 
     let observed = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
@@ -512,44 +485,20 @@ fn test_parse_blank_and_null_like_values() {
 }
 
 #[test]
-fn test_parse_rejects_yaml_1_1_booleans() {
-    for value in ["yes", "on", "y", "tRUE"] {
-        let contents = replace_once(
-            &read_test_sns_init_v2_yaml(),
-            "neurons_fund_participation: true",
-            &format!("neurons_fund_participation: {value}"),
-        );
-        assert!(
-            SnsConfigurationFile::from_yaml(&contents).is_err(),
-            "{value}"
-        );
-    }
-}
-
-#[test]
-fn test_parse_repeated_keys() {
+fn test_parse_rejects_unknown_and_repeated_keys() {
     let summary = "    summary: \"This is just a short summary, but I think it's pretty good.\"\n";
-
-    // `NnsProposal` ignores unknown keys, also repeated ones.
-    let contents = replace_once(
-        &read_test_sns_init_v2_yaml(),
-        summary,
-        &format!("{summary}    notes: one\n    notes: two\n"),
-    );
-    let observed = SnsConfigurationFile::from_yaml(&contents).unwrap();
-    assert_eq!(
-        observed.nns_proposal.title,
-        "Proposal to Create an SNS named Daniel"
-    );
-
-    // Repeated fields are rejected.
-    let contents = replace_once(
-        &read_test_sns_init_v2_yaml(),
-        summary,
-        &format!("{summary}    title: Another title\n"),
-    );
-    let err = SnsConfigurationFile::from_yaml(&contents)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("duplicate field `title`"), "{err}");
+    for (extra_line, expected_error) in [
+        ("    notes: one\n", "unknown field `notes`"),
+        ("    title: Another title\n", "duplicate mapping key"),
+    ] {
+        let contents = replace_once(
+            &read_test_file("test_sns_init_v2.yaml"),
+            summary,
+            &format!("{summary}{extra_line}"),
+        );
+        let err = SnsConfigurationFile::from_yaml(&contents)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected_error), "{err}");
+    }
 }

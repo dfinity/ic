@@ -121,6 +121,7 @@ rust_test(
     data = [
         "test.png",
         "test_sns_init_v2.yaml",
+        "test_sns_init_v2_blank_and_null_like_values.yaml",
     ],
     env = {
         "CARGO_MANIFEST_DIR": "rs/sns/cli",
