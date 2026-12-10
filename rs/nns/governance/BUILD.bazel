@@ -55,7 +55,6 @@ filegroup(
 # See rs/nervous_system/feature_test.md
 DEPENDENCIES = [
     # Keep sorted.
-    "//packages/ic-dummy-getrandom-for-wasm",
     "//packages/ic-http-types",
     "//packages/icrc-ledger-types:icrc_ledger_types_storable",
     "//rs/crypto/sha2",

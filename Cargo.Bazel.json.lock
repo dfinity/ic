@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "14ab34f7983bdc7475a77656e4d3de317b2975a82a0714c6b807ab3ca1ff08ef",
+  "checksum": "235163b2778ff5e366048cca59f6b30bf9ec6d81410b658095bb3ef2e894b2b1",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -132,7 +132,9 @@
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
+    "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", target_os = \"nuttx\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
     "cfg(any(target_os = \"freebsd\", target_os = \"netbsd\"))": [],
+    "cfg(any(target_os = \"haiku\", target_os = \"nto\", target_os = \"aix\", target_os = \"qnx\"))": [],
     "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [],
     "cfg(any(target_os = \"illumos\", target_os = \"solaris\"))": [],
     "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [],
@@ -152,10 +154,15 @@
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
     ],
+    "cfg(any(target_os = \"macos\", target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin"
+    ],
     "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
     ],
+    "cfg(any(target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [],
     "cfg(any(target_vendor = \"apple\"))": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
@@ -1607,7 +1614,7 @@
               "target": "cfg_if"
             },
             {
-              "id": "getrandom 0.4.3",
+              "id": "getrandom 0.4.4",
               "target": "getrandom"
             },
             {
@@ -13439,7 +13446,7 @@
             "target": "ctutils"
           },
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -13546,7 +13553,7 @@
         ],
         "deps": [
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -16451,10 +16458,6 @@
           {
             "id": "futures-util 0.3.34",
             "target": "futures_util"
-          },
-          {
-            "id": "getrandom 0.2.17",
-            "target": "getrandom"
           },
           {
             "id": "gpt 4.1.0",
@@ -21455,7 +21458,6 @@
       "common_attrs": {
         "crate_features": {
           "common": [
-            "custom",
             "std"
           ],
           "selects": {
@@ -21647,8 +21649,7 @@
       ],
       "version": "0.3.4"
     },
-    "getrandom 0.4.3": {
-      "additive_build_file_content": "load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\nrust_library(\n    name = \"getrandom_no_wasm_bindgen\",\n    srcs = glob(\n        allow_empty = True,\n        include = [\"**/*.rs\"],\n    ),\n    compile_data = glob(\n        allow_empty = True,\n        include = [\"**\"],\n        exclude = [\n            \"**/* *\",\n            \".tmp_git_root/**/*\",\n            \"BUILD\",\n            \"BUILD.bazel\",\n            \"WORKSPACE\",\n            \"WORKSPACE.bazel\",\n        ],\n    ),\n    crate_features = [\"std\", \"sys_rng\"],\n    crate_name = \"getrandom\",\n    crate_root = \"src/lib.rs\",\n    deps = [\n        \":build_script_build\",\n        \"@crate_index//:cfg-if\",\n        \"@crate_index__rand_core-0.10.1//:rand_core\",\n    ] + select({\n        \"@rules_rust//rust/platform:aarch64-apple-darwin\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:aarch64-unknown-linux-gnu\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": [],\n        \"@rules_rust//rust/platform:x86_64-apple-darwin\": [\"@crate_index//:libc\"],\n        \"@rules_rust//rust/platform:x86_64-unknown-linux-gnu\": [\"@crate_index//:libc\"],\n        \"//conditions:default\": [],\n    }),\n    edition = \"2024\",\n    rustc_env_files = [\":cargo_toml_env_vars\"],\n    rustc_flags = [\"--cap-lints=allow\"] + select({\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": ['--cfg=getrandom_backend=\"unsupported\"'],\n        \"//conditions:default\": [],\n    }),\n    tags = [\"cargo-bazel\", \"crate-name=getrandom\", \"manual\", \"noclippy\", \"norustfmt\"],\n    target_compatible_with = select({\n        \"@rules_rust//rust/platform:aarch64-apple-darwin\": [],\n        \"@rules_rust//rust/platform:aarch64-unknown-linux-gnu\": [],\n        \"@rules_rust//rust/platform:wasm32-unknown-unknown\": [],\n        \"@rules_rust//rust/platform:x86_64-apple-darwin\": [],\n        \"@rules_rust//rust/platform:x86_64-unknown-linux-gnu\": [],\n        \"//conditions:default\": [\"@platforms//:incompatible\"],\n    }),\n    version = \"0.4.3\",\n    visibility = [\"//visibility:public\"],\n)\n",
+    "getrandom 0.4.4": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": {
@@ -21682,35 +21683,41 @@
             ],
             "cfg(all(target_os = \"uefi\", getrandom_backend = \"efi_rng\"))": [
               {
-                "id": "r-efi 6.0.0",
+                "id": "r-efi 7.2.0",
                 "target": "r_efi"
               }
             ],
-            "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
+            "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", target_os = \"nuttx\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [
+            "cfg(any(target_os = \"haiku\", target_os = \"nto\", target_os = \"aix\", target_os = \"qnx\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
+            "cfg(any(target_os = \"macos\", target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
-            "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
+            "cfg(any(target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"netbsd\")": [
+              {
+                "id": "libc 0.2.191",
+                "target": "libc"
+              }
+            ],
+            "cfg(target_os = \"redox\")": [
               {
                 "id": "libc 0.2.191",
                 "target": "libc"
@@ -21739,7 +21746,15 @@
         "edition": "2024",
         "extra_deps": [
           ":build_script_build"
-        ]
+        ],
+        "rustc_flags": {
+          "common": [],
+          "selects": {
+            "wasm32-unknown-unknown": [
+              "--cfg=getrandom_backend=\"unsupported\""
+            ]
+          }
+        }
       },
       "library_target_name": "getrandom",
       "license": "MIT OR Apache-2.0",
@@ -21749,14 +21764,11 @@
         "MIT"
       ],
       "name": "getrandom",
-      "override_targets": {
-        "lib": "@@rules_rust++crate+crate_index__getrandom-0.4.3//:getrandom_no_wasm_bindgen"
-      },
       "package_url": "https://github.com/rust-random/getrandom",
       "repository": {
         "Http": {
-          "sha256": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099",
-          "url": "https://static.crates.io/crates/getrandom/0.4.3/download"
+          "sha256": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+          "url": "https://static.crates.io/crates/getrandom/0.4.4/download"
         }
       },
       "targets": [
@@ -21773,7 +21785,7 @@
           }
         }
       ],
-      "version": "0.4.3"
+      "version": "0.4.4"
     },
     "ghash 0.5.1": {
       "common_attrs": {
@@ -30510,7 +30522,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -43016,7 +43028,7 @@
           "selects": {
             "cfg(all(target_family = \"wasm\", target_os = \"unknown\"))": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               },
               {
@@ -43219,7 +43231,7 @@
       ],
       "version": "5.3.0"
     },
-    "r-efi 6.0.0": {
+    "r-efi 7.2.0": {
       "common_attrs": {
         "edition": "2018"
       },
@@ -43234,8 +43246,8 @@
       "package_url": "https://github.com/r-efi/r-efi",
       "repository": {
         "Http": {
-          "sha256": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf",
-          "url": "https://static.crates.io/crates/r-efi/6.0.0/download"
+          "sha256": "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4",
+          "url": "https://static.crates.io/crates/r-efi/7.2.0/download"
         }
       },
       "targets": [
@@ -43246,7 +43258,7 @@
           }
         }
       ],
-      "version": "6.0.0"
+      "version": "7.2.0"
     },
     "rand 0.10.4": {
       "common_attrs": {
@@ -43264,7 +43276,7 @@
             "target": "chacha20"
           },
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           },
           {
@@ -54263,13 +54275,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
@@ -54287,13 +54299,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -59034,13 +59046,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "aarch64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
@@ -59053,13 +59065,13 @@
             ],
             "x86_64-apple-darwin": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -59099,7 +59111,7 @@
         ],
         "deps": [
           {
-            "id": "getrandom 0.4.3",
+            "id": "getrandom 0.4.4",
             "target": "getrandom"
           }
         ],
@@ -59464,7 +59476,7 @@
                 "target": "getrandom"
               },
               {
-                "id": "getrandom 0.4.3",
+                "id": "getrandom 0.4.4",
                 "target": "getrandom"
               }
             ]
@@ -65168,7 +65180,6 @@
     "fs_extra 1.3.0",
     "futures 0.3.34",
     "futures-util 0.3.34",
-    "getrandom 0.2.17",
     "gpt 4.1.0",
     "group 0.14.0",
     "hashlink 0.12.2",

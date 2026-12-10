@@ -3,7 +3,6 @@
 members = [
     "packages/canlog",
     "packages/canlog_derive",
-    "packages/ic-dummy-getrandom-for-wasm",
     "packages/ic-ed25519",
     "packages/ic-error-types",
     "packages/ic-ethereum-types",
@@ -698,7 +697,6 @@ flate2 = "1.1.11"
 fs_extra = "1.2.0"
 futures = "0.3.33"
 futures-util = "0.3.33"
-getrandom = { version = "0.2", features = ["custom"] }
 gpt = "4.1"
 hex = { version = "0.4.3", features = ["serde"] }
 hex-literal = "1.1"

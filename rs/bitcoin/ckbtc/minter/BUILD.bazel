@@ -94,7 +94,6 @@ rust_doc_test(
         deps = [
             # Keep sorted.
             ":ckbtc_minter_lib",
-            "//packages/ic-dummy-getrandom-for-wasm",
             "//packages/ic-http-types",
             "//packages/icrc-ledger-types:icrc_ledger_types_storable",
             "@crate_index//:candid",
@@ -328,7 +327,6 @@ rust_canbench(
     deps = [
         # Keep sorted.
         ":ckbtc_minter_lib-canbench",
-        "//packages/ic-dummy-getrandom-for-wasm",
         "//packages/ic-http-types",
         "//packages/icrc-ledger-types:icrc_ledger_types_storable",
         "@crate_index//:candid",
