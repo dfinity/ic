@@ -1049,19 +1049,6 @@ pub trait SystemApi {
     /// `ic0.call_*` calls trap.
     fn ic0_call_perform(&mut self) -> HypervisorResult<i32>;
 
-    /// Same implementation as `ic0_stable_read`, but doesn't do any bounds
-    /// checks on the stable memory size. This is part of the hidden API and
-    /// should only be called from instrumented code that has already done the
-    /// bounds checks within Wasm code. Calls that access pages outsize of
-    /// the current stable memory size will get zeros for those pages.
-    fn stable_read_without_bounds_checks(
-        &self,
-        dst: u64,
-        offset: u64,
-        size: u64,
-        heap: &mut Heap<'_>,
-    ) -> HypervisorResult<()>;
-
     /// The canister can query the IC for the current time.
     fn ic0_time(&mut self) -> HypervisorResult<Time>;
 
