@@ -1838,4 +1838,31 @@ mod tests {
             Some(now + APPROVAL_LIFETIME)
         );
     }
+
+    #[test]
+    fn should_fail_for_approved_node_adding_itself_beyond_node_operator_quota() {
+        // Arrange: the node operator adds a node the usual way, which uses up
+        // its type1 quota of 1. Then it approves another node.
+        let mut registry = registry_with_type1_node_operator();
+        let (first_payload, _keys) = prepare_add_node_payload(2, NodeRewardType::Type1);
+        let now = now_system_time();
+        registry
+            .do_add_node_(first_payload, /* caller = */ *NODE_OPERATOR_ID, now)
+            .unwrap();
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
+
+        // Act
+        let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
+
+        // Assert: the quota of the named node operator applies, and the
+        // approval stays for a retry.
+        let error = result.unwrap_err();
+        assert!(error.contains("max_rewardable_nodes quota"), "{error}");
+        assert!(registry.get_node(*NODE_ID).is_none());
+        assert_eq!(
+            get_add_node_approval_expiration_time(*NODE_OPERATOR_ID, *NODE_ID),
+            Some(now + APPROVAL_LIFETIME)
+        );
+    }
 }
