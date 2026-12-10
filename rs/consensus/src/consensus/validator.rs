@@ -413,8 +413,6 @@ fn get_maybe_different_subnet_id_due_to_split(
 ) -> Result<SubnetId, ValidatorError> {
     let summary_block = pool.get_highest_finalized_summary_block();
 
-    // After a split, our highest finalized summary block is the post-split one of our new subnet,
-    // even while we still run as the source subnet.
     let current_subnet_id = match summary_block
         .payload
         .as_ref()
@@ -472,8 +470,8 @@ fn get_maybe_different_subnet_id_due_to_split(
             } else {
                 // We stay on the source subnet.
                 // Should we be on neither subnet (unexpected), just like above if unassigned, we
-                // keep validating the CUPs of the source subnet wait for the orchestrator to kill
-                // us.
+                // keep validating the CUPs of the source subnet and wait for the orchestrator to
+                // kill us.
                 Ok(current_subnet_id)
             }
         }
