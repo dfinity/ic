@@ -394,7 +394,7 @@ pub fn tecdsa_performance_test(env: TestEnv, apply_network_settings: bool) {
         );
 
         let timestamp =
-            chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339();
+            ic_system_test_driver::util::rfc3339::to_rfc3339(time::OffsetDateTime::now_utc());
 
         let benchmark_name = std::env::var("BENCHMARK_NAME").unwrap_or_else(|e| {
             error!(

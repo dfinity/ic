@@ -35,10 +35,11 @@ use crate::{
         proposal_conversions::{ProposalDisplayOptions, proposal_data_to_info},
         v1::{
             ArchivedMonthlyNodeProviderRewards, Ballot, BlessAlternativeGuestOsVersion,
-            CreateServiceNervousSystem, Followees, GetNeuronsFundAuditInfoRequest,
-            GetNeuronsFundAuditInfoResponse, Governance as GovernanceProto, GovernanceError,
-            KnownNeuron, ListKnownNeuronsResponse, ManageNeuron, MonthlyNodeProviderRewards,
-            Motion, NetworkEconomics, NeuronState, NeuronsFundAuditInfo, NeuronsFundData,
+            CreateServiceNervousSystem, DateUtc as DateUtcPb, Followees,
+            GetNeuronsFundAuditInfoRequest, GetNeuronsFundAuditInfoResponse,
+            Governance as GovernanceProto, GovernanceError, KnownNeuron, ListKnownNeuronsResponse,
+            ManageNeuron, MonthlyNodeProviderRewards, Motion, NetworkEconomics, NeuronState,
+            NeuronsFundAuditInfo, NeuronsFundData,
             NeuronsFundParticipation as NeuronsFundParticipationPb,
             NeuronsFundSnapshot as NeuronsFundSnapshotPb, NnsFunction, NodeProvider, Proposal,
             ProposalData, ProposalRewardStatus, ProposalStatus, RestoreAgingSummary, RewardEvent,
@@ -87,7 +88,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use candid::{Decode, Encode};
-use chrono::NaiveDate;
 use cycles_minting_canister::{IcpXdrConversionRate, IcpXdrConversionRateCertifiedResponse};
 use disburse_maturity::initiate_maturity_disbursement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -4151,9 +4151,7 @@ impl Governance {
         if let Some(rewards) = self.get_most_recent_monthly_node_provider_rewards() {
             if let Some(end_date) = rewards.end_date {
                 // Case 1a: end_date exists → next start date is the day after
-                let naive_date =
-                    NaiveDate::from_ymd(end_date.year as i32, end_date.month, end_date.day);
-                return DateUtc::from(naive_date.succ());
+                return day_after(end_date);
             }
 
             // Case 1b: end_date is None → fall back to the timestamp of the reward
@@ -8322,6 +8320,19 @@ async fn call_deploy_new_sns(
         )),
         None => Ok(deploy_new_sns_response),
     }
+}
+
+/// Returns the day after `date`.
+///
+/// Panics if `date` is not a valid date.
+fn day_after(date: DateUtcPb) -> DateUtc {
+    let date = time::Date::try_from(DateUtc {
+        year: Some(date.year),
+        month: Some(date.month),
+        day: Some(date.day),
+    })
+    .unwrap_or_else(|err| panic!("{err}"));
+    DateUtc::from(date.next_day().expect("date is the last representable day"))
 }
 
 fn validate_motion(motion: &Motion) -> Result<(), GovernanceError> {

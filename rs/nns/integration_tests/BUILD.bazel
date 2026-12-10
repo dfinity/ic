@@ -35,7 +35,6 @@ BASE_DEPENDENCIES = [
     "@crate_index//:ic-cdk-timers",
     "@crate_index//:ic-stable-structures",
     "@crate_index//:lazy_static",
-    "@crate_index//:prometheus-parse",
     "@crate_index//:prost",
     "@crate_index//:strum",
 ] + select({
@@ -71,6 +70,7 @@ BASE_DEPENDENCIES = [
         "@crate_index//:ic-management-canister-types",
         "@crate_index//:ic-xrc-types",
         "@crate_index//:maplit",
+        "@crate_index//:prometheus-parse",
         "@crate_index//:rand",
         "@crate_index//:regex",
         "@crate_index//:serde",
@@ -123,7 +123,6 @@ DEV_DEPENDENCIES = [
     "//rs/node_rewards/rewards_calculation",
     "//rs/test_utilities/metrics",
     "//rs/types/types_test_utils",
-    "@crate_index//:chrono_canisters",
     "@crate_index//:ic-cbor",
     "@crate_index//:ic-certificate-verification",
     "@crate_index//:ic-certification",
@@ -131,6 +130,7 @@ DEV_DEPENDENCIES = [
     "@crate_index//:pretty_assertions",
     "@crate_index//:serde_cbor",
     "@crate_index//:tempfile",
+    "@crate_index//:time",
 ]
 
 DEV_DATA = [
