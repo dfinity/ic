@@ -1004,21 +1004,21 @@ uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4"] }
 virt = "0.4"
 walkdir = "2.3.3"
 walrus = "0.28.0"
-wasm-encoder = { version = "0.254.0", features = ["wasmparser"] }
-wasm-smith = { version = "0.254.0", default-features = false, features = [
+wasm-encoder = { version = "0.263.0", features = ["wasmparser"] }
+wasm-smith = { version = "0.263.0", default-features = false, features = [
     "wasmparser",
 ] }
-wasmparser = "0.254.0"
-wasmprinter = "0.254.0"
-wasmtime = { version = "48.0.11", default-features = false, features = [
+wasmparser = "0.263.0"
+wasmprinter = "0.263.0"
+wasmtime = { version = "51.0.1", default-features = false, features = [
     "cranelift",
     "gc",
     "gc-null",
     "parallel-compilation",
     "runtime",
 ] }
-wast = "254.0.0"
-wat = "~1.254.0"
+wast = "263.0.0"
+wat = "~1.263.0"
 webpki-roots = "1.0.6"
 wirm = { version = "5.2.0", features = ["parallel"] }
 wycheproof = { version = "0.7", default-features = false }

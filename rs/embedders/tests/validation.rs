@@ -631,6 +631,34 @@ fn reject_too_many_name_section_entries() {
     );
 }
 
+/// The limit applies to the number of entries a name section declares, so a
+/// section declaring too many entries is rejected without parsing them.
+#[test]
+fn reject_too_many_declared_name_section_entries() {
+    use wasm_encoder::Encode;
+
+    // A function names subsection that declares `MAX_FUNCTIONS + 1` entries
+    // but contains none of them.
+    let mut function_names = vec![];
+    (MAX_FUNCTIONS + 1).encode(&mut function_names);
+    let mut data = vec![1 /* function names subsection id */];
+    function_names.len().encode(&mut data);
+    data.extend(function_names);
+    let mut module = wasm_encoder::Module::new();
+    module.section(&wasm_encoder::CustomSection {
+        name: Cow::Borrowed("name"),
+        data: Cow::Owned(data),
+    });
+    let wasm = BinaryEncodedWasm::new(module.finish());
+
+    assert_eq!(
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
+        Err(WasmValidationError::TooManyNameSectionEntries {
+            allowed: MAX_FUNCTIONS,
+        })
+    );
+}
+
 #[test]
 fn validating_many_exports_is_fast() {
     const NUM_EXPORTS: usize = 499_999;
@@ -1382,7 +1410,12 @@ fn incorrect_wasm_code_size_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //
@@ -1431,7 +1464,12 @@ fn wasm_with_multiple_code_sections_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //
