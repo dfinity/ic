@@ -290,13 +290,14 @@ pub fn routing_table_split_subnet_or_panic(
         .assign_ranges(migrated_canister_id_ranges, destination_subnet_id)
         .expect("Failed to reroute canisters in the routing table");
 
+    // Decide who should get the next chunk of canister IDs (either source, or destination subnet)
+    // by avoiding the current last canister range from being merged with the first new one.
     let last_entry_subnet_id = routing_table
         .iter()
         .next_back()
         .map(|(_range, subnet_id)| *subnet_id);
     let subnet_ids_in_fresh_range_order = if last_entry_subnet_id == Some(destination_subnet_id) {
-        // If the destination now owns the last range in the routing table, we should first allocate
-        // a fresh range for the source, as it would otherwise merge with the last range
+        // If the destination now owns the last range, we first allocate for the source
         [source_subnet_id, destination_subnet_id]
     } else {
         // Otherwise, it is safe to allocate for the destination first
