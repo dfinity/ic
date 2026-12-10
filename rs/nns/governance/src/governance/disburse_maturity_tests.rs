@@ -401,7 +401,7 @@ fn test_initiate_maturity_disbursement_not_controller() {
     );
 }
 
-fn assert_not_controller_error_for_neuron(neuron: Neuron) {
+fn assert_not_controller_error_upon_disburse(neuron: Neuron) {
     let mut neuron_store = NeuronStore::new(BTreeMap::new());
     neuron_store.add_neuron(neuron).unwrap();
 
@@ -423,7 +423,7 @@ fn assert_not_controller_error_for_neuron(neuron: Neuron) {
 
 #[test]
 fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small() {
-    assert_not_controller_error_for_neuron(
+    assert_not_controller_error_upon_disburse(
         create_neuron_builder()
             .with_maturity_e8s_equivalent(9_900_000_000)
             .build(),
@@ -432,7 +432,7 @@ fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small
 
 #[test]
 fn test_initiate_maturity_disbursement_not_controller_and_neuron_spawning() {
-    assert_not_controller_error_for_neuron(
+    assert_not_controller_error_upon_disburse(
         create_neuron_builder()
             .with_spawn_at_timestamp_seconds(NOW_SECONDS + ONE_DAY_SECONDS)
             .build(),
