@@ -16,5 +16,5 @@ pub mod storage;
 pub(crate) mod invariants;
 // Nothing reads approvals outside of tests yet.
 #[cfg_attr(not(test), expect(dead_code))]
-mod node_registration_approvals;
+mod add_node_approvals;
 mod rate_limits;

@@ -1,5 +1,5 @@
-//! Node operator approvals that let a node send `add_node` itself; see
-//! `AddNodePayload::node_operator_id`.
+//! Approvals made by node operators with `approve_add_node`. An approval lets
+//! the node send `add_node` itself; see `AddNodePayload::node_operator_id`.
 //!
 //! Approvals are transient state of the registration flow: the node operator
 //! approves a node while installing it, and the node registers moments later.
@@ -33,7 +33,7 @@ thread_local! {
 
 /// Approves `node_id` until `now + APPROVAL_LIFETIME`. Drops expired approvals
 /// and, if the node operator is full, its oldest one.
-pub(crate) fn approve_node_registration(
+pub(crate) fn insert_add_node_approval(
     node_operator_id: PrincipalId,
     node_id: NodeId,
     now: SystemTime,
@@ -65,7 +65,7 @@ pub(crate) fn approve_node_registration(
 
 /// Returns when `node_operator_id`'s approval of `node_id` expires, or `None` if
 /// there is no such approval. The result may lie in the past.
-pub(crate) fn get_node_registration_approval_expiration_time(
+pub(crate) fn get_add_node_approval_expiration_time(
     node_operator_id: PrincipalId,
     node_id: NodeId,
 ) -> Option<SystemTime> {
@@ -73,7 +73,7 @@ pub(crate) fn get_node_registration_approval_expiration_time(
 }
 
 /// Removes `node_operator_id`'s approval of `node_id`, if there is one.
-pub(crate) fn remove_node_registration_approval(node_operator_id: PrincipalId, node_id: NodeId) {
+pub(crate) fn remove_add_node_approval(node_operator_id: PrincipalId, node_id: NodeId) {
     APPROVALS.with_borrow_mut(|approvals| {
         let Some(approvals_of_node_operator) = approvals.get_mut(&node_operator_id) else {
             return;
@@ -111,5 +111,5 @@ fn remove_earliest_expiring_approval(
 }
 
 #[cfg(test)]
-#[path = "node_registration_approvals_tests.rs"]
+#[path = "add_node_approvals_tests.rs"]
 mod tests;
