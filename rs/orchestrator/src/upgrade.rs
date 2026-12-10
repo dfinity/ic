@@ -3428,7 +3428,7 @@ mod tests {
             },
             [node_id],
         );
-        // Simualte the registry replicator replicating the registry
+        // Simulate the registry replicator replicating the registry
         registry_client.update_to_latest_version();
 
         // The first iteration builds and adopts the (unsigned) registry CUP of our post-split
@@ -3619,7 +3619,7 @@ mod tests {
             },
             [node_id],
         );
-        // Simualte the registry replicator replicating the registry
+        // Simulate the registry replicator replicating the registry
         registry_client.update_to_latest_version();
 
         // The first iteration builds and adopts the (unsigned) registry CUP of the destination
