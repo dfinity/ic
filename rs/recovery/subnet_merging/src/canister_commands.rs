@@ -20,7 +20,7 @@ use ic_base_types::SubnetId;
 use ic_crypto_utils_threshold_sig_der::{parse_threshold_sig_key_from_pem_file, public_key_to_der};
 use ic_protobuf::types::v1 as pb;
 use ic_recovery::{
-    RECOVERY_DIRECTORY_NAME, cli,
+    RECOVERY_DIRECTORY_NAME,
     file_sync_helper::create_dir,
     ssh_helper::SshHelper,
     util::{SshUser, block_on, subnet_id_from_str},
@@ -82,7 +82,8 @@ pub struct CanisterArgs {
     pub hsm_key_id: Option<String>,
 
     /// The PIN unlocking the HSM. If `--use-hsm` is set without it, the
-    /// command asks for the PIN, which keeps the PIN out of the shell history.
+    /// command asks for the PIN and does not show it as it is typed, which
+    /// keeps the PIN out of the shell history and off the screen.
     #[clap(long = "pin", requires = "use_hsm")]
     pub hsm_pin: Option<String>,
 }
@@ -232,7 +233,7 @@ pub fn upload_artifacts_and_submit_merge(
             Ok((artifact, file, bytes))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let canister = CanisterClient::new(&args.canister, logger)?;
+    let canister = CanisterClient::new(&args.canister)?;
     let sender = canister.sender()?;
     let submit_args = SubmitMergeArgs {
         source_subnet_id: args.subnets.source_subnet_id.get().0,
@@ -402,10 +403,10 @@ struct CanisterClient {
 }
 
 impl CanisterClient {
-    fn new(args: &CanisterArgs, logger: &Logger) -> Result<Self, String> {
+    fn new(args: &CanisterArgs) -> Result<Self, String> {
         let agent = Agent::builder()
             .with_url(args.url.as_str())
-            .with_boxed_identity(identity(args, logger)?)
+            .with_boxed_identity(identity(args)?)
             .build()
             .map_err(|err| format!("failed to build an agent: {err}"))?;
         // Without a root key, the agent verifies responses against the mainnet
@@ -465,7 +466,7 @@ impl Staging for CanisterClient {
 
 /// The identity that calls are signed with. Asks for the PIN of the HSM if
 /// calls are signed with an HSM and `args` holds no PIN.
-fn identity(args: &CanisterArgs, logger: &Logger) -> Result<Box<dyn Identity>, String> {
+fn identity(args: &CanisterArgs) -> Result<Box<dyn Identity>, String> {
     if args.use_hsm {
         let required = |value: &Option<String>, arg: &str| {
             value
@@ -474,10 +475,10 @@ fn identity(args: &CanisterArgs, logger: &Logger) -> Result<Box<dyn Identity>, S
         };
         let slot = required(&args.hsm_slot, "--slot")?;
         let key_id = required(&args.hsm_key_id, "--key-id")?;
-        let pin = args
-            .hsm_pin
-            .clone()
-            .unwrap_or_else(|| cli::read(logger, "Enter the HSM PIN: "));
+        let pin = match &args.hsm_pin {
+            Some(pin) => pin.clone(),
+            None => read_hsm_pin()?,
+        };
         return Ok(Box::new(HsmIdentity::new(slot, key_id, pin)?));
     }
     let path = args
@@ -500,6 +501,15 @@ fn identity(args: &CanisterArgs, logger: &Logger) -> Result<Box<dyn Identity>, S
                 path.display()
             )
         })
+}
+
+/// Asks for the PIN of the HSM on the terminal, without showing the PIN as it
+/// is typed.
+fn read_hsm_pin() -> Result<String, String> {
+    dialoguer::Password::new()
+        .with_prompt("Enter the HSM PIN")
+        .interact()
+        .map_err(|err| format!("failed to read the HSM PIN, which --pin also takes: {err}"))
 }
 
 /// Keeps the USB HSM attached for as long as it lives.

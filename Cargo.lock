@@ -14962,6 +14962,7 @@ version = "0.9.0"
 dependencies = [
  "candid",
  "clap",
+ "dialoguer",
  "futures",
  "hex",
  "ic-agent",
