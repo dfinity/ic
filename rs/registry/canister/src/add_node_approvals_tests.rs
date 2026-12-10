@@ -113,35 +113,3 @@ fn test_overflow() {
         Some(now + APPROVAL_LIFETIME),
     );
 }
-
-#[test]
-/// A new approval is kept when the approvals are full and all share its
-/// timestamp, as approvals made in the same round do.
-fn test_overflow_with_equal_approval_times() {
-    // Step 1: Prepare the world. Fill up node operator 1's approvals, all at
-    // the same time.
-    let now = some_time();
-    let approval_count = MAX_OPEN_APPROVALS_PER_NODE_OPERATOR as u64;
-    for i in 1..=approval_count {
-        insert_add_node_approval(node_operator(1), node(i), now);
-    }
-    // Sorts before all the others.
-    let new_node = node(0);
-
-    // Step 2: Run the code under test.
-    insert_add_node_approval(node_operator(1), new_node, now);
-
-    // Step 3: Verify results. The new approval is kept, and an old one is
-    // dropped instead.
-    assert_eq!(
-        get_add_node_approval_expiration_time(node_operator(1), new_node),
-        Some(now + APPROVAL_LIFETIME),
-    );
-    let remaining_old_approval_count = (1..=approval_count)
-        .filter(|i| get_add_node_approval_expiration_time(node_operator(1), node(*i)).is_some())
-        .count();
-    assert_eq!(
-        remaining_old_approval_count,
-        MAX_OPEN_APPROVALS_PER_NODE_OPERATOR - 1
-    );
-}

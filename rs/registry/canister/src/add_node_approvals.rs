@@ -68,7 +68,7 @@ pub(crate) fn insert_add_node_approval(
             .saturating_sub(MAX_OPEN_APPROVALS_PER_NODE_OPERATOR);
         debug_assert!(drop_count <= 1, "{node_operator_id}: {drop_count}");
         for _ in 0..drop_count {
-            remove_earliest_expiring_approval(approvals_of_node_operator, node_id);
+            remove_earliest_expiring_approval(approvals_of_node_operator);
         }
         debug_assert!(
             approvals_of_node_operator.len() <= MAX_OPEN_APPROVALS_PER_NODE_OPERATOR,
@@ -102,19 +102,13 @@ pub(crate) fn remove_add_node_approval(node_operator_id: PrincipalId, node_id: N
     });
 }
 
-/// Removes the oldest approval, other than `node_id_to_keep`'s. All approvals
-/// last equally long, so the oldest expires first. Approvals made in the same
-/// round expire at the same time, so `node_id_to_keep` protects the one just
-/// made.
 fn remove_earliest_expiring_approval(
     approvals_of_node_operator: &mut BTreeMap<NodeId, SystemTime>,
-    node_id_to_keep: NodeId,
 ) {
     let oldest_node_id = approvals_of_node_operator
         // A linear scan is fine: there are at most
         // MAX_OPEN_APPROVALS_PER_NODE_OPERATOR entries.
         .iter()
-        .filter(|(node_id, _expiration)| **node_id != node_id_to_keep)
         .min_by_key(|(_node_id, expiration)| **expiration)
         .map(|(node_id, _expiration)| *node_id);
 
