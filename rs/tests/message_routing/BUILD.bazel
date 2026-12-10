@@ -153,6 +153,8 @@ system_test_nns(
     },
     deps = [
         # Keep sorted.
+        "//packages/ic-error-types",
+        "//rs/config",
         "//rs/protobuf",
         "//rs/recovery",
         "//rs/recovery/subnet_merging",

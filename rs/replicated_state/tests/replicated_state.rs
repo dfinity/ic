@@ -44,8 +44,9 @@ use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::batch::{ConsensusResponse, RawQueryStats};
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    CallbackId, CanisterCall, CanisterMessage, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
-    Refund, RejectContext, Request, RequestMetadata, RequestOrResponse, Response, SubnetMessage,
+    CallbackId, CanisterCall, CanisterMessage, CanisterMessageOrTask, MAX_RESPONSE_COUNT_BYTES,
+    NO_DEADLINE, Payload, Refund, RejectContext, Request, RequestMetadata, RequestOrResponse,
+    Response, SubnetMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
@@ -1712,6 +1713,18 @@ fn after_merge() {
         )
     }
 
+    // Makes an aborted execution of the given input. `after_merge()` does not look
+    // at the prepaid execution cycles, so any amount will do.
+    fn aborted_execution(input: CanisterMessage) -> ExecutionTask {
+        ExecutionTask::AbortedExecution {
+            input: CanisterMessageOrTask::Message(input),
+            prepaid_execution_cycles: CompoundCycles::new(
+                Cycles::zero(),
+                CanisterCyclesCostSchedule::Normal,
+            ),
+        }
+    }
+
     // Makes an ingress status with the given receiver, message and state.
     let ingress_status = |receiver: CanisterId, message: u64, time, state| IngressStatus::Known {
         receiver: receiver.get(),
@@ -1786,6 +1799,34 @@ fn after_merge() {
             .system_state
             .with_call_context(open_call_context(ingress_origin(message)));
     }
+    // An ingress message to `CANISTER_2` whose execution was aborted, with no
+    // ingress history entry. It has no call context, as that is only created once
+    // its execution completes.
+    canister_2
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Ingress(Arc::new(
+            IngressBuilder::new()
+                .source(user_test_id(7))
+                .receiver(CANISTER_2)
+                .message_id(message_test_id(7))
+                .build(),
+        ))));
+    // An aborted execution of a canister request to `CANISTER_1`. It should not be
+    // recorded in the ingress history.
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Request(Arc::new(
+            RequestBuilder::default()
+                .sender(CANISTER_2)
+                .receiver(CANISTER_1)
+                .build(),
+        ))));
+
     let processing_5 = ingress_status(CANISTER_2, 5, before, IngressState::Processing);
     let received_6 = ingress_status(CANISTER_2, 6, before, IngressState::Received);
     for (message, status) in [(5, processing_5.clone()), (6, received_6.clone())] {
@@ -1834,7 +1875,7 @@ fn after_merge() {
         unexpected_statuses.into_inner()
     );
 
-    // Messages 1 and 4 were recorded as `Processing` at the batch time; the existing
+    // Messages 1, 4 and 7 were recorded as `Processing` at the batch time; the existing
     // entries of messages 5 and 6 were left alone; and nothing else was recorded.
     let expected = BTreeMap::from([
         (
@@ -1847,6 +1888,10 @@ fn after_merge() {
         ),
         (message_test_id(5), processing_5),
         (message_test_id(6), received_6),
+        (
+            message_test_id(7),
+            ingress_status(CANISTER_2, 7, batch_time, IngressState::Processing),
+        ),
     ]);
     assert_eq!(
         expected,

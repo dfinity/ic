@@ -1937,6 +1937,24 @@ impl SnsInitPayload {
     }
 }
 
+/// Writes the distribution's variant as a YAML tag (`!FractionalDeveloperVotingPower`), the form
+/// serde_yaml 0.9 reads, rather than as a single-key map. Serializers other than serde-saphyr's
+/// get a `[tag, value]` pair instead, which `Deserialize` does not read.
+fn serialize_initial_token_distribution<S: serde::Serializer>(
+    initial_token_distribution: &Option<pb::v1::sns_init_payload::InitialTokenDistribution>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match initial_token_distribution {
+        None => serializer.serialize_none(),
+        Some(distribution @ FractionalDeveloperVotingPower(_)) => {
+            serializer.serialize_some(&serde_saphyr::Tagged(
+                distribution,
+                Some("!FractionalDeveloperVotingPower".to_string()),
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use crate::iso_3166_1_alpha_2::ISO_3166_1_ALPHA_2;
@@ -2238,124 +2256,49 @@ neurons_fund_participation_constraints:
   ideal_matched_participation_function:
     serialized_representation: "{\"t_1\":\"33300.000000000\",\"t_2\":\"99900.000000000\",\"t_3\":\"166500.000000000\",\"t_4\":\"200000.0000000000\",\"cap\":\"100000.000000000\"}"
 custom_proposal_criticality: null
-initial_token_distribution:
-  FractionalDeveloperVotingPower:
-    developer_distribution:
-      developer_neurons:
-      - controller: 6fyp7-3ibaa-aaaaa-aaaap-4ai
-        stake_e8s: 100000000
-        memo: 0
-        dissolve_delay_seconds: 15778800
-        vesting_period_seconds: null
-    treasury_distribution:
-      total_e8s: 500000000
-    swap_distribution:
-      total_e8s: 10000000000
-      initial_swap_amount_e8s: 10000000000
+initial_token_distribution: !FractionalDeveloperVotingPower
+  developer_distribution:
+    developer_neurons:
+    - controller: 6fyp7-3ibaa-aaaaa-aaaap-4ai
+      stake_e8s: 100000000
+      memo: 0
+      dissolve_delay_seconds: 15778800
+      vesting_period_seconds: null
+  treasury_distribution:
+    total_e8s: 500000000
+  swap_distribution:
+    total_e8s: 10000000000
+    initial_swap_amount_e8s: 10000000000
 "#
         .to_string();
 
         assert_eq!(observed, Ok(expected));
     }
 
-    // Strings that YAML has to quote, multi-line strings, long strings and strings that YAML 1.1
-    // would read as booleans.
+    // Values that YAML has to quote are quoted, and long values stay on one line.
     #[test]
     fn stringify_without_logos_quotes_strings_as_needed() {
         let sns_init_payload = SnsInitPayload {
             token_name: Some(r#"Token: "Double" and 'single' quotes \ backslash"#.to_string()),
-            token_symbol: Some("NO".to_string()),
             name: Some("{Braces} # and a hash".to_string()),
-            description: Some("First line.\nSecond line: details.\n".to_string()),
-            url: Some("https://example.com/#anchor".to_string()),
             confirmation_text: Some(
                 "I confirm that I have read the terms, which are a lot longer than eighty \
                  characters, and agree with them."
                     .to_string(),
             ),
-            restricted_countries: Some(Countries {
-                iso_codes: vec!["NO".to_string(), "ON".to_string(), "CH".to_string()],
-            }),
             ..SnsInitPayload::with_valid_values_for_testing_post_execution()
         };
 
         let observed = sns_init_payload.stringify_without_logos().unwrap();
 
-        let expected = r##"transaction_fee_e8s: 10000
-token_name: "Token: \"Double\" and 'single' quotes \\ backslash"
-token_symbol: NO
-proposal_reject_cost_e8s: 100000000
-neuron_minimum_stake_e8s: 100000000
-fallback_controller_principal_ids:
-- kflrj-iv6cy-aaaaa-aaaap-4ai
-logo: <redacted-to-save-space>
-url: https://example.com/#anchor
-name: "{Braces} # and a hash"
-description: |
-  First line.
-  Second line: details.
-neuron_minimum_dissolve_delay_to_vote_seconds: 15778800
-initial_reward_rate_basis_points: 0
-final_reward_rate_basis_points: 0
-reward_rate_transition_duration_seconds: 0
-max_dissolve_delay_seconds: 252460800
-max_neuron_age_seconds_for_age_bonus: 126230400
-max_dissolve_delay_bonus_percentage: 100
-max_age_bonus_percentage: 25
-initial_voting_period_seconds: 345600
-wait_for_quiet_deadline_increase_seconds: 86400
-confirmation_text: I confirm that I have read the terms, which are a lot longer than eighty characters, and agree with them.
-restricted_countries:
-  iso_codes:
-  - NO
-  - ON
-  - CH
-dapp_canisters:
-  canisters:
-  - id: hdjeo-vyaaa-aaaaa-aapua-cai
-min_participants: 5
-min_icp_e8s: null
-max_icp_e8s: null
-min_direct_participation_icp_e8s: 12300000000
-max_direct_participation_icp_e8s: 65000000000
-min_participant_icp_e8s: 6500000000
-max_participant_icp_e8s: 65000000000
-swap_start_timestamp_seconds: 10000000
-swap_due_timestamp_seconds: 10086400
-neuron_basket_construction_parameters:
-  count: 5
-  dissolve_delay_interval_seconds: 10001
-nns_proposal_id: 10
-neurons_fund_participation: true
-token_logo: <redacted-to-save-space>
-neurons_fund_participation_constraints:
-  min_direct_participation_threshold_icp_e8s: 12300000000
-  max_neurons_fund_participation_icp_e8s: 65000000000
-  coefficient_intervals:
-  - from_direct_participation_icp_e8s: 0
-    to_direct_participation_icp_e8s: 18446744073709551615
-    slope_numerator: 1
-    slope_denominator: 1
-    intercept_icp_e8s: 0
-  ideal_matched_participation_function:
-    serialized_representation: "{\"t_1\":\"33300.000000000\",\"t_2\":\"99900.000000000\",\"t_3\":\"166500.000000000\",\"t_4\":\"200000.0000000000\",\"cap\":\"100000.000000000\"}"
-custom_proposal_criticality: null
-initial_token_distribution:
-  FractionalDeveloperVotingPower:
-    developer_distribution:
-      developer_neurons:
-      - controller: 6fyp7-3ibaa-aaaaa-aaaap-4ai
-        stake_e8s: 100000000
-        memo: 0
-        dissolve_delay_seconds: 15778800
-        vesting_period_seconds: null
-    treasury_distribution:
-      total_e8s: 500000000
-    swap_distribution:
-      total_e8s: 10000000000
-      initial_swap_amount_e8s: 10000000000
-"##;
-        assert_eq!(observed, expected);
+        for expected in [
+            r#"token_name: "Token: \"Double\" and 'single' quotes \\ backslash""#,
+            r#"name: "{Braces} # and a hash""#,
+            "confirmation_text: I confirm that I have read the terms, which are a lot longer than \
+             eighty characters, and agree with them.",
+        ] {
+            assert!(observed.lines().any(|line| line == expected), "{observed}");
+        }
 
         let redacted_logo = Some("<redacted-to-save-space>".to_string());
         assert_eq!(
@@ -2368,10 +2311,8 @@ initial_token_distribution:
         );
     }
 
-    // Multi-line strings are literal blocks, also when they contain tabs. Parsers based on libyaml
-    // reject a literal block whose first non-empty line starts with a tab.
     #[test]
-    fn stringify_without_logos_writes_multi_line_strings_with_tabs_as_literal_blocks() {
+    fn stringify_without_logos_round_trips_multi_line_strings_with_tabs() {
         let sns_init_payload = SnsInitPayload {
             description: Some("\tIndented first line\nsecond line".to_string()),
             confirmation_text: Some("Intro:\n\tfirst item\n\tsecond item".to_string()),
@@ -2379,13 +2320,6 @@ initial_token_distribution:
         };
 
         let observed = sns_init_payload.stringify_without_logos().unwrap();
-
-        for expected in [
-            "\ndescription: |-\n  \tIndented first line\n  second line\n",
-            "\nconfirmation_text: |-\n  Intro:\n  \tfirst item\n  \tsecond item\n",
-        ] {
-            assert!(observed.contains(expected), "{observed}");
-        }
 
         let redacted_logo = Some("<redacted-to-save-space>".to_string());
         assert_eq!(

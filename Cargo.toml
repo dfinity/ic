@@ -907,7 +907,7 @@ scoped_threadpool = "^0.1.9"
 scopeguard = "1.2.0"
 scraper = { version = "0.29.0", default-features = false }
 semver = { version = "1.0.9", features = ["serde"] }
-serde = { version = "1.0.203", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
 serde_cbor = "0.11.2"
