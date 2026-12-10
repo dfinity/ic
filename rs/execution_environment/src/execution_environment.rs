@@ -1367,7 +1367,7 @@ impl ExecutionEnvironment {
                                         &registry_settings.node_ids,
                                         registry_settings.registry_version,
                                         cost_schedule,
-                                        rng,
+                                        current_round,
                                         pricing_version,
                                     ) {
                                         Err(err) => ExecuteSubnetMessageResult::Finished {
@@ -1424,7 +1424,7 @@ impl ExecutionEnvironment {
                                     &registry_settings.node_ids,
                                     registry_settings.registry_version,
                                     cost_schedule,
-                                    rng,
+                                    current_round,
                                     pay_as_you_go_enabled,
                                 ) {
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
