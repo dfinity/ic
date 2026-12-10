@@ -283,6 +283,7 @@ async fn arm_deposit(
     let now = Timestamp::from_nanos(ic_cdk::api::time());
 
     if let Some(status) = read_state(|s| s.automatic_deposits.deposit_status(now, &request)) {
+        record_registration(&asset, "existing");
         return Ok(status);
     }
 
@@ -296,13 +297,34 @@ async fn arm_deposit(
     // address` from trying to re-arm an already-swept pair. From here on the call is synchronous, so
     // no further scan can interleave before the registration below.
     if let Some(status) = read_state(|s| s.automatic_deposits.deposit_status(now, &request)) {
+        record_registration(&asset, "existing");
         return Ok(status);
     }
-    mutate_state(|s| s.register_deposit_address(now, account, asset))?;
+    let registration = mutate_state(|s| s.register_deposit_address(now, account, asset));
+    record_registration(
+        &asset,
+        match &registration {
+            Ok(_) => "armed",
+            Err(RegisterDepositError::TooManyActiveDeposits) => "watchlist_full",
+            Err(RegisterDepositError::TooManyAssetsForAccount) => "account_asset_limit",
+            Err(RegisterDepositError::KeyNotInitialized) => "key_not_initialized",
+        },
+    );
+    registration?;
     Ok(
         read_state(|s| s.automatic_deposits.deposit_status(now, &request))
             .expect("BUG: a just-registered pair must report a Scanning status"),
     )
+}
+
+/// Counts one deposit-address registration request for the
+/// `cketh_minter_deposit_registrations_total` metric.
+fn record_registration(asset: &Asset, outcome: &'static str) {
+    let kind = match asset {
+        Asset::Eth => "eth",
+        Asset::Erc20(_) => "erc20",
+    };
+    mutate_state(|s| *s.deposit_registrations.entry((kind, outcome)).or_default() += 1);
 }
 
 #[query]
@@ -1500,6 +1522,17 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                     &[("outcome", "decode_error")],
                     s.sweep_observations.balance_scan_decode_errors() as f64,
                 )?;
+                let mut registrations = w.counter_vec(
+                    "cketh_minter_deposit_registrations_total",
+                    "Registration requests to deposit_eth and deposit_erc20, by asset kind and \
+                     outcome: `armed` took a new watchlist slot, `existing` returned the status \
+                     of a pair already armed or awaiting a sweep, the others were refused. Resets \
+                     on upgrade.",
+                )?;
+                for ((asset, outcome), count) in &s.deposit_registrations {
+                    registrations = registrations
+                        .value(&[("asset", asset), ("outcome", outcome)], *count as f64)?;
+                }
                 w.encode_gauge(
                     "cketh_minter_last_balance_scan_age_seconds",
                     s.sweep_observations
