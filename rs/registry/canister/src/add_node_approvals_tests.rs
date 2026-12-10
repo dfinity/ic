@@ -30,6 +30,10 @@ fn test_approval_expires_after_lifetime() {
         get_add_node_approval_expiration_time(node_operator(1), node(43)),
         None,
     );
+    assert_eq!(
+        get_add_node_approval_expiration_time(node_operator(2), node(42)),
+        None,
+    );
 }
 
 #[test]
