@@ -17,9 +17,8 @@
 //! operator's key, so that key has to be on the node. With approvals, it never
 //! has to leave the node operator.
 //!
-//! Approvals are transient: step 5 follows step 4 within moments, and if
-//! anything goes wrong, the node operator simply approves again. So approvals
-//! live in heap memory, not in the registry, and are lost on upgrade.
+//! These approvals do not survive the Registry canister being upgraded, at
+//! least for now.
 
 use crate::rate_limits::NODE_OPERATOR_MAX_SPIKE;
 use ic_base_types::{NodeId, PrincipalId};
