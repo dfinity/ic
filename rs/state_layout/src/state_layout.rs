@@ -2284,31 +2284,43 @@ pub enum PageMapFileName<'a> {
 }
 
 impl<'a> PageMapFileName<'a> {
-    /// Parses a name as `file_name()` produces it; `None` for any other name.
-    pub fn parse(file_name: &'a str) -> Option<Self> {
-        let hex = |digits: &str| {
-            digits
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit())
-                .then(|| u64::from_str_radix(digits, 16).ok())
-                .flatten()
+    /// Parses a name, as produced by `file_name()`; `None` for any other name.
+    ///
+    /// Works on the name's bytes: all but the stem are ASCII, so only the stem
+    /// is checked to be UTF-8.
+    pub fn parse(file_name: &'a OsStr) -> Option<Self> {
+        let stem = |bytes| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .filter(|stem| !stem.is_empty())
         };
-        match file_name.rsplit_once('.')? {
-            (stem, BIN_FILE) if !stem.is_empty() => Some(Self::Base { stem }),
-            (name, OVERLAY) => {
-                let (height, name) = name.split_once('_')?;
-                let (shard, stem) = name.split_once('_')?;
-                if height.len() != 16 || shard.len() < 4 || stem.is_empty() {
-                    return None;
-                }
-                Some(Self::Overlay {
-                    stem,
-                    height: Height::new(hex(height)?),
-                    shard: Shard::new(hex(shard)?),
-                })
-            }
-            _ => None,
+        let name = file_name.as_encoded_bytes();
+        if let Some(name) = strip_extension(name, BIN_FILE) {
+            return Some(Self::Base { stem: stem(name)? });
         }
+        let name = strip_extension(name, OVERLAY)?;
+        // `{height}_{shard}_{stem}`: the stem may contain `_`, the numbers don't.
+        let height_end = name.iter().position(|&b| b == b'_')?;
+        let shard_end = height_end + 1 + name[height_end + 1..].iter().position(|&b| b == b'_')?;
+        let (height, shard) = parse_height_and_shard(&name[..shard_end])?;
+        Some(Self::Overlay {
+            stem: stem(&name[shard_end + 1..])?,
+            height,
+            shard,
+        })
+    }
+
+    /// The height and shard of `file_name` if it's an overlay of the `PageMap`
+    /// named `stem`, as `parse()` would return them. Cheaper than `parse()`:
+    /// it rejects other names by their ending, and checks nothing for UTF-8.
+    pub fn parse_overlay_of(file_name: &OsStr, stem: &str) -> Option<(Height, Shard)> {
+        if stem.is_empty() {
+            return None;
+        }
+        let name = strip_extension(file_name.as_encoded_bytes(), OVERLAY)?
+            .strip_suffix(stem.as_bytes())?
+            .strip_suffix(b"_")?;
+        parse_height_and_shard(name)
     }
 
     /// The file's name.
@@ -2324,13 +2336,30 @@ impl<'a> PageMapFileName<'a> {
     }
 }
 
+/// `name` without the `.{extension}` it ends with.
+fn strip_extension<'a>(name: &'a [u8], extension: &str) -> Option<&'a [u8]> {
+    name.strip_suffix(extension.as_bytes())?.strip_suffix(b".")
+}
+
+/// Parses `{height:016x}_{shard:04x}`, the start of an overlay's name.
+fn parse_height_and_shard(name: &[u8]) -> Option<(Height, Shard)> {
+    let hex = |digits: &[u8]| {
+        digits.iter().try_fold(0_u64, |value, &digit| {
+            Some(value << 4 | u64::from(char::from(digit).to_digit(16)?))
+        })
+    };
+    let height_end = name.iter().position(|&b| b == b'_')?;
+    let (height, shard) = (&name[..height_end], &name[height_end + 1..]);
+    // At most 16 hex digits each, so that they fit a `u64`.
+    if height.len() != 16 || !(4..=16).contains(&shard.len()) {
+        return None;
+    }
+    Some((Height::new(hex(height)?), Shard::new(hex(shard)?)))
+}
+
 /// The height and shard in the name of `overlay`, a `PageMap` overlay file.
 fn overlay_height_and_shard(overlay: &Path) -> StorageResult<(Height, Shard)> {
-    match overlay
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(PageMapFileName::parse)
-    {
+    match overlay.file_name().and_then(PageMapFileName::parse) {
         Some(PageMapFileName::Overlay { height, shard, .. }) => Ok((height, shard)),
         _ => Err(Box::new(LayoutError::CorruptedLayout {
             path: overlay.to_path_buf(),
@@ -2392,12 +2421,9 @@ impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
         let mut result = Vec::default();
         for file in files {
             let path = file.map_err(map_error)?.path();
-            let name = path
-                .file_name()
-                .and_then(OsStr::to_str)
-                .and_then(PageMapFileName::parse);
-            if matches!(name, Some(PageMapFileName::Overlay { stem, .. }) if stem == self.name_stem)
-            {
+            if path.file_name().is_some_and(|name| {
+                PageMapFileName::parse_overlay_of(name, &self.name_stem).is_some()
+            }) {
                 result.push(path);
             }
         }

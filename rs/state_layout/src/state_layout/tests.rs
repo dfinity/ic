@@ -1156,17 +1156,27 @@ fn wasm_file_can_hold_checkpoint_for_lazy_loading() {
 
 #[test]
 fn page_map_file_names() {
+    let parse = |name: &'static str| PageMapFileName::parse(OsStr::new(name));
     assert_eq!(
-        PageMapFileName::parse("vmemory_0.bin"),
+        parse("vmemory_0.bin"),
         Some(PageMapFileName::Base { stem: "vmemory_0" })
     );
+    let overlay = "000000000000012c_0001_stable_memory.overlay";
     assert_eq!(
-        PageMapFileName::parse("000000000000012c_0001_stable_memory.overlay"),
+        parse(overlay),
         Some(PageMapFileName::Overlay {
             stem: "stable_memory",
             height: Height::new(300),
             shard: Shard::new(1),
         })
+    );
+    assert_eq!(
+        PageMapFileName::parse_overlay_of(OsStr::new(overlay), "stable_memory"),
+        Some((Height::new(300), Shard::new(1)))
+    );
+    assert_eq!(
+        PageMapFileName::parse_overlay_of(OsStr::new(overlay), "memory"),
+        None
     );
     for name in [
         "canister.pbuf",
@@ -1178,8 +1188,11 @@ fn page_map_file_names() {
         "000000000000012c_0001.overlay",
         "000000000000012c_0001_.overlay",
     ] {
-        assert_eq!(PageMapFileName::parse(name), None, "{name}");
+        assert_eq!(parse(name), None, "{name}");
     }
+    // Only the stem needs to be UTF-8.
+    use std::os::unix::ffi::OsStrExt;
+    assert_eq!(PageMapFileName::parse(OsStr::from_bytes(b"\xff.bin")), None);
 }
 
 #[test_strategy::proptest]
@@ -1197,7 +1210,40 @@ fn page_map_file_names_roundtrip(
         },
     ] {
         let file_name = name.file_name();
-        prop_assert_eq!(PageMapFileName::parse(&file_name), Some(name));
+        prop_assert_eq!(PageMapFileName::parse(OsStr::new(&file_name)), Some(name));
+    }
+}
+
+#[test_strategy::proptest]
+fn parse_overlay_of_agrees_with_parse(
+    #[strategy("[a-z][a-z0-9_]{0,24}")] stem: String,
+    #[strategy("[a-z][a-z0-9_]{0,24}")] other_stem: String,
+    height: u64,
+    shard: u64,
+) {
+    let (height, shard) = (Height::new(height), Shard::new(shard));
+    for name in [
+        PageMapFileName::Base { stem: &stem }.file_name(),
+        PageMapFileName::Overlay {
+            stem: &stem,
+            height,
+            shard,
+        }
+        .file_name(),
+    ] {
+        let name = OsStr::new(&name);
+        // Including a suffix of the stem, e.g. `memory` for `stable_memory`.
+        for query in [stem.as_str(), other_stem.as_str(), &stem[stem.len() / 2..]] {
+            let expected = match PageMapFileName::parse(name) {
+                Some(PageMapFileName::Overlay {
+                    stem,
+                    height,
+                    shard,
+                }) if stem == query => Some((height, shard)),
+                _ => None,
+            };
+            prop_assert_eq!(PageMapFileName::parse_overlay_of(name, query), expected);
+        }
     }
 }
 

@@ -1774,8 +1774,7 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
     let mut overlays: HashMap<ShardKey, Vec<(Height, usize)>> = HashMap::new();
     for (index, file) in manifest.file_table.iter().enumerate() {
         let path = &file.relative_path;
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
-        else {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
             continue;
         };
         match PageMapFileName::parse(name) {
@@ -1790,7 +1789,7 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
                 .entry((dir, stem, shard))
                 .or_default()
                 .push((height, index)),
-            None if name.ends_with(".pbuf") => ranks[index] = PROTOBUF_RANK,
+            None if name.as_encoded_bytes().ends_with(b".pbuf") => ranks[index] = PROTOBUF_RANK,
             None => {}
         }
     }
