@@ -2394,11 +2394,11 @@ fn peek_next_loop_with_stale_entries_terminates(
     prop_assert_eq!(replicated_state.output_message_count(), 0);
 }
 
-/// `induct_subnet_messages_to_local_canisters()` moves a response from the subnet
+/// `induct_subnet_responses_to_local_canisters()` moves a response from the subnet
 /// output queues into the caller's input queue, but leaves a response above the
 /// payload size limit to message routing.
 #[test]
-fn induct_subnet_messages_to_local_canisters_leaves_oversized_responses() {
+fn induct_subnet_responses_to_local_canisters_leaves_oversized_responses() {
     let subnet = CanisterId::from(SUBNET_ID);
     // Returns whether a response with a payload of `payload_size` bytes is inducted.
     let inducts = |payload_size: usize| {
@@ -2426,10 +2426,9 @@ fn induct_subnet_messages_to_local_canisters_leaves_oversized_responses() {
                 deadline: request.deadline,
             }));
 
-        fixture.state.induct_subnet_messages_to_local_canisters(
-            &mut SUBNET_AVAILABLE_GUARANTEED_RESPONSE_MEMORY.clone(),
-        );
-        !fixture.state.subnet_queues().has_output()
+        let inducted = fixture.state.induct_subnet_responses_to_local_canisters();
+        assert_eq!(inducted, !fixture.state.subnet_queues().has_output());
+        inducted
     };
 
     assert!(inducts(1_000));

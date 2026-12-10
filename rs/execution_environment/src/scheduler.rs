@@ -492,15 +492,10 @@ impl SchedulerImpl {
                 scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
 
                 // Deliver the management canister's responses to local canisters,
-                // to be executed in this iteration.
-                if state.subnet_queues().has_output() {
-                    let mut subnet_available_guaranteed_response_memory = self
-                        .exec_env
-                        .subnet_available_guaranteed_response_message_memory(&state);
-                    state.induct_subnet_messages_to_local_canisters(
-                        &mut subnet_available_guaranteed_response_memory,
-                    );
-                    // Delivering the responses frees message memory.
+                // to be executed in this iteration. This frees message memory.
+                if state.subnet_queues().has_output()
+                    && state.induct_subnet_responses_to_local_canisters()
+                {
                     scheduler_round_limits.subnet_available_memory =
                         self.exec_env.scaled_subnet_available_memory(&state);
                 }
