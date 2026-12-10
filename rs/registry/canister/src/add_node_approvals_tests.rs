@@ -71,8 +71,8 @@ fn test_approvals_of_different_node_operators_are_independent() {
     );
 }
 
-#[test]
 /// The oldest approval gets dropped when things get full.
+#[test]
 fn test_overflow() {
     // Step 1: Prepare the world. Fill up node operator 1's approvals, one
     // second apart, so node 0 is the oldest.
