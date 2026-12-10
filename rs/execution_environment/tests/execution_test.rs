@@ -2367,30 +2367,35 @@ fn bounded_wait_http_requests_are_cancelled_at_deadline() {
         .unwrap_err()
         .assert_contains(ErrorCode::CanisterCalledTrap, "call_perform failed");
 
-    // Run rounds 300ms apart from the deadline on, as on mainnet. The callbacks still
-    // expire (`SYS_UNKNOWN`) before the outcalls' timeout rejects can reach them.
-    let deadline = Time::from(in_flight.values().next().unwrap().request.deadline);
-    env.advance_time(deadline.saturating_duration_since(env.get_time()));
-    while env.get_time() <= deadline + Duration::from_secs(1) {
-        env.advance_time(Duration::from_millis(300));
-        // Unlike `tick()`, this builds the payload that times the outcalls out.
-        env.execute_round();
-    }
-    assert_eq!(
-        reject_codes(),
-        vec![RejectCode::SysUnknown as u32; DEFAULT_QUEUE_CAPACITY]
-    );
-    assert!(env.canister_http_request_contexts().is_empty());
-
-    // The timeout rejects arrive late and are dropped, but their refunds are credited.
+    // Run rounds 300ms apart, as on mainnet, the third of them exactly one second after
+    // the deadline. The callbacks expire (`SYS_UNKNOWN`) in that round, and the outcalls
+    // time out in the next one. The timeout rejects reach the canister in the round that
+    // times the outcalls out: they are dropped, but their refunds are credited.
     let refund: Cycles = in_flight
         .values()
         .map(|context| context.request.payment)
         .sum();
-    let balance_before = env.cycle_balance(canister);
-    env.tick();
-    assert_eq!(env.cycle_balance(canister), balance_before + refund.get());
-    assert_eq!(reject_codes().len(), DEFAULT_QUEUE_CAPACITY);
+    let deadline = Time::from(in_flight.values().next().unwrap().request.deadline);
+    env.advance_time(
+        deadline.saturating_duration_since(env.get_time()) + Duration::from_millis(100),
+    );
+    let mut refunded = false;
+    while env.get_time() <= deadline + Duration::from_secs(1) {
+        let in_flight_before = !env.canister_http_request_contexts().is_empty();
+        let balance_before = env.cycle_balance(canister);
+        env.advance_time(Duration::from_millis(300));
+        // Unlike `tick()`, this builds the payload that times the outcalls out.
+        env.execute_round();
+        if in_flight_before && env.canister_http_request_contexts().is_empty() {
+            assert_eq!(env.cycle_balance(canister), balance_before + refund.get());
+            refunded = true;
+        }
+    }
+    assert!(refunded);
+    assert_eq!(
+        reject_codes(),
+        vec![RejectCode::SysUnknown as u32; DEFAULT_QUEUE_CAPACITY]
+    );
 
     // A new outcall goes through right away.
     env.execute_ingress(canister, "update", outcalls(1))
@@ -3247,18 +3252,16 @@ fn list_canisters_via_inter_canister_call_rejected_for_non_admin() {
     assert_eq!(env.subnet_message_instructions(), instructions_baseline);
 }
 
-/// Number of rounds one [`read_subnet_metrics`] takes: the ingress and the
-/// `subnet_metrics` request it makes execute in the first, and the reply reaches
-/// the caller in the second.
-const ROUNDS_PER_SUBNET_METRICS_READ: u64 = 2;
+/// Number of rounds one [`read_subnet_metrics`] takes: the ingress, the
+/// `subnet_metrics` request it makes and the reply all execute in one round.
+const ROUNDS_PER_SUBNET_METRICS_READ: u64 = 1;
 
 /// Calls `subnet_metrics` for the subnet under test from `caller` and returns the
 /// reply. The call has to go through a canister, as `subnet_metrics` cannot be
 /// called by a user.
 ///
 /// Asserts on the way that `block_height` is the height of the block in whose
-/// execution the call was processed, i.e. the first of the
-/// [`ROUNDS_PER_SUBNET_METRICS_READ`] rounds this read takes.
+/// execution the call was processed, i.e. the round this read takes.
 fn read_subnet_metrics(env: &StateMachine, caller: CanisterId) -> SubnetMetricsResponse {
     let payload = SubnetMetricsArgs {
         subnet_id: env.get_subnet_id().get(),
@@ -3309,8 +3312,7 @@ fn subnet_metrics_reports_the_subnets_metrics() {
     // Message routing recomputes `canister_state_bytes` only in rounds whose
     // height is a multiple of 10. Idle the subnet up to such a round, so that the
     // stored value is the memory the canisters take with nothing in flight; the
-    // two rounds of the read below are then 1 and 2 modulo 10, so neither of them
-    // can refresh it in between.
+    // round of the read below is then 1 modulo 10, so it cannot refresh it.
     while !env
         .state_manager
         .latest_state_height()

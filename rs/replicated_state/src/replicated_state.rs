@@ -1156,6 +1156,30 @@ impl ReplicatedState {
         .map(|_| ())
     }
 
+    /// Moves messages from the subnet output queues into the input queues of the
+    /// local canisters they are addressed to, as long as these accept them. All
+    /// other messages are left to message routing.
+    pub fn induct_subnet_messages_to_local_canisters(
+        &mut self,
+        subnet_available_guaranteed_response_memory: &mut i64,
+    ) {
+        let own_subnet_type = self.metadata.own_subnet_type;
+        let canister_states = &mut self.canister_states;
+        self.subnet_queues
+            .output_queues_for_each(|canister_id, msg| {
+                let canister = canister_states.get_mut(canister_id).ok_or(())?;
+                Arc::make_mut(canister)
+                    .push_input(
+                        msg.clone(),
+                        subnet_available_guaranteed_response_memory,
+                        own_subnet_type,
+                        InputQueueType::LocalSubnet,
+                    )
+                    .map(|_| ())
+                    .map_err(|_| ())
+            });
+    }
+
     /// Pushes an ingress message into the induction pool (canister or subnet
     /// ingress queue).
     pub fn push_ingress(&mut self, msg: Ingress) -> Result<(), IngressInductionError> {

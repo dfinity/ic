@@ -485,6 +485,17 @@ impl SchedulerImpl {
                     chain_key_data,
                 );
                 scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
+
+                // Deliver the management canister's responses to local canisters,
+                // to be executed in this iteration.
+                if state.subnet_queues().has_output() {
+                    let mut subnet_available_guaranteed_response_memory = self
+                        .exec_env
+                        .subnet_available_guaranteed_response_message_memory(&state);
+                    state.induct_subnet_messages_to_local_canisters(
+                        &mut subnet_available_guaranteed_response_memory,
+                    );
+                }
             }
 
             // A cooling down subnet only drains its subnet queues: it executes no
@@ -1461,8 +1472,6 @@ impl Scheduler for SchedulerImpl {
 
             scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
         }
-
-        // TODO(DSM-103): Consider routing messages from subnet output queues to local canisters.
 
         // Inner round.
         let mut round_schedule = RoundSchedule::new(
