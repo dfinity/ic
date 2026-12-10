@@ -1319,23 +1319,16 @@ impl Scheduler for SchedulerImpl {
             }
             scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
 
-            // Throughout a checkpoint interval, the heap delta limit smoothly increases
-            // from the initial reserve up to the heap delta capacity.
-            // For that behavior to be meaningful, we ensure that the initial reserve
-            // does not exceed one half of the heap delta capacity.
+            // Throughout a checkpoint interval, the heap delta limit increases from zero
+            // up to the heap delta capacity (see `scheduled_heap_delta_limit`).
             let subnet_heap_delta_capacity =
                 subnet_heap_delta_capacity(&self.config, state.resource_limits());
-            let heap_delta_initial_reserve = std::cmp::min(
-                self.config.heap_delta_initial_reserve,
-                subnet_heap_delta_capacity / 2,
-            );
             let scheduled_heap_delta_limit = scheduled_heap_delta_limit(
                 current_round,
                 round_summary,
                 subnet_heap_delta_capacity,
-                heap_delta_initial_reserve,
             );
-            if state.metadata.heap_delta_estimate >= scheduled_heap_delta_limit {
+            if state.metadata.heap_delta_estimate > scheduled_heap_delta_limit {
                 warn!(
                     round_log,
                     "At Round {} @ time {}, current heap delta estimate {} \
@@ -2085,52 +2078,102 @@ fn enqueue_tasks(
     canister.system_state.task_queue.enqueue(task);
 }
 
+/// Rounds at the end of each checkpoint interval (at most a quarter of it) during
+/// which the heap delta limit grows half as fast as in the middle of the interval
+/// (see `scheduled_heap_delta_limit`). The state manager
+/// flushes the page delta to disk this many rounds before each checkpoint
+/// (`NUM_ROUNDS_BEFORE_CHECKPOINT_TO_WRITE_OVERLAY`), so the heap delta of later
+/// rounds is written while the checkpoint blocks execution.
+const HEAP_DELTA_SLOW_END_ROUNDS: u64 = 50;
+
+/// Fraction (`1 / HEAP_DELTA_SLOW_START_DIVISOR`) of each checkpoint interval at
+/// its start during which the heap delta limit grows half as fast as in the
+/// middle of the interval: the previous checkpoint's manifest, rehash and merges
+/// then load the disk and memory.
+const HEAP_DELTA_SLOW_START_DIVISOR: u64 = 5;
+
+/// Checkpoint intervals longer than this count as no checkpoints at all
+/// (`StateMachine` tests without checkpoints have `u64::MAX`), which also keeps
+/// `unavailable_heap_delta_capacity` from overflowing. Real intervals are far
+/// shorter.
+const MAX_CHECKPOINT_INTERVAL_LENGTH: u64 = 1 << 32;
+
 /// Estimates the heap delta limit for the given round based on the maximum
 /// heap delta limit and the number of rounds between checkpoints.
 ///
 /// The scheduler decides whether to execute the current round or not based on
-/// the result of this function. The purpose of this function is to distribute
-/// the heap delta budget equally over all rounds in order to make execution of
-/// rounds more smooth.
-///
-/// Note that this function computes a heuristic, so any positive number
-/// not exceeding the maximum heap delta limit would be a valid result.
-/// The result should be reasonably large to ensure faster progress.
+/// the result of this function. The limit starts each checkpoint interval at
+/// zero and gradually reaches the capacity by the next checkpoint. In order to
+/// reduce load during manifest computation and merging; and to limit the amount
+/// of heap delta to be flushed synchronously at the checkpoint height; the
+/// first fifth of the interval and the last `HEAP_DELTA_SLOW_END_ROUNDS` rounds
+/// only get half the heap delta share of other rounds.
 fn scheduled_heap_delta_limit(
     current_round: ExecutionRound,
     round_summary: Option<ExecutionRoundSummary>,
     subnet_heap_delta_capacity: NumBytes,
-    heap_delta_initial_reserve: NumBytes,
 ) -> NumBytes {
     let Some(round_summary) = round_summary else {
         // This should happen only in tests.
         return subnet_heap_delta_capacity;
     };
-    let next_checkpoint_round = round_summary.next_checkpoint_round;
-    // Plus one is because the interval length is normally 499, not 500.
-    let current_interval_length = round_summary
-        .current_interval_length
-        .get()
-        .saturating_add(1);
-    let remaining_rounds = next_checkpoint_round
+
+    let current_interval_length = round_summary.current_interval_length.get();
+    // Without checkpoints (`StateMachine` sets `u64::MAX` to disable checkpoints),
+    // there is no interval to spread the capacity over.
+    if current_interval_length >= MAX_CHECKPOINT_INTERVAL_LENGTH {
+        return subnet_heap_delta_capacity;
+    }
+    // Consensus' interval length is 499 for a 500-round checkpoint interval.
+    let current_interval_length = current_interval_length + 1;
+
+    let remaining_rounds = round_summary
+        .next_checkpoint_round
         .get()
         .saturating_sub(current_round.get());
+    // A checkpoint round is told the following checkpoint, but it is the last
+    // round of its own interval: its heap delta goes into its checkpoint.
+    if remaining_rounds >= current_interval_length {
+        return subnet_heap_delta_capacity;
+    }
 
-    // The initial reserve is always available, so it should not be scaled.
-    let heap_delta_capacity_minus_initial_reserve = subnet_heap_delta_capacity
-        .get()
-        .saturating_sub(heap_delta_initial_reserve.get());
-    // The rest of the heap delta capacity is distributed across remaining rounds.
-    let remaining_rounds = remaining_rounds.min(current_interval_length);
-    let remaining_heap_delta_reserve = heap_delta_capacity_minus_initial_reserve
-        .saturating_mul(remaining_rounds)
-        .saturating_div(current_interval_length);
+    let unavailable = unavailable_heap_delta_capacity(
+        subnet_heap_delta_capacity.get(),
+        current_interval_length,
+        remaining_rounds,
+    );
 
-    // The scheduled limit is the capacity minus reserve for the remaining rounds.
     subnet_heap_delta_capacity
         .get()
-        .saturating_sub(remaining_heap_delta_reserve)
+        .saturating_sub(unavailable)
         .into()
+}
+
+/// Returns the part of the heap delta `capacity` that is not available yet with
+/// `remaining_rounds` of `interval_length` rounds left (see
+/// `scheduled_heap_delta_limit` for the shape).
+fn unavailable_heap_delta_capacity(
+    capacity: u64,
+    interval_length: u64,
+    remaining_rounds: u64,
+) -> u64 {
+    debug_assert!(interval_length >= 1);
+    debug_assert!(interval_length <= MAX_CHECKPOINT_INTERVAL_LENGTH);
+    debug_assert!(remaining_rounds < interval_length);
+
+    let slow_start_rounds = interval_length / HEAP_DELTA_SLOW_START_DIVISOR;
+    let slow_end_rounds = HEAP_DELTA_SLOW_END_ROUNDS.min(interval_length / 4);
+    let fast_rounds = interval_length - slow_start_rounds - slow_end_rounds;
+    let total_weight = interval_length + fast_rounds;
+
+    // All remaining rounds weigh at least 1; +1 for the remaining fast rounds (the
+    // ones before the slow end).
+    let remaining_weight = remaining_rounds
+        + remaining_rounds
+            .saturating_sub(slow_end_rounds)
+            .min(fast_rounds);
+
+    (capacity as u128 * remaining_weight as u128 / total_weight as u128) as u64
 }
 
 /// Returns the subnet heap delta capacity.

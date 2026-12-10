@@ -1839,13 +1839,11 @@ fn test_consensus_queue_invariant_on_exceeding_heap_delta_limit() {
 }
 
 #[test]
-fn heap_delta_initial_reserve_allows_round_executions_right_after_checkpoint() {
-    fn setup(subnet_heap_delta_capacity: u64, heap_delta_initial_reserve: u64) -> StateMachine {
+fn heap_delta_limit_allows_round_executions_right_after_checkpoint() {
+    fn setup(subnet_heap_delta_capacity: u64) -> StateMachine {
         let mut subnet_config = SubnetConfig::new(SubnetType::Application);
         subnet_config.scheduler_config.subnet_heap_delta_capacity =
             subnet_heap_delta_capacity.into();
-        subnet_config.scheduler_config.heap_delta_initial_reserve =
-            heap_delta_initial_reserve.into();
 
         StateMachineBuilder::new()
             .with_checkpoint_interval_length(11)
@@ -1869,8 +1867,8 @@ fn heap_delta_initial_reserve_allows_round_executions_right_after_checkpoint() {
     // First test case. Making sure that the execution is happening
     // even with minimal heap delta capacity.
 
-    // Set the heap delta capacity to minimum (2), with minimal initial reserve (1).
-    let env = setup(1, 1);
+    // Set the heap delta capacity to the minimum, 1 byte.
+    let env = setup(1);
 
     // With minimal subnet heap delta capacity we should start
     // the round execution anyway, so the canister installation should succeed.
@@ -1943,9 +1941,9 @@ fn heap_delta_initial_reserve_allows_round_executions_right_after_checkpoint() {
 
     // Using previous estimates, set the heap delta capacity enough
     // to execute three ingress messages.
-    // The initial reserve is just enough to execute one message.
-    // The checkpoint interval length is 12 rounds.
-    let env = setup(ingress_heap_delta_estimate * 3, ingress_heap_delta_estimate);
+    // The checkpoint interval length is 12 rounds: the first 2 and the last 3
+    // weigh 1, the 7 in between 2, 19 in all (see `scheduled_heap_delta_limit`).
+    let env = setup(ingress_heap_delta_estimate * 3);
 
     // Install canister.
     // One empty round is always performed when creating a `StateMachine`
@@ -1980,15 +1978,12 @@ fn heap_delta_initial_reserve_allows_round_executions_right_after_checkpoint() {
         }
     );
 
-    // The third message execution should be postponed to the second half
-    // of the checkpoint interval (12 / 2 = 6):
-    // - subnet heap delta capacity: 3 * ingress_heap_delta_estimate;
-    // - heap delta initial reserve: ingress_heap_delta_estimate;
-    // - remaining heap delta: capacity - reserve = 2 * ingress_heap_delta_estimate;
-    // - scaled remaining heap delta: remaining heap delta / 2 = ingress_heap_delta_estimate;
-    // - heap delta limit: capacity - scaled remaining heap delta = 2 * ingress_heap_delta_estimate;
-    // - current heap delta: 2 * ingress_heap_delta_estimate.
-    // Round 6 (message execution still skipped because of equality between heap delta limit and current heap delta).
+    // The third message execution should be postponed until the heap delta limit
+    // (3 messages' worth times the weight of the rounds so far, out of 19) exceeds
+    // the current heap delta of 2 messages, i.e. until round 8 (14 of 19):
+    // - round 6: 10/19 of 3 messages, about 1.6 messages;
+    // - round 7: 12/19 of 3 messages, about 1.9 messages.
+    // Round 6.
     let msg_id = send_ingress(&env, &canister_id);
     let status = env.ingress_status(&msg_id);
     assert_matches!(
@@ -2001,8 +1996,20 @@ fn heap_delta_initial_reserve_allows_round_executions_right_after_checkpoint() {
 
     // Round 7.
     env.tick();
+    let status = env.ingress_status(&msg_id);
+    assert_matches!(
+        status,
+        IngressStatus::Known {
+            state: IngressState::Received,
+            ..
+        }
+    );
 
-    // The third message must be executed now that current heap delta is less than heap delta limit.
+    // Round 8.
+    env.tick();
+
+    // The third message must be executed now that the current heap delta is below
+    // the heap delta limit.
     let status = env.ingress_status(&msg_id);
     assert_matches!(
         status,
