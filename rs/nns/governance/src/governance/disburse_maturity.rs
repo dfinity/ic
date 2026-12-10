@@ -288,8 +288,6 @@ pub fn initiate_maturity_disbursement(
         })
         .map_err(|_| InitiateMaturityDisbursementError::NeuronNotFound)?;
 
-    // Authorize the caller before any check that depends on the neuron's state, because those
-    // errors reveal (private) neuron data, such as its maturity.
     if !is_neuron_controlled_by_caller {
         return Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController);
     }
