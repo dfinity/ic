@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test_suite")
+
+package(default_visibility = [
+    "//rs/crypto:__subpackages__",
+    "//rs/tests/crypto:__subpackages__",
+    "//rs/validator:__subpackages__",
+])
+
+DEPENDENCIES = [
+    # Keep sorted.
+    "//rs/types/types",
+    "@crate_index//:aws-lc-rs",
+    "@crate_index//:hex",
+    "@crate_index//:rand",
+    "@crate_index//:zeroize",
+]
+
+rust_library(
+    name = "ml_dsa_65",
+    srcs = glob(["src/**"]),
+    crate_name = "ic_crypto_internal_basic_sig_ml_dsa_65",
+    version = "0.9.0",
+    deps = DEPENDENCIES,
+)
+
+rust_test_suite(
+    name = "ml_dsa_65_integration",
+    srcs = glob(["tests/**/*.rs"]),
+    deps = DEPENDENCIES + [
+        # Keep sorted.
+        ":ml_dsa_65",
+        "//rs/crypto/test_utils/reproducible_rng",
+        "@crate_index//:assert_matches",
+    ],
+)

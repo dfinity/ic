@@ -1,0 +1,18 @@
+[package]
+name = "ic-crypto-internal-basic-sig-ml-dsa-65"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+description.workspace = true
+documentation.workspace = true
+
+[dependencies]
+aws-lc-rs = { workspace = true }
+hex = { workspace = true }
+ic-types = { path = "../../../../../types/types" }
+rand = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+assert_matches = { workspace = true }
+ic-crypto-test-utils-reproducible-rng = { path = "../../../../test_utils/reproducible_rng" }
