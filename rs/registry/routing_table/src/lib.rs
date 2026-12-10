@@ -281,6 +281,11 @@ pub fn routing_table_split_subnet_or_panic(
     migrated_canister_id_ranges: CanisterIdRanges,
     mut next_unallocated_canister_index: u64,
 ) -> u64 {
+    // Crash early in the unexpected case that the source and destination are the same
+    if source_subnet_id == destination_subnet_id {
+        panic!("Cannot split a subnet into itself: {source_subnet_id}");
+    }
+
     routing_table
         .assign_ranges(migrated_canister_id_ranges, destination_subnet_id)
         .expect("Failed to reroute canisters in the routing table");
