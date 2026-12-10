@@ -500,6 +500,9 @@ impl SchedulerImpl {
                     state.induct_subnet_messages_to_local_canisters(
                         &mut subnet_available_guaranteed_response_memory,
                     );
+                    // Delivering the responses frees message memory.
+                    scheduler_round_limits.subnet_available_memory =
+                        self.exec_env.scaled_subnet_available_memory(&state);
                 }
             }
 

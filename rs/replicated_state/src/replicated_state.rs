@@ -35,8 +35,9 @@ use ic_types::{
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
     messages::{
-        CallbackId, CanisterMessage, CanisterMessageOrTask, Ingress, MessageId, Refund, Request,
-        RequestOrResponse, Response, SubnetMessage,
+        CallbackId, CanisterMessage, CanisterMessageOrTask, Ingress,
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MessageId, Refund, Request, RequestOrResponse,
+        Response, SubnetMessage,
     },
     time::CoarseTime,
 };
@@ -1186,6 +1187,13 @@ impl ReplicatedState {
         let canister_states = &mut self.canister_states;
         self.subnet_queues
             .output_queues_for_each(|canister_id, msg| {
+                // Leave responses above the payload size limit to message routing, which
+                // replaces them with a reject.
+                if let RequestOrResponse::Response(response) = msg
+                    && response.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES
+                {
+                    return Err(());
+                }
                 let canister = canister_states.get_mut(canister_id).ok_or(())?;
                 Arc::make_mut(canister)
                     .push_input(

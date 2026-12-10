@@ -44,9 +44,9 @@ use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::batch::{ConsensusResponse, RawQueryStats};
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    CallbackId, CanisterCall, CanisterMessage, CanisterMessageOrTask, MAX_RESPONSE_COUNT_BYTES,
-    NO_DEADLINE, Payload, Refund, RejectContext, Request, RequestMetadata, RequestOrResponse,
-    Response, SubnetMessage,
+    CallbackId, CanisterCall, CanisterMessage, CanisterMessageOrTask,
+    MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload, Refund,
+    RejectContext, Request, RequestMetadata, RequestOrResponse, Response, SubnetMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
@@ -2392,4 +2392,48 @@ fn peek_next_loop_with_stale_entries_terminates(
     // All messages have either been timed out or output.
     prop_assert_eq!(total_requests, timed_out_messages + output_messages);
     prop_assert_eq!(replicated_state.output_message_count(), 0);
+}
+
+/// `induct_subnet_messages_to_local_canisters()` moves a response from the subnet
+/// output queues into the caller's input queue, but leaves a response above the
+/// payload size limit to message routing.
+#[test]
+fn induct_subnet_messages_to_local_canisters_leaves_oversized_responses() {
+    let subnet = CanisterId::from(SUBNET_ID);
+    // Returns whether a response with a payload of `payload_size` bytes is inducted.
+    let inducts = |payload_size: usize| {
+        let mut fixture = ReplicatedStateFixture::new();
+        // `CANISTER_ID` calls the management canister, which receives the request...
+        let request = OutputRequestBuilder::default()
+            .sender(CANISTER_ID)
+            .receiver(subnet)
+            .build();
+        fixture.push_output_request(request, UNIX_EPOCH).unwrap();
+        let request = fixture.pop_output().unwrap();
+        fixture.push_input(request).unwrap();
+        let Some(SubnetMessage::Request(request)) = fixture.state.pop_subnet_input() else {
+            panic!("Expected a request in the subnet input queues");
+        };
+        // ...and replies.
+        fixture
+            .state
+            .push_subnet_output_response(Arc::new(Response {
+                originator: CANISTER_ID,
+                respondent: subnet,
+                originator_reply_callback: request.sender_reply_callback,
+                refund: Cycles::zero(),
+                response_payload: Payload::Data(vec![0; payload_size]),
+                deadline: request.deadline,
+            }));
+
+        fixture.state.induct_subnet_messages_to_local_canisters(
+            &mut SUBNET_AVAILABLE_GUARANTEED_RESPONSE_MEMORY.clone(),
+        );
+        !fixture.state.subnet_queues().has_output()
+    };
+
+    assert!(inducts(1_000));
+    assert!(!inducts(
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get() as usize + 1
+    ));
 }
