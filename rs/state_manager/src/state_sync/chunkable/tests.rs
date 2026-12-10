@@ -71,24 +71,33 @@ fn download_order_prefers_low_ranks_then_nearly_complete_files() {
         // Chunk 11.
         ("system_metadata.pbuf", 1),
     ]);
-    let file_chunk = |index: usize| index + FILE_CHUNK_ID_OFFSET;
-    let file_group_chunk = FILE_GROUP_CHUNK_ID_OFFSET as usize;
+    let download_order = DownloadOrder::new(&manifest);
+    // The order of the given file chunks left, plus a file group chunk.
+    let order = |file_chunks: &[usize]| -> Vec<usize> {
+        let file_group_chunk = FILE_GROUP_CHUNK_ID_OFFSET as usize;
+        let fetch_chunks: HashSet<usize> = file_chunks
+            .iter()
+            .map(|index| index + FILE_CHUNK_ID_OFFSET)
+            .chain([file_group_chunk])
+            .collect();
+        download_order
+            .chunks(&manifest, &fetch_chunks)
+            .into_iter()
+            .map(|id| match id.get() as usize {
+                id if id == file_group_chunk => usize::MAX,
+                id => id - FILE_CHUNK_ID_OFFSET,
+            })
+            .collect()
+    };
+
     // Half of c1's base was fetched already; all of the rest is left.
-    let fetch_chunks: HashSet<usize> = [3, 2, 4, 5, 6, 7, 8, 9, 10, 11]
-        .into_iter()
-        .map(file_chunk)
-        .chain([file_group_chunk])
-        .collect();
-
-    let order: Vec<usize> = download_order(&manifest, &fetch_chunks)
-        .into_iter()
-        .map(|id| id.get() as usize)
-        .collect();
-
-    let expected: Vec<usize> = [2, 3, 4, 5, 6, 7, 10, 8, 9, 11]
-        .into_iter()
-        .map(file_chunk)
-        .chain([file_group_chunk])
-        .collect();
-    assert_eq!(order, expected);
+    assert_eq!(
+        order(&[3, 2, 4, 5, 6, 7, 8, 9, 10, 11]),
+        [2, 3, 4, 5, 6, 7, 10, 8, 9, 11, usize::MAX]
+    );
+    // Once 3 of c2's base's 4 chunks are fetched too, it comes first.
+    assert_eq!(
+        order(&[3, 2, 7, 8, 9, 10, 11]),
+        [7, 2, 3, 10, 8, 9, 11, usize::MAX]
+    );
 }

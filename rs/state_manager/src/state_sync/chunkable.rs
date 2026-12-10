@@ -74,6 +74,8 @@ enum DownloadState {
         ///
         /// Note that the set contains indices into the manifest's chunk table (`ManifestChunkIndex`).
         copied_chunks_from_file_group: HashSet<ManifestChunkIndex>,
+        /// The order to fetch `fetch_chunks` in.
+        download_order: DownloadOrder,
     },
     /// Successfully completed and delivered the state sync, nothing else to do.
     Complete,
@@ -141,6 +143,7 @@ impl Drop for IncompleteState {
                 state_sync_file_group,
                 fetch_chunks,
                 copied_chunks_from_file_group,
+                download_order: _,
             } => {
                 self.metrics
                     .state_sync_metrics
@@ -1520,12 +1523,14 @@ impl IncompleteState {
                         }
 
                         let num_fetch_chunks = fetch_chunks.len();
+                        let download_order = DownloadOrder::new(&manifest);
                         self.state = DownloadState::Loading {
                             meta_manifest,
                             manifest,
                             state_sync_file_group,
                             fetch_chunks,
                             copied_chunks_from_file_group,
+                            download_order,
                         };
                         self.fetch_started_at = Some(Instant::now());
                         info!(
@@ -1545,6 +1550,7 @@ impl IncompleteState {
                 ref mut fetch_chunks,
                 ref state_sync_file_group,
                 ref copied_chunks_from_file_group,
+                download_order: _,
             } => {
                 debug!(
                     self.log,
@@ -1762,10 +1768,10 @@ const PROTOBUF_RANK: u64 = u64::MAX;
 /// A `PageMap` shard in a manifest: its directory, name stem and shard.
 type ShardKey<'a> = (&'a Path, &'a str, Shard);
 
-/// Each manifest file's rank in `download_order()`: its position from the
-/// bottom of its `PageMap` shard's stack of files (0 for the base, or for the
-/// oldest overlay of a shard without one); `PROTOBUF_RANK` for protobufs; 0 for
-/// any other file (e.g. Wasm modules, which rarely change).
+/// Each manifest file's rank in `DownloadOrder::chunks()`: its position from
+/// the bottom of its `PageMap` shard's stack of files (0 for the base, or for
+/// the oldest overlay of a shard without one); `PROTOBUF_RANK` for protobufs; 0
+/// for any other file (e.g. Wasm modules, which rarely change).
 fn file_ranks(manifest: &Manifest) -> Vec<u64> {
     let mut ranks = vec![0; manifest.file_table.len()];
     // `PageMap`s with a base file, by directory and name stem.
@@ -1804,57 +1810,85 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
     ranks
 }
 
-/// The order to fetch the chunks with IDs `fetch_chunks` of `manifest` in.
-///
-/// A state sync that doesn't complete before the next checkpoint starts over
-/// at that checkpoint from the files it fetched: it hard-links the complete
-/// ones that didn't change, copies every other chunk it can reuse, one chunk at
-/// a time and before fetching any, and fetches the rest. So chunks are fetched:
-///
-/// 1. By `file_ranks()`: every `PageMap`'s base (or bottom overlay) first, each
-///    shard's newer overlays after it, protobufs last. Merges replace a shard's
-///    newest files first, and a base keeps each page at a fixed offset, so its
-///    chunks are the likeliest to be reused at later checkpoints.
-/// 2. Within a rank, from the files with the smallest share of their chunks
-///    left to fetch, so that few files are left partially fetched, i.e. to be
-///    copied chunk by chunk.
-/// 3. Within a file, by offset.
-///
-/// File group chunks (small protobufs) come last.
-fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<ChunkId> {
-    let num_files = manifest.file_table.len();
-    let mut chunks_per_file = vec![0_u64; num_files];
-    for chunk in manifest.chunk_table.iter() {
-        chunks_per_file[chunk.file_index as usize] += 1;
-    }
-    let mut remaining = vec![0_u64; num_files];
-    let mut file_chunks = Vec::with_capacity(fetch_chunks.len());
-    let mut other_chunks = Vec::new();
-    for &id in fetch_chunks {
-        let id = id as u32;
-        match state_sync_chunk_type(id) {
-            StateSyncChunk::FileChunk(index) => {
-                let chunk = &manifest.chunk_table[index as usize];
-                remaining[chunk.file_index as usize] += 1;
-                file_chunks.push((chunk.file_index, chunk.offset, id));
-            }
-            _ => other_chunks.push(id),
+/// The order to fetch a manifest's chunks in, from what doesn't change while
+/// fetching them: computed once per manifest.
+#[derive(Clone)]
+struct DownloadOrder {
+    /// Each file's `file_ranks()`.
+    file_ranks: Vec<u64>,
+    /// Each file's number of chunks.
+    file_chunks: Vec<u64>,
+}
+
+impl DownloadOrder {
+    fn new(manifest: &Manifest) -> Self {
+        let mut file_chunks = vec![0; manifest.file_table.len()];
+        for chunk in manifest.chunk_table.iter() {
+            file_chunks[chunk.file_index as usize] += 1;
+        }
+        Self {
+            file_ranks: file_ranks(manifest),
+            file_chunks,
         }
     }
-    // Per file: its rank, then the share of its chunks left, in units of 2^-32.
-    let file_keys: Vec<(u64, u64)> = file_ranks(manifest)
-        .into_iter()
-        .zip(remaining.iter().zip(chunks_per_file.iter()))
-        .map(|(rank, (&left, &all))| (rank, (left << 32) / all.max(1)))
-        .collect();
-    file_chunks.sort_unstable_by_key(|&(file, offset, _)| (file_keys[file as usize], file, offset));
-    other_chunks.sort_unstable();
-    file_chunks
-        .into_iter()
-        .map(|(_, _, id)| id)
-        .chain(other_chunks)
-        .map(ChunkId::new)
-        .collect()
+
+    /// The order to fetch the chunks with IDs `fetch_chunks` of `manifest` in.
+    ///
+    /// A state sync that doesn't complete before the next checkpoint starts over
+    /// at that checkpoint from the files it fetched: it hard-links the complete
+    /// ones that didn't change, copies every other chunk it can reuse, one chunk
+    /// at a time and before fetching any, and fetches the rest. So chunks are
+    /// fetched:
+    ///
+    /// 1. By `file_ranks()`: every `PageMap`'s base (or bottom overlay) first,
+    ///    each shard's newer overlays after it, protobufs last. Merges replace a
+    ///    shard's newest files first, and a base keeps each page at a fixed
+    ///    offset, so its chunks are the likeliest to be reused at later
+    ///    checkpoints.
+    /// 2. Within a rank, from the files with the smallest share of their chunks
+    ///    left to fetch, so that few files are left partially fetched, i.e. to
+    ///    be copied chunk by chunk.
+    /// 3. Within a file, by offset.
+    ///
+    /// File group chunks (small protobufs) come last.
+    ///
+    /// Takes time in the number of chunks left, not in the size of `manifest`:
+    /// once it has handed out every chunk, the state sync manager calls
+    /// `chunks_to_download()` after every download.
+    fn chunks(&self, manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<ChunkId> {
+        let mut left_per_file: HashMap<u32, u64> = HashMap::new();
+        let mut file_chunks = Vec::with_capacity(fetch_chunks.len());
+        let mut other_chunks = Vec::new();
+        for &id in fetch_chunks {
+            let id = id as u32;
+            match state_sync_chunk_type(id) {
+                StateSyncChunk::FileChunk(index) => {
+                    let chunk = &manifest.chunk_table[index as usize];
+                    *left_per_file.entry(chunk.file_index).or_default() += 1;
+                    file_chunks.push((chunk.file_index, chunk.offset, id));
+                }
+                _ => other_chunks.push(id),
+            }
+        }
+        // Per file: its rank, then the share of its chunks left, in units of 2^-32.
+        let file_key = |file: u32| {
+            let index = file as usize;
+            let share = (left_per_file[&file] << 32) / self.file_chunks[index].max(1);
+            (self.file_ranks[index], share)
+        };
+        let mut file_chunks: Vec<_> = file_chunks
+            .into_iter()
+            .map(|(file, offset, id)| (file_key(file), file, offset, id))
+            .collect();
+        file_chunks.sort_unstable();
+        other_chunks.sort_unstable();
+        file_chunks
+            .into_iter()
+            .map(|(.., id)| id)
+            .chain(other_chunks)
+            .map(ChunkId::new)
+            .collect()
+    }
 }
 
 impl Chunkable<StateSyncMessage> for IncompleteState {
@@ -1875,7 +1909,8 @@ impl Chunkable<StateSyncMessage> for IncompleteState {
                 state_sync_file_group: _,
                 ref fetch_chunks,
                 copied_chunks_from_file_group: _,
-            } => Box::new(download_order(manifest, fetch_chunks).into_iter()),
+                ref download_order,
+            } => Box::new(download_order.chunks(manifest, fetch_chunks).into_iter()),
             DownloadState::Complete => Box::new(std::iter::empty()),
         }
     }
