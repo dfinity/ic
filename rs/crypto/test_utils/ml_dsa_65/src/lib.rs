@@ -52,3 +52,25 @@ impl std::fmt::Debug for PrivateKey {
         f.debug_struct("PrivateKey").finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ml_dsa::{EncodedVerifyingKey, Signature, VerifyingKey};
+
+    #[test]
+    fn should_sign_deterministically_with_the_empty_context() {
+        let key = PrivateKey::from_seed(&[42; SEED_BYTES]);
+        let signature = key.sign(b"message");
+        assert_eq!(signature.len(), 3309);
+        assert_eq!(signature, key.sign(b"message"));
+
+        let public_key = key.public_key_raw();
+        assert_eq!(public_key.len(), 1952);
+        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(public_key.as_slice()).unwrap();
+        let verifying_key = VerifyingKey::<MlDsa65>::decode(&encoded);
+        let signature = Signature::<MlDsa65>::try_from(signature.as_slice()).unwrap();
+        assert!(verifying_key.verify_with_context(b"message", &[], &signature));
+        assert!(!verifying_key.verify_with_context(b"other message", &[], &signature));
+    }
+}
