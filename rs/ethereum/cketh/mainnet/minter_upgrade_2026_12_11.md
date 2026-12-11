@@ -2,9 +2,9 @@
 
 Repository: `https://github.com/dfinity/ic.git`
 
-Git hash: `3d0e90e138b18bf004525d16e57c2ff651534345`
+Git hash: `ed6e2ecb36f500e650adb910ea1b5c38ae595487`
 
-New compressed Wasm hash: `f13ab3621a0c4d1efcb6db8e431e0e39adc23e46600ce6ee0888b05223908649`
+New compressed Wasm hash: `499c18945ac8ab22f46bfd354ab362c295fbbbf964df8ec7c6bcdb66e8de5eb0`
 
 Upgrade args hash: `0fee102bd16b053022b69f2c65fd5e2f41d150ce9c214ac8731cfaf496ebda4e`
 
@@ -22,16 +22,19 @@ With this upgrade:
 * The new endpoint `icrc21_canister_call_consent_message` describes `withdraw_eth` and `withdraw_erc20` requests: the amount to convert, the Ethereum destination address, how the Ethereum transaction fee is paid, and the source subaccounts, if any. Both the generic (Markdown) and the fields display are supported. Requests that the minter would reject, for example to a blocked address or below the minimum withdrawal amount, get an error instead of a consent message. Other methods are not supported.
 * For `withdraw_erc20`, the number of decimals of the ckERC20 token is retrieved from its ledger with a bounded-wait call and cached.
 * The new query endpoint `icrc10_supported_standards` lists ICRC-10 and ICRC-21.
+* The new metric `cketh_minter_deposit_registrations_total` counts the requests to `deposit_eth` and `deposit_erc20` by asset kind and outcome: a new registration, an already registered address, or the reason the request was refused.
 * The blocklist is updated from the current OFAC SDN list (36 addresses added).
 * Dependencies and the Rust toolchain are updated.
 
-The withdrawal endpoints themselves are not changed. This version has been running on the ckSepoliaETH minter (`jzenf-aiaaa-aaaar-qaa7q-cai`) since 2026-12-09, where the consent messages were also checked in OISY.
+The withdrawal endpoints themselves are not changed. This version has been running on the ckSepoliaETH minter (`jzenf-aiaaa-aaaar-qaa7q-cai`) since 2026-12-11. The ICRC-21 consent messages have been running there since 2026-12-09 and were also checked in OISY.
 
 
 ## Release Notes
 
 ```
-git log --format='%C(auto) %h %s' ba1608de669c5063648a5cc372d6237bc0887c1f..3d0e90e138b18bf004525d16e57c2ff651534345 -- rs/ethereum/cketh/minter
+git log --format='%C(auto) %h %s' ba1608de669c5063648a5cc372d6237bc0887c1f..ed6e2ecb36f500e650adb910ea1b5c38ae595487 -- rs/ethereum/cketh/minter
+ed6e2ecb36 feat(cketh-minter): count deposit registration requests (#12492)
+8499b33ff7 feat(icrc-ledger-types): put the CBOR encoding of Account behind a cbor feature (#12457)
 3d0e90e138 feat(cketh-minter): support ICRC-21 consent messages (#12071)
 f600da56fd chore(deps): build alloy without k256 (#12380)
 7902b29d17 chore(deps): bump rand to 0.10, rand_chacha to 0.10 and rand_distr to 0.6 (#12325)
@@ -50,7 +53,7 @@ The history of `master` was rewritten on 2026-12-06. `ba1608de66` is the rewritt
 
 ```
 git fetch
-git checkout 3d0e90e138b18bf004525d16e57c2ff651534345
+git checkout ed6e2ecb36f500e650adb910ea1b5c38ae595487
 didc encode '()' | xxd -r -p | sha256sum
 ```
 
@@ -60,7 +63,7 @@ Verify that the hash of the gzipped WASM matches the proposed hash.
 
 ```
 git fetch
-git checkout 3d0e90e138b18bf004525d16e57c2ff651534345
+git checkout ed6e2ecb36f500e650adb910ea1b5c38ae595487
 "./ci/container/build-ic.sh" "--canisters"
 sha256sum ./artifacts/canisters/ic-cketh-minter.wasm.gz
 ```
