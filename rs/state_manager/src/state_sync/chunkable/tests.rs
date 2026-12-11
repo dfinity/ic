@@ -71,7 +71,6 @@ fn download_order_prefers_low_ranks_then_nearly_complete_files() {
         // Chunk 11.
         ("system_metadata.pbuf", 1),
     ]);
-    let download_order = DownloadOrder::new(&manifest);
     // The order of the given file chunks left, plus a file group chunk.
     let order = |file_chunks: &[usize]| -> Vec<usize> {
         let file_group_chunk = FILE_GROUP_CHUNK_ID_OFFSET as usize;
@@ -80,8 +79,7 @@ fn download_order_prefers_low_ranks_then_nearly_complete_files() {
             .map(|index| index + FILE_CHUNK_ID_OFFSET)
             .chain([file_group_chunk])
             .collect();
-        download_order
-            .chunks(&manifest, &fetch_chunks)
+        download_order(&manifest, &fetch_chunks)
             .into_iter()
             .map(|id| match id.get() as usize {
                 id if id == file_group_chunk => usize::MAX,

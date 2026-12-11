@@ -65,8 +65,12 @@ pub trait Chunkable<T> {
     /// that they should be downloaded in.
     ///
     /// The list is dynamic and may change over time based on addition of new chunks.
+    /// Only returns new chunks after the previously returned batch of chunks have
+    /// all been delivered, so callers should only call again after that.
+    ///
     /// The function will return empty iff the corresponding state sync is completed.
     fn chunks_to_download(&self) -> Box<dyn Iterator<Item = ChunkId>>;
+
     /// Delivers the corresponding chunk.
     fn add_chunk(&mut self, chunk_id: ChunkId, chunk: Chunk) -> Result<(), AddChunkError>;
 }

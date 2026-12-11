@@ -2265,109 +2265,6 @@ impl CheckpointLayout<ReadOnly> {
     }
 }
 
-/// The name of a `PageMap` file: its base, or one of its overlays.
-///
-/// Checkpoints on disk and state sync manifests hold these names, so
-/// `file_name()` must keep producing them, and `parse()` reading them back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageMapFileName<'a> {
-    /// `{stem}.bin`, e.g. `vmemory_0.bin`.
-    Base { stem: &'a str },
-    /// `{height:016x}_{shard:04x}_{stem}.overlay`, e.g.
-    /// `000000000000012c_0000_vmemory_0.overlay`. Sorting a `PageMap`'s overlays
-    /// by name sorts them by height (later is higher-priority), then shard.
-    Overlay {
-        stem: &'a str,
-        height: Height,
-        shard: Shard,
-    },
-}
-
-impl<'a> PageMapFileName<'a> {
-    /// Parses a name, as produced by `file_name()`; `None` for any other name.
-    ///
-    /// Works on the name's bytes: all but the stem are ASCII, so only the stem
-    /// is checked to be UTF-8.
-    pub fn parse(file_name: &'a OsStr) -> Option<Self> {
-        let stem = |bytes| {
-            std::str::from_utf8(bytes)
-                .ok()
-                .filter(|stem| !stem.is_empty())
-        };
-        let name = file_name.as_encoded_bytes();
-        if let Some(name) = strip_extension(name, BIN_FILE) {
-            return Some(Self::Base { stem: stem(name)? });
-        }
-        let name = strip_extension(name, OVERLAY)?;
-        // `{height}_{shard}_{stem}`: the stem may contain `_`, the numbers don't.
-        let height_end = name.iter().position(|&b| b == b'_')?;
-        let shard_end = height_end + 1 + name[height_end + 1..].iter().position(|&b| b == b'_')?;
-        let (height, shard) = parse_height_and_shard(&name[..shard_end])?;
-        Some(Self::Overlay {
-            stem: stem(&name[shard_end + 1..])?,
-            height,
-            shard,
-        })
-    }
-
-    /// The height and shard of `file_name` if it's an overlay of the `PageMap`
-    /// named `stem`, as `parse()` would return them. Cheaper than `parse()`:
-    /// it rejects other names by their ending, and checks nothing for UTF-8.
-    pub fn parse_overlay_of(file_name: &OsStr, stem: &str) -> Option<(Height, Shard)> {
-        if stem.is_empty() {
-            return None;
-        }
-        let name = strip_extension(file_name.as_encoded_bytes(), OVERLAY)?
-            .strip_suffix(stem.as_bytes())?
-            .strip_suffix(b"_")?;
-        parse_height_and_shard(name)
-    }
-
-    /// The file's name.
-    pub fn file_name(&self) -> String {
-        match self {
-            Self::Base { stem } => format!("{stem}.{BIN_FILE}"),
-            Self::Overlay {
-                stem,
-                height,
-                shard,
-            } => format!("{:016x}_{:04x}_{stem}.{OVERLAY}", height.get(), shard.get()),
-        }
-    }
-}
-
-/// `name` without the `.{extension}` it ends with.
-fn strip_extension<'a>(name: &'a [u8], extension: &str) -> Option<&'a [u8]> {
-    name.strip_suffix(extension.as_bytes())?.strip_suffix(b".")
-}
-
-/// Parses `{height:016x}_{shard:04x}`, the start of an overlay's name.
-fn parse_height_and_shard(name: &[u8]) -> Option<(Height, Shard)> {
-    let hex = |digits: &[u8]| {
-        digits.iter().try_fold(0_u64, |value, &digit| {
-            Some(value << 4 | u64::from(char::from(digit).to_digit(16)?))
-        })
-    };
-    let height_end = name.iter().position(|&b| b == b'_')?;
-    let (height, shard) = (&name[..height_end], &name[height_end + 1..]);
-    // At most 16 hex digits each, so that they fit a `u64`.
-    if height.len() != 16 || !(4..=16).contains(&shard.len()) {
-        return None;
-    }
-    Some((Height::new(hex(height)?), Shard::new(hex(shard)?)))
-}
-
-/// The height and shard in the name of `overlay`, a `PageMap` overlay file.
-fn overlay_height_and_shard(overlay: &Path) -> StorageResult<(Height, Shard)> {
-    match overlay.file_name().and_then(PageMapFileName::parse) {
-        Some(PageMapFileName::Overlay { height, shard, .. }) => Ok((height, shard)),
-        _ => Err(Box::new(LayoutError::CorruptedLayout {
-            path: overlay.to_path_buf(),
-            message: "Not an overlay file name".to_owned(),
-        }) as Box<dyn std::error::Error + Send>),
-    }
-}
-
 pub struct PageMapLayout<Permissions: AccessPolicy> {
     root: PathBuf,
     name_stem: String,
@@ -2404,8 +2301,12 @@ where
 }
 
 impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
-    /// List of overlay files on disk, sorted by name (see
-    /// `PageMapFileName::Overlay`).
+    /// List of overlay files on disk.
+    ///
+    /// All overlay files have the format {numbers}{name_stem}.overlay`, where `name_stem` distinguises
+    /// between wasm memory, stable memory etc, and the numbers impose an ordering of the
+    /// overlay files, with later alphabetically denoting a higher-priority overlay. The numbers are
+    /// typically the height when the overlay was written and a shard number.
     ///
     /// Note that this function returns a `LayoutError`. There is a function implementing the `StorageLayout` trait
     /// with the same name, return a `Box<dyn Error>`. Calling `existing_overlays()` on a `PageMapLayout` will call
@@ -2417,14 +2318,17 @@ impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
             io_err: err,
         };
 
+        let name_end = format!("_{}.overlay", self.name_stem);
+
         let files = std::fs::read_dir(&self.root).map_err(map_error)?;
         let mut result = Vec::default();
         for file in files {
             let path = file.map_err(map_error)?.path();
-            if path.file_name().is_some_and(|name| {
-                PageMapFileName::parse_overlay_of(name, &self.name_stem).is_some()
-            }) {
-                result.push(path);
+            match path.to_str() {
+                Some(p) if p.ends_with(&name_end) => {
+                    result.push(path);
+                }
+                _ => (),
             }
         }
         result.sort();
@@ -2481,19 +2385,18 @@ impl<Permissions: AccessPolicy> PageMapLayout<Permissions> {
 impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
     // The path to the base file.
     fn base(&self) -> PathBuf {
-        let name = PageMapFileName::Base {
-            stem: &self.name_stem,
-        };
-        self.root.join(name.file_name())
+        self.root.join(format!("{}.{BIN_FILE}", self.name_stem))
     }
 
+    /// Overlay path encoding, consistent with `overlay_name_parts()`. Fixed-width
+    /// hex, so that overlays sort by height, then shard.
     fn overlay(&self, height: Height, shard: Shard) -> PathBuf {
-        let name = PageMapFileName::Overlay {
-            stem: &self.name_stem,
-            height,
-            shard,
-        };
-        self.root.join(name.file_name())
+        self.root.join(format!(
+            "{:016x}_{:04x}_{}.{OVERLAY}",
+            height.get(),
+            shard.get(),
+            self.name_stem,
+        ))
     }
 
     /// List of overlay files on disk.
@@ -2504,13 +2407,40 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 
     /// Get overlay height as encoded in the file name.
     fn overlay_height(&self, overlay: &Path) -> StorageResult<Height> {
-        overlay_height_and_shard(overlay).map(|(height, _)| height)
+        overlay_name_number(overlay, |(height, _, _)| height).map(Height::new)
     }
 
     /// Get overlay shard as encoded in the file name.
     fn overlay_shard(&self, overlay: &Path) -> StorageResult<Shard> {
-        overlay_height_and_shard(overlay).map(|(_, shard)| shard)
+        overlay_name_number(overlay, |(_, shard, _)| shard).map(Shard::new)
     }
+}
+
+/// The height, shard and stem parts of a `PageMap` overlay's file name (see
+/// `PageMapLayout::overlay()`), unparsed; `None` for other file names.
+pub fn overlay_filename_parts(file_name: &str) -> Option<(&str, &str, &str)> {
+    let name = file_name.strip_suffix(OVERLAY)?.strip_suffix('.')?;
+    let (height, name) = name.split_once('_')?;
+    let (shard, stem) = name.split_once('_')?;
+    Some((height, shard, stem))
+}
+
+/// The hex number that `part` picks from `overlay`'s name parts.
+fn overlay_name_number(
+    overlay: &Path,
+    part: for<'a> fn((&'a str, &'a str, &'a str)) -> &'a str,
+) -> StorageResult<u64> {
+    overlay
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(overlay_filename_parts)
+        .and_then(|parts| u64::from_str_radix(part(parts), 16).ok())
+        .ok_or_else(|| {
+            Box::new(LayoutError::CorruptedLayout {
+                path: overlay.to_path_buf(),
+                message: "Cannot parse overlay file name".to_owned(),
+            }) as Box<dyn std::error::Error + Send>
+        })
 }
 
 pub struct CanisterLayout<Permissions: AccessPolicy> {
