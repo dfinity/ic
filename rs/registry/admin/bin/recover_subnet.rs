@@ -196,7 +196,7 @@ impl ProposeToUpdateRecoveryCupCmd {
     ) -> do_recover_subnet::RecoverSubnetPayload {
         let state_hash = state_hash_from_hex(&self.state_hash)
             .unwrap_or_else(|err| panic!("The provided state hash was invalid: {err}"))
-            .0;
+            .into_vec();
 
         let replacement_nodes = self
             .replacement_nodes
@@ -277,7 +277,7 @@ mod tests {
             time_ns,
             state_hash: state_hash_from_hex(&state_hash)
                 .unwrap_or_else(|err| panic!("Invalid state hash: {err}"))
-                .0,
+                .into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: None,

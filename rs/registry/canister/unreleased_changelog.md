@@ -14,8 +14,8 @@ on the process that this file is part of, see
 * `add_node` accepts SEV-SNP attestation reports from AMD EPYC Turin CPUs with models 0x12 to 0x1F, as
   it already did for models 0x00 to 0x11.
 * `recover_subnet` only accepts a `state_hash` that is exactly 32 bytes long, which is the length
-  of every state hash a replica computes. A payload whose `state_hash` has any other length fails
-  to decode, so the proposal fails instead of writing a recovery CUP whose state hash cannot match
+  of every state hash a replica computes. A payload whose `state_hash` has any other length is
+  rejected, so the proposal fails instead of writing a recovery CUP whose state hash cannot match
   any replica's state.
 
 ## Deprecated

@@ -207,7 +207,7 @@ impl Registry {
         cup_contents.cup_type = Some(CupType::Recovery(RecoveryArgs {
             height: payload.height,
             time: payload.time_ns,
-            state_hash: payload.state_hash.to_vec(),
+            state_hash: payload.state_hash,
         }));
 
         mutations.push(RegistryMutation {
@@ -226,6 +226,7 @@ impl Registry {
     /// Ensures that a subnet_id is specified for ChainKeyRequests.
     /// Ensures that the requested key exists outside of the subnet being recovered.
     /// Ensures that the requested key exists on the specified subnet.
+    /// Ensures that the state hash is exactly `CryptoHash::LEN` bytes long.
     /// This is similar to validation in do_create_subnet except for constraints to avoid requesting
     /// keys from the subnet.
     fn validate_recover_subnet_payload(&self, payload: &RecoverSubnetPayload) {
@@ -273,6 +274,16 @@ impl Registry {
                     LOG_PREFIX, payload.subnet_id, err
                 );
             });
+
+        let state_hash_len = payload.state_hash.len();
+        if state_hash_len != CryptoHash::LEN {
+            panic!(
+                "{LOG_PREFIX}Invalid RecoverSubnetPayload.state_hash: it must be {} bytes long, \
+                but it is {} bytes long.",
+                CryptoHash::LEN,
+                state_hash_len,
+            );
+        }
     }
 }
 
@@ -288,8 +299,8 @@ pub struct RecoverSubnetPayload {
     pub height: u64,
     /// The block time to start from (nanoseconds from Epoch)
     pub time_ns: u64,
-    /// The hash of the state
-    pub state_hash: [u8; CryptoHash::LEN],
+    /// The hash of the state.
+    pub state_hash: Vec<u8>,
     /// Replace the members of the given subnet with these nodes
     pub replacement_nodes: Option<Vec<NodeId>>,
     /// A uri from which data to replace the registry local store should be
@@ -528,7 +539,6 @@ mod test {
         },
         registry::Registry,
     };
-    use candid::Decode;
     use ic_base_types::SubnetId;
     use ic_management_canister_types_private::{EcdsaCurve, EcdsaKeyId, VetKdCurve, VetKdKeyId};
     use ic_protobuf::registry::subnet::v1::{ChainKeyConfig as ChainKeyConfigPb, SubnetRecord};
@@ -542,7 +552,7 @@ mod test {
             initial_dkg_subnet_id: None,
             height: 0,
             time_ns: 0,
-            state_hash: CryptoHash::for_test().0,
+            state_hash: CryptoHash::for_test().into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: None,
@@ -584,66 +594,6 @@ mod test {
         );
         registry.maybe_apply_mutation_internal(fake_subnet_mutation);
         (registry, subnet_id_holding_key)
-    }
-
-    /// The Candid shape of a [`RecoverSubnetPayload`] whose `state_hash` may have any length. It
-    /// leaves out the optional fields, which Candid decodes as `None`.
-    #[derive(CandidType)]
-    struct RecoverSubnetPayloadWithAnyHashLength {
-        subnet_id: PrincipalId,
-        height: u64,
-        time_ns: u64,
-        state_hash: Vec<u8>,
-    }
-
-    fn encode_recover_subnet_payload_with_hash_of_len(len: usize) -> Vec<u8> {
-        Encode!(&RecoverSubnetPayloadWithAnyHashLength {
-            subnet_id: subnet_test_id(1).get(),
-            height: 1,
-            time_ns: 2,
-            state_hash: vec![7; len],
-        })
-        .unwrap()
-    }
-
-    #[test]
-    fn recover_subnet_payload_decodes_with_32_byte_state_hash() {
-        // Step 1: Prepare the world.
-        let encoded_payload = encode_recover_subnet_payload_with_hash_of_len(CryptoHash::LEN);
-
-        // Step 2: Run the code under test.
-        let result = Decode!(&encoded_payload, RecoverSubnetPayload);
-
-        // Step 3: Verify result(s).
-        assert_eq!(
-            result.unwrap(),
-            RecoverSubnetPayload {
-                subnet_id: subnet_test_id(1).get(),
-                initial_dkg_subnet_id: None,
-                height: 1,
-                time_ns: 2,
-                state_hash: [7; CryptoHash::LEN],
-                replacement_nodes: None,
-                registry_store_uri: None,
-                chain_key_config: None,
-            }
-        );
-    }
-
-    #[test]
-    fn recover_subnet_payload_does_not_decode_with_state_hash_of_other_length() {
-        for len in [0, 1, CryptoHash::LEN - 1, CryptoHash::LEN + 1] {
-            // Step 1: Prepare the world.
-            let encoded_payload = encode_recover_subnet_payload_with_hash_of_len(len);
-
-            // Step 2: Run the code under test.
-            let result = Decode!(&encoded_payload, RecoverSubnetPayload);
-
-            // Step 3: Verify result(s).
-            // Only the alternate format includes the cause.
-            let err = format!("{:#}", result.unwrap_err());
-            assert!(err.contains("invalid length"), "len = {len}: {err}");
-        }
     }
 
     #[test]
@@ -995,6 +945,33 @@ mod test {
 
         let payload = get_default_recover_subnet_payload(subnet_id);
         futures::executor::block_on(registry.do_recover_subnet(payload));
+    }
+
+    /// Calls `do_recover_subnet` with a payload whose `state_hash` is `state_hash_len` bytes long.
+    fn recover_subnet_with_state_hash_of_len(state_hash_len: usize) {
+        let mut registry = invariant_compliant_registry(0);
+        let mut payload = get_default_recover_subnet_payload(subnet_test_id(1000));
+        payload.state_hash = vec![7; state_hash_len];
+
+        futures::executor::block_on(registry.do_recover_subnet(payload));
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
+    fn do_recover_subnet_should_panic_if_state_hash_is_empty() {
+        recover_subnet_with_state_hash_of_len(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
+    fn do_recover_subnet_should_panic_if_state_hash_is_too_short() {
+        recover_subnet_with_state_hash_of_len(CryptoHash::LEN - 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
+    fn do_recover_subnet_should_panic_if_state_hash_is_too_long() {
+        recover_subnet_with_state_hash_of_len(CryptoHash::LEN + 1);
     }
 
     fn recover_subnet_payload_with_key_config(
