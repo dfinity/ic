@@ -196,6 +196,19 @@ mod deposit_eth {
 
         ckerc20
             .cketh
+            .check_minter_metrics()
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="armed"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="existing"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="erc20",outcome="watchlist_full"\} 0 \d+"#,
+            );
+
+        ckerc20
+            .cketh
             .check_audit_logs_and_upgrade_as_ref(Default::default());
 
         let (_ckerc20, response3) = ckerc20
