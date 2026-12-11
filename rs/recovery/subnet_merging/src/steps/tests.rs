@@ -1,8 +1,14 @@
 use super::*;
-use ic_base_types::CanisterId;
+use ic_base_types::{CanisterId, PrincipalId};
 use ic_config::state_manager::lsmt_config_default;
 use ic_metrics::MetricsRegistry;
+use ic_protobuf::registry::subnet::v1::{
+    CatchUpPackageContents, GenesisArgs, RecoveryArgs, SubnetRecord,
+};
 use ic_recovery::CHECKPOINTS;
+use ic_registry_client_fake::FakeRegistryClient;
+use ic_registry_keys::{make_catch_up_package_contents_key, make_subnet_record_key};
+use ic_registry_proto_data_provider::ProtoRegistryDataProvider;
 use ic_replicated_state::{
     PageMap,
     page_map::{
@@ -103,7 +109,7 @@ fn write_manifest(tmp: &Path, name: &str, contents: &str, manifest_path: &Path) 
 #[test]
 fn merged_state_hash_is_the_root_hash_of_the_expected_manifest() {
     let tmp = tempfile::tempdir().unwrap();
-    let layout = Layout::for_test(tmp.path().join("recovery"));
+    let layout = Layout::at(tmp.path().join("recovery"));
     std::fs::create_dir(tmp.path().join("recovery")).unwrap();
     let manifest = layout.merged_state_manifest_file();
     let expected_manifest = layout.expected_merged_state_manifest_file();
@@ -162,6 +168,21 @@ fn recovery_cup_time_must_be_past_both_halting_times() {
     }
 }
 
+#[test]
+fn recovery_cup_time_is_at_least_six_minutes_past_source_halting_time() {
+    let halting_nanos = 1_234_567_890;
+    assert_eq!(
+        earliest_recovery_cup_time(Time::from_nanos_since_unix_epoch(halting_nanos)),
+        UNIX_EPOCH + Duration::from_nanos(halting_nanos) + Duration::from_secs(6 * 60),
+    );
+    // The subnet that halted accepted no ingress message expiring later than
+    // this past the time of a block.
+    assert!(
+        MIN_RECOVERY_CUP_DELAY_AFTER_SOURCE_HALTING
+            >= MAX_INGRESS_TTL + ic_limits::PERMITTED_DRIFT_AT_VALIDATOR
+    );
+}
+
 /// The copy of the merged state that is moved into place on the node of the
 /// destination subnet shares no files with the downloaded states, even though
 /// the merged state does.
@@ -170,7 +191,7 @@ fn copy_of_merged_state_shares_no_files() {
     use std::os::unix::fs::MetadataExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let layout = Layout::for_test(tmp.path().to_path_buf());
+    let layout = Layout::at(tmp.path().to_path_buf());
     let downloaded = layout.checkpoint_dir(TargetSubnet::Destination, Height::new(100));
     let merged = layout.merged_checkpoint_dir(Height::new(101));
     std::fs::create_dir_all(&downloaded).unwrap();
@@ -202,4 +223,124 @@ fn copy_of_merged_state_shares_no_files() {
         .join("system_metadata.pbuf");
     assert_eq!(std::fs::read_to_string(&copied).unwrap(), "metadata");
     assert_eq!(std::fs::metadata(&copied).unwrap().nlink(), 1);
+}
+
+#[test]
+fn only_a_subnet_whose_record_was_deleted_is_deleted() {
+    let subnet_id = |id| SubnetId::from(PrincipalId::new_subnet_test_id(id));
+    let (deleted, remaining, unknown) = (subnet_id(1), subnet_id(2), subnet_id(3));
+    let (before, after) = (RegistryVersion::from(1), RegistryVersion::from(2));
+
+    let data_provider = Arc::new(ProtoRegistryDataProvider::new());
+    for subnet_id in [deleted, remaining] {
+        data_provider
+            .add(
+                &make_subnet_record_key(subnet_id),
+                before,
+                Some(SubnetRecord::default()),
+            )
+            .unwrap();
+    }
+    data_provider
+        .add::<SubnetRecord>(&make_subnet_record_key(deleted), after, None)
+        .unwrap();
+    let registry_client = FakeRegistryClient::new(data_provider);
+    registry_client.update_to_latest_version();
+
+    assert!(ensure_subnet_deleted(&registry_client, deleted, after).is_ok());
+
+    // Neither a subnet whose record is still there, nor one that never had a
+    // record, nor the deleted subnet as of a version that still holds it.
+    for (subnet_id, registry_version) in [(remaining, after), (unknown, after), (deleted, before)] {
+        let err = ensure_subnet_deleted(&registry_client, subnet_id, registry_version)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not record"), "{err}");
+        assert!(err.contains(&subnet_id.to_string()), "{err}");
+    }
+
+    // A version the registry client has not seen cannot confirm the deletion.
+    let err = ensure_subnet_deleted(&registry_client, deleted, RegistryVersion::from(3))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Failed to check"), "{err}");
+}
+
+#[test]
+fn submit_merge_registry_versions_are_those_of_the_recovery_and_of_the_deletion() {
+    let subnet_id = |id| SubnetId::from(PrincipalId::new_subnet_test_id(id));
+    let (source, destination) = (subnet_id(1), subnet_id(2));
+    let contents = |cup_type| CatchUpPackageContents {
+        cup_type: Some(cup_type),
+        ..Default::default()
+    };
+    let (genesis, recovery, deletion) = (1, 3, 5);
+
+    let data_provider = Arc::new(ProtoRegistryDataProvider::new());
+    let add = |subnet_id, version, contents: Option<CatchUpPackageContents>| {
+        data_provider
+            .add(
+                &make_catch_up_package_contents_key(subnet_id),
+                RegistryVersion::from(version),
+                contents,
+            )
+            .unwrap();
+    };
+    for subnet_id in [source, destination] {
+        add(
+            subnet_id,
+            genesis,
+            Some(contents(CupType::Genesis(GenesisArgs {}))),
+        );
+    }
+    add(
+        destination,
+        recovery,
+        Some(contents(CupType::Recovery(RecoveryArgs::default()))),
+    );
+    add(source, deletion, None);
+    // The registry versions in between and after change other records.
+    for version in [2, 4, 6] {
+        data_provider
+            .add(
+                &make_subnet_record_key(subnet_id(3)),
+                RegistryVersion::from(version),
+                Some(SubnetRecord::default()),
+            )
+            .unwrap();
+    }
+    let registry_client = FakeRegistryClient::new(data_provider.clone());
+    registry_client.update_to_latest_version();
+    let versions_at = |version| {
+        submit_merge_registry_versions(
+            &registry_client,
+            source,
+            destination,
+            RegistryVersion::from(version),
+        )
+    };
+
+    for version in [deletion, 6] {
+        assert_eq!(
+            versions_at(version).unwrap(),
+            SubmitMergeRegistryVersions {
+                merged_registry_version: recovery,
+                source_deletion_registry_version: deletion,
+            }
+        );
+    }
+
+    // Before the source subnet is deleted.
+    let err = versions_at(4).unwrap_err().to_string();
+    assert!(err.contains("holds CUP contents"), "{err}");
+    assert!(err.contains(&source.to_string()), "{err}");
+
+    // Before the destination subnet is recovered.
+    let err = versions_at(2).unwrap_err().to_string();
+    assert!(err.contains("not for a recovery"), "{err}");
+    assert!(err.contains(&destination.to_string()), "{err}");
+
+    // A version the registry client has not seen.
+    let err = versions_at(7).unwrap_err().to_string();
+    assert!(err.contains("Failed to read"), "{err}");
 }

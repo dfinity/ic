@@ -25,9 +25,34 @@ const COOLING_DOWN_REGISTRY_VERSION_FILE: &str = "cooling_down_registry_version.
 /// the id of that subnet.
 const MERGE_REGISTRY_VERSION_FILE: &str = "merge_registry_version.json";
 
+/// The file in which the tool records the registry versions that the subnet
+/// merging canister (`rs/subnet_merging_canister`) takes with the merge,
+/// together with the id of the subnet that is merged away.
+const SUBMIT_MERGE_REGISTRY_VERSIONS_FILE: &str = "submit_merge_registry_versions.json";
+
 /// The directory, within a working directory, that mirrors the data directory
 /// of a node.
 const DATA: &str = "data";
+
+/// The registry versions that `submit_merge` of the subnet merging canister
+/// takes.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct SubmitMergeRegistryVersions {
+    /// The registry version at which the destination subnet was recovered from
+    /// the merged state, i.e. at which its `catch_up_package_contents` registry
+    /// record was changed for the recovery.
+    pub(crate) merged_registry_version: u64,
+    /// The registry version at which the source subnet was deleted.
+    pub(crate) source_deletion_registry_version: u64,
+}
+
+/// The contents of `SUBMIT_MERGE_REGISTRY_VERSIONS_FILE`.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+struct RecordedSubmitMergeRegistryVersions {
+    source_subnet_id: SubnetId,
+    #[serde(flatten)]
+    registry_versions: SubmitMergeRegistryVersions,
+}
 
 /// The contents of `COOLING_DOWN_REGISTRY_VERSION_FILE` and
 /// `MERGE_REGISTRY_VERSION_FILE`.
@@ -50,18 +75,23 @@ struct RecordedRegistryVersion {
 /// |  |-- merge_registry_version.json
 /// |  |-- merged.manifest
 /// |  |-- nns.pem
+/// |  |-- node_ic_state_${source_subnet_id}/
+/// |  |-- node_ic_state_${destination_subnet_id}/
+/// |  |-- submit_merge_registry_versions.json
 /// |  |-- ${source_subnet_id}.pruned_state_tree.cbor
 /// |  |-- ${destination_subnet_id}.pruned_state_tree.cbor
 /// |  |-- halting_cup_${source_subnet_id}.pb
 /// |  |-- halting_cup_${destination_subnet_id}.pb
 /// |  |-- source_working_dir/           (the source subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/states_metadata.pbuf
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
+/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
 /// |  |-- destination_working_dir/      (the destination subnet's)
 /// |  |   |-- data/
-/// |  |   |   |-- ic_state/states_metadata.pbuf
+/// |  |   |   |-- ic_state/manifests/${halting_height}.pbuf
+/// |  |   |   |-- ic_state/states_metadata.pbuf     (from earlier releases)
 /// |  |   |   |-- ic_state/checkpoints/
 /// |  |   |   |   |-- ${halting_height}/
 /// |  |-- merged_working_dir/           (the merged state)
@@ -109,8 +139,7 @@ impl Layout {
     }
 
     /// A layout rooted at `root`, none of whose directories are created.
-    #[cfg(test)]
-    pub(crate) fn for_test(root: PathBuf) -> Self {
+    pub(crate) fn at(root: PathBuf) -> Self {
         Self { root }
     }
 
@@ -127,6 +156,14 @@ impl Layout {
 
     pub(crate) fn actual_manifest_file(&self, subnet_id: SubnetId) -> PathBuf {
         self.root.join(format!("{subnet_id}.manifest"))
+    }
+
+    /// Copies of the files of the node of `subnet_id` that may hold the
+    /// persisted manifest of the checkpoint to download, at their paths in its
+    /// `ic_state` directory. Taken while its replica may still be running, to
+    /// check whether the replica has persisted that manifest yet.
+    pub(crate) fn node_ic_state_dir(&self, subnet_id: SubnetId) -> PathBuf {
+        self.root.join(format!("node_ic_state_{subnet_id}"))
     }
 
     pub(crate) fn subnet_public_key_file(&self, subnet_id: SubnetId) -> PathBuf {
@@ -267,6 +304,70 @@ impl Layout {
         )
     }
 
+    /// Reads the registry version recorded by
+    /// [Self::write_merge_registry_version] for `source_subnet_id`, failing if
+    /// it was recorded for a different subnet.
+    pub(crate) fn read_merge_registry_version(
+        &self,
+        source_subnet_id: SubnetId,
+    ) -> RecoveryResult<u64> {
+        read_registry_version(
+            &self.root.join(MERGE_REGISTRY_VERSION_FILE),
+            source_subnet_id,
+        )
+    }
+
+    /// The file holding the registry versions that the subnet merging canister
+    /// takes with the merge.
+    pub(crate) fn submit_merge_registry_versions_file(&self) -> PathBuf {
+        self.root.join(SUBMIT_MERGE_REGISTRY_VERSIONS_FILE)
+    }
+
+    /// Records the registry versions that the subnet merging canister takes
+    /// with the merge, so that they do not have to be looked up to submit the
+    /// merge. Recorded together with the id of the subnet that is merged away,
+    /// like the one of [Self::write_cooling_down_registry_version].
+    pub(crate) fn write_submit_merge_registry_versions(
+        &self,
+        source_subnet_id: SubnetId,
+        registry_versions: SubmitMergeRegistryVersions,
+    ) -> RecoveryResult<()> {
+        write_file(
+            &self.submit_merge_registry_versions_file(),
+            serde_json::to_string_pretty(&RecordedSubmitMergeRegistryVersions {
+                source_subnet_id,
+                registry_versions,
+            })
+            .expect("Failed to serialize the registry versions"),
+        )
+    }
+
+    /// Reads the registry versions recorded by
+    /// [Self::write_submit_merge_registry_versions] for `source_subnet_id`,
+    /// failing if they were recorded for a different subnet.
+    pub(crate) fn read_submit_merge_registry_versions(
+        &self,
+        source_subnet_id: SubnetId,
+    ) -> RecoveryResult<SubmitMergeRegistryVersions> {
+        let path = self.submit_merge_registry_versions_file();
+        let error = |err: String| {
+            RecoveryError::UnexpectedError(format!(
+                "Failed to read the registry versions at {}: {err}",
+                path.display()
+            ))
+        };
+        let recorded: RecordedSubmitMergeRegistryVersions =
+            serde_json::from_str(&read_file(&path)?).map_err(|err| error(err.to_string()))?;
+        if recorded.source_subnet_id != source_subnet_id {
+            return Err(error(format!(
+                "the registry versions were recorded for subnet {}, not for subnet \
+                 {source_subnet_id}",
+                recorded.source_subnet_id
+            )));
+        }
+        Ok(recorded.registry_versions)
+    }
+
     /// The file holding the CUP `subnet_id` halts at, as a
     /// `types.v1.CatchUpPackage` protobuf, i.e. in the format of the CUP file
     /// of a replica.
@@ -335,6 +436,37 @@ mod tests {
     fn registry_version_of_another_subnet_is_rejected() {
         let contents = encode_registry_version(subnet_id(1), 42);
         let err = decode_registry_version(&contents, subnet_id(2)).unwrap_err();
+        assert!(err.contains("not for subnet"), "{err}");
+    }
+
+    #[test]
+    fn submit_merge_registry_versions_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::at(dir.path().to_path_buf());
+        let registry_versions = SubmitMergeRegistryVersions {
+            merged_registry_version: 42,
+            source_deletion_registry_version: 45,
+        };
+        assert!(
+            layout
+                .read_submit_merge_registry_versions(subnet_id(1))
+                .is_err()
+        );
+
+        layout
+            .write_submit_merge_registry_versions(subnet_id(1), registry_versions)
+            .unwrap();
+
+        assert_eq!(
+            layout
+                .read_submit_merge_registry_versions(subnet_id(1))
+                .unwrap(),
+            registry_versions
+        );
+        let err = layout
+            .read_submit_merge_registry_versions(subnet_id(2))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not for subnet"), "{err}");
     }
 

@@ -743,13 +743,17 @@ mod tests {
         with_test_replica_logger(|log| {
             let subnet_type = SubnetType::Application;
 
-            let dst: u32 = 0;
-            let mut payload: Vec<u8> = dst.to_le_bytes().to_vec();
-            payload.extend(random_payload());
-
             // Set maximum number of instructions to some low value to trap
             // Note: system API calls get charged per call, see system_api::charges
             let max_num_instructions = NumInstructions::new(200_000);
+
+            // `write_bytes` is charged one instruction per `BYTES_PER_INSTRUCTION`
+            // bytes it copies, so copying this payload alone costs more than
+            // `max_num_instructions`.
+            let payload_size = (max_num_instructions.get() as usize + 1) * BYTES_PER_INSTRUCTION;
+            let dst: u32 = 0;
+            let mut payload: Vec<u8> = dst.to_le_bytes().to_vec();
+            payload.extend(vec![1; payload_size]);
 
             // Consumes less than max_num_instructions.
             let instructions_consumed_without_data = get_num_instructions_consumed(
@@ -830,14 +834,15 @@ mod tests {
             )
             .unwrap();
             // Read of `STABLE_OP_BYTES` should cost an additional instruction
-            // for each byte, plus charges for accessing and dirtying the
-            // destination heap page.
+            // for each byte, plus charges for accessing the source stable
+            // page and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );
@@ -854,14 +859,15 @@ mod tests {
             )
             .unwrap();
             // Read of `STABLE_OP_BYTES` should cost an additional instruction
-            // for each byte, plus charges for accessing and dirtying the
-            // destination heap page.
+            // for each byte, plus charges for accessing the source stable
+            // page and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE64_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );
@@ -877,14 +883,15 @@ mod tests {
                 SubnetType::System,
             )
             .unwrap();
-            // Fixed cost plus charges for accessing and dirtying the
-            // destination heap page.
+            // Fixed cost plus charges for accessing the source stable page
+            // and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );

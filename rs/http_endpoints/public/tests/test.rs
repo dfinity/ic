@@ -79,7 +79,7 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use serde_bytes::ByteBuf;
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::{
     collections::BTreeMap,
     convert::Infallible,
@@ -168,7 +168,7 @@ fn test_healthy_behind() {
 
         let response_body = response.bytes().await.unwrap();
 
-        let replica_status = serde_cbor::from_slice::<CBOR>(&response_body)
+        let replica_status = serde_cbor_2::from_slice::<CBOR>(&response_body)
             .expect("Status endpoint is a valid CBOR.");
 
         let CBOR::Map(replica_status) = replica_status else {
@@ -651,7 +651,7 @@ fn test_status_code_when_ingress_filter_fails(
         );
 
         let response_body = call_response.bytes().await.unwrap();
-        let cbor_decoded_body = serde_cbor::from_slice::<CBOR>(&response_body)
+        let cbor_decoded_body = serde_cbor_2::from_slice::<CBOR>(&response_body)
             .expect("Failed to decode response body.");
 
         assert_eq!(expected_response, cbor_decoded_body)
@@ -829,9 +829,9 @@ fn can_retrieve_subnet_metrics(
                         certificate.signature().to_vec(),
                     )),
                 },
-                content: CertificationContent::new(CryptoHashOfPartialState::from(CryptoHash(
-                    hash_tree.digest().to_vec(),
-                ))),
+                content: CertificationContent::new(CryptoHashOfPartialState::from(
+                    CryptoHash::from(hash_tree.digest().0),
+                )),
             },
         };
 
@@ -924,7 +924,7 @@ fn can_retrieve_subnet_metrics(
         let subnet_metrics = parse_subnet_read_state_response(
             &subnet_id,
             Some(&root_pk),
-            serde_cbor::from_slice(&response.bytes().await.unwrap()).unwrap(),
+            serde_cbor_2::from_slice(&response.bytes().await.unwrap()).unwrap(),
         )
         .unwrap();
         assert_eq!(expected_subnet_metrics, subnet_metrics);
@@ -1000,7 +1000,7 @@ fn test_read_state_rejects_missing_signature(
         sender_delegation: None,
     };
 
-    let body = serde_cbor::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
     let target_segment = match target {
         read_state::Target::Canister => "canister/223xb-saaaa-aaaaf-arlqa-cai".to_string(),
@@ -1239,7 +1239,7 @@ fn test_call_handler_returns_early_for_ingress_message_already_in_certified_stat
 
         let response_body = response.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1256,7 +1256,7 @@ fn test_call_handler_returns_early_for_ingress_message_already_in_certified_stat
             _ => panic!("Reply is missing."),
         };
 
-        let _: Certificate = serde_cbor::from_slice(certificate).expect("Valid certificate");
+        let _: Certificate = serde_cbor_2::from_slice(certificate).expect("Valid certificate");
 
         assert!(
             handlers.ingress_rx.is_empty(),
@@ -1365,7 +1365,7 @@ fn test_duplicate_concurrent_requests_return_early(
 
         let response_body = first_request.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1478,7 +1478,7 @@ fn test_sync_call_endpoint_responds_with_certificate(
 
         let response_body = response.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1495,7 +1495,7 @@ fn test_sync_call_endpoint_responds_with_certificate(
             _ => panic!("Reply is missing."),
         };
 
-        let _: Certificate = serde_cbor::from_slice(certificate).expect("Valid certificate");
+        let _: Certificate = serde_cbor_2::from_slice(certificate).expect("Valid certificate");
     });
 }
 

@@ -66,9 +66,6 @@ canbench-rs = { workspace = true, optional = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { workspace = true, features = ["custom"] }
-
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 assert_matches = { workspace = true }
 attestation_testing = { path = "../../ic_os/sev/attestation/testing" }
@@ -103,6 +100,7 @@ ic-nns-test-utils = { path = "../../nns/test_utils" }
 ic-nns-test-utils-macros = { path = "../../nns/test_utils_macros" }
 ic-test-utilities-compare-dirs = { path = "../../test_utilities/compare_dirs" }
 itertools = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 registry-canister-protobuf-generator = { path = "./protobuf_generator" }
 tempfile = { workspace = true }
 tokio = { workspace = true }

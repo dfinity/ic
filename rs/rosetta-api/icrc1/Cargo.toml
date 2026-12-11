@@ -2,7 +2,7 @@
 name = "ic-icrc-rosetta"
 description = "Build Once. Integrate Your Blockchain Everywhere. "
 default-run = "ic-icrc-rosetta"
-version = "1.2.10"
+version = "1.2.11"
 authors.workspace = true
 edition.workspace = true
 documentation.workspace = true
@@ -37,15 +37,13 @@ lazy_static = { workspace = true }
 num-bigint = { workspace = true }
 num-traits = { workspace = true }
 proptest = { workspace = true }
-rand = { workspace = true }
 reqwest = { workspace = true }
-rolling-file = { workspace = true }
 rosetta-core = { path = "../common/rosetta_core" }
 rusqlite = { workspace = true, features = ["bundled"] }
 tokio-rusqlite = "0.10"
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
@@ -73,6 +71,7 @@ ic-rosetta-test-utils = { path = "../icp/test_utils" }
 ic-test-utilities-load-wasm = { path = "../../test_utilities/load_wasm" }
 pocket-ic = { path = "../../../packages/pocket-ic" }
 prometheus-parse = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 url = { workspace = true }
 
 [[test]]

@@ -25,7 +25,7 @@ ethnum = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 http = { workspace = true }
-humantime = { workspace = true }
+humantime-vendored = { path = "../../utils/humantime-vendored" }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }
 ic-bn-lib = { workspace = true }
@@ -57,7 +57,7 @@ mockall = { workspace = true }
 moka = { version = "0.12.15", features = ["sync"] }
 nftables = { workspace = true }
 nix = { workspace = true }
-rand = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 ratelimit = "0.10.1"
 rate-limits-api = { path = "../rate_limits/api" }
 salt-sharing-api = { path = "../salt_sharing/api" }
@@ -65,15 +65,15 @@ regex = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
 sha3 = { workspace = true }
 simple_moving_average = "1.0.2"
 strum = { workspace = true }
 thiserror = { workspace = true }
 tikv-jemalloc-ctl = { workspace = true }
 tikv-jemallocator = { workspace = true }
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tower = { workspace = true }

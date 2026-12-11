@@ -68,6 +68,10 @@ type AddOrRemoveDataCentersProposalPayload = record {
   data_centers_to_remove : vec text;
 };
 
+type ApproveAddNodePayload = record {
+  node_id : opt principal;
+};
+
 type CanisterIdRange = record { end : principal; start : principal };
 
 type ChangeSubnetMembershipPayload = record {
@@ -468,11 +472,6 @@ type UpdateNodeIPv4ConfigDirectlyPayload = record {
 
 type UpdateNodeIpv4ConfigDirectlyResponse = variant { Ok; Err : text };
 
-type UpdateNodeOperatorConfigDirectlyPayload = record {
-  node_operator_id : opt principal;
-  node_provider_id : opt principal;
-};
-
 type UpdateNodeOperatorConfigPayload = record {
   node_operator_id : opt principal;
   set_ipv6_to_none : opt bool;
@@ -631,6 +630,7 @@ service : {
   add_node_operator : (AddNodeOperatorPayload) -> ();
   add_nodes_to_subnet : (AddNodesToSubnetPayload) -> ();
   add_or_remove_data_centers : (AddOrRemoveDataCentersProposalPayload) -> ();
+  approve_add_node : (ApproveAddNodePayload) -> ();
   change_subnet_membership : (ChangeSubnetMembershipPayload) -> ();
   clear_provisional_whitelist : () -> ();
   complete_canister_migration : (CompleteCanisterMigrationPayload) -> ();
@@ -678,9 +678,6 @@ service : {
     UpdateNodeIpv4ConfigDirectlyResponse
   );
   update_node_operator_config : (UpdateNodeOperatorConfigPayload) -> ();
-  update_node_operator_config_directly : (
-    UpdateNodeOperatorConfigDirectlyPayload
-  ) -> ();
   update_node_rewards_table : (UpdateNodeRewardsTableProposalPayload) -> ();
   update_nodes_hostos_version : (UpdateNodesHostosVersionPayload) -> ();
   update_ssh_readonly_access_for_all_unassigned_nodes : (

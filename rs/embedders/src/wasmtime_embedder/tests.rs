@@ -182,7 +182,7 @@ fn test_wasmtime_system_api() {
 fn test_initial_wasmtime_config() {
     // The following proposals should be disabled: simd, relaxed_simd,
     // threads, multi_memory, exceptions, extended_const, component_model,
-    // function_references, memory_control, gc
+    // function_references, wide_arithmetic, memory_control, gc
     for (proposal, _url, wat, expected_err_msg) in [
         (
             "relaxed_simd",
@@ -220,6 +220,12 @@ fn test_initial_wasmtime_config() {
             "https://github.com/WebAssembly/function-references/",
             "(module (type $t (func (param i32))) (func $fn (param $f (ref $t))))",
             "function references required for index reference types",
+        ),
+        (
+            "wide_arithmetic",
+            "https://github.com/WebAssembly/wide-arithmetic/",
+            "(module (func (param i64 i64 i64 i64) (result i64 i64) (i64.add128 (local.get 0) (local.get 1) (local.get 2) (local.get 3))))",
+            "wide arithmetic support is not enabled",
         ),
         // Memory control
         // GC
@@ -298,4 +304,40 @@ fn test_dirty_os_and_wasm_pages() {
     let (os_pages, wasm_pages) = dirty_os_and_wasm_pages(&dirty);
     assert_eq!(os_pages, 2);
     assert_eq!(wasm_pages, 2);
+}
+
+#[test]
+fn demangle_leaves_short_names_intact() {
+    use super::demangle;
+
+    assert_eq!(demangle("foo"), "foo");
+    // Legacy and v0 Rust symbols, printed without the trailing hash.
+    assert_eq!(demangle("_ZN3foo3bar17h0123456789abcdefE"), "foo::bar");
+    assert_eq!(demangle("_RNvC6_123foo3bar"), "123foo::bar");
+}
+
+#[test]
+fn demangle_bounds_expanding_symbol() {
+    use super::{MAX_BACKTRACE_FUNCTION_NAME_BYTES, demangle};
+
+    // Each nested tuple refers back to the one below it, so the demangled
+    // form doubles with every level and is about a megabyte long.
+    let symbol = "_RINvC1a1fTTTTTTTTTThB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EE";
+    assert!(format!("{:#}", rustc_demangle::demangle(symbol)).len() > 1_000_000);
+
+    let name = demangle(symbol);
+    assert_eq!(name.len(), MAX_BACKTRACE_FUNCTION_NAME_BYTES);
+    assert!(name.starts_with("a::f::<("), "{name}");
+    assert!(name.ends_with("..."), "{name}");
+}
+
+#[test]
+fn demangle_truncates_on_char_boundary() {
+    use super::{MAX_BACKTRACE_FUNCTION_NAME_BYTES, demangle};
+
+    // Two bytes per character and an odd number of bytes available before the
+    // truncation marker, so that the bound falls in the middle of a character.
+    let name = demangle(&"é".repeat(1_000));
+    assert_eq!(name.len(), MAX_BACKTRACE_FUNCTION_NAME_BYTES - 1);
+    assert_eq!(name, format!("{}...", "é".repeat(254)));
 }

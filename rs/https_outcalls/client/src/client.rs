@@ -478,6 +478,7 @@ async fn execute_http_request(
                 CanisterHttpErrorKind::Connection => RejectCode::SysTransient,
                 CanisterHttpErrorKind::LimitExceeded => RejectCode::SysFatal,
                 CanisterHttpErrorKind::Internal => RejectCode::SysTransient,
+                CanisterHttpErrorKind::Timeout => RejectCode::SysFatal,
                 CanisterHttpErrorKind::Unspecified => RejectCode::SysFatal,
             };
             Err(CanisterHttpReject {
@@ -668,7 +669,8 @@ mod tests {
     use super::*;
     use ic_https_outcalls_pricing::CanisterCyclesCostSchedule;
     use ic_https_outcalls_service::{
-        HttpsOutcallRequest, HttpsOutcallResponse, HttpsOutcallResult,
+        CanisterHttpAdapterMetrics, CanisterHttpError, HttpsOutcallRequest, HttpsOutcallResponse,
+        HttpsOutcallResult,
         https_outcalls_service_server::{HttpsOutcallsService, HttpsOutcallsServiceServer},
     };
     use ic_interfaces::execution_environment::{QueryExecutionError, QueryExecutionResponse};
@@ -850,6 +852,32 @@ mod tests {
         // No response was downloaded, but the attempt is charged for its time.
         assert_eq!(budget.network_usage.len(), 1);
         assert_eq!(budget.network_usage[0].0, NumBytes::from(0));
+    }
+
+    /// The adapter's own request timeout is a fatal reject, and the bytes the adapter
+    /// downloaded until then are accounted for.
+    #[tokio::test]
+    async fn test_adapter_timeout_is_charged_and_reported_as_sys_fatal() {
+        let downloaded_bytes = 1024;
+        let grpc_channel = setup_adapter_mock(Ok(HttpsOutcallResult {
+            metrics: Some(CanisterHttpAdapterMetrics { downloaded_bytes }),
+            result: Some(https_outcall_result::Result::Error(CanisterHttpError {
+                kind: CanisterHttpErrorKind::Timeout as i32,
+                message: "Timeout expired".to_string(),
+            })),
+        }))
+        .await;
+        let mut budget = RecordingTracker::with_deadline(MAX_RESPONSE_TIME);
+
+        let reject =
+            execute_mock_http_request(grpc_channel, &mut budget, CANISTER_HTTP_TIMEOUT_INTERVAL)
+                .await
+                .expect_err("the adapter timed out");
+        assert_eq!(reject.reject_code, RejectCode::SysFatal);
+        assert_eq!(reject.message, "Timeout expired");
+
+        assert_eq!(budget.network_usage.len(), 1);
+        assert_eq!(budget.network_usage[0].0, NumBytes::from(downloaded_bytes));
     }
 
     /// A deadline below [`MAX_RESPONSE_TIME`] is one the request's allowance

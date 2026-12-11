@@ -215,7 +215,7 @@ async fn submit_and_get_alternative_guestos_proposal(
 
     // Encode the certificate as CBOR
     let cbor_bytes =
-        serde_cbor::to_vec(&certificate).expect("Failed to encode certificate as CBOR");
+        serde_cbor_2::to_vec(&certificate).expect("Failed to encode certificate as CBOR");
 
     // Write to temporary file
     let mut temp_file = NamedTempFile::new().expect("Failed to create temporary file");

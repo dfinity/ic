@@ -1,7 +1,9 @@
 use crate::canister_state::queues::{
     CanisterInput, CanisterQueuesLoopDetector, refunds::RefundPool,
 };
-use crate::canister_state::system_state::{CallOrigin, CanisterOutputQueuesIterator, push_input};
+use crate::canister_state::system_state::{
+    CallOrigin, CanisterOutputQueuesIterator, ExecutionTask, push_input,
+};
 use crate::metadata_state::subnet_call_context_manager::{
     PreSignatureStash, ReshareChainKeyContext, SignWithThresholdContext,
 };
@@ -33,7 +35,8 @@ use ic_types::{
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
     messages::{
-        CallbackId, Ingress, MessageId, Refund, Request, RequestOrResponse, Response, SubnetMessage,
+        CallbackId, CanisterMessage, CanisterMessageOrTask, Ingress, MessageId, Refund, Request,
+        RequestOrResponse, Response, SubnetMessage,
     },
     time::CoarseTime,
 };
@@ -43,7 +46,7 @@ use ic_types_cycles::{
 };
 use ic_validate_eq::ValidateEq;
 use ic_validate_eq_derive::ValidateEq;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaChaRng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -176,7 +179,7 @@ impl<'a> OutputIterator<'a> {
             .collect();
 
         let mut rng = ChaChaRng::seed_from_u64(seed);
-        let rotation = rng.gen_range(0..canister_iterators.len().max(1));
+        let rotation = rng.random_range(0..canister_iterators.len().max(1));
         canister_iterators.rotate_left(rotation);
 
         // Push the subnet queues in front in order to make sure that at least one
@@ -493,10 +496,9 @@ impl ReplicatedState {
         // just loaded. A running replica gets the same value from
         // `Self::refresh_consumed_cycles`, so the canonical state tree at
         // `/subnet/<subnet_id>/metrics` hashes identically across a restart.
-        metadata.subnet_metrics.refresh_consumed_cycles(
-            canister_states.total_consumed_cycles(),
-            canister_states.total_consumed_cycles_monotonic(),
-        );
+        metadata
+            .subnet_metrics
+            .refresh_consumed_cycles(canister_states.total_consumed_cycles_monotonic());
 
         Self {
             canister_states,
@@ -696,20 +698,17 @@ impl ReplicatedState {
     }
 
     /// Refreshes
-    /// [`crate::metadata_state::SubnetMetrics::consumed_cycles_total_including_canisters`]
-    /// and
     /// [`crate::metadata_state::SubnetMetrics::consumed_cycles_total_including_canisters_monotonic`]
-    /// from the current canister states. The totals are derived, not persisted;
+    /// from the current canister states. The total is derived, not persisted;
     /// [`Self::new_from_checkpoint`] derives them the same way.
     ///
     /// `O(|hot canisters|)`.
     pub fn refresh_consumed_cycles(&mut self) {
-        let consumed_by_canisters = self.canister_states.total_consumed_cycles();
         let consumed_by_canisters_monotonic =
             self.canister_states.total_consumed_cycles_monotonic();
         self.metadata
             .subnet_metrics
-            .refresh_consumed_cycles(consumed_by_canisters, consumed_by_canisters_monotonic);
+            .refresh_consumed_cycles(consumed_by_canisters_monotonic);
     }
 
     /// Re-establishes strict hot / cold partitioning of canister states (see
@@ -1628,8 +1627,9 @@ impl ReplicatedState {
     ///
     ///  * Resets the "subnet was merged" marker.
     ///  * Updates canisters' input schedules, based on `self.canister_states`.
-    ///  * Records all not yet responded ingress-induced call contexts as
-    ///    `Processing` in the ingress history.
+    ///  * Records all in-progress ingress messages as `Processing` in the ingress
+    ///    history: those with a not yet responded call context, and those whose
+    ///    execution is paused or aborted.
     ///
     /// Canisters hosted by the other merged subnets used to be remote and are now
     /// local, so their input queues may sit in the wrong input schedule. As with a
@@ -1641,7 +1641,9 @@ impl ReplicatedState {
     /// in-progress ingress messages of all merged subnets, so the corresponding
     /// entries are (re)created here (timestamped with `batch_time`, the time of
     /// the batch being processed), ensuring that every in-progress ingress
-    /// message can be tracked to completion.
+    /// message can be tracked to completion. An ingress message whose execution
+    /// was paused or aborted has no call context yet (that is only created once
+    /// the execution completes), so it is found in the task queue instead.
     ///
     /// Only call contexts of canisters are considered; subnet call contexts are
     /// ignored, as subnet merging ensures that the subnets being merged have no
@@ -1679,32 +1681,71 @@ impl ReplicatedState {
         // canisters are present in `canister_states`.
         repartition_input_schedules(canister_states);
 
-        // Record all not yet responded ingress-induced call contexts as `Processing`
-        // in the ingress history.
+        // Record all in-progress ingress messages as `Processing` in the ingress
+        // history: those with a not yet responded call context, and those whose
+        // execution is paused or aborted.
         let ingress_statuses = canister_states
             .all_values()
             .flat_map(|canister_state| {
                 let receiver = canister_state.canister_id().get();
-                canister_state
+                let open_call_contexts = canister_state
                     .system_state
                     .call_context_manager()
                     .into_iter()
                     .flat_map(|ccm| ccm.call_contexts().values())
                     .filter(|call_context| !call_context.has_responded())
-                    .filter_map(move |call_context| match call_context.call_origin() {
-                        CallOrigin::Ingress(user_id, message_id, _) => Some((
-                            message_id.clone(),
-                            IngressStatus::Known {
-                                receiver,
-                                user_id: *user_id,
-                                time: batch_time,
-                                state: IngressState::Processing,
-                            },
-                        )),
+                    .filter_map(|call_context| match call_context.call_origin() {
+                        CallOrigin::Ingress(user_id, message_id, _) => {
+                            Some((message_id.clone(), *user_id))
+                        }
                         CallOrigin::CanisterUpdate(..)
                         | CallOrigin::Query(..)
                         | CallOrigin::CanisterQuery(..)
                         | CallOrigin::SystemTask => None,
+                    });
+                let long_execution = match canister_state
+                    .system_state
+                    .task_queue
+                    .paused_or_aborted_task()
+                {
+                    Some(
+                        ExecutionTask::PausedExecution { input, .. }
+                        | ExecutionTask::AbortedExecution { input, .. },
+                    ) => match input {
+                        CanisterMessageOrTask::Message(CanisterMessage::Ingress(ingress)) => {
+                            Some((ingress.message_id.clone(), ingress.source))
+                        }
+                        CanisterMessageOrTask::Message(
+                            CanisterMessage::Request(_) | CanisterMessage::Response { .. },
+                        )
+                        | CanisterMessageOrTask::Task(_) => None,
+                    },
+                    // In-progress `install_code` calls are subnet call contexts, which
+                    // cooling down rules out (see above).
+                    Some(
+                        ExecutionTask::PausedInstallCode(_)
+                        | ExecutionTask::AbortedInstallCode { .. },
+                    ) => None,
+                    // Never held as a paused or aborted task.
+                    Some(
+                        ExecutionTask::Heartbeat
+                        | ExecutionTask::GlobalTimer
+                        | ExecutionTask::OnLowWasmMemory,
+                    ) => None,
+                    None => None,
+                };
+                open_call_contexts
+                    .chain(long_execution)
+                    .map(move |(message_id, user_id)| {
+                        (
+                            message_id,
+                            IngressStatus::Known {
+                                receiver,
+                                user_id,
+                                time: batch_time,
+                                state: IngressState::Processing,
+                            },
+                        )
                     })
             })
             .collect::<Vec<_>>();

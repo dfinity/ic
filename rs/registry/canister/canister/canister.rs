@@ -67,7 +67,6 @@ use registry_canister::{
             ReviseElectedHostosVersionsPayload, UpdateElectedHostosVersionsPayload,
         },
         do_update_node_operator_config::UpdateNodeOperatorConfigPayload,
-        do_update_node_operator_config_directly::UpdateNodeOperatorConfigDirectlyPayload,
         do_update_nodes_hostos_version::{
             DeployHostosToSomeNodes, UpdateNodesHostosVersionPayload,
         },
@@ -81,6 +80,7 @@ use registry_canister::{
         },
         merge_subnets::MergeSubnetsPayload,
         node_management::{
+            do_approve_add_node::ApproveAddNodePayload,
             do_remove_node_directly::RemoveNodeDirectlyPayload,
             do_remove_nodes::RemoveNodesPayload,
             do_update_node_domain_directly::UpdateNodeDomainDirectlyPayload,
@@ -816,28 +816,6 @@ fn update_node_operator_config_(payload: UpdateNodeOperatorConfigPayload) {
     recertify_registry();
 }
 
-#[unsafe(export_name = "canister_update update_node_operator_config_directly")]
-fn update_node_operator_config_directly() {
-    // This method can be called by anyone
-    println!(
-        "{}call: update_node_operator_config_directly from: {}",
-        LOG_PREFIX,
-        dfn_core::api::caller()
-    );
-    over(
-        candid_one,
-        |payload: UpdateNodeOperatorConfigDirectlyPayload| {
-            update_node_operator_config_directly_(payload)
-        },
-    );
-}
-
-#[candid_method(update, rename = "update_node_operator_config_directly")]
-fn update_node_operator_config_directly_(payload: UpdateNodeOperatorConfigDirectlyPayload) {
-    registry_mut().do_update_node_operator_config_directly(payload);
-    recertify_registry();
-}
-
 #[unsafe(export_name = "canister_update swap_node_in_subnet_directly")]
 fn swap_node_in_subnet_directly() {
     over(candid_one, |payload: SwapNodeInSubnetDirectlyPayload| {
@@ -1262,6 +1240,34 @@ fn add_node_(payload: AddNodePayload) -> NodeId {
 
     recertify_registry();
     node_id
+}
+
+#[unsafe(export_name = "canister_update approve_add_node")]
+fn approve_add_node() {
+    // This method can be called by anyone, but only succeeds for node operators.
+    println!(
+        "{}call: approve_add_node from: {}",
+        LOG_PREFIX,
+        dfn_core::api::caller()
+    );
+    over(candid_one, approve_add_node_);
+}
+
+/// Approves the node `payload.node_id` to register itself. The caller must be
+/// a node operator, and the approval is in their name: when the node calls
+/// `add_node` shortly after, it must name the caller as its node operator.
+#[candid_method(update, rename = "approve_add_node")]
+fn approve_add_node_(payload: ApproveAddNodePayload) {
+    registry()
+        .do_approve_add_node(payload)
+        .unwrap_or_else(|error_message| {
+            trap_with(&format!(
+                "{LOG_PREFIX} Approve add node failed: {error_message}"
+            ))
+        });
+
+    // We do not recertify here, because approvals are not part of the
+    // certified content.
 }
 
 #[unsafe(export_name = "canister_update update_node_directly")]

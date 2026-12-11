@@ -73,12 +73,59 @@ pub(crate) const STABLE_BYTEMAP_MEMORY_NAME: &str = "stable_bytemap_memory";
 pub(crate) const MAX_STORE_TABLES: usize = 1;
 pub(crate) const MAX_STORE_TABLE_ELEMENTS: usize = 1_000_000;
 
-fn demangle(func_name: &str) -> String {
-    if let Ok(name) = rustc_demangle::try_demangle(func_name) {
-        format!("{name:#}")
-    } else {
-        func_name.to_string()
+/// Upper bound in bytes on a function name reported in a canister backtrace,
+/// including `TRUNCATION_MARKER`.
+const MAX_BACKTRACE_FUNCTION_NAME_BYTES: usize = 512;
+
+/// Appended to a function name that was cut to fit
+/// `MAX_BACKTRACE_FUNCTION_NAME_BYTES`.
+const TRUNCATION_MARKER: &str = "...";
+
+/// A string that holds at most `limit` bytes. A write that does not fit keeps
+/// the longest prefix that does and fails, which makes the formatter driving
+/// it stop instead of producing output that would be discarded anyway.
+struct BoundedString {
+    buf: String,
+    limit: usize,
+}
+
+impl std::fmt::Write for BoundedString {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let available = self.limit - self.buf.len();
+        if s.len() <= available {
+            self.buf.push_str(s);
+            Ok(())
+        } else {
+            self.buf.push_str(&s[..s.floor_char_boundary(available)]);
+            Err(std::fmt::Error)
+        }
     }
+}
+
+/// Returns the human readable form of `func_name`, at most
+/// `MAX_BACKTRACE_FUNCTION_NAME_BYTES` long.
+fn demangle(func_name: &str) -> String {
+    use std::fmt::Write;
+
+    let mut out = BoundedString {
+        buf: String::new(),
+        limit: MAX_BACKTRACE_FUNCTION_NAME_BYTES - TRUNCATION_MARKER.len(),
+    };
+    // A symbol longer than the bound is not demangled: parsing it costs time
+    // proportional to its length.
+    let complete = if func_name.len() > MAX_BACKTRACE_FUNCTION_NAME_BYTES {
+        out.write_str(func_name)
+    } else {
+        match rustc_demangle::try_demangle(func_name) {
+            Ok(name) => write!(out, "{name:#}"),
+            Err(_) => out.write_str(func_name),
+        }
+    };
+    let mut name = out.buf;
+    if complete.is_err() {
+        name.push_str(TRUNCATION_MARKER);
+    }
+    name
 }
 
 /// Convert a backtrace to our internal representation. Returns `None` if we
@@ -1084,7 +1131,26 @@ impl WasmtimeInstance {
                 error: "export is not a function".to_string(),
             })?
             .call(&mut *self.store, args, &mut [])
-            .map_err(wasmtime_error_to_hypervisor_error)
+            .map_err(|err| self.call_error_to_hypervisor_error(err))
+    }
+
+    /// Converts the error of a call into the Wasm module.
+    ///
+    /// A host function that fails records its error, including the backtrace,
+    /// in the system API and `run()` reports it. The Wasmtime error
+    /// carries the same backtrace, so it is only converted when there is no
+    /// recorded error.
+    fn call_error_to_hypervisor_error(&self, err: wasmtime::Error) -> HypervisorError {
+        let recorded = self
+            .store
+            .data()
+            .system_api()
+            .ok()
+            .and_then(|api| api.get_execution_error());
+        match recorded {
+            Some(recorded) => recorded.clone(),
+            None => wasmtime_error_to_hypervisor_error(err),
+        }
     }
 
     fn page_accesses(&mut self) -> HypervisorResult<PageAccessResults> {
@@ -1284,7 +1350,7 @@ impl WasmtimeInstance {
                         error: "unexpected null function reference".to_string(),
                     })?
                     .call(&mut *self.store, &call_args, &mut [])
-                    .map_err(wasmtime_error_to_hypervisor_error)
+                    .map_err(|err| self.call_error_to_hypervisor_error(err))
             }
         }
         .map_err(|e| {

@@ -12,7 +12,7 @@
 
 use crate::CertificationVersion;
 use ic_protobuf::proxy::ProxyDecodeError;
-use ic_replicated_state::metadata_state::{SubnetMetrics, SystemMetadata};
+use ic_replicated_state::metadata_state::SubnetMetrics;
 use ic_types::{PrincipalId, messages::StreamMessage, xnet::StreamHeader};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -25,7 +25,7 @@ pub mod types;
 /// canonical CBOR, provided an `Into` implementation for `T`.
 pub trait CborProxyEncoder<T> {
     /// Encodes `t` into a vector via this proxy.
-    fn proxy_encode(t: T) -> Result<Vec<u8>, serde_cbor::Error>;
+    fn proxy_encode(t: T) -> Result<Vec<u8>, serde_cbor_2::Error>;
 }
 
 /// Allows a canonical type to act as a proxy for encoding a Rust type `T` as
@@ -41,8 +41,8 @@ where
     T: Into<M>,
     M: serde::Serialize,
 {
-    fn proxy_encode(t: T) -> Result<Vec<u8>, serde_cbor::Error> {
-        serde_cbor::ser::to_vec_packed(&t.into())
+    fn proxy_encode(t: T) -> Result<Vec<u8>, serde_cbor_2::Error> {
+        serde_cbor_2::ser::to_vec_packed(&t.into())
     }
 }
 
@@ -52,7 +52,7 @@ where
     M::Error: Into<ProxyDecodeError>,
 {
     fn proxy_decode(bytes: &'de [u8]) -> Result<T, ProxyDecodeError> {
-        let m: M = serde_cbor::from_slice(bytes)
+        let m: M = serde_cbor_2::from_slice(bytes)
             .map_err(|err| ProxyDecodeError::CborDecodeError(Box::new(err)))?;
         m.try_into().map_err(|e| e.into())
     }
@@ -81,20 +81,12 @@ pub fn decode_stream_header(bytes: &[u8]) -> Result<StreamHeader, ProxyDecodeErr
     types::StreamHeader::proxy_decode(bytes)
 }
 
-/// Encodes a `SystemMetadata` into canonical CBOR representation.
-pub fn encode_metadata(
-    metadata: &SystemMetadata,
-    certification_version: CertificationVersion,
-) -> Vec<u8> {
-    types::SystemMetadata::proxy_encode((metadata, certification_version)).unwrap()
-}
-
 /// Encodes the list of canister ID ranges assigned to a subnet according to
 /// the interface specification.
 ///
 /// See https://internetcomputer.org/docs/current/references/ic-interface-spec#state-tree-subnet
 pub fn encode_subnet_canister_ranges(ranges: Option<&Vec<(PrincipalId, PrincipalId)>>) -> Vec<u8> {
-    let mut serializer = serde_cbor::Serializer::new(vec![]);
+    let mut serializer = serde_cbor_2::Serializer::new(vec![]);
     serializer.self_describe().unwrap();
     match ranges {
         Some(ranges) => ranges.serialize(&mut serializer).unwrap(),
@@ -122,7 +114,7 @@ pub fn encode_subnet_metrics(
 /// of principals in their binary form
 /// (CDDL `#6.55799([* bytes .size (0..29)])`)
 pub fn encode_controllers(controllers: &BTreeSet<PrincipalId>) -> Vec<u8> {
-    let mut serializer = serde_cbor::ser::Serializer::new(vec![]);
+    let mut serializer = serde_cbor_2::ser::Serializer::new(vec![]);
     serializer.self_describe().unwrap();
     controllers.serialize(&mut serializer).unwrap();
     serializer.into_inner()

@@ -396,17 +396,14 @@ pub struct SubnetTopology {
     ///  * it executes no canister messages and no canister tasks (`Heartbeat`,
     ///    `GlobalTimer` or the on-low-wasm-memory hook), only draining its subnet
     ///    queues;
-    ///  * (on all subnets) no messages are routed to a cooling down subnet --
-    ///    including into the cooling down subnet's own loopback stream -- but
-    ///    retained in their respective output queues, so that streams to the
-    ///    cooling down subnet can be emptied;
-    ///  * it routes no messages from its canisters' output queues into streams
-    ///    -- including its own loopback stream -- but retains them in output
-    ///    queues, so streams from the cooling down subnet can be emptied;
-    ///  * (on all subnets) no refunds are routed to or from a cooling down
-    ///    subnet -- including into the cooling down subnet's own loopback
-    ///    stream -- but retained in the refund pool, so that their cycles are
-    ///    not lost.
+    ///  * no messages from canister output queues are routed to or from it, not
+    ///    even into its own loopback stream; they are retained in their output
+    ///    queues, so that streams to and from it can be emptied;
+    ///  * responses from subnet output queues and refunds are still routed,
+    ///    except from subnets that are not cooling down to it (these retain
+    ///    them in their subnet output queues and refund pool, respectively),
+    ///    so that it still responds to the calls it has accepted and hands back
+    ///    its cycles.
     pub cooling_down: bool,
 }
 
@@ -478,11 +475,6 @@ pub struct SubnetMetrics {
     /// per-execution and per-canister scheduler overheads plus non-Wasm charges
     /// (compilation, chunk assembly, snapshots), so it is not a Wasm meter.
     pub round_instructions_total: u64,
-
-    /// Backing store of [`Self::consumed_cycles_total_including_canisters()`]; zero
-    /// until [`Self::refresh_consumed_cycles`] derives it.
-    #[validate_eq(Ignore)]
-    consumed_cycles_total_including_canisters: NominalCycles,
 
     /// Backing store of
     /// [`Self::consumed_cycles_total_including_canisters_monotonic()`]; zero until
@@ -557,13 +549,8 @@ impl SubnetMetrics {
     /// Computes the subnet-level aggregate of the consumed cycles, i.e. the part
     /// of the total that is not held by the canisters that still exist.
     ///
-    /// This is the current computation, which avoids double counting the cycles
-    /// consumed by deleted canisters, as the legacy
-    /// [`Self::consumed_cycles_total_v28`] does. It is one of the two summands of
-    /// [`Self::consumed_cycles_total_including_canisters`] and of
-    /// [`Self::consumed_cycles_total_including_canisters_monotonic`], which are
-    /// what the canonical state consumer reports for certification version `V29`
-    /// and from certification version `V30` on, respectively.
+    /// It is one of the two summands of
+    /// [`Self::consumed_cycles_total_including_canisters_monotonic`].
     pub fn consumed_cycles_total(&self) -> NominalCycles {
         let mut total = NominalCycles::zero();
 
@@ -600,25 +587,11 @@ impl SubnetMetrics {
 
     /// All cycles removed from circulation on this subnet, by both deleted and
     /// still-existing canisters: [`Self::consumed_cycles_total`] plus the sum of
-    /// `CanisterMetrics::consumed_cycles()` over the canisters that currently
-    /// exist, as of the end of the last committed round.
+    /// `CanisterMetrics::consumed_cycles_monotonic()` over the canisters that
+    /// currently exist, as of the end of the last committed round.
     ///
     /// This is what the certified state tree at `/subnet/<subnet_id>/metrics`
-    /// reports at certification version `V29`.
-    pub fn consumed_cycles_total_including_canisters(&self) -> NominalCycles {
-        self.consumed_cycles_total_including_canisters
-    }
-
-    /// The monotonic counterpart of
-    /// [`Self::consumed_cycles_total_including_canisters`]:
-    /// [`Self::consumed_cycles_total`] plus the sum of
-    /// `CanisterMetrics::consumed_cycles_monotonic()` (rather than of the
-    /// `CanisterMetrics::consumed_cycles()` gauge, which also includes outstanding
-    /// prepayments) over the canisters that currently exist, as of the end of the
-    /// last committed round.
-    ///
-    /// This is what the certified state tree at `/subnet/<subnet_id>/metrics`
-    /// reports from certification version `V30` on, what the `subnet_metrics`
+    /// reports, what the `subnet_metrics`
     /// management canister endpoint reports, and what the
     /// `replicated_state_consumed_cycles_since_replica_started` gauge reports, so
     /// they cannot drift apart.
@@ -626,70 +599,18 @@ impl SubnetMetrics {
         self.consumed_cycles_total_including_canisters_monotonic
     }
 
-    /// Recomputes [`Self::consumed_cycles_total_including_canisters`] and
-    /// [`Self::consumed_cycles_total_including_canisters_monotonic`] from the
-    /// subnet-level aggregate and, respectively, `consumed_by_canisters`, the sum
-    /// of `CanisterMetrics::consumed_cycles()`, and `consumed_by_canisters_monotonic`,
-    /// the sum of `CanisterMetrics::consumed_cycles_monotonic()`, over the canisters
-    /// that currently exist.
+    /// Recomputes [`Self::consumed_cycles_total_including_canisters_monotonic`] from
+    /// the subnet-level aggregate and `consumed_by_canisters_monotonic`, the sum of
+    /// `CanisterMetrics::consumed_cycles_monotonic()` over the canisters that
+    /// currently exist.
     ///
     /// Callers pass the canisters' part only; adding the subnet-level part happens
-    /// here, so no caller can get it wrong. The totals are derived, not
+    /// here, so no caller can get it wrong. The total is derived, not
     /// persisted: `ReplicatedState::refresh_consumed_cycles` calls this whenever a
     /// state is committed and `ReplicatedState::new_from_checkpoint` on load.
-    pub fn refresh_consumed_cycles(
-        &mut self,
-        consumed_by_canisters: NominalCycles,
-        consumed_by_canisters_monotonic: NominalCycles,
-    ) {
-        let consumed_cycles_total = self.consumed_cycles_total();
-        self.consumed_cycles_total_including_canisters =
-            consumed_cycles_total + consumed_by_canisters;
+    pub fn refresh_consumed_cycles(&mut self, consumed_by_canisters_monotonic: NominalCycles) {
         self.consumed_cycles_total_including_canisters_monotonic =
-            consumed_cycles_total + consumed_by_canisters_monotonic;
-    }
-
-    /// Legacy computation of the total consumed cycles, used by the canonical
-    /// state consumer for certification versions up to and including `V28`.
-    ///
-    /// This version double counts the cycles consumed by deleted canisters: at
-    /// deletion, a canister's per-use-case consumption is added both to
-    /// `consumed_cycles_by_deleted_canisters` and to the
-    /// `consumed_cycles_by_use_case` map, and both are summed here. It is kept
-    /// unchanged to preserve the certified state for certification versions up
-    /// to and including `V28`; from `V29` on the consumer reports
-    /// [`Self::consumed_cycles_total_including_canisters`] (`V29`) or
-    /// [`Self::consumed_cycles_total_including_canisters_monotonic`] (from `V30`
-    /// on), which do not double count.
-    pub fn consumed_cycles_total_v28(&self) -> NominalCycles {
-        let mut total = NominalCycles::zero();
-
-        total += self.consumed_cycles_by_deleted_canisters;
-
-        for (use_case, cycles) in self.consumed_cycles_by_use_case.iter() {
-            match use_case {
-                // For deleted canisters, skip updating the total using the use
-                // case specific metric as the update above should be sufficient
-                // (the old metric is a superset).
-                CyclesUseCase::DeletedCanisters => {}
-                // For the remaining use cases simply add the values to the total.
-                CyclesUseCase::ECDSAOutcalls
-                | CyclesUseCase::HTTPOutcalls
-                | CyclesUseCase::Memory
-                | CyclesUseCase::ComputeAllocation
-                | CyclesUseCase::IngressInduction
-                | CyclesUseCase::Instructions
-                | CyclesUseCase::RequestAndResponseTransmission
-                | CyclesUseCase::Uninstall
-                | CyclesUseCase::CanisterCreation
-                | CyclesUseCase::SchnorrOutcalls
-                | CyclesUseCase::VetKd
-                | CyclesUseCase::DroppedMessages
-                | CyclesUseCase::BurnedCycles => total += *cycles,
-            }
-        }
-
-        total
+            self.consumed_cycles_total() + consumed_by_canisters_monotonic;
     }
 }
 

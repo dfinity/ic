@@ -30,7 +30,7 @@ rust_test(
     deps = [
         # Keep sorted.
         "@crate_index//:prost",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 
@@ -56,7 +56,7 @@ rust_test_suite(
         "@crate_index//:rand",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )
@@ -75,7 +75,7 @@ rust_doc_test(
         "@crate_index//:prost",
         "@crate_index//:rand",
         "@crate_index//:rand_chacha",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 
@@ -99,7 +99,7 @@ rust_bench(
         "@crate_index//:rand",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )
@@ -124,7 +124,7 @@ rust_bench(
         "@crate_index//:rand",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )

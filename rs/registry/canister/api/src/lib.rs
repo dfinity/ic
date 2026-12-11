@@ -2,7 +2,7 @@ use attestation::SevAttestationPackage;
 use attestation::custom_data::{DerEncodedCustomData, SevCustomDataNamespace};
 use candid::{CandidType, Deserialize};
 use der::asn1::OctetStringRef;
-use ic_base_types::NodeId;
+use ic_base_types::{NodeId, PrincipalId};
 use serde::Serialize;
 use std::{collections::HashSet, fmt, net::Ipv4Addr, str::FromStr};
 use thiserror::Error;
@@ -15,7 +15,7 @@ pub mod mutate_test_high_capacity_records;
 /// It is used both to construct and verify [`AddNodePayload::node_registration_attestation`].
 #[derive(der::Sequence, Debug, Eq, PartialEq, Clone)]
 pub struct NodeRegistrationAttestationCustomData<'a> {
-    pub node_signing_pk: OctetStringRef<'a>,
+    pub node_signing_pk: &'a OctetStringRef,
 }
 
 impl DerEncodedCustomData for NodeRegistrationAttestationCustomData<'_> {
@@ -216,6 +216,14 @@ pub struct AddNodePayload {
     // See registry/canister/src/mutations/do_add_node.rs, fn `validate_str_as_node_reward_type` for currently
     // accepted types.
     pub node_reward_type: Option<String>,
+}
+
+/// The argument of `approve_add_node`, with which a node operator approves a
+/// node to send `add_node` itself.
+#[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize, Serialize)]
+pub struct ApproveAddNodePayload {
+    /// Required.
+    pub node_id: Option<PrincipalId>,
 }
 
 /// The payload of a request to update keys of the existing node.

@@ -32,7 +32,7 @@ use ic_protobuf::types::v1::EcdsaPreSignatureQuadruple as EcdsaPreSignatureQuadr
 use ic_protobuf::types::v1::IDkgDealingSupport as IDkgDealingSupportProto;
 use ic_protobuf::types::v1::PrincipalId as PrincipalIdProto;
 use ic_protobuf::types::v1::SchnorrPreSignatureTranscript as SchnorrPreSignatureTranscriptProto;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::convert::TryFrom;
 use std::sync::Arc;
 
@@ -181,7 +181,7 @@ impl From<IDkgDealingSupport> for IDkgDealingSupportProto {
         Self {
             transcript_id: Some(IDkgTranscriptIdProto::from(&value.transcript_id)),
             dealer: Some(node_id_into_protobuf(value.dealer_id)),
-            dealing_hash: value.dealing_hash.get().0,
+            dealing_hash: value.dealing_hash.get().into_vec(),
             sig_share: Some(BasicSignatureProto::from(value.sig_share)),
         }
     }
@@ -197,7 +197,7 @@ impl TryFrom<IDkgDealingSupportProto> for IDkgDealingSupport {
                 "IDkgDealingSupport::transcript_id",
             )?,
             dealer_id: node_id_try_from_option(proto.dealer)?,
-            dealing_hash: CryptoHashOf::new(crate::crypto::CryptoHash(proto.dealing_hash)),
+            dealing_hash: CryptoHashOf::new(crate::crypto::CryptoHash::from(proto.dealing_hash)),
             sig_share: try_from_option_field(proto.sig_share, "IDkgDealingSupport::sig_share")?,
         })
     }
@@ -415,17 +415,11 @@ fn idkg_transcript_params_struct(
     let transcript_id: IDkgTranscriptId =
         try_from_option_field(proto.transcript_id, "IDkgTranscriptParams::transcript_id")?;
 
-    let dealers: Result<BTreeSet<_>, _> = proto
-        .dealers
-        .into_iter()
-        .map(|tuple| node_id_try_from_option(tuple.dealer_id))
-        .collect();
+    let dealers = crate::decode_set(proto.dealers, |tuple| {
+        node_id_try_from_option(tuple.dealer_id)
+    });
 
-    let receivers: Result<BTreeSet<_>, _> = proto
-        .receivers
-        .into_iter()
-        .map(node_id_try_from_protobuf)
-        .collect();
+    let receivers = crate::decode_set(proto.receivers, node_id_try_from_protobuf);
 
     let params = IDkgTranscriptParams::new(
         transcript_id,
@@ -463,7 +457,7 @@ fn idkg_transcript_proto(idkg_transcript: &IDkgTranscript) -> IDkgTranscriptProt
         dealers,
         registry_version: idkg_transcript.registry_version.get(),
         verified_dealings,
-        transcript_type: serde_cbor::to_vec(&idkg_transcript.transcript_type)
+        transcript_type: serde_cbor_2::to_vec(&idkg_transcript.transcript_type)
             .expect("failed to serialize IDkgTranscriptType to CBOR"),
         algorithm_id: idkg_transcript.algorithm_id as i32,
         raw_transcript: idkg_transcript.internal_transcript_raw.clone(),
@@ -474,17 +468,13 @@ fn idkg_transcript_struct(proto: IDkgTranscriptProto) -> Result<IDkgTranscript, 
     let transcript_id: IDkgTranscriptId =
         try_from_option_field(proto.transcript_id, "IDkgTranscript::transcript_id")?;
 
-    let receivers: Result<BTreeSet<_>, _> = proto
-        .receivers
-        .into_iter()
-        .map(node_id_try_from_protobuf)
-        .collect();
+    let receivers = crate::decode_set(proto.receivers, node_id_try_from_protobuf);
     let receivers = IDkgReceivers::new(receivers?).map_err(|e| {
         InitialIDkgDealingsValidationError::DeserializationError {
             error: format!("Error deserializing receivers: {e}"),
         }
     })?;
-    let transcript_type: IDkgTranscriptType = serde_cbor::from_slice(&proto.transcript_type)
+    let transcript_type: IDkgTranscriptType = serde_cbor_2::from_slice(&proto.transcript_type)
         .map_err(
             |e| InitialIDkgDealingsValidationError::DeserializationError {
                 error: format!("Error deserializing IDkgTranscriptType: {e}"),
@@ -531,9 +521,7 @@ fn signature_tuple_proto(
 fn verified_dealings_map(
     verified_protos: Vec<VerifiedIDkgDealingProto>,
 ) -> Result<BTreeMap<NodeIndex, BatchSignedIDkgDealing>, ProxyDecodeError> {
-    let mut result = BTreeMap::new();
-    for proto in verified_protos {
-        let node_index = proto.dealer_index;
+    crate::decode_map(verified_protos, |proto| {
         let signed_dealing: SignedIDkgDealing = try_from_option_field(
             proto.signed_dealing_tuple,
             "VerifiedIDkgDealing::signed_dealing_tuple",
@@ -542,27 +530,17 @@ fn verified_dealings_map(
             content: signed_dealing,
             signature: basic_signature_batch_struct(proto.support_tuples)?,
         };
-        result.insert(node_index, batch_signed_dealing);
-    }
-    Ok(result)
+        Ok((proto.dealer_index, batch_signed_dealing))
+    })
 }
 
 fn basic_signature_batch_struct(
     signature_batch: Vec<SignatureTuple>,
 ) -> Result<BasicSignatureBatch<SignedIDkgDealing>, ProxyDecodeError> {
-    let mut signatures_map = BTreeMap::new();
-    for tuple in signature_batch {
+    let signatures_map = crate::decode_map(signature_batch, |tuple| {
         let signer = node_id_try_from_option(tuple.signer)?;
-        let signature = BasicSigOf::new(BasicSig(tuple.signature));
-        if signatures_map.insert(signer, signature).is_some() {
-            return Err(
-                InitialIDkgDealingsValidationError::MultipleSupportSharesFromSameReceiver {
-                    node_id: signer,
-                }
-                .into(),
-            );
-        };
-    }
+        Ok((signer, BasicSigOf::new(BasicSig(tuple.signature))))
+    })?;
     Ok(BasicSignatureBatch { signatures_map })
 }
 

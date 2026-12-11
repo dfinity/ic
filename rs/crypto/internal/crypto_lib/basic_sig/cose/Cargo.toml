@@ -11,7 +11,7 @@ ic-ed25519 = { path = "../../../../../../packages/ic-ed25519" }
 ic-secp256r1 = { path = "../../../../../../packages/ic-secp256r1" }
 ic-crypto-internal-basic-sig-rsa-pkcs1 = { path = "../rsa_pkcs1" }
 ic-types = { path = "../../../../../types/types" }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 
 [dev-dependencies]
 hex = { workspace = true }

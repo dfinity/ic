@@ -1693,8 +1693,8 @@ fn stable_memory_ops_wat(wasm64: bool, api64: bool) -> String {
         (func (export "canister_update write_from_pages_0_1")
             (call $grow)
             (call $stable_write ({s}.const 0) ({s}.const 0) ({s}.const 131072)))
-        ;; The write marks stable page 0 as accessed, so the read takes the
-        ;; `memory.copy` branch instead of the first-access host call.
+        ;; The read copies from stable page 0, which the write has already
+        ;; accessed.
         (func (export "canister_update write_page_0_then_read_into_page_2")
             (call $grow)
             (call $stable_write ({s}.const 0) ({s}.const 0) ({s}.const 4))
@@ -1741,8 +1741,8 @@ fn assert_stable_memory_ops_respect_heap_page_limit(wat: &str) {
         ("read_pages_0_1_2", 2, ExceedsLimit, 0),
         ("write_from_pages_0_1", 2, Succeeds, 2),
         ("write_from_pages_0_1", 1, ExceedsLimit, 0),
-        // Both branches of `stable_read` are covered: the first-access host
-        // call (above) and the `memory.copy` of already accessed stable pages.
+        // The reads above copy from unaccessed stable pages, this one from an
+        // already accessed stable page.
         ("write_page_0_then_read_into_page_2", 2, Succeeds, 2),
         ("write_page_0_then_read_into_page_2", 1, ExceedsLimit, 1),
         // Accessed heap pages do not count.
@@ -2591,15 +2591,94 @@ fn wasm_heap_oob_access() {
     let err = instance
         .run(FuncRef::Method(WasmMethod::Update("test".to_string())))
         .unwrap_err();
-    // The function index accounts for the six functions imported by the
+    // The function index accounts for the five functions imported by the
     // instrumentation (the heap page limit is enabled by default).
     assert_eq!(
         err,
         HypervisorError::Trapped {
             trap_code: TrapCode::HeapOutOfBounds,
-            backtrace: Some(CanisterBacktrace(vec![(6, Some("foo".to_string()))]))
+            backtrace: Some(CanisterBacktrace(vec![(5, Some("foo".to_string()))]))
         }
     );
+}
+
+/// A Rust v0 symbol of 62 bytes whose demangled form is about a megabyte long:
+/// each nested tuple refers back to the one below it, doubling the output.
+const EXPANDING_SYMBOL: &str = "_RINvC1a1fTTTTTTTTTThB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EB8_EE";
+
+/// Runs a canister whose function named `func_name` calls itself 25 times and
+/// then executes `trap`, and returns the resulting error.
+fn run_recursive_trap(func_name: &str, trap: &str) -> HypervisorError {
+    let wat = format!(
+        r#"
+            (module
+                (import "ic0" "trap" (func $ic_trap (param i32 i32)))
+                (func ${func_name} (param i32)
+                    (if (i32.eqz (local.get 0)) (then {trap}))
+                    (call ${func_name} (i32.sub (local.get 0) (i32.const 1)))
+                )
+                (func (export "canister_update test")
+                    (call ${func_name} (i32.const 25))
+                )
+                (memory 1)
+            )"#
+    );
+    let mut instance = WasmtimeInstanceBuilder::new().with_wat(&wat).build();
+    instance
+        .run(FuncRef::Method(WasmMethod::Update("test".to_string())))
+        .unwrap_err()
+}
+
+/// Asserts that every frame of `backtrace` is the truncated demangled form of
+/// `EXPANDING_SYMBOL`.
+fn assert_backtrace_names_are_bounded(backtrace: Option<CanisterBacktrace>) {
+    let frames = backtrace.unwrap().0;
+    assert_eq!(frames.len(), 20);
+    for (_index, name) in frames {
+        let name = name.unwrap();
+        assert_eq!(name.len(), 512, "{name}");
+        assert!(name.starts_with("a::f::<("), "{name}");
+        assert!(name.ends_with("..."), "{name}");
+    }
+}
+
+#[test]
+fn backtrace_function_names_are_bounded_on_wasm_trap() {
+    let err = run_recursive_trap(EXPANDING_SYMBOL, "(unreachable)");
+    let HypervisorError::Trapped {
+        trap_code,
+        backtrace,
+    } = err
+    else {
+        panic!("Unexpected error {err:?}");
+    };
+    assert_eq!(trap_code, TrapCode::Unreachable);
+    assert_backtrace_names_are_bounded(backtrace);
+}
+
+#[test]
+fn backtrace_function_names_are_bounded_on_called_trap() {
+    let err = run_recursive_trap(
+        EXPANDING_SYMBOL,
+        "(call $ic_trap (i32.const 0) (i32.const 0))",
+    );
+    let HypervisorError::CalledTrap { message, backtrace } = err else {
+        panic!("Unexpected error {err:?}");
+    };
+    assert_eq!(message, "");
+    assert_backtrace_names_are_bounded(backtrace);
+}
+
+#[test]
+fn backtrace_function_name_longer_than_bound_is_truncated() {
+    let func_name = "f".repeat(100_000);
+    let err = run_recursive_trap(&func_name, "(unreachable)");
+    let HypervisorError::Trapped { backtrace, .. } = err else {
+        panic!("Unexpected error {err:?}");
+    };
+    for (_index, name) in backtrace.unwrap().0 {
+        assert_eq!(name.unwrap(), format!("{}...", "f".repeat(509)));
+    }
 }
 
 #[test]

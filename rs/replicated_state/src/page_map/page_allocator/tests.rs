@@ -59,8 +59,8 @@ fn test_page_serialization() {
         index: PageIndex::new(42),
         bytes: [123_u8; PAGE_SIZE],
     };
-    let serialized = serde_cbor::to_vec(&page).unwrap();
-    let mut deserializer = serde_cbor::Deserializer::from_slice(&serialized);
+    let serialized = serde_cbor_2::to_vec(&page).unwrap();
+    let mut deserializer = serde_cbor_2::Deserializer::from_slice(&serialized);
     let result: PageSerialization = serde::de::Deserialize::deserialize(&mut deserializer).unwrap();
     assert_eq!(page.index, result.index);
     assert_eq!(page.bytes, result.bytes);

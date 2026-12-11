@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- The functions `PocketIc::auto_progress_with_artificial_delay` (blocking and nonblocking) to make progress automatically
+  with an additional artificial delay between subsequent rounds.
+- The field `log_file` of `StartServerParams` to append the logs of the PocketIC server (its stdout and stderr) to a file.
+
 ### Fixed
 - Downloading the PocketIC server now fails (and the partially written binary is removed) if the download returns an HTTP error status or the downloaded archive cannot be decompressed. Previously, such errors were silently ignored, leaving a corrupted binary behind.
 
 ### Changed
 - Bumped `ic-management-canister-types` to v0.11.0, so the reexported `CanisterSettings` has the new fields `minimum_incoming_canister_call_cycles` and `status_visibility`.
 - Bumped `strum` and `strum_macros` to v0.28. `ErrorCode`, `RejectCode`, `common::rest::SubnetKind` and `common::rest::NamedSubnet` implement `IntoEnumIterator` of strum v0.28, so code that iterates over them through `strum::IntoEnumIterator` has to use strum v0.28 too. This is a breaking change.
+- Bumped `ic-transport-types` to v0.50.0, so the reexported `SubnetMetrics` (returned by `PocketIc::get_subnet_metrics`) is the ic-transport-types 0.50 type.
+  This is a breaking change for code that names `ic_transport_types::SubnetMetrics` from an older ic-transport-types version; code that uses `pocket_ic::SubnetMetrics` is unaffected.
 
 ## 16.1.0 - 2026-10-08
 

@@ -42,6 +42,8 @@ pub const UNIX_EPOCH: Time = Time(0);
 /// Corresponds to 2021-05-06T19:17:10 UTC
 pub const GENESIS: Time = Time::from_nanos_since_unix_epoch(1_620_328_630_000_000_000);
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+const NANOS_PER_MICRO: u64 = 1_000;
 const NANOS_PER_MILLI: u64 = 1_000_000;
 const NANOS_PER_SEC: u64 = 1_000_000_000;
 
@@ -260,14 +262,34 @@ impl From<Time> for SystemTime {
     }
 }
 
+/// Formats the time as a UTC date and time with 0, 3, 6 or 9 fractional digits, whichever
+/// is the fewest that represent it exactly, e.g. `2021-05-06 19:17:10.123 UTC`. Times after
+/// `2262-04-11 23:47:16.854775807 UTC` are formatted as nanoseconds, e.g. `9223372036854775808ns`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl fmt::Display for Time {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use chrono::{TimeZone, Utc};
+        use ::time::{OffsetDateTime, macros::format_description};
 
-        match self.0.try_into() {
-            Ok(signed) => write!(f, "{}", Utc.timestamp_nanos(signed)),
-            Err(_) => write!(f, "{}ns", self.0),
+        let Some(date_time) = i64::try_from(self.0)
+            .ok()
+            .and_then(|nanos| OffsetDateTime::from_unix_timestamp_nanos(nanos.into()).ok())
+        else {
+            return write!(f, "{}ns", self.0);
+        };
+        let seconds = date_time
+            .format(format_description!(
+                "[year]-[month]-[day] [hour]:[minute]:[second]"
+            ))
+            .map_err(|_| fmt::Error)?;
+        match self.0 % NANOS_PER_SEC {
+            0 => write!(f, "{seconds} UTC"),
+            nanos if nanos % NANOS_PER_MILLI == 0 => {
+                write!(f, "{seconds}.{:03} UTC", nanos / NANOS_PER_MILLI)
+            }
+            nanos if nanos % NANOS_PER_MICRO == 0 => {
+                write!(f, "{seconds}.{:06} UTC", nanos / NANOS_PER_MICRO)
+            }
+            nanos => write!(f, "{seconds}.{nanos:09} UTC"),
         }
     }
 }

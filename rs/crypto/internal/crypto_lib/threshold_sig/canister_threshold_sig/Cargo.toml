@@ -11,7 +11,7 @@ documentation.workspace = true
 [dependencies]
 curve25519-dalek = { workspace = true }
 fe-derive = { path = "fe-derive" }
-group = "0.13"
+group = "0.14"
 hex = { workspace = true }
 hex-literal = { workspace = true }
 ic-crypto-internal-hmac = { path = "../../hmac" }
@@ -22,11 +22,11 @@ ic-crypto-sha2 = { path = "../../../../sha2" }
 ic-types = { path = "../../../../../types/types" }
 k256 = { workspace = true }
 p256 = { workspace = true }
-paste = { workspace = true }
+pastey = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 strum = { workspace = true }
 strum_macros = { workspace = true }
 subtle = { workspace = true }

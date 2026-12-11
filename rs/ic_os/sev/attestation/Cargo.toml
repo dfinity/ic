@@ -14,9 +14,6 @@ sev = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { workspace = true, features = ["custom"] }
-
 [dev-dependencies]
 attestation_testing = { path = "testing" }
 ic-utils-rustfmt = { path = "../../../utils/rustfmt" }

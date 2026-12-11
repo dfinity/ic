@@ -123,7 +123,7 @@ use icp_ledger::{
 use lazy_static::lazy_static;
 use maplit::{btreemap, btreeset, hashmap};
 use pretty_assertions::{assert_eq, assert_ne};
-use rand::{Rng, SeedableRng, prelude::IteratorRandom, rngs::StdRng};
+use rand::{RngExt, SeedableRng, prelude::IteratorRandom, rngs::StdRng};
 use registry_canister::mutations::do_add_node_operator::AddNodeOperatorPayload;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal_macros::dec;
@@ -4024,7 +4024,7 @@ fn test_random_voting_rewards_scenarios() {
         let mut proposals = vec![];
         let mut total_proposal_weight = 0;
         for _proposal_index in 0..PROPOSAL_COUNT {
-            let proposer = rng.gen_range(0..neuron_count) as u64;
+            let proposer = rng.random_range(0..neuron_count) as u64;
 
             let mut votes = BTreeMap::new();
             for (neuron_id, _w) in neuron_weights.iter().enumerate() {
@@ -5361,6 +5361,59 @@ fn test_refresh_neuron_by_subaccount_by_proxy() {
     let owner = *TEST_NEURON_1_OWNER_PRINCIPAL;
     let caller = *TEST_NEURON_1_OWNER_PRINCIPAL;
     refresh_neuron_by_id_or_subaccount(owner, caller, RefreshBy::Subaccount);
+}
+
+/// Someone other than the controller cannot refresh a neuron to add an
+/// increase below the minimum stake, but the controller can.
+#[test]
+#[cfg_attr(feature = "tla", with_tla_trace_check)]
+fn test_refresh_neuron_with_increase_below_minimum_stake() {
+    // Step 1: Prepare the world.
+    let owner = *TEST_NEURON_1_OWNER_PRINCIPAL;
+    let stake_e8s = 10 * E8;
+    let (mut driver, mut gov, nid, subaccount) = governance_with_staked_neuron(
+        INITIAL_NEURON_DISSOLVE_DELAY,
+        stake_e8s,
+        0,
+        owner,
+        /* nonce = */ 1234,
+    );
+    let increase_e8s = E8 / 2;
+    driver.add_funds_to_account(
+        AccountIdentifier::new(GOVERNANCE_CANISTER_ID.get(), Some(subaccount)),
+        increase_e8s,
+    );
+    let refresh = ManageNeuron {
+        neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(nid)),
+        command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
+            by: Some(By::NeuronIdOrSubaccount(Empty {})),
+        })),
+        id: None,
+    };
+    let get_stake_e8s = |gov: &Governance| {
+        gov.neuron_store
+            .with_neuron(&nid, |n| n.cached_neuron_stake_e8s)
+            .unwrap()
+    };
+
+    // Step 2 and 3: Run the code under test, and verify results.
+
+    // Someone else refreshes: this fails, and the stake does not change.
+    let response = gov
+        .manage_neuron(&TEST_NEURON_2_OWNER_PRINCIPAL, &refresh)
+        .now_or_never()
+        .unwrap();
+    assert_matches!(
+        response.command,
+        Some(CommandResponse::Error(error))
+            if error.error_type == ErrorType::PreconditionFailed as i32
+    );
+    assert_eq!(get_stake_e8s(&gov), stake_e8s);
+
+    // The controller refreshes: the increase is added.
+    let response = gov.manage_neuron(&owner, &refresh).now_or_never().unwrap();
+    assert_matches!(response.command, Some(CommandResponse::ClaimOrRefresh(_)));
+    assert_eq!(get_stake_e8s(&gov), stake_e8s + increase_e8s);
 }
 
 #[test]
@@ -13975,16 +14028,16 @@ fn test_neuron_info_private_enforcement() {
 
     // Step 1.1: Select values that all neurons will share.
 
-    let controller = PrincipalId::new_user_test_id(random.r#gen());
-    let hot_key = PrincipalId::new_user_test_id(random.r#gen());
+    let controller = PrincipalId::new_user_test_id(random.random());
+    let hot_key = PrincipalId::new_user_test_id(random.random());
 
-    let proposal_id = random.r#gen();
+    let proposal_id = random.random();
     let recent_ballots = vec![api::BallotInfo {
         proposal_id: Some(ProposalId { id: proposal_id }),
         vote: Vote::Yes as i32,
     }];
 
-    let joined_community_fund_timestamp_seconds = Some(random.r#gen());
+    let joined_community_fund_timestamp_seconds = Some(random.random());
 
     // Step 1.2: Assemble the common neuron values.
     let base_neuron = {
@@ -13993,9 +14046,9 @@ fn test_neuron_info_private_enforcement() {
         let recent_ballots = recent_ballots.clone();
 
         let dissolve_state = Some(api::neuron::DissolveState::DissolveDelaySeconds(
-            random.r#gen(),
+            random.random(),
         ));
-        let cached_neuron_stake_e8s = random.r#gen();
+        let cached_neuron_stake_e8s = random.random();
 
         api::Neuron {
             controller,
@@ -14013,8 +14066,10 @@ fn test_neuron_info_private_enforcement() {
 
     // Step 1.3: Construct all neurons.
     let mut new_neuron = || {
-        let id = Some(NeuronId { id: random.r#gen() });
-        let account = (0..32).map(|_| random.r#gen()).collect();
+        let id = Some(NeuronId {
+            id: random.random(),
+        });
+        let account = (0..32).map(|_| random.random()).collect();
 
         api::Neuron {
             id,

@@ -48,7 +48,7 @@ prometheus = { workspace = true }
 rand = { workspace = true }
 scoped_threadpool = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 slog = { workspace = true }
 strum = { workspace = true }
 tempfile = { workspace = true }
@@ -83,6 +83,7 @@ itertools = { workspace = true }
 lazy_static = { workspace = true }
 maplit = { workspace = true }
 proptest = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 regex-lite = { workspace = true }
 rstest = { workspace = true }
 serde_bytes = { workspace = true }

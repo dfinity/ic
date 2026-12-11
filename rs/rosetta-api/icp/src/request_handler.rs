@@ -262,7 +262,14 @@ impl RosettaRequestHandler {
                 let mut blocks = vec![];
 
                 let storage = self.ledger.read_blocks().await;
-                if query_block_range.number_of_blocks > 0 {
+                // Only verified blocks are returned, so the range ends at the verified tip.
+                let verified_tip_index = storage
+                    .get_latest_verified_hashed_block()
+                    .ok()
+                    .map(|hb| hb.index);
+                if let Some(verified_tip_index) = verified_tip_index
+                    && query_block_range.number_of_blocks > 0
+                {
                     let lowest_index = query_block_range.highest_block_index.saturating_sub(
                         std::cmp::min(
                             query_block_range.number_of_blocks,
@@ -270,16 +277,18 @@ impl RosettaRequestHandler {
                         )
                         .saturating_sub(1),
                     );
-                    if storage
-                        .contains_block(&lowest_index)
-                        .map_err(|err| ApiError::InvalidBlockId(false, format!("{err:?}").into()))?
+                    let end_index = query_block_range
+                        .highest_block_index
+                        .min(verified_tip_index)
+                        .saturating_add(1);
+                    if lowest_index < end_index
+                        && storage.contains_block(&lowest_index).map_err(|err| {
+                            ApiError::InvalidBlockId(false, format!("{err:?}").into())
+                        })?
                     {
                         // TODO: Use block range with rosetta blocks
                         for hb in storage
-                            .get_hashed_block_range(
-                                lowest_index
-                                    ..query_block_range.highest_block_index.saturating_add(1),
-                            )
+                            .get_hashed_block_range(lowest_index..end_index)
                             .map_err(ApiError::from)?
                             .into_iter()
                         {
@@ -762,10 +771,12 @@ impl RosettaRequestHandler {
                 ApiError::invalid_request(format!("Max block has to be a valid u64: {err}"))
             })?;
 
+        // Cap the limit to MAX_SEARCH_LIMIT to bound the number of blocks fetched in a single request.
         let limit: u64 = request
             .limit
             .unwrap_or(MAX_SEARCH_LIMIT as i64)
             .try_into()
+            .map(|limit: u64| limit.min(MAX_SEARCH_LIMIT as u64))
             .map_err(|err| {
                 ApiError::invalid_request(format!("Limit has to be a valid u64: {err}"))
             })?;
@@ -793,7 +804,11 @@ impl RosettaRequestHandler {
             })
             .transpose()?;
 
-        let start_idx = max_block.min(block_with_highest_block_index.index.saturating_sub(offset));
+        // The offset is counted from max_block, consistent with how next_offset is computed below.
+        // The start index is clamped to the verified tip so that unverified blocks are never returned.
+        let start_idx = max_block
+            .saturating_sub(offset)
+            .min(block_with_highest_block_index.index);
 
         if limit == 0 {
             return Ok(SearchTransactionsResponse {

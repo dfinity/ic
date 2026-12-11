@@ -2,7 +2,7 @@ use crate::common::frontend_canister;
 use candid::{CandidType, Decode, Deserialize, Encode, Principal, decode_one, encode_one};
 use ic_agent::Agent;
 use ic_agent::agent::EffectiveId;
-use ic_certification::Label;
+use ic_certification::{Certificate, Label, LookupResult};
 use ic_management_canister_types::{
     Bip341, CanisterIdRecord, CanisterInstallMode, CanisterSettings, EcdsaPublicKeyResult,
     ProvisionalCreateCanisterWithCyclesArgs, SchnorrAlgorithm, SchnorrAux,
@@ -17,7 +17,7 @@ use ic_management_canister_types_private::{
     TransformContext, TransformFunc,
 };
 use ic_transport_types::EnvelopeContent::{Call, ReadState};
-use ic_transport_types::{CallResponse, Envelope};
+use ic_transport_types::{CallResponse, Envelope, ReadStateResponse, TransportCallResponse};
 use ic_utils::interfaces::ManagementCanister;
 use pocket_ic::SubnetMetrics;
 use pocket_ic::{
@@ -1218,7 +1218,7 @@ fn test_schnorr() {
                                     .to_vec()
                             }
                         };
-                        let vk = VerifyingKey::from_bytes(&public_key).unwrap();
+                        let vk = VerifyingKey::from_slice(&public_key).unwrap();
                         let sig = Signature::try_from(schnorr_signature_result.unwrap().as_slice())
                             .unwrap();
 
@@ -1363,7 +1363,7 @@ fn test_ecdsa() {
             // We verify the ECDSA signature, which the IC returns with `s` normalized.
             let sig = p256::ecdsa::Signature::from_slice(&ecdsa_signature).unwrap();
             pk.verify_prehash(&message_hash, &sig).unwrap();
-            assert!(sig.normalize_s().is_none(), "{name}: `s` is not normalized");
+            assert_eq!(sig.normalize_s(), sig, "{name}: `s` is not normalized");
         }
     }
 }
@@ -3781,13 +3781,323 @@ fn ingress_status() {
     );
 }
 
+/// Asserts that the given certificate certifies that the update call with the given message ID
+/// to the test canister's `whoami` method replied with the given canister ID.
+fn assert_whoami_replied(certificate: &[u8], msg_id: &[u8], canister_id: Principal) {
+    let cert: Certificate = serde_cbor_2::from_slice(certificate).unwrap();
+    let lookup = |field: &str| match cert.tree.lookup_path([
+        "request_status".as_bytes(),
+        msg_id,
+        field.as_bytes(),
+    ]) {
+        LookupResult::Found(value) => value.to_vec(),
+        res => panic!("Unexpected lookup result for {field}: {res:?}"),
+    };
+    assert_eq!(lookup("status"), b"replied");
+    let principal = Decode!(&lookup("reply"), String).unwrap();
+    assert_eq!(principal, canister_id.to_string());
+}
+
+/// Submits an update call via `/api/v2/canister/.../call` to a PocketIC instance that is not live,
+/// executes a round, and fetches the status of the update call via `/api/v2/canister/.../read_state`.
+#[test]
+fn call_v2_and_read_state_request_status() {
+    // create a PocketIC instance (not live) with an application subnet
+    let pic = PocketIcBuilder::new().with_application_subnet().build();
+
+    // deploy the test canister to the application subnet
+    let app_subnet = pic.topology().get_app_subnets()[0];
+    let canister_id = pic.create_canister_on_subnet(None, None, app_subnet);
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    // submit an update call via /api/v2/canister/.../call
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let (resp, msg_id) = call_request(
+        &pic,
+        Principal::anonymous(),
+        ingress_expiry,
+        canister_id,
+        "v2",
+    );
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    // execute a round on the PocketIC instance to process that update call
+    pic.tick();
+
+    // fetch the update call status via /api/v2/canister/.../read_state
+    let resp = read_state_request_status(&pic, canister_id, &msg_id);
+    assert_eq!(resp.status(), StatusCode::OK);
+    let read_state_response: ReadStateResponse =
+        serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
+    assert_whoami_replied(&read_state_response.certificate, &msg_id, canister_id);
+}
+
+/// Submits a synchronous update call via `/api/v4/canister/.../call` to a PocketIC instance
+/// that is not live and then executes a single round using the provided closure:
+/// that single round suffices for the call to complete.
+fn call_v4_with_single_round(execute_single_round: impl FnOnce(&PocketIc)) {
+    // The replica logger gives the environment variable `RUST_LOG` (inherited by the PocketIC server)
+    // precedence over the instance's log level: a log level coarser than debug would suppress
+    // the debug log this test waits for.
+    if let Ok(rust_log) = std::env::var("RUST_LOG")
+        && let Ok(level) = rust_log.parse::<slog::Level>()
+    {
+        assert!(
+            slog::Level::Debug.is_at_least(level),
+            "This test requires the environment variable `RUST_LOG` to be unset or to be at least as verbose as `debug`; got `{rust_log}`."
+        );
+    }
+
+    // The replica logs are part of the PocketIC server's logs and thus this test starts
+    // a dedicated PocketIC server whose logs are redirected to a file the test can read.
+    let server_log_file = NamedTempFile::new().unwrap();
+    let (mut server, server_url) = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(start_server(StartServerParams {
+            log_file: Some(server_log_file.path().to_path_buf()),
+            ..Default::default()
+        }));
+
+    // create a PocketIC instance (not live) with an application subnet
+    // logging at the debug level so that the submission of ingress messages is logged;
+    // the initial time is the current time so that the update call does not expire
+    // if the closure `execute_single_round` sets the time to the current time (e.g., in live mode)
+    let pic = PocketIcBuilder::new()
+        .with_server_url(server_url)
+        .with_application_subnet()
+        .with_log_level(slog::Level::Debug)
+        .with_initial_time(SystemTime::now().into())
+        .build();
+
+    // deploy the test canister to the application subnet
+    let app_subnet = pic.topology().get_app_subnets()[0];
+    let canister_id = pic.create_canister_on_subnet(None, None, app_subnet);
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    const PUSHED_INGRESS_MESSAGE_LOG: &str = "Pushed ingress message";
+    let server_logs = || std::fs::read_to_string(server_log_file.path()).unwrap();
+    let num_pushed_ingress_messages = || server_logs().matches(PUSHED_INGRESS_MESSAGE_LOG).count();
+
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let num_pushed_before_call = num_pushed_ingress_messages();
+    let (resp, msg_id) = std::thread::scope(|s| {
+        // submit a (synchronous) update call via /api/v4/canister/.../call in a separate thread:
+        // the call blocks until the update call completes (or times out)
+        let handle = s.spawn(|| {
+            call_request(
+                &pic,
+                Principal::anonymous(),
+                ingress_expiry,
+                canister_id,
+                "v4",
+            )
+        });
+
+        // wait until the update call has been submitted to the instance:
+        // a round executed before the submission would not process the update call
+        let start = std::time::Instant::now();
+        while num_pushed_ingress_messages() == num_pushed_before_call {
+            if start.elapsed() > Duration::from_secs(60) {
+                panic!("Timed out waiting for the update call to be submitted.");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // execute a single round on the PocketIC instance to process that update call
+        execute_single_round(&pic);
+
+        handle.join().unwrap()
+    });
+
+    // the update call completed successfully
+    assert_eq!(resp.status(), StatusCode::OK);
+    let certificate = match serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap() {
+        TransportCallResponse::Replied { certificate } => certificate,
+        resp => panic!("Unexpected call response: {resp:?}"),
+    };
+    assert_whoami_replied(&certificate, &msg_id, canister_id);
+
+    // the ingress message observed in the replica logs was the update call
+    assert!(server_logs().contains(&format!(
+        "{PUSHED_INGRESS_MESSAGE_LOG} 0x{}",
+        hex::encode(msg_id)
+    )));
+
+    // kill the server before dropping the PocketIC instance:
+    // deleting an instance in live mode would wait for the artificial delay to elapse
+    server.kill().unwrap();
+    server.wait().unwrap();
+    drop(pic);
+}
+
+#[test]
+fn call_v4_with_tick() {
+    call_v4_with_single_round(|pic| pic.tick());
+}
+
+#[test]
+fn call_v4_with_auto_progress() {
+    call_v4_with_single_round(|pic| {
+        // Auto progress executes a round immediately and then waits for the artificial delay
+        // before executing the next round: with an artificial delay of a minute,
+        // effectively only a single round is executed (the update call completes
+        // or times out after 10 seconds).
+        pic.auto_progress_with_artificial_delay(Duration::from_secs(60));
+    });
+}
+
+/// On a live instance without an artificial delay, a round is executed as soon as
+/// an update call is submitted instead of after the (idle) delay of 100ms between rounds.
+#[test]
+fn sequential_v4_calls_on_live_instance_do_not_wait_for_idle_delay() {
+    // The (idle) delay between rounds on a live instance.
+    const IDLE_DELAY: Duration = Duration::from_millis(100);
+    // Many update calls make the total time robust against the time of individual update calls.
+    const NUM_CALLS: u64 = 100;
+
+    let pic = PocketIcBuilder::new().with_application_subnet().build();
+
+    let canister_id = pic.create_canister();
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    pic.auto_progress();
+
+    // submit synchronous update calls via /api/v4/canister/.../call, one after another
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let start = std::time::Instant::now();
+    for i in 0..NUM_CALLS {
+        // a distinct ingress expiry makes the message ID of every update call distinct
+        let (resp, msg_id) = call_request(
+            &pic,
+            Principal::anonymous(),
+            ingress_expiry + i,
+            canister_id,
+            "v4",
+        );
+        assert_eq!(resp.status(), StatusCode::OK);
+        let certificate = match serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap() {
+            TransportCallResponse::Replied { certificate } => certificate,
+            resp => panic!("Unexpected call response: {resp:?}"),
+        };
+        assert_whoami_replied(&certificate, &msg_id, canister_id);
+    }
+    let elapsed = start.elapsed();
+
+    // If an update call had to wait for the next round after the idle delay, then every update call
+    // (submitted right after the previous update call completed in a round) would take
+    // almost the entire idle delay.
+    let max_elapsed = NUM_CALLS as u32 * IDLE_DELAY * 3 / 4;
+    assert!(
+        elapsed < max_elapsed,
+        "{NUM_CALLS} sequential update calls took {elapsed:?} (expected less than {max_elapsed:?})."
+    );
+}
+
+/// On a live instance with an artificial delay, an update call does not trigger a round
+/// before the artificial delay has elapsed.
+#[test]
+fn call_v2_on_live_instance_with_artificial_delay() {
+    const ARTIFICIAL_DELAY: Duration = Duration::from_secs(5);
+
+    let pic = PocketIcBuilder::new().with_application_subnet().build();
+
+    let canister_id = pic.create_canister();
+    pic.add_cycles(canister_id, INIT_CYCLES);
+    pic.install_canister(canister_id, test_canister_wasm(), vec![], None);
+
+    // Auto progress executes a round immediately and then waits for the artificial delay
+    // before executing the next round.
+    pic.auto_progress_with_artificial_delay(ARTIFICIAL_DELAY);
+
+    // wait for a round: every round changes the certified time
+    let initial_time = certified_time(&pic, canister_id);
+    let round_time = loop {
+        let time = certified_time(&pic, canister_id);
+        if time != initial_time {
+            break time;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    // submit an update call via /api/v2/canister/.../call
+    let ingress_expiry = pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000;
+    let (resp, msg_id) = call_request(
+        &pic,
+        Principal::anonymous(),
+        ingress_expiry,
+        canister_id,
+        "v2",
+    );
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    // the update call is executed by the next round after the artificial delay
+    let certificate = await_request_status(&pic, canister_id, &msg_id);
+    assert!(certificate_time(&certificate) >= round_time + ARTIFICIAL_DELAY.as_nanos() as u64);
+    assert_whoami_replied(&certificate, &msg_id, canister_id);
+}
+
+/// Returns the certified time (fetched via `/api/v2/canister/.../read_state`).
+fn certified_time(pic: &PocketIc, canister_id: Principal) -> u64 {
+    let resp = read_state(pic, canister_id, vec!["time".into()]);
+    assert_eq!(resp.status(), StatusCode::OK);
+    let read_state_response: ReadStateResponse =
+        serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
+    certificate_time(&read_state_response.certificate)
+}
+
+/// Returns the time certified by the given certificate.
+fn certificate_time(certificate: &[u8]) -> u64 {
+    let cert: Certificate = serde_cbor_2::from_slice(certificate).unwrap();
+    match cert.tree.lookup_path(["time".as_bytes()]) {
+        // the time is encoded as LEB128
+        LookupResult::Found(bytes) => bytes
+            .iter()
+            .rev()
+            .fold(0, |time, byte| (time << 7) | u64::from(byte & 0x7f)),
+        res => panic!("Unexpected lookup result for time: {res:?}"),
+    }
+}
+
+/// Waits until the status of the update call with the given message ID is known
+/// (fetched via `/api/v2/canister/.../read_state`) and returns the certificate.
+fn await_request_status(pic: &PocketIc, canister_id: Principal, msg_id: &[u8]) -> Vec<u8> {
+    loop {
+        let resp = read_state_request_status(pic, canister_id, msg_id);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let read_state_response: ReadStateResponse =
+            serde_cbor_2::from_slice(&resp.bytes().unwrap()).unwrap();
+        let cert: Certificate = serde_cbor_2::from_slice(&read_state_response.certificate).unwrap();
+        if let LookupResult::Found(_) =
+            cert.tree
+                .lookup_path(["request_status".as_bytes(), msg_id, "status".as_bytes()])
+        {
+            return read_state_response.certificate.to_vec();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn read_state_request_status(
     pic: &PocketIc,
     canister_id: Principal,
     msg_id: &[u8],
 ) -> reqwest::blocking::Response {
-    let path = vec!["request_status".into(), Label::from_bytes(msg_id)];
-    let paths = vec![path.clone()];
+    read_state(
+        pic,
+        canister_id,
+        vec!["request_status".into(), Label::from_bytes(msg_id)],
+    )
+}
+
+fn read_state(
+    pic: &PocketIc,
+    canister_id: Principal,
+    path: Vec<Label>,
+) -> reqwest::blocking::Response {
+    let paths = vec![path];
     let content = ReadState {
         ingress_expiry: pic.get_time().as_nanos_since_unix_epoch() + 240_000_000_000,
         sender: Principal::anonymous(),
@@ -3801,7 +4111,7 @@ fn read_state_request_status(
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 
@@ -3899,7 +4209,7 @@ fn call_request(
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 
@@ -4527,6 +4837,7 @@ async fn with_http_gateway_config_and_cleanup_works() {
         reuse: false,
         ttl: None,
         hard_ttl: None,
+        log_file: None,
     };
     let (_child, server_url) = start_server(server_params).await;
 
@@ -4615,6 +4926,7 @@ async fn with_http_gateway_config_invalid_instance_config() {
         reuse: false,
         ttl: None,
         hard_ttl: None,
+        log_file: None,
     };
     let (_child, server_url) = start_server(server_params).await;
 
@@ -4664,6 +4976,7 @@ async fn with_http_gateway_config_invalid_gateway_port() {
         reuse: false,
         ttl: None,
         hard_ttl: None,
+        log_file: None,
     };
     let (_child, server_url) = start_server(server_params).await;
 
@@ -4735,6 +5048,7 @@ async fn with_http_gateway_config_invalid_gateway_https_config() {
         reuse: false,
         ttl: None,
         hard_ttl: None,
+        log_file: None,
     };
     let (_child, server_url) = start_server(server_params).await;
 

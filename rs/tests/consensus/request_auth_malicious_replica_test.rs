@@ -51,7 +51,7 @@ use ic_types::{CanisterId, Time};
 use ic_universal_canister::wasm;
 
 use anyhow::Result;
-use rand::{CryptoRng, Rng};
+use rand::CryptoRng;
 use slog::info;
 use std::convert::TryFrom;
 use url::Url;
@@ -272,7 +272,7 @@ async fn test_request_with_sender_info<T: Identity + 'static>(
         sender_sig: Some(Blob(signature.signature.unwrap())),
         sender_pubkey: Some(Blob(signature.public_key.clone().unwrap())),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -316,7 +316,7 @@ async fn test_request_with_no_signature_and_no_pubkey<T: Identity + 'static>(
         sender_sig: None,
     };
 
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -364,7 +364,7 @@ async fn test_request_with_correct_signature_and_incorrect_pubkey<T: Identity + 
         sender_sig: Some(Blob(signature.signature.unwrap())),
         sender_pubkey: Some(Blob(wrong_signature.public_key.clone().unwrap())),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -412,7 +412,7 @@ async fn test_request_with_incorrect_signature_and_correct_pubkey<T: Identity + 
         sender_sig: Some(Blob(wrong_signature.signature.unwrap())),
         sender_pubkey: Some(Blob(signature.public_key.clone().unwrap())),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -459,7 +459,7 @@ async fn test_request_with_incorrect_sender<T: Identity + 'static>(
         sender_sig: Some(Blob(signature.signature.unwrap())),
         sender_pubkey: Some(Blob(signature.public_key.clone().unwrap())),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -504,7 +504,7 @@ async fn test_request_with_expired_ingress<T: Identity + 'static>(
         sender_sig: Some(Blob(signature.signature.unwrap())),
         sender_pubkey: Some(Blob(signature.public_key.clone().unwrap())),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -579,7 +579,7 @@ async fn test_request_with_delegation<T: Identity + 'static>(
         sender_sig: Some(Blob(signature.signature.unwrap())),
         sender_pubkey: Some(Blob(public_key_identity)),
     };
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
     let res = client
         .post(format!(
@@ -606,8 +606,9 @@ fn sign_delegation(delegation: Delegation, identity: &impl Identity) -> SignedDe
     SignedDelegation::new(delegation, signature.signature.unwrap())
 }
 
-fn random_ecdsa_identity<R: Rng + CryptoRng>(rng: &mut R) -> Secp256k1Identity {
-    Secp256k1Identity::from_private_key(k256::SecretKey::random(rng))
+fn random_ecdsa_identity<R: CryptoRng>(rng: &mut R) -> Secp256k1Identity {
+    let pem = ic_secp256k1::PrivateKey::generate_using_rng(rng).serialize_rfc5915_pem();
+    Secp256k1Identity::from_pem(pem.as_bytes()).unwrap()
 }
 
 fn main() -> Result<()> {

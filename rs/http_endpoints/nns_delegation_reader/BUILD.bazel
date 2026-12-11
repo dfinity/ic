@@ -14,7 +14,7 @@ rust_library(
         "//rs/registry/routing_table",
         "//rs/types/types",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:tokio",
     ],
 )
@@ -47,6 +47,6 @@ rust_ic_bench(
         "//rs/test_utilities/types",
         "//rs/types/types",
         "@crate_index//:criterion",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )

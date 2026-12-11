@@ -19,7 +19,7 @@ ic-registry-provisional-whitelist = { path = "../provisional_whitelist" }
 ic-registry-routing-table = { path = "../routing_table" }
 ic-registry-subnet-features = { path = "../subnet_features" }
 ic-types = { path = "../../types/types" }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

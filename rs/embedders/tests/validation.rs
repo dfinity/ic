@@ -15,6 +15,7 @@ use ic_embedders::{
 };
 use ic_interfaces::execution_environment::HypervisorError;
 use ic_logger::replica_logger::no_op_logger;
+use ic_management_canister_types_private::MAX_ALLOWED_GLOBALS_COUNT;
 use ic_wasm_types::{BinaryEncodedWasm, WasmValidationError};
 
 use ic_replicated_state::canister_state::execution_state::{
@@ -593,34 +594,6 @@ fn can_validate_too_many_exported_functions() {
 }
 
 #[test]
-fn can_validate_too_many_total_exports() {
-    // One global exported three times: a single global, but three exports. This
-    // is the shape that evades the function-export limit, so the total number of
-    // exports is bounded on its own.
-    let wasm = wat2wasm(
-        r#"(module
-                (global i32 (i32.const 0))
-                (export "a" (global 0))
-                (export "b" (global 0))
-                (export "c" (global 0)))"#,
-    )
-    .unwrap();
-    assert_eq!(
-        validate_wasm_binary(
-            &wasm,
-            &EmbeddersConfig {
-                max_number_exports: 2,
-                ..Default::default()
-            }
-        ),
-        Err(WasmValidationError::TooManyTotalExports {
-            defined: 3,
-            allowed: 2
-        })
-    );
-}
-
-#[test]
 fn reject_too_many_imports() {
     let num_imports = MAX_NUMBER_IMPORTS + 1;
     let mut wat = String::from("(module\n");
@@ -648,6 +621,34 @@ fn reject_too_many_name_section_entries() {
     name_section.functions(&names);
     let mut module = wasm_encoder::Module::new();
     module.section(&name_section);
+    let wasm = BinaryEncodedWasm::new(module.finish());
+
+    assert_eq!(
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
+        Err(WasmValidationError::TooManyNameSectionEntries {
+            allowed: MAX_FUNCTIONS,
+        })
+    );
+}
+
+/// The limit applies to the number of entries a name section declares, so a
+/// section declaring too many entries is rejected without parsing them.
+#[test]
+fn reject_too_many_declared_name_section_entries() {
+    use wasm_encoder::Encode;
+
+    // A function names subsection that declares `MAX_FUNCTIONS + 1` entries
+    // but contains none of them.
+    let mut function_names = vec![];
+    (MAX_FUNCTIONS + 1).encode(&mut function_names);
+    let mut data = vec![1 /* function names subsection id */];
+    function_names.len().encode(&mut data);
+    data.extend(function_names);
+    let mut module = wasm_encoder::Module::new();
+    module.section(&wasm_encoder::CustomSection {
+        name: Cow::Borrowed("name"),
+        data: Cow::Owned(data),
+    });
     let wasm = BinaryEncodedWasm::new(module.finish());
 
     assert_eq!(
@@ -851,29 +852,14 @@ fn reject_wasm_that_imports_global() {
 
 #[test]
 fn can_reject_module_with_too_many_globals() {
-    let wasm = wat2wasm(
-        r#"
-                (module
-                  (global (mut i32) (i32.const 0))
-                  (global (mut i64) (i64.const 1))
-                  (global i64 (i64.const 2))
-                )
-            "#,
-    )
-    .unwrap();
+    let globals = "(global i64 (i64.const 0))".repeat(MAX_ALLOWED_GLOBALS_COUNT + 1);
+    let wasm = wat2wasm(&format!("(module {globals})")).unwrap();
     assert_matches!(
-        validate_wasm_binary(
-            &wasm,
-            &EmbeddersConfig {
-                max_globals: 2,
-                max_functions: 1024,
-                ..Default::default()
-            }
-        ),
+        validate_wasm_binary(&wasm, &EmbeddersConfig::default()),
         Err(WasmValidationError::TooManyGlobals {
-            defined: 3,
-            allowed: 2
-        })
+            defined,
+            allowed: MAX_ALLOWED_GLOBALS_COUNT,
+        }) if defined == MAX_ALLOWED_GLOBALS_COUNT + 1
     );
 }
 
@@ -896,7 +882,6 @@ fn can_reject_module_with_too_many_functions() {
         validate_wasm_binary(
             &wasm,
             &EmbeddersConfig {
-                max_globals: 256,
                 max_functions: 5,
                 ..Default::default()
             }
@@ -1425,7 +1410,12 @@ fn incorrect_wasm_code_size_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //
@@ -1474,7 +1464,12 @@ fn wasm_with_multiple_code_sections_is_invalid() {
     let payloads = parser.parse_all(wasm.as_slice());
     let mut manipulated_wasm = vec![];
     for payload in payloads {
-        if let Payload::CodeSectionStart { range, .. } = payload.unwrap() {
+        if let Payload::CodeSectionStart {
+            unchecked_range, ..
+        } = payload.unwrap()
+        {
+            let range = usize::try_from(unchecked_range.start).unwrap()
+                ..usize::try_from(unchecked_range.end).unwrap();
             // The section header contains the byte 10 as the section id
             // followed by a variable length encoded u32 for the size.
             //

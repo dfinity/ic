@@ -4,6 +4,7 @@
 use super::{Complexity, WasmImportsDetails, WasmValidationDetails};
 
 use ic_config::embedders::{Config as EmbeddersConfig, MAX_FUNCTIONS};
+use ic_management_canister_types_private::MAX_ALLOWED_GLOBALS_COUNT;
 use ic_replicated_state::canister_state::execution_state::{
     CustomSection, CustomSectionType, WasmMetadata,
 };
@@ -1137,18 +1138,14 @@ fn validate_import_section(module: &Module) -> Result<WasmImportsDetails, WasmVa
 fn validate_export_section(
     module: &Module,
     max_number_exported_functions: usize,
-    max_number_exports: usize,
     max_sum_exported_function_name_lengths: usize,
 ) -> Result<(), WasmValidationError> {
     if !module.exports.is_empty() {
         let mut seen_funcs: HashSet<&str> = HashSet::new();
         let valid_exported_functions = get_valid_exported_functions();
         let mut number_exported_functions = 0;
-        let mut number_exports = 0;
         let mut sum_exported_function_name_lengths = 0;
         for export in module.exports.iter() {
-            // Count every export, regardless of kind.
-            number_exports += 1;
             // Verify that the exported symbol's name isn't reserved.
             if RESERVED_SYMBOLS.contains(&export.name.as_str()) {
                 return Err(WasmValidationError::InvalidExportSection(format!(
@@ -1212,13 +1209,6 @@ fn validate_export_section(
             return Err(WasmValidationError::TooManyExports {
                 defined: number_exported_functions,
                 allowed: max_number_exported_functions,
-            });
-        }
-
-        if number_exports > max_number_exports {
-            return Err(WasmValidationError::TooManyTotalExports {
-                defined: number_exports,
-                allowed: max_number_exports,
             });
         }
 
@@ -1776,6 +1766,9 @@ pub fn wasmtime_validation_config(_embedders_config: &EmbeddersConfig) -> wasmti
     // The relaxed SIMD instructions are disable for determinism.
     config.wasm_relaxed_simd(false);
     config.wasm_tail_call(true);
+    // The wide-arithmetic proposal is enabled by default since wasmtime v49,
+    // but it is not supported on the IC.
+    config.wasm_wide_arithmetic(false);
     // WebAssembly extended-const proposal is disabled.
     config.wasm_extended_const(false);
 
@@ -1877,8 +1870,10 @@ fn check_custom_sections_and_code_size(
                         // A malformed name section is reported later by Wasmtime.
                         let Ok(subsection) = subsection else { break };
                         if let wasmparser::Name::Function(map) = subsection {
+                            // The declared number of entries, read without
+                            // parsing the entries themselves.
                             name_section_entries =
-                                name_section_entries.saturating_add(map.count() as usize);
+                                name_section_entries.saturating_add(map.names.len());
                             if name_section_entries > MAX_FUNCTIONS {
                                 return Err(WasmValidationError::TooManyNameSectionEntries {
                                     allowed: MAX_FUNCTIONS,
@@ -1926,7 +1921,7 @@ fn check_custom_sections_and_code_size(
 }
 
 /// Validates a Wasm binary against the requirements of the interface spec
-/// defined in https://docs.internetcomputer.org/references/ic-interface-spec/canister-interface/.
+/// defined in https://internetcomputer.org/docs/current/references/ic-interface-spec#system-api-module.
 ///
 /// It constructs a module by parsing the input Wasm binary and then calls into
 /// more specific methods that validate different sections of the Wasm binary.
@@ -1952,12 +1947,11 @@ pub(super) fn validate_wasm_binary<'a>(
     validate_export_section(
         &module,
         config.max_number_exported_functions,
-        config.max_number_exports,
         config.max_sum_exported_function_name_lengths,
     )?;
     validate_table_section(&module)?;
     validate_data_section(&module)?;
-    validate_global_section(&module, config.max_globals)?;
+    validate_global_section(&module, MAX_ALLOWED_GLOBALS_COUNT)?;
     let max_num_locals = validate_function_section(&module, config.max_functions)?;
     // The maximum Wasm memory size is different for Wasm32 and Wasm64 and
     // each needs to be validated accordingly.

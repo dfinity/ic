@@ -35,10 +35,11 @@ use crate::{
         proposal_conversions::{ProposalDisplayOptions, proposal_data_to_info},
         v1::{
             ArchivedMonthlyNodeProviderRewards, Ballot, BlessAlternativeGuestOsVersion,
-            CreateServiceNervousSystem, Followees, GetNeuronsFundAuditInfoRequest,
-            GetNeuronsFundAuditInfoResponse, Governance as GovernanceProto, GovernanceError,
-            KnownNeuron, ListKnownNeuronsResponse, ManageNeuron, MonthlyNodeProviderRewards,
-            Motion, NetworkEconomics, NeuronState, NeuronsFundAuditInfo, NeuronsFundData,
+            CreateServiceNervousSystem, DateUtc as DateUtcPb, Followees,
+            GetNeuronsFundAuditInfoRequest, GetNeuronsFundAuditInfoResponse,
+            Governance as GovernanceProto, GovernanceError, KnownNeuron, ListKnownNeuronsResponse,
+            ManageNeuron, MonthlyNodeProviderRewards, Motion, NetworkEconomics, NeuronState,
+            NeuronsFundAuditInfo, NeuronsFundData,
             NeuronsFundParticipation as NeuronsFundParticipationPb,
             NeuronsFundSnapshot as NeuronsFundSnapshotPb, NnsFunction, NodeProvider, Proposal,
             ProposalData, ProposalRewardStatus, ProposalStatus, RestoreAgingSummary, RewardEvent,
@@ -77,14 +78,16 @@ use crate::{
         fulfill_subnet_rental_request::ValidFulfillSubnetRentalRequest,
         sum_weighted_voting_power,
     },
-    storage::{VOTING_POWER_SNAPSHOTS, with_voting_history_store, with_voting_history_store_mut},
+    storage::{
+        VOTING_POWER_SNAPSHOTS, neurons::NeuronSections, with_voting_history_store,
+        with_voting_history_store_mut,
+    },
     timer_tasks::{
         MATURITY_MODULATION_MAX_PERMYRIAD_MISSION_70, MATURITY_MODULATION_MIN_PERMYRIAD_MISSION_70,
     },
 };
 use async_trait::async_trait;
 use candid::{Decode, Encode};
-use chrono::NaiveDate;
 use cycles_minting_canister::{IcpXdrConversionRate, IcpXdrConversionRateCertifiedResponse};
 use disburse_maturity::initiate_maturity_disbursement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,7 +184,7 @@ pub use tla::{
     CLAIM_NEURON_DESC, DISBURSE_MATURITY_DESC, DISBURSE_NEURON_DESC, DISBURSE_TO_NEURON_DESC,
     InstrumentationState, MERGE_NEURONS_DESC, REFRESH_NEURON_DESC, SPAWN_NEURON_DESC,
     SPAWN_NEURONS_DESC, SPLIT_NEURON_DESC, TLA_INSTRUMENTATION_STATE, TLA_TRACES_LKEY,
-    TLA_TRACES_MUTEX, ToTla, tla_update_method,
+    TLA_TRACES_MUTEX, ToTla, tla_function, tla_update_method,
 };
 
 // 70 KB (for executing NNS functions that are not canister upgrades)
@@ -4148,9 +4151,7 @@ impl Governance {
         if let Some(rewards) = self.get_most_recent_monthly_node_provider_rewards() {
             if let Some(end_date) = rewards.end_date {
                 // Case 1a: end_date exists → next start date is the day after
-                let naive_date =
-                    NaiveDate::from_ymd(end_date.year as i32, end_date.month, end_date.day);
-                return DateUtc::from(naive_date.succ());
+                return day_after(end_date);
             }
 
             // Case 1b: end_date is None → fall back to the timestamp of the reward
@@ -5929,7 +5930,7 @@ impl Governance {
         let subaccount = ledger::compute_neuron_staking_subaccount(controller, memo);
         match self.neuron_store.get_neuron_id_for_subaccount(subaccount) {
             Some(neuron_id) => {
-                self.refresh_neuron(neuron_id, subaccount, claim_or_refresh)
+                self.refresh_neuron(caller, neuron_id, subaccount, claim_or_refresh)
                     .await
             }
             None => {
@@ -5943,6 +5944,7 @@ impl Governance {
     /// of them was provided as argument.
     async fn refresh_neuron_by_id_or_subaccount(
         &mut self,
+        caller: &PrincipalId,
         id: NeuronIdOrSubaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
@@ -5961,18 +5963,74 @@ impl Governance {
                 (neuron_id, subaccount)
             }
         };
-        self.refresh_neuron(nid, subaccount, claim_or_refresh).await
+        self.refresh_neuron(caller, nid, subaccount, claim_or_refresh)
+            .await
     }
 
     /// Refreshes the stake of a given neuron by checking it's account.
     #[cfg_attr(feature = "tla", tla_update_method(REFRESH_NEURON_DESC.clone(), tla_snapshotter!()))]
     async fn refresh_neuron(
         &mut self,
+        caller: &PrincipalId,
         nid: NeuronId,
         subaccount: Subaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
+        /// The same as `ledger.account_balance`. It is a separate function only
+        /// so that TLA+ traces can tell this read apart from the one made
+        /// while holding the lock.
+        #[cfg_attr(feature = "tla", tla_function)]
+        async fn read_neuron_account_balance_without_lock(
+            ledger: &dyn IcpLedger,
+            account: AccountIdentifier,
+        ) -> Result<Tokens, NervousSystemError> {
+            ledger.account_balance(account).await
+        }
+
         let account = neuron_subaccount(subaccount);
+
+        // Anyone can refresh any neuron. So unless the caller is the
+        // controller, fail if the balance has not changed sufficiently.
+        // Proceed only when the balance either
+        //     1. is below the neuron's stake, or
+        //     2. exceeds it by at least the minimum stake (1 ICP).
+        // Checking this without the lock is safe: either we fail without
+        // changing anything, or the rest of this function runs as it would
+        // without the check.
+        let is_controller =
+            self.neuron_store
+                .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                    neuron.is_controlled_by(caller)
+                })?;
+        if !is_controller {
+            tla_log_label!("RefreshNeuron_Unlocked");
+            tla_log_locals! { neuron_id: nid.id };
+            let balance_e8s = read_neuron_account_balance_without_lock(&*self.ledger, account)
+                .await?
+                .get_e8s();
+            // Read the stake only now, as it may have changed during the
+            // ledger call.
+            let stake_e8s =
+                self.neuron_store
+                    .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                        neuron.cached_neuron_stake_e8s
+                    })?;
+            let min_stake_e8s = self.economics().neuron_minimum_stake_e8s;
+            let is_increase_small =
+                balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s;
+            if is_increase_small {
+                return Err(GovernanceError::new_with_message(
+                    ErrorType::PreconditionFailed,
+                    format!(
+                        "Only the controller can refresh neuron {} unless its account balance \
+                         is below its stake or exceeds it by at least the minimum stake \
+                         ({} e8s).",
+                        nid.id, min_stake_e8s
+                    ),
+                ));
+            }
+        }
+
         // We need to lock the neuron to make sure it doesn't undergo
         // concurrent changes while we're checking the balance and
         // refreshing the stake.
@@ -6245,7 +6303,7 @@ impl Governance {
                             "No neuron ID specified in the management request.",
                         )
                     })?;
-                    self.refresh_neuron_by_id_or_subaccount(id, claim_or_refresh)
+                    self.refresh_neuron_by_id_or_subaccount(caller, id, claim_or_refresh)
                         .await
                         .map(ManageNeuronResponse::claim_or_refresh_neuron_response)
                 }
@@ -8262,6 +8320,19 @@ async fn call_deploy_new_sns(
         )),
         None => Ok(deploy_new_sns_response),
     }
+}
+
+/// Returns the day after `date`.
+///
+/// Panics if `date` is not a valid date.
+fn day_after(date: DateUtcPb) -> DateUtc {
+    let date = time::Date::try_from(DateUtc {
+        year: Some(date.year),
+        month: Some(date.month),
+        day: Some(date.day),
+    })
+    .unwrap_or_else(|err| panic!("{err}"));
+    DateUtc::from(date.next_day().expect("date is the last representable day"))
 }
 
 fn validate_motion(motion: &Motion) -> Result<(), GovernanceError> {

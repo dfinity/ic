@@ -12,10 +12,13 @@ use ic_limits::MAX_CANISTER_HISTORY_CHANGES;
 use ic_management_canister_types_private::{
     CanisterChange, CanisterChangeDetails, CanisterChangeOrigin,
 };
+use ic_stable_structures::Storable;
 
 use crate::{
-    Request, RequestState,
+    CanisterMigrationArgs, Event, EventType, ManagedMemoryAllocation, RecoveryState, Request,
+    RequestState,
     canister_state::requests::{find_request, insert_request},
+    controller_recovery::ControllerRecoveryState,
 };
 
 /// The migration canister checks that the memory usage of the migrated and replaced canisters
@@ -81,6 +84,64 @@ fn test() {
     );
     insert_request(RequestState::Accepted { request });
     assert!(find_request(migrated_canister, replaced_canister).is_some());
+}
+
+/// Hex encoding of `bytes`.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+// The values in stable memory keep their CBOR encoding.
+#[test]
+fn stable_memory_values_keep_their_encoding() {
+    let request = Request::new(
+        Principal::from_slice(&[1]),
+        Principal::from_slice(&[2]),
+        vec![Principal::from_slice(&[3])],
+        Some(ManagedMemoryAllocation {
+            original: 4,
+            reserved: 5,
+            usage_excluding_canister_history: 6,
+        }),
+        Principal::from_slice(&[7]),
+        Principal::from_slice(&[8]),
+        vec![],
+        None,
+        Principal::from_slice(&[9]),
+    );
+
+    let args = CanisterMigrationArgs::from(&request);
+    assert_eq!(
+        hex(&args.to_bytes()),
+        "a2716d696772617465645f63616e69737465724101717265706c616365645f63616e69737465724107"
+    );
+    assert!(CanisterMigrationArgs::from_bytes(args.to_bytes()) == args);
+
+    let request_state = RequestState::Failed {
+        request: request.clone(),
+        recovery_state: RecoveryState {
+            restore_migrated_canister_controllers: ControllerRecoveryState::TotalNumChangesBefore(
+                10,
+            ),
+            restore_replaced_canister_controllers: ControllerRecoveryState::Done,
+        },
+        reason: "reason".to_string(),
+    };
+    assert_eq!(
+        hex(&request_state.to_bytes()),
+        "a1664661696c6564a36772657175657374a9716d696772617465645f63616e6973746572410178186d696772617465645f63616e69737465725f7375626e6574410278266d696772617465645f63616e69737465725f6f726967696e616c5f636f6e74726f6c6c65727381410378236d696772617465645f63616e69737465725f6d656d6f72795f616c6c6f636174696f6ea3686f726967696e616c0468726573657276656405782075736167655f6578636c7564696e675f63616e69737465725f686973746f727906717265706c616365645f63616e6973746572410778187265706c616365645f63616e69737465725f7375626e6574410878267265706c616365645f63616e69737465725f6f726967696e616c5f636f6e74726f6c6c6572738078237265706c616365645f63616e69737465725f6d656d6f72795f616c6c6f636174696f6ef66663616c6c657241096e7265636f766572795f7374617465a27825726573746f72655f6d696772617465645f63616e69737465725f636f6e74726f6c6c657273a175546f74616c4e756d4368616e6765734265666f72650a7825726573746f72655f7265706c616365645f63616e69737465725f636f6e74726f6c6c65727364446f6e6566726561736f6e66726561736f6e"
+    );
+    assert!(RequestState::from_bytes(request_state.to_bytes()) == request_state);
+
+    let event = Event {
+        time: 11,
+        event: EventType::Succeeded { request },
+    };
+    assert_eq!(
+        hex(&event.to_bytes()),
+        "a26474696d650b656576656e74a169537563636565646564a16772657175657374a9716d696772617465645f63616e6973746572410178186d696772617465645f63616e69737465725f7375626e6574410278266d696772617465645f63616e69737465725f6f726967696e616c5f636f6e74726f6c6c65727381410378236d696772617465645f63616e69737465725f6d656d6f72795f616c6c6f636174696f6ea3686f726967696e616c0468726573657276656405782075736167655f6578636c7564696e675f63616e69737465725f686973746f727906717265706c616365645f63616e6973746572410778187265706c616365645f63616e69737465725f7375626e6574410878267265706c616365645f63616e69737465725f6f726967696e616c5f636f6e74726f6c6c6572738078237265706c616365645f63616e69737465725f6d656d6f72795f616c6c6f636174696f6ef66663616c6c65724109"
+    );
+    assert!(Event::from_bytes(event.to_bytes()) == event);
 }
 
 #[test]

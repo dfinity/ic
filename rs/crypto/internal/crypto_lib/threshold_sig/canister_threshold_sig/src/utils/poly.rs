@@ -1,7 +1,7 @@
 use crate::*;
 use core::fmt::{self, Debug};
 use ic_types::crypto::canister_threshold_sig::idkg::IDkgOpening;
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 use std::convert::TryFrom;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -64,7 +64,7 @@ impl Polynomial {
     }
 
     /// Creates a random polynomial with the specified number of coefficients
-    pub fn random<R: CryptoRng + RngCore>(
+    pub fn random<R: CryptoRng + Rng>(
         curve: EccCurveType,
         num_coefficients: usize,
         rng: &mut R,
@@ -88,7 +88,7 @@ impl Polynomial {
 
     /// Creates a random polynomial with the specified number of coefficients,
     /// one of which is the specified constant
-    pub fn random_with_constant<R: CryptoRng + RngCore>(
+    pub fn random_with_constant<R: CryptoRng + Rng>(
         constant: &EccScalar,
         num_coefficients: usize,
         rng: &mut R,
@@ -309,7 +309,7 @@ impl CommitmentOpening {
     }
 
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| {
+        serde_cbor_2::to_vec(self).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to serialize CommitmentOpening: {e}"
             ))
@@ -317,7 +317,7 @@ impl CommitmentOpening {
     }
 
     pub fn deserialize(bytes: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<Self>(bytes).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to deserialize CommitmentOpening: {e}"
             ))
@@ -556,11 +556,11 @@ impl From<PedersenCommitment> for PolynomialCommitment {
 
 impl PolynomialCommitment {
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
+        serde_cbor_2::to_vec(self).map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
     }
 
     pub fn deserialize(bytes: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(bytes)
+        serde_cbor_2::from_slice::<Self>(bytes)
             .map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
     }
 

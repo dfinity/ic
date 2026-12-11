@@ -6,7 +6,9 @@ use crate::{
     cli::consent_given,
     command_helper::{confirm_exec_cmd, exec_cmd},
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{clear_dir, create_dir, read_dir, rsync, rsync_includes},
+    file_sync_helper::{
+        clear_dir, create_dir, path_exists, read_dir, remove_dir, rsync, rsync_includes,
+    },
     get_available_nodes_heights_from_metrics, get_member_node_ids_and_ips,
     registry_helper::RegistryHelper,
     replay_helper,
@@ -20,6 +22,7 @@ use ic_config::artifact_pool::ArtifactPoolConfig;
 use ic_interfaces::certification::CertificationPool;
 use ic_metrics::MetricsRegistry;
 use ic_replay::cmd::{GetRecoveryCupCmd, SubCommand};
+use ic_state_layout::MANIFESTS_DIR;
 use ic_types::{Height, ReplicaVersion, SubnetId, consensus::certification::CertificationMessage};
 use slog::{Logger, debug, info, warn};
 use std::{
@@ -354,6 +357,12 @@ impl Step for DownloadIcDataStep {
         let target = self.backup_dir.as_ref().unwrap_or(&self.working_dir);
 
         if !self.data_includes.is_empty() {
+            if includes_checkpoint(&self.data_includes) {
+                remove_persisted_manifests(&target.join("data"))?;
+                if self.backup_dir.is_some() {
+                    remove_persisted_manifests(&self.working_dir.join("data"))?;
+                }
+            }
             self.ssh_helper.rsync_includes(
                 &self.data_includes,
                 self.ssh_helper.remote_path(PathBuf::from(IC_DATA_PATH)),
@@ -396,6 +405,28 @@ impl Step for DownloadIcDataStep {
     }
 }
 
+/// Whether `data_includes` (relative to the data directory) include a checkpoint.
+fn includes_checkpoint(data_includes: &[PathBuf]) -> bool {
+    let checkpoints = PathBuf::from(IC_STATE).join(CHECKPOINTS);
+    data_includes
+        .iter()
+        .any(|path| path.starts_with(&checkpoints))
+}
+
+/// Removes the persisted manifests (see `Recovery::is_manifest_path`)
+/// that an earlier download or copy of the state left under `data_dir`: only
+/// those that the node has are transferred again, and a stale one would be
+/// used.
+fn remove_persisted_manifests(data_dir: &Path) -> RecoveryResult<()> {
+    let ic_state = data_dir.join(IC_STATE);
+    let states_metadata = ic_state.join(STATES_METADATA);
+    if path_exists(&states_metadata)? {
+        std::fs::remove_file(&states_metadata)
+            .map_err(|e| RecoveryError::file_error(&states_metadata, e))?;
+    }
+    remove_dir(&ic_state.join(MANIFESTS_DIR))
+}
+
 pub struct CopyLocalIcStateStep {
     pub logger: Logger,
     pub working_dir: PathBuf,
@@ -418,6 +449,9 @@ impl Step for CopyLocalIcStateStep {
         let log = self.require_confirmation.then_some(&self.logger);
 
         // State
+        if includes_checkpoint(&self.data_includes) {
+            remove_persisted_manifests(&self.working_dir.join("data"))?;
+        }
         for include in self.data_includes.iter() {
             let src = PathBuf::from(IC_DATA_PATH).join(include);
             let dst_parent = self
@@ -736,29 +770,29 @@ impl UploadStateAndRestartStep {
             );
             ssh_helper.ssh(cmd_create_and_copy_checkpoint_dir)?;
 
-            // The states metadata is only a cache that the state manager
-            // rebuilds if it is missing, so it is uploaded only if present.
-            // If it is absent, any copy left in the upload directory by an
-            // interrupted upload is removed. This is a command of its own, so
-            // that a failure stops the upload.
-            let has_states_metadata = self.data_src.join(STATES_METADATA).exists();
-            if !has_states_metadata {
+            // The persisted manifests are only a cache that the state manager rebuilds if
+            // it is missing, so they are uploaded only if present. For any that is absent,
+            // a copy left in the upload directory by an interrupted upload is removed. This
+            // is a command of its own, so that a failure stops the upload.
+            let (includes, absent): (Vec<_>, Vec<_>) =
+                Recovery::get_state_includes_with_given_checkpoint(max_checkpoint)
+                    .into_iter()
+                    .partition(|path| {
+                        !Recovery::is_manifest_path(path) || self.data_src.join(path).exists()
+                    });
+            if !absent.is_empty() {
                 info!(
                     self.logger,
-                    "Removing stale states metadata from the remote upload directory..."
+                    "Removing stale persisted manifests from the remote upload directory..."
                 );
-                ssh_helper.ssh(format!(
-                    "rm -f {}",
-                    upload_dir.join(STATES_METADATA).display()
-                ))?;
+                let paths: Vec<_> = absent
+                    .iter()
+                    .map(|path| upload_dir.join(path).display().to_string())
+                    .collect();
+                ssh_helper.ssh(format!("rm -f {}", paths.join(" ")))?;
             }
 
             info!(self.logger, "Uploading state...");
-            let includes: Vec<_> =
-                Recovery::get_state_includes_with_given_checkpoint(max_checkpoint)
-                    .into_iter()
-                    .filter(|path| has_states_metadata || path != Path::new(STATES_METADATA))
-                    .collect();
             ssh_helper.rsync_includes(
                 &includes,
                 &self.data_src,
@@ -1290,23 +1324,44 @@ mod tests {
 
     use super::*;
 
-    fn make_certification(height: u64, hash: Vec<u8>) -> CertificationMessage {
+    #[test]
+    fn remove_persisted_manifests_removes_both_kinds() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("data");
+        let ic_state = data_dir.join(IC_STATE);
+        std::fs::create_dir_all(ic_state.join(MANIFESTS_DIR)).unwrap();
+        std::fs::write(ic_state.join(STATES_METADATA), b"").unwrap();
+        std::fs::write(
+            ic_state.join(MANIFESTS_DIR).join("0000000000000064.pbuf"),
+            b"",
+        )
+        .unwrap();
+
+        remove_persisted_manifests(&data_dir).unwrap();
+
+        assert!(!ic_state.join(STATES_METADATA).exists());
+        assert!(!ic_state.join(MANIFESTS_DIR).exists());
+        // Nothing left to remove.
+        remove_persisted_manifests(&data_dir).unwrap();
+    }
+
+    fn make_certification(height: u64, hash: u8) -> CertificationMessage {
         CertificationMessage::Certification(Certification {
             height: Height::from(height),
             height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
-                content: CertificationContent::new(CryptoHash(hash).into()),
+                content: CertificationContent::new(CryptoHash::from([hash; 32]).into()),
                 signature: ThresholdSignature::fake(),
             },
         })
     }
 
-    fn make_share(height: u64, hash: Vec<u8>, node_id: u64) -> CertificationMessage {
+    fn make_share(height: u64, hash: u8, node_id: u64) -> CertificationMessage {
         CertificationMessage::CertificationShare(CertificationShare {
             height: Height::from(height),
             height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
-                content: CertificationContent::new(CryptoHash(hash).into()),
+                content: CertificationContent::new(CryptoHash::from([hash; 32]).into()),
                 signature: ThresholdSignatureShare::fake(node_test_id(node_id)),
             },
         })
@@ -1356,7 +1411,7 @@ mod tests {
         let logger = crate::util::make_logger();
         let (tmp, pool1, _pool2) = setup_merge_certs(&logger);
         let work_dir = tmp.path().to_path_buf();
-        pool1.validated.insert(make_certification(1, vec![1, 2, 3]));
+        pool1.validated.insert(make_certification(1, 1));
 
         MergeCertificationPoolsStep {
             logger: logger.clone(),
@@ -1389,26 +1444,26 @@ mod tests {
 
         // Add two different certifications for height 1 to both pools,
         // only one of them should be kept after the merge.
-        let cert1 = make_certification(1, vec![1, 2, 3]);
-        let cert1_2 = make_certification(1, vec![4, 5, 6]);
+        let cert1 = make_certification(1, 1);
+        let cert1_2 = make_certification(1, 2);
         pool1.validated.insert(cert1);
         pool2.validated.insert(cert1_2);
 
         // Add the same certification for height 2 to both pools,
         // it should only exists in the merged pool once.
-        let cert2 = make_certification(2, vec![1, 2, 3]);
+        let cert2 = make_certification(2, 1);
         pool1.validated.insert(cert2.clone());
         pool2.validated.insert(cert2);
 
         // Add two more certifications for heights 3 and 4, one to each pool.
-        let cert3 = make_certification(3, vec![1, 2, 3]);
-        let cert4 = make_certification(4, vec![1, 2, 3]);
+        let cert3 = make_certification(3, 1);
+        let cert4 = make_certification(4, 1);
         pool1.validated.insert(cert4);
         pool2.validated.insert(cert3);
 
         // Add a share at height 3 to one pool. It should not be added to the
         // merged pool as it is lower than the highest full certification (4).
-        let share3 = make_share(3, vec![1], 1);
+        let share3 = make_share(3, 8, 1);
         pool1.validated.insert(share3);
 
         step.exec().expect("Failed to execute step.");
@@ -1448,16 +1503,16 @@ mod tests {
         };
 
         // Add a full certification at height 4.
-        let cert4 = make_certification(4, vec![1, 2, 3]);
+        let cert4 = make_certification(4, 1);
 
         // Shares below or equal to the highest full share should be ignored.
-        let share3 = make_share(3, vec![3], 1);
-        let share4 = make_share(4, vec![4], 2);
+        let share3 = make_share(3, 3, 1);
+        let share4 = make_share(4, 4, 2);
 
         // These shares should be included in the new pool.
-        let share5 = make_share(5, vec![5], 1);
-        let share6 = make_share(6, vec![6], 1);
-        let share6_2 = make_share(6, vec![6, 2], 2);
+        let share5 = make_share(5, 5, 1);
+        let share6 = make_share(6, 6, 1);
+        let share6_2 = make_share(6, 7, 2);
 
         pool1.validated.insert(cert4);
         pool1.validated.insert(share3);

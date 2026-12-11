@@ -1,14 +1,15 @@
 use duration_string::DurationString;
 use regex;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{
+    CertificateDer, PrivateKeyDer,
+    pem::{self, PemObject},
+};
 use serde;
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::de::Error;
-use serde_yaml::{self};
 use std::collections::HashMap;
 use std::fmt;
-use std::io::Cursor;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -77,11 +78,16 @@ impl TryFrom<&ListenOn> for Protocol {
                     return Err(Self::Error::KeyFileReadError(err));
                 }
 
-                let mut certs_cursor: Cursor<Vec<u8>> = Cursor::new(certdata.unwrap());
                 let certs_parsed: Vec<CertificateDer<'static>> =
-                    match rustls_pemfile::certs(&mut certs_cursor).collect::<Result<Vec<_>, _>>() {
+                    match CertificateDer::pem_slice_iter(&certdata.unwrap())
+                        .collect::<Result<Vec<_>, _>>()
+                    {
                         Ok(certs) => certs,
-                        Err(err) => return Err(Self::Error::CertificateFileReadError(err)),
+                        Err(err) => {
+                            return Err(Self::Error::CertificateFileReadError(
+                                std::io::Error::new(std::io::ErrorKind::InvalidData, err),
+                            ));
+                        }
                     };
                 if certs_parsed.is_empty() {
                     return Err(Self::Error::CertificateFileReadError(
@@ -92,10 +98,9 @@ impl TryFrom<&ListenOn> for Protocol {
                     ));
                 }
 
-                let mut key_cursor = Cursor::new(keydata.unwrap());
-                let key = match rustls_pemfile::private_key(&mut key_cursor) {
-                    Ok(Some(key)) => key,
-                    Ok(None) => {
+                let key = match PrivateKeyDer::from_pem_slice(&keydata.unwrap()) {
+                    Ok(key) => key,
+                    Err(pem::Error::NoItemsFound) => {
                         return Err(Self::Error::KeyFileReadError(std::io::Error::other(
                             format!(
                                 "{} contains no private key",
@@ -103,7 +108,12 @@ impl TryFrom<&ListenOn> for Protocol {
                             ),
                         )));
                     }
-                    Err(err) => return Err(Self::Error::KeyFileReadError(err)),
+                    Err(err) => {
+                        return Err(Self::Error::KeyFileReadError(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            err,
+                        )));
+                    }
                 };
 
                 Ok(Self::Https {
@@ -122,6 +132,10 @@ impl TryFrom<&ListenOn> for Protocol {
 #[serde(rename_all = "snake_case")]
 /// All possible actions to apply to metrics as part of a client request.
 /// Actions in a list of actions are processed from first to last.
+///
+/// In YAML, an action without parameters is written as its name (`keep`), and
+/// an action with parameters as a single-key mapping from its name to its
+/// parameters (`reduce_time_resolution: {resolution: 30s}`).
 pub enum LabelFilterAction {
     /// Keep the metric.
     Keep,
@@ -174,11 +188,6 @@ pub struct LabelFilter {
     pub separator: String,
     #[serde(deserialize_with = "anchored_regex")]
     pub regex: regex::Regex,
-    // serde_yaml 0.9 represents externally tagged enums with YAML tags
-    // (`!reduce_time_resolution`), but metrics-proxy configs use the singleton
-    // map form (`reduce_time_resolution: { ... }`). `singleton_map_recursive`
-    // preserves that historical format.
-    #[serde(with = "serde_yaml::with::singleton_map_recursive")]
     pub actions: Vec<LabelFilterAction>,
 }
 
@@ -454,7 +463,7 @@ pub struct Config {
 #[derive(Debug)]
 pub enum LoadError {
     ReadError(std::io::Error),
-    ParseError(serde_yaml::Error),
+    ParseError(serde_saphyr::Error),
     ConflictingConfig(String),
     InvalidActionRegex(String),
 }
@@ -478,8 +487,8 @@ impl From<std::io::Error> for LoadError {
     }
 }
 
-impl From<serde_yaml::Error> for LoadError {
-    fn from(err: serde_yaml::Error) -> Self {
+impl From<serde_saphyr::Error> for LoadError {
+    fn from(err: serde_saphyr::Error) -> Self {
         LoadError::ParseError(err)
     }
 }
@@ -493,7 +502,16 @@ impl TryFrom<PathBuf> for Config {
             protocol: Protocol,
         }
         let f = std::fs::File::open(path.clone())?;
-        let maybecfg: Result<Config, serde_yaml::Error> = serde_yaml::from_reader(f);
+        let maybecfg: Result<Config, serde_saphyr::Error> = serde_saphyr::from_reader_with_options(
+            f,
+            serde_saphyr::options! {
+                // Single-line error messages, without an excerpt of the file.
+                with_snippet: false,
+                // Pass repeated keys on to the configuration, which rejects repeated fields and
+                // ignores unknown keys in `connect_to`.
+                duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
+            },
+        );
         if let Err(error) = maybecfg {
             return Err(Self::Error::ParseError(error));
         }
@@ -650,7 +668,7 @@ mod tests {
     use super::*;
 
     fn parse(yaml: &str) -> Config {
-        serde_yaml::from_str(yaml).expect("configuration should parse")
+        serde_saphyr::from_str(yaml).expect("configuration should parse")
     }
 
     #[test]
@@ -718,7 +736,7 @@ proxies:
 
     #[test]
     fn durations_without_a_unit_are_rejected() {
-        let result: Result<Config, _> = serde_yaml::from_str(
+        let result: Result<Config, _> = serde_saphyr::from_str(
             r#"
 proxies:
   - listen_on:
@@ -730,5 +748,238 @@ proxies:
 "#,
         );
         assert!(result.is_err());
+    }
+
+    // A self-signed certificate for `localhost` and its private key, made with
+    // `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes
+    // -days 36500 -subj /CN=localhost`.
+    const CERTIFICATE_PEM: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBfjCCASWgAwIBAgIUMb+4rcoLpm+4GQJqkq99fZuENeEwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTEyMjE1MTcwNVoYDzIxMjYxMDI5
+MTUxNzA1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAT1aUtalAj8f2UG66U55UvMVvoog4/GQla/eG0USuRQ7qrVA1w8uX4u
+SYXRVgLPPggRwWwDDUCaTqXIkfyd8hxKo1MwUTAdBgNVHQ4EFgQUKOA8yYEBgpGj
+dUooCSQT6CuEeukwHwYDVR0jBBgwFoAUKOA8yYEBgpGjdUooCSQT6CuEeukwDwYD
+VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBFiwkVMiQ4KpAgoE42E7Yu
+XM1VDJL26Ep+/HjSTy0xewIgXzeRNscopktpI3JilgtOTVP/k2WPXRuEj8jByyLY
+QZA=
+-----END CERTIFICATE-----
+";
+    const KEY_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg9DNULJaY6JTqE4Qq
+xJGCXGyzX2nbD5T2mYZCPQd1fqehRANCAAT1aUtalAj8f2UG66U55UvMVvoog4/G
+Qla/eG0USuRQ7qrVA1w8uX4uSYXRVgLPPggRwWwDDUCaTqXIkfyd8hxK
+-----END PRIVATE KEY-----
+";
+
+    /// Parses a configuration whose only proxy listens on HTTPS, with
+    /// `certificate` and `key` as the contents of its certificate and key
+    /// files.
+    fn parse_https(certificate: &str, key: &str) -> Result<Config, serde_saphyr::Error> {
+        let dir = tempfile::tempdir().unwrap();
+        let certificate_file = dir.path().join("cert.pem");
+        let key_file = dir.path().join("key.pem");
+        std::fs::write(&certificate_file, certificate).unwrap();
+        std::fs::write(&key_file, key).unwrap();
+        serde_saphyr::from_str(&format!(
+            r#"
+proxies:
+  - listen_on:
+      url: https://127.0.0.1:18443/metrics
+      certificate_file: {certificate_file:?}
+      key_file: {key_file:?}
+    connect_to:
+      url: http://localhost:9100/metrics
+    label_filters: []
+"#
+        ))
+    }
+
+    #[test]
+    fn https_listener_loads_its_certificate_and_key() {
+        let cfg = parse_https(CERTIFICATE_PEM, KEY_PEM).expect("configuration should parse");
+        match &cfg.proxies[0].listen_on.protocol {
+            Protocol::Https { certificate, key } => {
+                assert_eq!(certificate.len(), 1);
+                assert!(matches!(key, PrivateKeyDer::Pkcs8(_)));
+            }
+            Protocol::Http => panic!("expected an HTTPS listener"),
+        }
+    }
+
+    #[test]
+    fn https_listener_rejects_a_key_file_without_a_private_key() {
+        let err = parse_https(CERTIFICATE_PEM, "").unwrap_err().to_string();
+        assert!(err.contains("could not read key file: "), "{err}");
+        assert!(err.contains("contains no private key"), "{err}");
+    }
+
+    #[test]
+    fn https_listener_rejects_a_certificate_without_an_end_line() {
+        let certificate = CERTIFICATE_PEM.replace("-----END CERTIFICATE-----\n", "");
+        let err = parse_https(&certificate, KEY_PEM).unwrap_err().to_string();
+        assert!(
+            err.contains("could not read certificate file: missing section end marker"),
+            "{err}"
+        );
+    }
+
+    /// Describes what the proxy does with a parsed configuration, one line per
+    /// proxy and one per label filter.
+    fn describe(cfg: &Config) -> Vec<String> {
+        let mut lines = vec![];
+        for proxy in &cfg.proxies {
+            lines.push(format!(
+                "{} {} https={} {:?} {:?} -> {} tolerate_bad_tls={} {:?} cache={:?}",
+                proxy.listen_on.sockaddr,
+                proxy.listen_on.handler,
+                matches!(proxy.listen_on.protocol, Protocol::Https { .. }),
+                proxy.listen_on.header_read_timeout,
+                proxy.listen_on.request_response_timeout,
+                proxy.connect_to.url,
+                proxy.connect_to.tolerate_bad_tls,
+                proxy.connect_to.timeout,
+                proxy.cache_duration,
+            ));
+            for filter in &proxy.label_filters {
+                lines.push(format!(
+                    "  {:?} {:?} {} {:?}",
+                    filter.source_labels,
+                    filter.separator,
+                    filter.regex.as_str(),
+                    filter.actions,
+                ));
+            }
+        }
+        if let Some(metrics) = &cfg.metrics {
+            lines.push(format!("metrics {} {}", metrics.sockaddr, metrics.handler));
+        }
+        lines
+    }
+
+    /// Loads a configuration file the way the proxy does.
+    fn load(yaml: &str) -> Result<Config, LoadError> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics-proxy.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        Config::try_from(path)
+    }
+
+    #[test]
+    fn label_filters_are_parsed() {
+        let cfg = load(
+            r#"
+proxies:
+  - listen_on:
+      url: http://[::1]:18080/metrics
+    connect_to:
+      url: https://[::1]:9100/metrics
+      tolerate_bad_tls: true
+    label_filters:
+      - regex: .*
+        actions:
+          - drop
+      # Unit actions are names, actions with parameters are single-key maps.
+      - regex: node_hwmon_temp_celsius
+        actions:
+          - add_absolute_noise:
+              amplitude: 3
+              quantum: 0.25
+          - reduce_time_resolution:
+              resolution: 30s
+      - regex: node_filesystem_device_error;tmpfs
+        source_labels:
+          - __name__
+          - fstype
+        actions:
+          - drop
+      - regex: flow|style
+        separator: "|"
+        actions: [keep, {reduce_time_resolution: {resolution: 1s}}]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            describe(&cfg),
+            vec![
+                "[::1]:18080 /metrics https=false 5s 35s -> https://[::1]:9100/metrics tolerate_bad_tls=true 30s cache=0ns",
+                r#"  ["__name__"] ";" ^.*$ [Drop]"#,
+                r#"  ["__name__"] ";" ^node_hwmon_temp_celsius$ [AddAbsoluteNoise { amplitude: 3.0, quantum: 0.25 }, ReduceTimeResolution { resolution: 30s }]"#,
+                r#"  ["__name__", "fstype"] ";" ^node_filesystem_device_error;tmpfs$ [Drop]"#,
+                r#"  ["__name__"] "|" ^flow|style$ [Keep, ReduceTimeResolution { resolution: 1s }]"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn label_filter_actions_must_name_one_known_action() {
+        for actions in [
+            "[frob]",
+            "[reduce_time_resolution]",
+            "[{reduce_time_resolution: {resolution: 1s}, keep: null}]",
+            "[{add_absolute_noise: {amplitude: 1}}]",
+            "[{keep: {}}]",
+        ] {
+            let result = load(&format!(
+                "
+proxies:
+  - listen_on:
+      url: http://127.0.0.1:18080/metrics
+    connect_to:
+      url: http://localhost:9100/metrics
+    label_filters:
+      - regex: .*
+        actions: {actions}
+"
+            ));
+            assert!(result.is_err(), "{actions}");
+        }
+    }
+
+    #[test]
+    fn repeated_unknown_keys_are_ignored_and_repeated_fields_rejected() {
+        let config = |connect_to_keys: &str| {
+            format!(
+                "
+proxies:
+  - listen_on:
+      url: http://127.0.0.1:18080/metrics
+    connect_to:
+      url: http://localhost:9100/metrics
+{connect_to_keys}    label_filters: []
+"
+            )
+        };
+        let cfg = load(&config("      foo: 5s\n      foo: 6s\n")).unwrap();
+        assert_eq!(
+            describe(&cfg),
+            vec![
+                "127.0.0.1:18080 /metrics https=false 5s 35s -> http://localhost:9100/metrics tolerate_bad_tls=false 30s cache=0ns"
+            ]
+        );
+        let err = load(&config("      timeout: 5s\n      timeout: 6s\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate field `timeout`"), "{err}");
+    }
+
+    #[test]
+    fn example_config_is_parsed() {
+        let cfg = load(include_str!("../example-config.yaml")).unwrap();
+        assert_eq!(
+            describe(&cfg),
+            vec![
+                "0.0.0.0:18080 /proxy https=false 5s 5s -> http://localhost:9100/metrics tolerate_bad_tls=true 30s cache=1s",
+                r#"  ["__name__"] ";" ^.*$ [Drop]"#,
+                r#"  ["__name__"] ";" ^node_cpu_.*$ [ReduceTimeResolution { resolution: 5s }, Keep]"#,
+                r#"  ["__name__"] ";" ^node_hwmon_temp_celsius$ [ReduceTimeResolution { resolution: 5s }, Keep]"#,
+                "0.0.0.0:18080 /proxy2 https=false 5s 35s -> http://localhost:9100/metrics tolerate_bad_tls=false 30s cache=1s",
+                r#"  ["__name__"] ";" ^.*$ [Drop]"#,
+                r#"  ["__name__"] ";" ^node_cpu_.*$ [ReduceTimeResolution { resolution: 5s }, Keep]"#,
+                "metrics 127.0.0.1:18081 /metrics",
+            ]
+        );
     }
 }

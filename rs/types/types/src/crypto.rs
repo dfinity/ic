@@ -5,7 +5,9 @@ pub mod vetkd;
 
 mod hash;
 
+pub use hash::CryptoHash;
 pub use hash::CryptoHashDomain;
+pub use hash::CryptoHashOf;
 pub use hash::CryptoHashable;
 pub use hash::CryptoHashableTestDummy;
 pub use hash::crypto_hash;
@@ -72,19 +74,6 @@ impl<'a> From<&'a Vec<u8>> for HexEncoding<'a> {
         HexEncoding { bytes }
     }
 }
-
-/// A cryptographic hash.
-#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Deserialize, Serialize)]
-pub struct CryptoHash(#[serde(with = "serde_bytes")] pub Vec<u8>);
-
-impl fmt::Debug for CryptoHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "CryptoHash(0x{})", hex::encode(&self.0))
-    }
-}
-
-/// A cryptographic hash for content of type `T`
-pub type CryptoHashOf<T> = Id<T, CryptoHash>;
 
 /// Signed contains the signed content and its signature.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Deserialize, Serialize)]
@@ -166,7 +155,6 @@ impl FromStr for KeyPurpose {
     Serialize,
 )]
 #[cfg_attr(all(test, not(target_arch = "wasm32")), derive(Arbitrary))]
-#[cfg_attr(test, derive(ExhaustiveSet))]
 #[allow(non_camel_case_types)]
 #[strum(serialize_all = "snake_case")]
 pub enum AlgorithmId {
@@ -190,7 +178,8 @@ pub enum AlgorithmId {
     ThresholdEcdsaSecp256r1 = 17,
     ThresholdSchnorrBip340 = 18,
     ThresholdEd25519 = 19,
-    VetKD = 20, // Verifiably Encrypted Threshold Key Derivation
+    VetKD = 20,   // Verifiably Encrypted Threshold Key Derivation
+    MlDsa65 = 21, // ML-DSA-65 (FIPS 204)
 }
 
 impl AlgorithmId {
@@ -269,6 +258,7 @@ impl From<i32> for AlgorithmId {
             18 => AlgorithmId::ThresholdSchnorrBip340,
             19 => AlgorithmId::ThresholdEd25519,
             20 => AlgorithmId::VetKD,
+            21 => AlgorithmId::MlDsa65,
             _ => AlgorithmId::Unspecified,
         }
     }
