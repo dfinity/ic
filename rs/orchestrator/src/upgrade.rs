@@ -1120,7 +1120,7 @@ mod tests {
     use ic_protobuf::log::log_entry::v1::LogEntry;
     use ic_protobuf::registry::subnet::v1::GenesisArgs;
     use ic_protobuf::registry::subnet::v1::{
-        CatchUpPackageContents, InitialNiDkgTranscriptRecord, RecoveryArgs,
+        CatchUpPackageContents, InitialNiDkgTranscriptRecord, RecoveryArgs, SubnetSplittingArgs,
         catch_up_package_contents::CupType,
     };
     use ic_protobuf::registry::unassigned_nodes_config::v1::UnassignedNodesConfigRecord;
@@ -1374,6 +1374,38 @@ mod tests {
         InitialNiDkgTranscriptRecord::from(transcript)
     }
 
+    /// Makes CUP contents of the given type for a subnet with the given membership.
+    fn make_cup_contents(
+        membership: &[NodeId],
+        transcripts_registry_version: RegistryVersion,
+        cup_type: CupType,
+    ) -> CatchUpPackageContents {
+        let rng = &mut reproducible_rng();
+        let mut target_id_bytes = [0_u8; 32];
+        rng.fill_bytes(&mut target_id_bytes);
+        let target_id = NiDkgTargetId::new(target_id_bytes);
+
+        let high_initial_transcript = initial_ni_dkg_transcript_for_tests(
+            target_id,
+            membership,
+            transcripts_registry_version,
+            NiDkgTag::HighThreshold,
+        );
+        let low_initial_transcript = initial_ni_dkg_transcript_for_tests(
+            target_id,
+            membership,
+            transcripts_registry_version,
+            NiDkgTag::LowThreshold,
+        );
+
+        CatchUpPackageContents {
+            initial_ni_dkg_transcript_high_threshold: Some(high_initial_transcript),
+            initial_ni_dkg_transcript_low_threshold: Some(low_initial_transcript),
+            cup_type: Some(cup_type),
+            ..Default::default()
+        }
+    }
+
     fn add_registry_cup_to_provider(
         data_provider: &ProtoRegistryDataProvider,
         registry_version: RegistryVersion,
@@ -1382,38 +1414,17 @@ mod tests {
     ) {
         let membership_vec = membership.into_iter().collect::<Vec<_>>();
 
-        let rng = &mut reproducible_rng();
-        let mut target_id_bytes = [0_u8; 32];
-        rng.fill_bytes(&mut target_id_bytes);
-        let target_id = NiDkgTargetId::new(target_id_bytes);
-
-        let high_initial_transcript = initial_ni_dkg_transcript_for_tests(
-            target_id,
-            &membership_vec,
-            cup_scenario.registry_version,
-            NiDkgTag::HighThreshold,
-        );
-        let low_initial_transcript = initial_ni_dkg_transcript_for_tests(
-            target_id,
-            &membership_vec,
-            cup_scenario.registry_version,
-            NiDkgTag::LowThreshold,
-        );
-
-        let cup_contents = CatchUpPackageContents {
-            initial_ni_dkg_transcript_high_threshold: Some(high_initial_transcript),
-            initial_ni_dkg_transcript_low_threshold: Some(low_initial_transcript),
-            cup_type: if cup_scenario.height == Height::from(0) {
-                Some(CupType::Genesis(GenesisArgs {}))
-            } else {
-                Some(CupType::Recovery(RecoveryArgs {
-                    height: cup_scenario.height.get(),
-                    time: 123,
-                    state_hash: CryptoHash::for_test().into_vec(),
-                }))
-            },
-            ..Default::default()
+        let cup_type = if cup_scenario.height == Height::from(0) {
+            CupType::Genesis(GenesisArgs {})
+        } else {
+            CupType::Recovery(RecoveryArgs {
+                height: cup_scenario.height.get(),
+                time: 123,
+                state_hash: CryptoHash::for_test().into_vec(),
+            })
         };
+        let cup_contents =
+            make_cup_contents(&membership_vec, cup_scenario.registry_version, cup_type);
 
         data_provider
             .add(
@@ -1474,6 +1485,20 @@ mod tests {
         test_scenario: UpgradeTestScenario,
         data_provider: Arc<dyn RegistryDataProvider>,
     ) -> Upgrade {
+        let registry_client = Arc::new(FakeRegistryClient::new(data_provider));
+        create_upgrade_with_registry_client_for_test(dir, logger, test_scenario, registry_client)
+            .await
+    }
+
+    /// Like [`create_upgrade_for_test`], but with the given registry client, which the test can
+    /// later update (with [`FakeRegistryClient::update_to_latest_version`]) to let the running
+    /// upgrade loop observe new registry versions, like the registry replicator does in production.
+    async fn create_upgrade_with_registry_client_for_test(
+        dir: &Path,
+        logger: ReplicaLogger,
+        test_scenario: UpgradeTestScenario,
+        registry_client: Arc<FakeRegistryClient>,
+    ) -> Upgrade {
         let UpgradeTestScenario {
             node_id,
             subnet_type,
@@ -1483,7 +1508,6 @@ mod tests {
         } = test_scenario.clone();
         let platform_version = test_scenario.platform_version();
 
-        let registry_client = Arc::new(FakeRegistryClient::new(data_provider));
         registry_client.update_to_latest_version();
         let registry = Arc::new(RegistryHelper::new(
             node_id,
@@ -2888,6 +2912,13 @@ mod tests {
         .unwrap()
     }
 
+    /// The warning logged when the CUP served at `server_addr` (e.g. by [`start_cup_server`]) fails
+    /// verification. Counting it per server tells which peers were selected, as long as their CUPs
+    /// fail verification.
+    fn peer_cup_rejection_at(server_addr: SocketAddr) -> String {
+        format!("Failed to verify CUP from peer at url https://{server_addr}/")
+    }
+
     /// Asserts on the drained `logs` that the replica was restarted exactly `expected_restarts`
     /// times due to the changed subnet ID after a split.
     fn assert_n_post_split_restarts(
@@ -3351,21 +3382,24 @@ mod tests {
             OrchestratorControlFlow::Assigned(SOURCE_SUBNET_ID)
         };
 
-        let mut total_iterations = 0;
+        let mut checks_with_pre_split_local_cup = 0;
         // The second upgrade loop simulates an orchestrator restart over the same directories.
+        let mut last_upgrade_loop = None;
+        let mut last_registry_client = None;
         for iterations in [3, 2] {
-            let mut upgrade_loop = create_upgrade_for_test(
+            let registry_client = Arc::new(FakeRegistryClient::new(data_provider.clone()));
+            let mut upgrade_loop = create_upgrade_with_registry_client_for_test(
                 tmp_path,
                 ReplicaLogger::from(&logger),
                 test_scenario.clone(),
-                data_provider.clone(),
+                Arc::clone(&registry_client),
             )
             .await
             .with_subnet_aware_cup_verifier();
             assert!(upgrade_loop.is_replica_running());
 
             for _ in 0..iterations {
-                total_iterations += 1;
+                checks_with_pre_split_local_cup += 1;
                 assert_eq!(upgrade_loop.check().await.unwrap(), held_flow);
                 assert_eq!(
                     upgrade_loop.subnet_assignment(),
@@ -3374,7 +3408,13 @@ mod tests {
                 assert_eq!(local_cup().height(), local_cup_height);
                 assert!(upgrade_loop.is_replica_running());
             }
+
+            last_upgrade_loop = Some(upgrade_loop);
+            last_registry_client = Some(registry_client);
         }
+
+        let mut upgrade_loop = last_upgrade_loop.expect("the upgrade loop was started above");
+        let registry_client = last_registry_client.expect("the registry client was created above");
 
         // Recovery of the stuck subnet: a recovery CUP contents record overwrites the stuck
         // subnet's record.
@@ -3388,22 +3428,12 @@ mod tests {
             },
             [node_id],
         );
-
-        // Restart the orchestrator once more; this stands in for the registry replicator having
-        // fetched the new registry contents in the meantime.
-        let mut upgrade_loop = create_upgrade_for_test(
-            tmp_path,
-            ReplicaLogger::from(&logger),
-            test_scenario.clone(),
-            data_provider.clone(),
-        )
-        .await
-        .with_subnet_aware_cup_verifier();
-        assert!(upgrade_loop.is_replica_running());
+        // Simulate the registry replicator replicating the registry
+        registry_client.update_to_latest_version();
 
         // The first iteration builds and adopts the (unsigned) registry CUP of our post-split
         // subnet and restarts the replica, like for any recovery.
-        total_iterations += 1;
+        checks_with_pre_split_local_cup += 1;
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(stuck_subnet_id)
@@ -3419,8 +3449,8 @@ mod tests {
         );
         assert!(upgrade_loop.is_replica_running());
 
-        // A further iteration is a no-op: in particular, the replica is not restarted again.
-        total_iterations += 1;
+        // A further iteration is a no-op: in particular, the replica is not restarted again, and
+        // the counter of peer CUP rejections does not increase anymore.
         assert_eq!(
             upgrade_loop.check().await.unwrap(),
             OrchestratorControlFlow::Assigned(stuck_subnet_id)
@@ -3433,7 +3463,7 @@ mod tests {
         // accepts it, as it is a legitimate CUP of its own subnet. Neither ever adopts the healthy
         // half's CUPs, and the replica is restarted exactly once, by the recovery.
         let expected_rejections = if moves_to_destination {
-            total_iterations
+            checks_with_pre_split_local_cup
         } else {
             0
         };
@@ -3441,7 +3471,12 @@ mod tests {
             .has_exactly_n_messages_containing(
                 expected_rejections,
                 &Level::Warning,
-                "Failed to verify CUP from peer",
+                &peer_cup_rejection_at(stuck_server_addr),
+            )
+            .has_exactly_n_messages_containing(
+                0,
+                &Level::Warning,
+                &peer_cup_rejection_at(healthy_server_addr),
             )
             .has_exactly_n_messages_containing(
                 usize::from(moves_to_destination),
@@ -3455,6 +3490,185 @@ mod tests {
             )
             .has_exactly_n_messages_containing(1, &Level::Info, "Found higher unsigned CUP")
             .has_exactly_n_messages_containing(1, &Level::Info, "Stopping replica process")
+            .has_exactly_n_messages_containing(1, &Level::Info, "Starting new replica process");
+    }
+
+    /// Like the destination case of [`test_node_of_stuck_subnet_holds_position_until_recovery`],
+    /// but for a node with no local CUP, e.g. because it never came online before the split.
+    ///
+    /// Such a node has no local CUP, no CUP from peers (because the destination nodes are stuck and
+    /// still serve a *pre-split* CUP which does not verify under the destination subnet's key), and
+    /// no registry CUP (because the destination subnet's `CupType::SubnetSplitting` record does not
+    /// yield a registry CUP).
+    /// It is thus stuck and cannot start the replica to help their peers build the post-split CUP.
+    /// The only solution is a recovery. This test verifies that the orchestrator adopts it.
+    #[tokio::test]
+    async fn test_node_without_local_cup_joins_stuck_destination_after_recovery() {
+        let node_id = NODE_1;
+        let other_node_id = NODE_2;
+        let current_replica_version = ReplicaVersion::try_from("replica_version_0.1").unwrap();
+        let recovery_cup_height = Height::from(400);
+        let recovery_registry_version = SPLIT_REGISTRY_VERSION + RegistryVersion::from(4);
+
+        // The destination subnet's peers are stuck and serve the source chain's latest pre-split
+        // CUP. As we are the only member of the destination subnet in this setup, our own node
+        // record stands for them.
+        let (stuck_server_addr, _stuck_served_cup) = start_cup_server(pb::CatchUpPackage::from(
+            make_pre_split_source_cup(vec![node_id, other_node_id], Height::from(100)),
+        ))
+        .await;
+        // The healthy source subnet's peers serve its post-split-era chain.
+        let (healthy_server_addr, _healthy_served_cup) =
+            start_cup_server(pb::CatchUpPackage::from(make_splitting_cup_for_test(
+                vec![other_node_id],
+                Height::from(300),
+                SPLIT_REGISTRY_VERSION,
+                SubnetSplittingStatus::NotScheduled,
+                /*signer_subnet_id=*/ SOURCE_SUBNET_ID,
+            )))
+            .await;
+
+        let test_scenario = UpgradeTestScenario {
+            node_id,
+            subnet_type: SubnetType::Application,
+            current_replica_version: current_replica_version.clone(),
+            guestos_version: None,
+            has_local_cup: None,
+            has_registry_cup: None,
+            initial_subnet_assignment: SubnetAssignment::Unknown,
+            is_leaving: None,
+            upgrade_to: None,
+        };
+        let data_provider = setup_registry_for_split(
+            (node_id, stuck_server_addr),
+            (other_node_id, healthy_server_addr),
+            &current_replica_version,
+            &current_replica_version,
+            /*new_subnet_id=*/ DESTINATION_SUBNET_ID,
+        );
+        // Like the registry canister, also mark the destination subnet's own CUP contents record
+        // with `CupType::SubnetSplitting`, from which no registry CUP can be built.
+        data_provider
+            .add(
+                &make_catch_up_package_contents_key(DESTINATION_SUBNET_ID),
+                SPLIT_REGISTRY_VERSION,
+                Some(make_cup_contents(
+                    &[node_id],
+                    SPLIT_REGISTRY_VERSION - RegistryVersion::from(1),
+                    CupType::SubnetSplitting(SubnetSplittingArgs {
+                        destination_subnet_id: Some(ic_types::subnet_id_into_protobuf(
+                            DESTINATION_SUBNET_ID,
+                        )),
+                    }),
+                )),
+            )
+            .unwrap();
+
+        let tmp_dir = tempdir().unwrap();
+        let tmp_path = tmp_dir.path();
+        let local_cup_path = tmp_path.join("cups").join("cup.types.v1.CatchUpPackage.pb");
+        let logger = InMemoryReplicaLogger::new();
+
+        let mut checks_without_local_cup = 0;
+        // The second upgrade loop simulates an orchestrator restart over the same directories.
+        let mut last_upgrade_loop = None;
+        let mut last_registry_client = None;
+        for iterations in [3, 2] {
+            let registry_client = Arc::new(FakeRegistryClient::new(data_provider.clone()));
+            let mut upgrade_loop = create_upgrade_with_registry_client_for_test(
+                tmp_path,
+                ReplicaLogger::from(&logger),
+                test_scenario.clone(),
+                Arc::clone(&registry_client),
+            )
+            .await
+            .with_subnet_aware_cup_verifier();
+            assert!(!upgrade_loop.is_replica_running());
+
+            for _ in 0..iterations {
+                checks_without_local_cup += 1;
+                assert_matches!(
+                    upgrade_loop.check().await,
+                    Err(OrchestratorError::MakeRegistryCupError(subnet_id, _))
+                        if subnet_id == DESTINATION_SUBNET_ID
+                );
+                assert_eq!(
+                    upgrade_loop.subnet_assignment(),
+                    SubnetAssignment::Assigned(DESTINATION_SUBNET_ID)
+                );
+                assert!(!local_cup_path.exists());
+                assert!(!upgrade_loop.is_replica_running());
+            }
+
+            last_upgrade_loop = Some(upgrade_loop);
+            last_registry_client = Some(registry_client);
+        }
+
+        let mut upgrade_loop = last_upgrade_loop.expect("the upgrade loop was started above");
+        let registry_client = last_registry_client.expect("the registry client was created above");
+
+        // Recovery of the stuck destination subnet: a recovery CUP contents record overwrites
+        // its subnet splitting record.
+        add_registry_cup_to_provider(
+            &data_provider,
+            recovery_registry_version,
+            &CUPScenario {
+                height: recovery_cup_height,
+                subnet_id: DESTINATION_SUBNET_ID,
+                registry_version: recovery_registry_version,
+            },
+            [node_id],
+        );
+        // Simulate the registry replicator replicating the registry
+        registry_client.update_to_latest_version();
+
+        // The first iteration builds and adopts the (unsigned) registry CUP of the destination
+        // subnet and starts the replica.
+        checks_without_local_cup += 1;
+        assert_eq!(
+            upgrade_loop.check().await.unwrap(),
+            OrchestratorControlFlow::Assigned(DESTINATION_SUBNET_ID)
+        );
+        assert_eq!(
+            upgrade_loop.subnet_assignment(),
+            SubnetAssignment::Assigned(DESTINATION_SUBNET_ID)
+        );
+        let local_cup = read_local_cup(tmp_path);
+        assert_eq!(local_cup.height(), recovery_cup_height);
+        assert_eq!(
+            local_cup.subnet_splitting_status(),
+            SubnetSplittingStatus::NotScheduled
+        );
+        assert!(upgrade_loop.is_replica_running());
+
+        // A further iteration is a no-op: in particular, the replica is not restarted, and the
+        // counter of peer CUP rejections does not increase anymore.
+        assert_eq!(
+            upgrade_loop.check().await.unwrap(),
+            OrchestratorControlFlow::Assigned(DESTINATION_SUBNET_ID)
+        );
+        assert_eq!(read_local_cup(tmp_path).height(), recovery_cup_height);
+        assert!(upgrade_loop.is_replica_running());
+
+        // On every iteration, the stuck peer's pre-split CUP is fetched and rejected, as it does
+        // not verify under the destination subnet's key. The healthy source subnet's peers are
+        // never selected. The replica is started exactly once, by the recovery, and never
+        // restarted.
+        LogEntriesAssert::assert_that(logger.drain_logs())
+            .has_exactly_n_messages_containing(
+                checks_without_local_cup,
+                &Level::Warning,
+                &peer_cup_rejection_at(stuck_server_addr),
+            )
+            .has_exactly_n_messages_containing(
+                0,
+                &Level::Warning,
+                &peer_cup_rejection_at(healthy_server_addr),
+            )
+            .has_exactly_n_messages_containing(0, &Level::Info, "is for a different subnet")
+            .has_exactly_n_messages_containing(0, &Level::Info, "Subnet ID changed from")
+            .has_exactly_n_messages_containing(0, &Level::Info, "Found higher unsigned CUP")
+            .has_exactly_n_messages_containing(0, &Level::Info, "Stopping replica process")
             .has_exactly_n_messages_containing(1, &Level::Info, "Starting new replica process");
     }
 
