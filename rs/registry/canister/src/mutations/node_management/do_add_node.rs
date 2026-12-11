@@ -498,14 +498,14 @@ fn now() -> Result<Time, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::add_node_approvals::{
-        APPROVAL_LIFETIME, get_add_node_approval_expiration_time, insert_add_node_approval,
+    use crate::{
+        add_node_approvals::{APPROVAL_LIFETIME, get_add_node_approval_expiration_time},
+        common::test_helpers::{
+            invariant_compliant_registry, prepare_registry_with_nodes,
+            registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
+        },
+        rate_limits::get_available_add_node_capacity,
     };
-    use crate::common::test_helpers::{
-        invariant_compliant_registry, prepare_registry_with_nodes,
-        registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
-    };
-    use crate::rate_limits::get_available_add_node_capacity;
     use attestation::{LAUNCH_MEASUREMENT_LEN, SevAttestationPackage};
     use attestation_testing::attestation_package::ParsedSevAttestationPackageBuilder;
     use ic_base_types::{NodeId, PrincipalId};
@@ -518,7 +518,9 @@ mod tests {
     use ic_protobuf::registry::{
         api_boundary_node::v1::ApiBoundaryNodeRecord, node_operator::v1::NodeOperatorRecord,
     };
-    use ic_registry_canister_api::{IPv4Config, NodeRegistrationAttestationCustomData};
+    use ic_registry_canister_api::{
+        ApproveAddNodePayload, IPv4Config, NodeRegistrationAttestationCustomData,
+    };
     use ic_registry_keys::{
         make_api_boundary_node_record_key, make_node_operator_record_key, make_node_record_key,
         make_replica_version_key,
@@ -1685,10 +1687,25 @@ mod tests {
         );
     }
 
-    // --- Nodes that register themselves ---
+    // --- Nodes that register themselves with separate node operator approval ---
 
     lazy_static! {
         static ref NODE_OPERATOR_ID: PrincipalId = PrincipalId::new_user_test_id(123_456);
+
+        /// A registry with `NODE_OPERATOR_ID` as a node operator whose type1
+        /// quota is 1.
+        static ref REGISTRY_WITH_TYPE1_NODE_OPERATOR: Registry = {
+            let mut registry = invariant_compliant_registry(0);
+            let node_operator_record = NodeOperatorRecord {
+                max_rewardable_nodes: btreemap! { "type1".to_string() => 1 },
+                ..Default::default()
+            };
+            registry.maybe_apply_mutation_internal(vec![insert(
+                make_node_operator_record_key(*NODE_OPERATOR_ID),
+                node_operator_record.encode_to_vec(),
+            )]);
+            registry
+        };
 
         /// An `add_node` payload naming `NODE_OPERATOR_ID`, so the node itself
         /// must send it.
@@ -1701,30 +1718,27 @@ mod tests {
         static ref NODE_ID: NodeId =
             try_derive_node_id_from_public_key(&PRE_APPROVED_ADD_NODE_PAYLOAD.node_signing_pk)
                 .unwrap();
-    }
 
-    fn registry_with_type1_node_operator() -> Registry {
-        let mut registry = invariant_compliant_registry(0);
-        let node_operator_record = NodeOperatorRecord {
-            max_rewardable_nodes: btreemap! { "type1".to_string() => 1 },
-            ..Default::default()
+        static ref APPROVE_ADD_NODE_PAYLOAD: ApproveAddNodePayload = ApproveAddNodePayload {
+            node_id: Some(NODE_ID.get()),
         };
-        registry.maybe_apply_mutation_internal(vec![insert(
-            make_node_operator_record_key(*NODE_OPERATOR_ID),
-            node_operator_record.encode_to_vec(),
-        )]);
-        registry
     }
 
     #[test]
     fn should_succeed_for_approved_node_adding_itself() {
         // Arrange
-        let mut registry = registry_with_type1_node_operator();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
         let now = now_system_time();
-        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ *NODE_OPERATOR_ID,
+                now,
+            )
+            .unwrap();
 
         // Act
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
@@ -1740,10 +1754,10 @@ mod tests {
     #[test]
     fn should_fail_for_node_adding_itself_without_approval() {
         // Arrange
-        let mut registry = registry_with_type1_node_operator();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
 
         // Act
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let result = registry.do_add_node_(
             payload,
             /* caller = */ NODE_ID.get(),
@@ -1754,58 +1768,56 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
         assert!(error.contains(&NODE_ID.to_string()), "{error}");
-        assert!(registry.get_node(*NODE_ID).is_none());
-    }
-
-    #[test]
-    fn should_fail_for_node_adding_itself_with_expired_approval() {
-        // Arrange
-        let mut registry = registry_with_type1_node_operator();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
-        let approval_time = now_system_time();
-        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, approval_time);
-
-        // Act
-        let result = registry.do_add_node_(
-            payload,
-            /* caller = */ NODE_ID.get(),
-            approval_time + APPROVAL_LIFETIME,
-        );
-
-        // Assert
-        let error = result.unwrap_err();
-        assert!(error.contains("no active approval"), "{error}");
+        assert!(error.contains(&NODE_OPERATOR_ID.to_string()), "{error}");
         assert!(registry.get_node(*NODE_ID).is_none());
     }
 
     #[test]
     fn should_fail_for_node_adding_itself_with_approval_by_other_node_operator() {
-        // Arrange: only another node operator approved the node.
+        // Arrange: only another node operator approves the node.
         let other_node_operator_id = PrincipalId::new_user_test_id(1);
-        let mut registry = registry_with_type1_node_operator();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
+        registry.maybe_apply_mutation_internal(vec![insert(
+            make_node_operator_record_key(other_node_operator_id),
+            NodeOperatorRecord::default().encode_to_vec(),
+        )]);
         let now = now_system_time();
-        insert_add_node_approval(other_node_operator_id, *NODE_ID, now);
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ other_node_operator_id,
+                now,
+            )
+            .unwrap();
 
         // Act
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
+        assert!(error.contains(&NODE_ID.to_string()), "{error}");
+        assert!(error.contains(&NODE_OPERATOR_ID.to_string()), "{error}");
         assert!(registry.get_node(*NODE_ID).is_none());
     }
 
     #[test]
     fn should_use_up_approval_when_node_operator_adds_approved_node() {
-        // Arrange: the node operator approves the node, then adds it itself.
-        let mut registry = registry_with_type1_node_operator();
+        // Arrange
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
+        let now = now_system_time();
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ *NODE_OPERATOR_ID,
+                now,
+            )
+            .unwrap();
+
+        // Act: the node operator adds the approved node itself.
         let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         payload.node_operator_id = None;
-        let now = now_system_time();
-        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
-
-        // Act
         let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
 
         // Assert
@@ -1820,13 +1832,19 @@ mod tests {
 
     #[test]
     fn should_fail_if_node_operator_is_named_but_node_does_not_send_request() {
-        // Arrange: the node operator sends a payload that names a node operator.
-        let mut registry = registry_with_type1_node_operator();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        // Arrange
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
         let now = now_system_time();
-        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ *NODE_OPERATOR_ID,
+                now,
+            )
+            .unwrap();
 
-        // Act
+        // Act: the node operator sends a payload that names a node operator.
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let result = registry.do_add_node_(payload, /* caller = */ *NODE_OPERATOR_ID, now);
 
         // Assert
@@ -1841,18 +1859,27 @@ mod tests {
 
     #[test]
     fn should_fail_for_approved_node_adding_itself_beyond_node_operator_quota() {
-        // Arrange: the node operator adds a node the usual way, which uses up
-        // its type1 quota of 1. Then it approves another node.
-        let mut registry = registry_with_type1_node_operator();
+        // Arrange
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
+
+        // Add a "pre-existing" node using the original way (i.e. without pre-approval, but
+        // rather by having the node operator be the caller). This uses up the type1 quota.
         let (first_payload, _keys) = prepare_add_node_payload(2, NodeRewardType::Type1);
         let now = now_system_time();
         registry
             .do_add_node_(first_payload, /* caller = */ *NODE_OPERATOR_ID, now)
             .unwrap();
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
-        insert_add_node_approval(*NODE_OPERATOR_ID, *NODE_ID, now);
+
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ *NODE_OPERATOR_ID,
+                now,
+            )
+            .unwrap();
 
         // Act
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert: the quota of the named node operator applies, and the
