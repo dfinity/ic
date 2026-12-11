@@ -110,7 +110,10 @@ pub enum StepType {
     MergeStates,
     /// Load the merged state from its checkpoint, without modifying it, and
     /// check that the invariants of the replicated state hold for it and that
-    /// it does not exceed any capacity of the destination subnet.
+    /// it does not exceed any capacity of the destination subnet. Also check
+    /// that the adjustments made in the first round after the merge raise no
+    /// critical error and leave an ingress history with an entry for every
+    /// message in the ingress history of either subnet's halted state.
     CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.

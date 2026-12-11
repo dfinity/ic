@@ -1,5 +1,7 @@
 //! Checks the invariants of the replicated state in a checkpoint, and that the
-//! state fits within the capacities of the subnet that is to run it.
+//! state fits within the capacities of the subnet that is to run it. For a state
+//! resulting from a subnet merge, also checks that the adjustments the replica
+//! makes to it in the first round after the merge succeed.
 
 use ic_config::embedders::Config as HypervisorConfig;
 use ic_config::execution_environment::{
@@ -11,15 +13,16 @@ use ic_metrics::MetricsRegistry;
 use ic_protobuf::registry::subnet::v1::SubnetRecord;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_registry_subnet_type::SubnetType;
-use ic_replicated_state::ReplicatedState;
 use ic_replicated_state::page_map::TestPageAllocatorFileDescriptorImpl;
+use ic_replicated_state::{IngressHistoryState, ReplicatedState};
 use ic_state_layout::CompleteCheckpointLayout;
 use ic_state_manager::{
     CheckpointMetrics, NUMBER_OF_CHECKPOINT_THREADS, checkpoint::load_checkpoint,
 };
 use ic_types::Height;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The name of the metric that counts critical errors, by type.
@@ -28,12 +31,23 @@ const CRITICAL_ERRORS_METRIC: &str = "critical_errors";
 /// The label of [CRITICAL_ERRORS_METRIC] that holds the type of the error.
 const CRITICAL_ERROR_TYPE_LABEL: &str = "error";
 
+/// The most message IDs listed in a single violation.
+const MAX_LISTED_MESSAGE_IDS: usize = 10;
+
 /// Loads the replicated state from the checkpoint at `checkpoint_dir` and checks
 /// that it is a state a subnet with the settings of `subnet_record` can run:
 ///
 /// - the invariants that loading a checkpoint checks hold, both those whose
 ///   violation fails the loading and the soft invariants, whose violations are
 ///   logged to `log` (see note [Replicated State Invariants]);
+/// - if the state results from a subnet merge, i.e. its checkpoint carries the
+///   subnet merged marker, `ReplicatedState::after_merge` finds no in-progress
+///   ingress message with an unexpected status, which the replica would report
+///   as a critical error in the first round after the merge;
+/// - the ingress history of the state, after `ReplicatedState::after_merge` for
+///   a merged state, has an entry for every message in the ingress history of
+///   each checkpoint in `merged_from`, the checkpoints the state was merged
+///   from (none if it was not merged);
 /// - every canister satisfies the invariants that hold at the end of each round,
 ///   as checked by `CanisterState::check_invariants`;
 /// - the state does not exceed any capacity of the subnet, see
@@ -42,10 +56,11 @@ const CRITICAL_ERROR_TYPE_LABEL: &str = "error";
 /// The replica's settings that are not in the registry are taken from the
 /// default configuration, which is the one replicas run with.
 ///
-/// Returns an error listing every violation found. The checkpoint is only read,
-/// never modified.
+/// Returns an error listing every violation found. The checkpoints are only
+/// read, never modified.
 pub fn check_invariants(
     checkpoint_dir: PathBuf,
+    merged_from: &[PathBuf],
     subnet_record: &SubnetRecord,
     log: slog::Logger,
 ) -> Result<(), String> {
@@ -89,11 +104,25 @@ pub fn check_invariants(
         ));
     }
 
+    let mut violations = vec![];
+    if state.metadata.subnet_merged {
+        violations.extend(apply_after_merge(&mut state));
+    } else if !merged_from.is_empty() {
+        violations.push("the state is not marked as resulting from a subnet merge".to_string());
+    }
+    for input_checkpoint_dir in merged_from {
+        violations.extend(find_missing_ingress_history_entries(
+            &state.metadata.ingress_history,
+            input_checkpoint_dir,
+        )?);
+    }
+
     let hypervisor_config = HypervisorConfig::default();
-    let mut violations: Vec<String> = state
-        .canisters_iter()
-        .filter_map(|canister| canister.check_invariants(&hypervisor_config).err())
-        .collect();
+    violations.extend(
+        state
+            .canisters_iter()
+            .filter_map(|canister| canister.check_invariants(&hypervisor_config).err()),
+    );
     violations.extend(find_capacity_violations(
         &mut state,
         subnet_type,
@@ -109,6 +138,75 @@ pub fn check_invariants(
     }
 
     Ok(())
+}
+
+/// Applies `ReplicatedState::after_merge` to `state`, as the replica does in the
+/// first round after a subnet merge, and returns a description of each
+/// in-progress ingress message it finds with an unexpected status in the
+/// ingress history.
+///
+/// The time of that round is not known yet. The batch time of `state` stands in
+/// for it, which only affects the times recorded for the ingress messages that
+/// `after_merge` adds to the ingress history.
+fn apply_after_merge(state: &mut ReplicatedState) -> Vec<String> {
+    let batch_time = state.metadata.batch_time;
+    let ingress_memory_capacity = ExecutionConfig::default().ingress_history_memory_capacity;
+    let violations = RefCell::new(vec![]);
+    state.after_merge(batch_time, ingress_memory_capacity, |message_id, status| {
+        violations.borrow_mut().push(format!(
+            "in-progress ingress message {message_id} has the unexpected status {} after the \
+             merge",
+            status.as_str()
+        ))
+    });
+    violations.into_inner()
+}
+
+/// Returns a description of the messages in the ingress history of the
+/// checkpoint at `checkpoint_dir` that have no entry in `ingress_history`, if
+/// there are any.
+fn find_missing_ingress_history_entries(
+    ingress_history: &IngressHistoryState,
+    checkpoint_dir: &Path,
+) -> Result<Option<String>, String> {
+    // Any height will do: the layout is only asked for the paths of files inside
+    // the checkpoint, which do not depend on one.
+    let layout =
+        CompleteCheckpointLayout::new_untracked(checkpoint_dir.to_path_buf(), Height::new(0))
+            .map_err(|err| format!("failed to create the checkpoint layout: {err}"))?;
+    let ingress_history_proto = layout.ingress_history().deserialize().map_err(|err| {
+        format!(
+            "failed to read the ingress history of the checkpoint {}: {err}",
+            checkpoint_dir.display()
+        )
+    })?;
+    let input_ingress_history =
+        IngressHistoryState::try_from(ingress_history_proto).map_err(|err| {
+            format!(
+                "failed to decode the ingress history of the checkpoint {}: {err:?}",
+                checkpoint_dir.display()
+            )
+        })?;
+
+    let missing: Vec<String> = input_ingress_history
+        .statuses()
+        .map(|(message_id, _)| message_id)
+        .filter(|message_id| ingress_history.get(message_id).is_none())
+        .map(|message_id| message_id.to_string())
+        .collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let mut listed = missing[..missing.len().min(MAX_LISTED_MESSAGE_IDS)].join(", ");
+    if missing.len() > MAX_LISTED_MESSAGE_IDS {
+        listed.push_str(", ...");
+    }
+    Ok(Some(format!(
+        "{} message(s) in the ingress history of the checkpoint {} have no entry in the \
+         ingress history of the state: {listed}",
+        missing.len(),
+        checkpoint_dir.display()
+    )))
 }
 
 /// Returns a description of each capacity of a subnet of type `subnet_type`
