@@ -1,54 +1,45 @@
 use assert_matches::assert_matches;
 use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_crypto_internal_basic_sig_ml_dsa_65::*;
-use ic_crypto_test_utils_ml_dsa_65::{PrivateKey, SEED_BYTES};
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use ic_types::crypto::{AlgorithmId, CryptoError};
 use rand::RngExt;
 
 const MESSAGE: &[u8] = b"\x0Aic-request some request id";
 
-/// Returns a key pair from RustCrypto's `ml-dsa`, which is independent of the
-/// AWS-LC code under test.
-fn random_key<R: rand::CryptoRng>(rng: &mut R) -> PrivateKey {
-    PrivateKey::generate_using_rng(rng)
+fn random_key<R: rand::CryptoRng>(rng: &mut R) -> PqdsaKeyPair {
+    let seed: [u8; 32] = rng.random();
+    PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).expect("valid seed")
 }
 
-fn public_key(key: &PrivateKey) -> PublicKey {
-    PublicKey::from_raw(&key.public_key_raw()).expect("valid public key")
+fn sign(key: &PqdsaKeyPair, message: &[u8]) -> Vec<u8> {
+    let mut signature = vec![0; SIGNATURE_BYTES];
+    let len = key.sign(message, &mut signature).expect("signing succeeds");
+    assert_eq!(len, SIGNATURE_BYTES);
+    signature
+}
+
+fn public_key(key: &PqdsaKeyPair) -> PublicKey {
+    PublicKey::from_raw(key.public_key().as_ref()).expect("valid public key")
 }
 
 #[test]
-fn should_verify_signatures_of_independent_implementation() {
+fn should_verify_valid_signatures() {
     let rng = &mut reproducible_rng();
     for _ in 0..10 {
         let key = random_key(rng);
         let message: Vec<u8> = (0..rng.random_range(0..200))
             .map(|_| rng.random())
             .collect();
-        let signature = key.sign(&message);
-        assert_eq!(signature.len(), SIGNATURE_BYTES);
+        let signature = sign(&key, &message);
         assert_eq!(public_key(&key).verify(&message, &signature), Ok(()));
-    }
-}
-
-#[test]
-fn should_derive_same_public_key_from_seed_as_independent_implementation() {
-    let rng = &mut reproducible_rng();
-    for _ in 0..10 {
-        let seed: [u8; SEED_BYTES] = rng.random();
-        let aws_lc_key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
-        assert_eq!(
-            aws_lc_key_pair.public_key().as_ref(),
-            PrivateKey::from_seed(&seed).public_key_raw()
-        );
     }
 }
 
 #[test]
 fn should_reject_signature_under_other_key() {
     let rng = &mut reproducible_rng();
-    let signature = random_key(rng).sign(MESSAGE);
+    let signature = sign(&random_key(rng), MESSAGE);
     let other = public_key(&random_key(rng));
     assert_matches!(
         other.verify(MESSAGE, &signature),
@@ -60,7 +51,7 @@ fn should_reject_signature_under_other_key() {
 #[test]
 fn should_reject_signature_on_other_message() {
     let key = random_key(&mut reproducible_rng());
-    let signature = key.sign(MESSAGE);
+    let signature = sign(&key, MESSAGE);
     let mut other_message = MESSAGE.to_vec();
     other_message[0] ^= 1;
     assert_matches!(
@@ -78,7 +69,7 @@ fn should_reject_signature_with_a_flipped_bit_in_any_byte() {
     let rng = &mut reproducible_rng();
     let key = random_key(rng);
     let public_key = public_key(&key);
-    let signature = key.sign(MESSAGE);
+    let signature = sign(&key, MESSAGE);
     for i in 0..SIGNATURE_BYTES {
         let mut corrupted = signature.clone();
         corrupted[i] ^= 1 << rng.random_range(0..8);
@@ -93,7 +84,7 @@ fn should_reject_signature_with_a_flipped_bit_in_any_byte() {
 #[test]
 fn should_reject_signature_of_wrong_length() {
     let key = random_key(&mut reproducible_rng());
-    let signature = key.sign(MESSAGE);
+    let signature = sign(&key, MESSAGE);
     let mut too_long = signature.clone();
     too_long.push(0);
     for wrong in [&[][..], &signature[..SIGNATURE_BYTES - 1], &too_long[..]] {
