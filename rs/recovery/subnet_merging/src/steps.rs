@@ -699,7 +699,8 @@ impl Step for MergeStatesStep {
 /// destination subnet makes in its first round after the merge, and checks that
 /// they raise no critical error and that afterwards the ingress history has an
 /// entry for every message in the ingress history of either of the two states
-/// the subnets halted at.
+/// the subnets halted at, and as many entries as these two ingress histories in
+/// total.
 ///
 /// The manifest check of [MergeStatesStep] ties the merged state to the states
 /// the two subnets halted at, but not that a replica can load and run it: the
@@ -720,7 +721,8 @@ impl Step for CheckMergedStateInvariantsStep {
              that the invariants of the replicated state hold for it and that it does not \
              exceed any capacity of the destination subnet {}. Also check that the \
              adjustments made in the first round after the merge raise no critical error and \
-             leave an ingress history covering those of the two halted states.",
+             leave an ingress history with exactly the entries of those of the two halted \
+             states.",
             self.layout.merged_checkpoints_dir().display(),
             self.destination_subnet_id,
         )

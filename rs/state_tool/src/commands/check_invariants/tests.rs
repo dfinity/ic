@@ -287,17 +287,6 @@ fn mark_merged(checkpoint_dir: &Path) {
         .unwrap();
 }
 
-/// Reads the ingress history of the checkpoint at `checkpoint_dir`.
-fn read_ingress_history(checkpoint_dir: &Path) -> IngressHistoryState {
-    let proto =
-        CompleteCheckpointLayout::new_untracked(checkpoint_dir.to_path_buf(), Height::new(0))
-            .unwrap()
-            .ingress_history()
-            .deserialize()
-            .unwrap();
-    IngressHistoryState::try_from(proto).unwrap()
-}
-
 /// Makes `statuses` the ingress history of the checkpoint at `checkpoint_dir`.
 fn write_ingress_history(
     checkpoint_dir: &Path,
@@ -356,6 +345,7 @@ fn after_merge_records_in_progress_ingress_message_of_other_subnet() {
     // The in-progress message comes from the other subnet, whose ingress history
     // the merged state does not hold.
     let statuses: Vec<_> = read_ingress_history(&checkpoint_dir)
+        .unwrap()
         .statuses()
         .filter(|(id, _)| **id != message_id)
         .map(|(id, status)| (id.clone(), status.clone()))
@@ -367,8 +357,8 @@ fn after_merge_records_in_progress_ingress_message_of_other_subnet() {
     )]);
 
     check_invariants(
-        checkpoint_dir,
-        &[other_subnet_checkpoint.path().to_path_buf()],
+        checkpoint_dir.clone(),
+        &[checkpoint_dir, other_subnet_checkpoint.path().to_path_buf()],
         &application_subnet_record(),
         logger(),
     )
@@ -414,6 +404,7 @@ fn ingress_message_missing_from_merged_ingress_history_violates_invariants() {
         message_id.clone(),
         ingress_status(canister_ids[0], IngressState::Processing),
     )]);
+    let entry_count = read_ingress_history(&checkpoint_dir).unwrap().len();
 
     let err = check_invariants(
         checkpoint_dir.clone(),
@@ -426,12 +417,53 @@ fn ingress_message_missing_from_merged_ingress_history_violates_invariants() {
     )
     .unwrap_err();
 
-    assert!(err.contains("1 violation(s)"), "{err}");
+    assert!(err.contains("2 violation(s)"), "{err}");
     assert!(
         err.contains(&format!(
             "1 message(s) in the ingress history of the checkpoint {} have no entry in the \
              ingress history of the state: {message_id}",
             other_subnet_checkpoint.path().display()
+        )),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!(
+            "the ingress history of the state has {entry_count} entries, but those of the \
+             checkpoints it was merged from have {} entries in total",
+            entry_count + 1
+        )),
+        "{err}"
+    );
+}
+
+#[test]
+fn ingress_history_entry_of_no_merged_subnet_violates_invariants() {
+    let (_env, _canister_ids, checkpoint_dir) = checkpoint_with_canisters(1);
+    mark_merged(&checkpoint_dir);
+    // The merged state holds an entry that neither subnet's ingress history has.
+    let statuses: Vec<_> = read_ingress_history(&checkpoint_dir)
+        .unwrap()
+        .statuses()
+        .map(|(id, status)| (id.clone(), status.clone()))
+        .collect();
+    let entry_count = statuses.len();
+    assert!(entry_count > 0);
+    let input_checkpoint = checkpoint_with_ingress_history(statuses.into_iter().skip(1));
+
+    let err = check_invariants(
+        checkpoint_dir,
+        &[input_checkpoint.path().to_path_buf()],
+        &application_subnet_record(),
+        logger(),
+    )
+    .unwrap_err();
+
+    assert!(err.contains("1 violation(s)"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "the ingress history of the state has {entry_count} entries, but those of the \
+             checkpoints it was merged from have {} entries in total",
+            entry_count - 1
         )),
         "{err}"
     );

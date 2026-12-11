@@ -47,7 +47,8 @@ const MAX_LISTED_MESSAGE_IDS: usize = 10;
 /// - the ingress history of the state, after `ReplicatedState::after_merge` for
 ///   a merged state, has an entry for every message in the ingress history of
 ///   each checkpoint in `merged_from`, the checkpoints the state was merged
-///   from (none if it was not merged);
+///   from (none if it was not merged), and as many entries as these ingress
+///   histories have in total, i.e. no entry of any other message;
 /// - every canister satisfies the invariants that hold at the end of each round,
 ///   as checked by `CanisterState::check_invariants`;
 /// - the state does not exceed any capacity of the subnet, see
@@ -110,11 +111,25 @@ pub fn check_invariants(
     } else if !merged_from.is_empty() {
         violations.push("the state is not marked as resulting from a subnet merge".to_string());
     }
-    for input_checkpoint_dir in merged_from {
-        violations.extend(find_missing_ingress_history_entries(
-            &state.metadata.ingress_history,
-            input_checkpoint_dir,
-        )?);
+    if !merged_from.is_empty() {
+        let ingress_history = &state.metadata.ingress_history;
+        let mut input_entry_count = 0;
+        for input_checkpoint_dir in merged_from {
+            let input_ingress_history = read_ingress_history(input_checkpoint_dir)?;
+            input_entry_count += input_ingress_history.len();
+            violations.extend(find_missing_ingress_history_entries(
+                ingress_history,
+                &input_ingress_history,
+                input_checkpoint_dir,
+            ));
+        }
+        if ingress_history.len() != input_entry_count {
+            violations.push(format!(
+                "the ingress history of the state has {} entries, but those of the checkpoints \
+                 it was merged from have {input_entry_count} entries in total",
+                ingress_history.len()
+            ));
+        }
     }
 
     let hypervisor_config = HypervisorConfig::default();
@@ -162,13 +177,8 @@ fn apply_after_merge(state: &mut ReplicatedState) -> Vec<String> {
     violations.into_inner()
 }
 
-/// Returns a description of the messages in the ingress history of the
-/// checkpoint at `checkpoint_dir` that have no entry in `ingress_history`, if
-/// there are any.
-fn find_missing_ingress_history_entries(
-    ingress_history: &IngressHistoryState,
-    checkpoint_dir: &Path,
-) -> Result<Option<String>, String> {
+/// Reads the ingress history of the checkpoint at `checkpoint_dir`.
+fn read_ingress_history(checkpoint_dir: &Path) -> Result<IngressHistoryState, String> {
     // Any height will do: the layout is only asked for the paths of files inside
     // the checkpoint, which do not depend on one.
     let layout =
@@ -180,14 +190,22 @@ fn find_missing_ingress_history_entries(
             checkpoint_dir.display()
         )
     })?;
-    let input_ingress_history =
-        IngressHistoryState::try_from(ingress_history_proto).map_err(|err| {
-            format!(
-                "failed to decode the ingress history of the checkpoint {}: {err:?}",
-                checkpoint_dir.display()
-            )
-        })?;
+    IngressHistoryState::try_from(ingress_history_proto).map_err(|err| {
+        format!(
+            "failed to decode the ingress history of the checkpoint {}: {err:?}",
+            checkpoint_dir.display()
+        )
+    })
+}
 
+/// Returns a description of the messages in `input_ingress_history`, the
+/// ingress history of the checkpoint at `checkpoint_dir`, that have no entry in
+/// `ingress_history`, if there are any.
+fn find_missing_ingress_history_entries(
+    ingress_history: &IngressHistoryState,
+    input_ingress_history: &IngressHistoryState,
+    checkpoint_dir: &Path,
+) -> Option<String> {
     let missing: Vec<String> = input_ingress_history
         .statuses()
         .map(|(message_id, _)| message_id)
@@ -195,18 +213,18 @@ fn find_missing_ingress_history_entries(
         .map(|message_id| message_id.to_string())
         .collect();
     if missing.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut listed = missing[..missing.len().min(MAX_LISTED_MESSAGE_IDS)].join(", ");
     if missing.len() > MAX_LISTED_MESSAGE_IDS {
         listed.push_str(", ...");
     }
-    Ok(Some(format!(
+    Some(format!(
         "{} message(s) in the ingress history of the checkpoint {} have no entry in the \
          ingress history of the state: {listed}",
         missing.len(),
         checkpoint_dir.display()
-    )))
+    ))
 }
 
 /// Returns a description of each capacity of a subnet of type `subnet_type`

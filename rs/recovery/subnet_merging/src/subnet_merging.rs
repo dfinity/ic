@@ -113,7 +113,8 @@ pub enum StepType {
     /// it does not exceed any capacity of the destination subnet. Also check
     /// that the adjustments made in the first round after the merge raise no
     /// critical error and leave an ingress history with an entry for every
-    /// message in the ingress history of either subnet's halted state.
+    /// message in the ingress history of either subnet's halted state, and as
+    /// many entries as these two ingress histories in total.
     CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.

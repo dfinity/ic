@@ -125,8 +125,9 @@ pub fn merge_checkpoints(base: &Path, source: &Path, output: &Path) -> RecoveryR
 /// results from a subnet merge, also checks that the adjustments of the first
 /// round after the merge raise no critical error and leave an entry in the
 /// ingress history for every message in the ingress history of the checkpoints
-/// in `merged_from`, the checkpoints it was merged from. Violations found while
-/// loading are logged to `logger`.
+/// in `merged_from`, the checkpoints it was merged from, and as many entries as
+/// these ingress histories in total. Violations found while loading are logged
+/// to `logger`.
 pub fn check_state_invariants(
     dir: &Path,
     merged_from: &[PathBuf],
