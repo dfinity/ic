@@ -20,7 +20,7 @@ use std::fmt::Display;
 use std::net::SocketAddr;
 use std::time::SystemTime;
 
-use crate::add_node_approvals::{is_add_node_approved, remove_add_node_approval};
+use crate::add_node_approvals::{get_add_node_approval_expiration_time, remove_add_node_approval};
 use crate::mutations::node_management::common::{
     get_node_operator_nodes, get_node_reward_type_for_node,
 };
@@ -403,7 +403,9 @@ fn try_get_node_operator_id_for_add_node(
         ));
     }
 
-    if !is_add_node_approved(node_operator_id, node_id, now) {
+    let is_approved = get_add_node_approval_expiration_time(node_operator_id, node_id)
+        .is_some_and(|expiration_time| now < expiration_time);
+    if !is_approved {
         return Err(format!(
             "Node operator {node_operator_id} has no active approval for node {node_id}. \
              The node operator must call approve_add_node."
@@ -499,7 +501,7 @@ fn now() -> Result<Time, String> {
 mod tests {
     use super::*;
     use crate::{
-        add_node_approvals::{APPROVAL_LIFETIME, get_add_node_approval_expiration_time},
+        add_node_approvals::APPROVAL_LIFETIME,
         common::test_helpers::{
             invariant_compliant_registry, prepare_registry_with_nodes,
             registry_add_node_operator_for_node, registry_create_subnet_with_nodes,
@@ -1762,6 +1764,35 @@ mod tests {
             payload,
             /* caller = */ NODE_ID.get(),
             now_system_time(),
+        );
+
+        // Assert
+        let error = result.unwrap_err();
+        assert!(error.contains("no active approval"), "{error}");
+        assert!(error.contains(&NODE_ID.to_string()), "{error}");
+        assert!(error.contains(&NODE_OPERATOR_ID.to_string()), "{error}");
+        assert!(registry.get_node(*NODE_ID).is_none());
+    }
+
+    #[test]
+    fn should_fail_for_node_adding_itself_with_expired_approval() {
+        // Arrange
+        let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
+        let approval_time = now_system_time();
+        registry
+            .do_approve_add_node_(
+                APPROVE_ADD_NODE_PAYLOAD.clone(),
+                /* caller = */ *NODE_OPERATOR_ID,
+                approval_time,
+            )
+            .unwrap();
+
+        // Act
+        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        let result = registry.do_add_node_(
+            payload,
+            /* caller = */ NODE_ID.get(),
+            approval_time + APPROVAL_LIFETIME,
         );
 
         // Assert

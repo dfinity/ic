@@ -77,15 +77,6 @@ pub(crate) fn insert_add_node_approval(
     });
 }
 
-pub(crate) fn is_add_node_approved(
-    node_operator_id: PrincipalId,
-    node_id: NodeId,
-    now: SystemTime,
-) -> bool {
-    get_add_node_approval_expiration_time(node_operator_id, node_id)
-        .is_some_and(|expiration_time| now < expiration_time)
-}
-
 /// Returns when `node_operator_id`'s approval of `node_id` expires, or `None` if
 /// there is no such approval. The result may lie in the past.
 pub(crate) fn get_add_node_approval_expiration_time(
