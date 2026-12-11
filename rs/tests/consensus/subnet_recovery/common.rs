@@ -83,8 +83,8 @@ const UNASSIGNED_NODES: usize = 4;
 const NNS_NODES_LARGE: usize = 40;
 const APP_NODES_LARGE: usize = 37;
 /// 40 dealings * 4 transcripts being reshared (high/local, low/local, high/remote, low/remote)
-/// plus 14 as a safety margin
-const DKG_INTERVAL_LARGE: u64 = 4 * NNS_NODES_LARGE as u64 + 14;
+/// plus 39 as a safety margin
+const DKG_INTERVAL_LARGE: u64 = 4 * NNS_NODES_LARGE as u64 + 39;
 
 /// A very large DKG interval to test recovery when the subnet stalls during its first DKG
 /// interval.

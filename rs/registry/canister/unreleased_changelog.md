@@ -16,10 +16,9 @@ on the process that this file is part of, see
 
 ## Changed
 
-* `recover_subnet` only accepts a `state_hash` that is exactly 32 bytes long, which is the length
-  of every state hash a replica computes. A payload whose `state_hash` has any other length is
-  rejected, so the proposal fails instead of writing a recovery CUP whose state hash cannot match
-  any replica's state.
+* `recover_subnet` now only accepts a `state_hash` that is exactly 32 bytes long (length of every state
+  hash a replica computes) and a `height` that is a multiple of the subnet's DKG interval length (as
+  expected for CUPs).
 
 ## Deprecated
 

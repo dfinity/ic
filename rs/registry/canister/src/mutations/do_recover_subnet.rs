@@ -226,6 +226,7 @@ impl Registry {
     /// Ensures that a subnet_id is specified for ChainKeyRequests.
     /// Ensures that the requested key exists outside of the subnet being recovered.
     /// Ensures that the requested key exists on the specified subnet.
+    /// Ensures that the height is a multiple of the subnet's DKG interval length plus one.
     /// Ensures that the state hash is exactly `CryptoHash::LEN` bytes long.
     /// This is similar to validation in do_create_subnet except for constraints to avoid requesting
     /// keys from the subnet.
@@ -256,24 +257,34 @@ impl Registry {
             );
         }
 
-        let Some(initial_chain_key_config) = &payload.chain_key_config else {
-            return; // Nothing to do.
-        };
+        if let Some(initial_chain_key_config) = &payload.chain_key_config {
+            let initial_chain_key_config =
+                InitialChainKeyConfigInternal::try_from(initial_chain_key_config.clone())
+                    .unwrap_or_else(|err| {
+                        panic!("{LOG_PREFIX}Invalid RecoverSubnetPayload.chain_key_config: {err}");
+                    });
 
-        let initial_chain_key_config =
-            InitialChainKeyConfigInternal::try_from(initial_chain_key_config.clone())
+            let own_subnet_id = Some(payload.subnet_id);
+            self.validate_initial_chain_key_config(&initial_chain_key_config, own_subnet_id)
                 .unwrap_or_else(|err| {
-                    panic!("{LOG_PREFIX}Invalid RecoverSubnetPayload.chain_key_config: {err}");
+                    panic!(
+                        "{}Cannot recover subnet '{}': {}",
+                        LOG_PREFIX, payload.subnet_id, err
+                    );
                 });
+        }
 
-        let own_subnet_id = Some(payload.subnet_id);
-        self.validate_initial_chain_key_config(&initial_chain_key_config, own_subnet_id)
-            .unwrap_or_else(|err| {
-                panic!(
-                    "{}Cannot recover subnet '{}': {}",
-                    LOG_PREFIX, payload.subnet_id, err
-                );
-            });
+        // The recovery CUP should start at the beginning of a DKG interval
+        let subnet_id = SubnetId::from(payload.subnet_id);
+        let dkg_interval_length = self.get_subnet_or_panic(subnet_id).dkg_interval_length;
+        if !payload.height.is_multiple_of(dkg_interval_length + 1) {
+            panic!(
+                "{LOG_PREFIX}Invalid RecoverSubnetPayload.height: it must be a multiple of {}, \
+                but it is {}.",
+                dkg_interval_length + 1,
+                payload.height,
+            );
+        }
 
         let state_hash_len = payload.state_hash.len();
         if state_hash_len != CryptoHash::LEN {
@@ -559,11 +570,14 @@ mod test {
         }
     }
 
-    fn setup_registry_with_subnet_holding_key(key_id: &EcdsaKeyId) -> (Registry, SubnetId) {
-        let subnet_id_holding_key = subnet_test_id(1001);
+    fn setup_registry_with_subnet(
+        key_id: Option<&EcdsaKeyId>,
+        dkg_interval_length: u64,
+    ) -> (Registry, SubnetId) {
+        let subnet_id = subnet_test_id(1001);
         let mut registry = invariant_compliant_registry(0);
 
-        // add a node for our existing subnet that has the ECDSA key
+        // add a node for our existing subnet
         let (mutate_request, node_ids_and_dkg_pks) = prepare_registry_with_nodes(1, 1);
         registry.maybe_apply_mutation_internal(mutate_request.mutations);
 
@@ -571,29 +585,32 @@ mod test {
 
         let mut subnet_record: SubnetRecord =
             get_invariant_compliant_subnet_record(node_ids_and_dkg_pks.keys().copied().collect());
+        subnet_record.dkg_interval_length = dkg_interval_length;
 
-        let chain_key_config = ChainKeyConfig {
-            key_configs: vec![KeyConfigInternal {
-                key_id: MasterPublicKeyId::Ecdsa(key_id.clone()),
-                pre_signatures_to_create_in_advance: Some(1),
-                max_queue_size: DEFAULT_ECDSA_MAX_QUEUE_SIZE,
-            }],
-            signature_request_timeout_ns: None,
-            idkg_key_rotation_period_ms: None,
-            max_parallel_pre_signature_transcripts_in_creation: None,
-        };
+        if let Some(key_id) = key_id {
+            let chain_key_config = ChainKeyConfig {
+                key_configs: vec![KeyConfigInternal {
+                    key_id: MasterPublicKeyId::Ecdsa(key_id.clone()),
+                    pre_signatures_to_create_in_advance: Some(1),
+                    max_queue_size: DEFAULT_ECDSA_MAX_QUEUE_SIZE,
+                }],
+                signature_request_timeout_ns: None,
+                idkg_key_rotation_period_ms: None,
+                max_parallel_pre_signature_transcripts_in_creation: None,
+            };
 
-        let chain_key_config_pb = ChainKeyConfigPb::from(chain_key_config);
-        subnet_record.chain_key_config = Some(chain_key_config_pb);
+            let chain_key_config_pb = ChainKeyConfigPb::from(chain_key_config);
+            subnet_record.chain_key_config = Some(chain_key_config_pb);
+        }
 
         let fake_subnet_mutation = add_fake_subnet(
-            subnet_id_holding_key,
+            subnet_id,
             &mut subnet_list_record,
             subnet_record,
             &node_ids_and_dkg_pks,
         );
         registry.maybe_apply_mutation_internal(fake_subnet_mutation);
-        (registry, subnet_id_holding_key)
+        (registry, subnet_id)
     }
 
     #[test]
@@ -719,7 +736,7 @@ mod test {
         };
         let subnet_id_to_recover = subnet_test_id(1000);
         let subnet_id_to_request_key_from = subnet_test_id(1003);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet_holding_key(&key_id);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
 
         assert_ne!(subnet_id_holding_key, subnet_id_to_request_key_from);
 
@@ -756,7 +773,7 @@ mod test {
         };
         let subnet_id_to_recover = subnet_test_id(1000);
         let subnet_id_to_request_key_from = subnet_test_id(1003);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet_holding_key(&key_id);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
 
         assert_ne!(subnet_id_holding_key, subnet_id_to_request_key_from);
 
@@ -792,7 +809,7 @@ mod test {
             name: "test_key_id".to_string(),
         };
 
-        let (mut registry, subnet_id) = setup_registry_with_subnet_holding_key(&key_id);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(Some(&key_id), 99);
 
         // We attempt to get the key from the subnet requesting it
         let mut payload = get_default_recover_subnet_payload(subnet_id);
@@ -827,7 +844,7 @@ mod test {
             name: "test_key_id".to_string(),
         };
         let subnet_id_to_recover = subnet_test_id(1000);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet_holding_key(&key_id);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
 
         // Step 2: try to recover a subnet with the key, but the key appears twice, which should cause a panic.
         let mut payload = get_default_recover_subnet_payload(subnet_id_to_recover);
@@ -947,11 +964,36 @@ mod test {
         futures::executor::block_on(registry.do_recover_subnet(payload));
     }
 
-    /// Calls `do_recover_subnet` with a payload whose `state_hash` is `state_hash_len` bytes long.
-    fn recover_subnet_with_state_hash_of_len(state_hash_len: usize) {
-        let mut registry = invariant_compliant_registry(0);
-        let mut payload = get_default_recover_subnet_payload(subnet_test_id(1000));
-        payload.state_hash = vec![7; state_hash_len];
+    #[test]
+    fn validate_recover_subnet_payload_accepts_height_at_start_of_dkg_interval() {
+        let (registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.height = 400;
+
+        registry.validate_recover_subnet_payload(&payload);
+        // This should not panic
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Invalid RecoverSubnetPayload.height: it must be a multiple of 100, but it is 99."
+    )]
+    fn do_recover_subnet_should_panic_if_height_is_a_multiple_of_dkg_interval_length() {
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.height = 99;
+
+        futures::executor::block_on(registry.do_recover_subnet(payload));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Invalid RecoverSubnetPayload.height: it must be a multiple of 100, but it is 301."
+    )]
+    fn do_recover_subnet_should_panic_if_height_is_one_past_start_of_dkg_interval() {
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.height = 301;
 
         futures::executor::block_on(registry.do_recover_subnet(payload));
     }
@@ -959,19 +1001,31 @@ mod test {
     #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_empty() {
-        recover_subnet_with_state_hash_of_len(0);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.state_hash = vec![];
+
+        futures::executor::block_on(registry.do_recover_subnet(payload));
     }
 
     #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_too_short() {
-        recover_subnet_with_state_hash_of_len(CryptoHash::LEN - 1);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.state_hash = vec![7; CryptoHash::LEN - 1];
+
+        futures::executor::block_on(registry.do_recover_subnet(payload));
     }
 
     #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_too_long() {
-        recover_subnet_with_state_hash_of_len(CryptoHash::LEN + 1);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let mut payload = get_default_recover_subnet_payload(subnet_id);
+        payload.state_hash = vec![7; CryptoHash::LEN + 1];
+
+        futures::executor::block_on(registry.do_recover_subnet(payload));
     }
 
     fn recover_subnet_payload_with_key_config(
