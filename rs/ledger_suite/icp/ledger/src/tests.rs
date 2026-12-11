@@ -246,9 +246,9 @@ fn serialize() {
 
     state.add_block(block2).unwrap();
 
-    let state_bytes = serde_cbor::to_vec(&state).unwrap();
+    let state_bytes = serde_cbor_2::to_vec(&state).unwrap();
 
-    let state_decoded: Ledger = serde_cbor::from_slice(&state_bytes).unwrap();
+    let state_decoded: Ledger = serde_cbor_2::from_slice(&state_bytes).unwrap();
 
     assert_eq!(
         state.blockchain.chain_length(),

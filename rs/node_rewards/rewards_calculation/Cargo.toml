@@ -17,8 +17,8 @@ lazy_static = { workspace = true }
 maplit = { workspace = true }
 rust_decimal = { workspace = true }
 rust_decimal_macros = { workspace = true }
-chrono = { workspace = true }
 serde = { workspace = true }
+time = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }

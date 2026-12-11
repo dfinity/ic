@@ -8,14 +8,14 @@ rust_library(
     crate_name = "rate_limits_api",
     deps = [
         # Keep sorted.
+        "//rs/utils/humantime-vendored",
         "@crate_index//:candid",
-        "@crate_index//:humantime",
         "@crate_index//:ipnet",
         "@crate_index//:regex",
         "@crate_index//:serde",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:serde_json",
         "@crate_index//:serde_regex",
-        "@crate_index//:serde_yaml",
     ],
 )
 
@@ -28,13 +28,13 @@ rust_test(
     ],
     deps = [
         # Keep sorted.
+        "//rs/utils/humantime-vendored",
         "@crate_index//:candid",
-        "@crate_index//:humantime",
         "@crate_index//:ipnet",
         "@crate_index//:regex",
         "@crate_index//:serde",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:serde_json",
         "@crate_index//:serde_regex",
-        "@crate_index//:serde_yaml",
     ],
 )

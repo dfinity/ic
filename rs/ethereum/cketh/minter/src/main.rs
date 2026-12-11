@@ -62,7 +62,10 @@ use ic_cketh_minter::{endpoints, erc20};
 use ic_ethereum_types::Address;
 use ic_http_types::{HttpRequest, HttpResponse, HttpResponseBuilder};
 use icrc_ledger_types::icrc1::account::Account;
-use std::collections::BTreeSet;
+use icrc_ledger_types::icrc21::errors::Icrc21Error;
+use icrc_ledger_types::icrc21::requests::ConsentMessageRequest;
+use icrc_ledger_types::icrc21::responses::ConsentInfo;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::TryFrom;
 use std::str::FromStr;
 use std::time::Duration;
@@ -280,6 +283,7 @@ async fn arm_deposit(
     let now = Timestamp::from_nanos(ic_cdk::api::time());
 
     if let Some(status) = read_state(|s| s.automatic_deposits.deposit_status(now, &request)) {
+        record_registration(&asset, "existing");
         return Ok(status);
     }
 
@@ -293,13 +297,45 @@ async fn arm_deposit(
     // address` from trying to re-arm an already-swept pair. From here on the call is synchronous, so
     // no further scan can interleave before the registration below.
     if let Some(status) = read_state(|s| s.automatic_deposits.deposit_status(now, &request)) {
+        record_registration(&asset, "existing");
         return Ok(status);
     }
-    mutate_state(|s| s.register_deposit_address(now, account, asset))?;
+    let registration = mutate_state(|s| s.register_deposit_address(now, account, asset));
+    record_registration(
+        &asset,
+        match &registration {
+            Ok(_) => "armed",
+            Err(RegisterDepositError::TooManyActiveDeposits) => "watchlist_full",
+            Err(RegisterDepositError::TooManyAssetsForAccount) => "account_asset_limit",
+            Err(RegisterDepositError::KeyNotInitialized) => "key_not_initialized",
+        },
+    );
+    registration?;
     Ok(
         read_state(|s| s.automatic_deposits.deposit_status(now, &request))
             .expect("BUG: a just-registered pair must report a Scanning status"),
     )
+}
+
+/// The asset kinds and outcomes [`record_registration`] counts under. The metric exports every
+/// combination from zero, so the first request of each kind shows up as an increase.
+const REGISTRATION_ASSETS: [&str; 2] = ["eth", "erc20"];
+const REGISTRATION_OUTCOMES: [&str; 5] = [
+    "armed",
+    "existing",
+    "watchlist_full",
+    "account_asset_limit",
+    "key_not_initialized",
+];
+
+/// Counts one deposit-address registration request for the
+/// `cketh_minter_deposit_registrations_total` metric.
+fn record_registration(asset: &Asset, outcome: &'static str) {
+    let kind = match asset {
+        Asset::Eth => "eth",
+        Asset::Erc20(_) => "erc20",
+    };
+    mutate_state(|s| *s.deposit_registrations.entry((kind, outcome)).or_default() += 1);
 }
 
 #[query]
@@ -727,6 +763,18 @@ async fn estimate_erc20_transaction_fee() -> Option<Wei> {
                 .to_price(CKERC20_WITHDRAWAL_TRANSACTION_GAS_LIMIT)
                 .max_transaction_fee()
         })
+}
+
+#[update]
+async fn icrc21_canister_call_consent_message(
+    consent_msg_request: ConsentMessageRequest,
+) -> Result<ConsentInfo, Icrc21Error> {
+    ic_cketh_minter::icrc21::icrc21_canister_call_consent_message(consent_msg_request).await
+}
+
+#[query]
+fn icrc10_supported_standards() -> Vec<ic_cketh_minter::icrc21::StandardRecord> {
+    ic_cketh_minter::icrc21::icrc10_supported_standards()
 }
 
 #[query]
@@ -1485,6 +1533,26 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                     &[("outcome", "decode_error")],
                     s.sweep_observations.balance_scan_decode_errors() as f64,
                 )?;
+                let mut registrations = w.counter_vec(
+                    "cketh_minter_deposit_registrations_total",
+                    "Registration requests to deposit_eth and deposit_erc20, by asset kind and \
+                     outcome: `armed` took a new watchlist slot, `existing` returned the status \
+                     of a pair already armed or awaiting a sweep, the others were refused. Resets \
+                     on upgrade.",
+                )?;
+                let mut counts: BTreeMap<_, u64> = REGISTRATION_ASSETS
+                    .iter()
+                    .flat_map(|asset| {
+                        REGISTRATION_OUTCOMES
+                            .iter()
+                            .map(move |outcome| ((*asset, *outcome), 0))
+                    })
+                    .collect();
+                counts.extend(&s.deposit_registrations);
+                for ((asset, outcome), count) in counts {
+                    registrations = registrations
+                        .value(&[("asset", asset), ("outcome", outcome)], count as f64)?;
+                }
                 w.encode_gauge(
                     "cketh_minter_last_balance_scan_age_seconds",
                     s.sweep_observations

@@ -75,7 +75,7 @@ p256 = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 slog = { workspace = true }
 slog-term = { workspace = true }
 tempfile = { workspace = true }

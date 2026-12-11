@@ -1,5 +1,4 @@
 pub mod action_graph;
-pub mod asset_canister;
 pub mod bootstrap;
 pub mod config;
 pub mod constants;

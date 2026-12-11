@@ -19,7 +19,7 @@ const LAST_DAY_SYNCED_MEMORY_ID: MemoryId = MemoryId::new(3);
 pub type VM = VirtualMemory<DefaultMemoryImpl>;
 
 #[derive(Clone)]
-pub struct NaiveDateStorable(pub chrono::NaiveDate);
+pub struct NaiveDateStorable(pub time::Date);
 
 pub fn stable_btreemap_init<K: Storable + Clone + Ord, V: Storable>(
     memory_id: MemoryId,

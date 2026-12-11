@@ -69,6 +69,7 @@ pub struct CanisterHttp {
     logger: ReplicaLogger,
     metrics: AdapterMetrics,
     http_connect_timeout_secs: u64,
+    http_request_timeout: Duration,
 }
 
 /// Returns a TCP connector that gives up connecting after `connect_timeout_secs`.
@@ -107,6 +108,7 @@ impl CanisterHttp {
             logger,
             metrics: AdapterMetrics::new(metrics),
             http_connect_timeout_secs: config.http_connect_timeout_secs,
+            http_request_timeout: Duration::from_secs(config.http_request_timeout_secs),
         }
     }
 
@@ -243,7 +245,7 @@ impl HttpsOutcallsService for CanisterHttp {
         // Mutable state to track metrics across the lifecycle
         let mut total_downloaded_bytes: u64 = 0;
 
-        let execution_result: Result<HttpsOutcallResponse, CanisterHttpError> = async {
+        let execution = async {
             let req = request.into_inner();
 
             let uri = req.url.parse::<Uri>().map_err(|err| {
@@ -365,10 +367,7 @@ impl HttpsOutcallsService for CanisterHttp {
 
             let status = http_resp.status().as_u16() as u32;
 
-            let mut headers_size_bytes = 0;
-            for (k, v) in http_resp.headers() {
-                headers_size_bytes += k.as_str().len() + v.len();
-            }
+            let headers_size_bytes = header_map_size(http_resp.headers());
 
             total_downloaded_bytes += headers_size_bytes as u64;
 
@@ -411,41 +410,52 @@ impl HttpsOutcallsService for CanisterHttp {
                 })?;
 
             // We don't need a timeout here because there is a global timeout on the entire request.
-            let body_bytes =
-                http_body_util::Limited::new(http_resp.into_body(), remaining_limit as usize)
-                    .collect()
-                    .await
-                    .map(|col| col.to_bytes())
-                    .map_err(|err| {
-                        debug!(self.logger, "Failed to fetch body: {}", err);
-                        self.metrics
-                            .request_errors
-                            .with_label_values(&[LABEL_BODY_RECEIVE_SIZE])
-                            .inc();
+            let mut body =
+                http_body_util::Limited::new(http_resp.into_body(), remaining_limit as usize);
+            let mut body_bytes = Vec::new();
+            while let Some(frame) = body.frame().await {
+                let frame = frame.map_err(|err| {
+                    debug!(self.logger, "Failed to fetch body: {}", err);
+                    self.metrics
+                        .request_errors
+                        .with_label_values(&[LABEL_BODY_RECEIVE_SIZE])
+                        .inc();
 
-                        if err
-                            .downcast_ref::<http_body_util::LengthLimitError>()
-                            .is_some()
-                        {
-                            // If limit exceeded, assume we consumed the full allowance
-                            total_downloaded_bytes += remaining_limit;
-                            CanisterHttpError {
-                                kind: CanisterHttpErrorKind::LimitExceeded as i32,
-                                message: format!(
-                                    "Http body exceeds size limit of {} bytes.",
-                                    req.max_response_size_bytes
-                                ),
-                            }
-                        } else {
-                            // Something else went wrong
-                            CanisterHttpError {
-                                kind: CanisterHttpErrorKind::Connection as i32,
-                                message: format!("Failed to fetch body: {}", err),
-                            }
+                    if err
+                        .downcast_ref::<http_body_util::LengthLimitError>()
+                        .is_some()
+                    {
+                        // If limit exceeded, assume we consumed the full allowance
+                        total_downloaded_bytes = req.max_response_size_bytes;
+                        CanisterHttpError {
+                            kind: CanisterHttpErrorKind::LimitExceeded as i32,
+                            message: format!(
+                                "Http body exceeds size limit of {} bytes.",
+                                req.max_response_size_bytes
+                            ),
                         }
-                    })?;
-
-            total_downloaded_bytes += body_bytes.len() as u64;
+                    } else {
+                        // Something else went wrong
+                        CanisterHttpError {
+                            kind: CanisterHttpErrorKind::Connection as i32,
+                            message: format!("Failed to fetch body: {}", err),
+                        }
+                    }
+                })?;
+                match frame.into_data() {
+                    Ok(data) => {
+                        // Counted as they arrive, so they count even if the body fails later.
+                        total_downloaded_bytes += data.len() as u64;
+                        body_bytes.extend_from_slice(&data);
+                    }
+                    // The only other frame kind is trailers, which always come last.
+                    Err(frame) => {
+                        if let Some(trailers) = frame.trailers_ref() {
+                            total_downloaded_bytes += header_map_size(trailers) as u64;
+                        }
+                    }
+                }
+            }
 
             self.metrics
                 .network_traffic
@@ -455,10 +465,20 @@ impl HttpsOutcallsService for CanisterHttp {
             Ok(HttpsOutcallResponse {
                 status,
                 headers,
-                content: body_bytes.to_vec(),
+                content: body_bytes,
             })
-        }
-        .await;
+        };
+
+        // The timeout is enforced here, so that the response still reports the downloaded bytes.
+        let execution_result: Result<HttpsOutcallResponse, CanisterHttpError> =
+            tokio::time::timeout(self.http_request_timeout, execution)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(CanisterHttpError {
+                        kind: CanisterHttpErrorKind::Timeout as i32,
+                        message: "Timeout expired".to_string(),
+                    })
+                });
 
         let http_result = match execution_result {
             Ok(response) => https_outcall_result::Result::Response(response),
@@ -471,6 +491,14 @@ impl HttpsOutcallsService for CanisterHttp {
             result: Some(http_result),
         }))
     }
+}
+
+/// The size of `headers`: the bytes of every name and value.
+fn header_map_size(headers: &HeaderMap) -> usize {
+    headers
+        .iter()
+        .map(|(name, value)| name.as_str().len() + value.len())
+        .sum()
 }
 
 #[allow(clippy::result_large_err)]

@@ -1,7 +1,7 @@
 use ic_crypto_internal_bls12_381_type::*;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use itertools::izip;
-use paste::paste;
+use pastey::paste;
 use rand::seq::IteratorRandom;
 use rand::{CryptoRng, Rng, RngExt, SeedableRng};
 use rand_chacha::ChaCha20Rng;

@@ -459,7 +459,7 @@ fn idkg_transcript_proto(idkg_transcript: &IDkgTranscript) -> IDkgTranscriptProt
         dealers,
         registry_version: idkg_transcript.registry_version.get(),
         verified_dealings,
-        transcript_type: serde_cbor::to_vec(&idkg_transcript.transcript_type)
+        transcript_type: serde_cbor_2::to_vec(&idkg_transcript.transcript_type)
             .expect("failed to serialize IDkgTranscriptType to CBOR"),
         algorithm_id: idkg_transcript.algorithm_id as i32,
         raw_transcript: idkg_transcript.internal_transcript_raw.clone(),
@@ -476,7 +476,7 @@ fn idkg_transcript_struct(proto: IDkgTranscriptProto) -> Result<IDkgTranscript, 
             error: format!("Error deserializing receivers: {e}"),
         }
     })?;
-    let transcript_type: IDkgTranscriptType = serde_cbor::from_slice(&proto.transcript_type)
+    let transcript_type: IDkgTranscriptType = serde_cbor_2::from_slice(&proto.transcript_type)
         .map_err(
             |e| InitialIDkgDealingsValidationError::DeserializationError {
                 error: format!("Error deserializing IDkgTranscriptType: {e}"),

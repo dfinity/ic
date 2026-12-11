@@ -15,7 +15,7 @@ rust_library(
     crate_name = "ic_crypto_internal_bls12_381_type",
     proc_macro_deps = [
         # Keep sorted.
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
     ],
     version = "0.9.0",
     deps = [
@@ -40,7 +40,7 @@ rust_bench(
     crate_root = "benches/ops.rs",
     proc_macro_deps = [
         # Keep sorted.
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
     ],
     deps = [
         # Keep sorted.
@@ -65,7 +65,7 @@ rust_test(
     crate = ":type",
     proc_macro_deps = [
         # Keep sorted.
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
     ],
     deps = [
         # Keep sorted.
@@ -89,7 +89,7 @@ rust_test_suite(
     srcs = glob(["tests/**/*.rs"]),
     proc_macro_deps = [
         # Keep sorted.
-        "@crate_index//:paste",
+        "@crate_index//:pastey",
     ],
     deps = [
         # Keep sorted.

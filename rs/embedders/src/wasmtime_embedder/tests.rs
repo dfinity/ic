@@ -182,7 +182,7 @@ fn test_wasmtime_system_api() {
 fn test_initial_wasmtime_config() {
     // The following proposals should be disabled: simd, relaxed_simd,
     // threads, multi_memory, exceptions, extended_const, component_model,
-    // function_references, memory_control, gc
+    // function_references, wide_arithmetic, memory_control, gc
     for (proposal, _url, wat, expected_err_msg) in [
         (
             "relaxed_simd",
@@ -220,6 +220,12 @@ fn test_initial_wasmtime_config() {
             "https://github.com/WebAssembly/function-references/",
             "(module (type $t (func (param i32))) (func $fn (param $f (ref $t))))",
             "function references required for index reference types",
+        ),
+        (
+            "wide_arithmetic",
+            "https://github.com/WebAssembly/wide-arithmetic/",
+            "(module (func (param i64 i64 i64 i64) (result i64 i64) (i64.add128 (local.get 0) (local.get 1) (local.get 2) (local.get 3))))",
+            "wide arithmetic support is not enabled",
         ),
         // Memory control
         // GC

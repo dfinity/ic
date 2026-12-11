@@ -4,7 +4,7 @@ use candid::Encode;
 use ic_management_canister_types_private::{
     BoundedHttpHeaders, CanisterHttpResponsePayload, HttpMethod,
 };
-use ic_registry_routing_table::CanisterIdRange;
+use ic_registry_routing_table::{CanisterIdRange, CanisterIdRanges, is_subset_of};
 use ic_state_machine_tests::{StateMachine, two_subnets_simple};
 use ic_subnet_splitting::post_split_estimations::PostSplitEstimations;
 use ic_test_utilities_logger::with_test_logger;
@@ -111,6 +111,16 @@ fn load_metrics_e2e_test() {
             "Using `split-finder` to find candidate canister ranges to be migrated"
         );
         let split_output_path = dir.path().join("split_output.csv");
+        let subnet_canister_id_ranges: CanisterIdRanges = state_machine
+            .get_latest_state()
+            .metadata
+            .network_topology
+            .routing_table()
+            .ranges(state_machine.get_subnet_id());
+        let subnet_canister_id_range_args: Vec<String> = subnet_canister_id_ranges
+            .iter()
+            .map(|range| format!("{}:{}", range.start, range.end))
+            .collect();
         let split_finder_path =
             std::env::var("SPLIT_FINDER_PATH").expect("SPLIT_FINDER_PATH not set");
         let output = std::process::Command::new(split_finder_path)
@@ -127,6 +137,8 @@ fn load_metrics_e2e_test() {
                 "--communication-baseline-data-path",
                 &communication_samples_baseline_path.display().to_string(),
             ])
+            .arg("--subnet-canister-id-ranges")
+            .args(&subnet_canister_id_range_args)
             .args(["--output-path", &split_output_path.display().to_string()])
             .args(["--load-type", "instructions_executed"])
             .args(["--epsilon-load", &EPSILON.to_string()])
@@ -147,14 +159,24 @@ fn load_metrics_e2e_test() {
             .collect();
         // With at most `MAX_CUTS` cuts, the canisters, ordered by ID, form at most `MAX_CUTS + 1`
         // segments, which alternate between the two subnets. The `split-finder` reports the
-        // segments of one of the subnets, so at most `MAX_CUTS / 2 + 1` ranges.
-        let max_ranges = MAX_CUTS / 2 + 1;
+        // segments of one of the subnets, so at most `MAX_CUTS / 2 + 1` ranges, except it can also
+        // split a segment where one of the subnet's canister ID ranges ends.
+        let max_ranges = MAX_CUTS / 2 + subnet_canister_id_ranges.len();
         assert!(
             canister_id_ranges.len() <= max_ranges,
             "The split-finder script should have produced at most {max_ranges} canister ranges \
-            because we passed {MAX_CUTS} as the `--max-cuts` argument, but it produced {}: \
-            {canister_id_ranges:?}",
+            because we passed {MAX_CUTS} as the `--max-cuts` argument and {} subnet canister ID \
+            ranges, but it produced {}: {canister_id_ranges:?}",
+            subnet_canister_id_ranges.len(),
             canister_id_ranges.len(),
+        );
+        // The registry only migrates canister ranges which lie within one of the subnet's canister
+        // ID ranges.
+        assert!(
+            is_subset_of(canister_id_ranges.iter(), subnet_canister_id_ranges.iter()),
+            "The split-finder script should have produced canister ranges which each lie within \
+            one of the subnet canister ID ranges {subnet_canister_id_ranges:?}, but it produced \
+            {canister_id_ranges:?}",
         );
 
         // And finally use the `subnet-splitting-tool` to estimate the loads on each subnet after a
@@ -222,36 +244,36 @@ fn load_metrics_e2e_test() {
             states_sizes_bytes
                 .source
                 .min(states_sizes_bytes.destination),
-            2439749,
+            2593694,
             0.1
         );
         assert_near!(
             states_sizes_bytes
                 .source
                 .max(states_sizes_bytes.destination),
-            6425066,
+            6292952,
             0.1
         );
         assert_near!(
             instructions_executed
                 .source
                 .min(instructions_executed.destination),
-            143736573,
+            144128588,
             0.1
         );
         assert_near!(
             instructions_executed
                 .source
                 .max(instructions_executed.destination),
-            145047064,
+            144633185,
             0.1
         );
         assert_eq_oriented!(canisters_installed, 15, 5);
-        assert_eq_oriented!(ingress_messages_executed, 26, 13);
-        assert_eq_oriented!(remote_subnet_messages_executed_lower_bound, 6, 4);
-        assert_eq_oriented!(local_subnet_messages_executed_upper_bound, 19, 9);
-        assert_eq_oriented!(http_outcalls_executed, 9, 1);
-        assert_eq_oriented!(heartbeats_and_global_timers_executed, 312, 382);
+        assert_eq_oriented!(ingress_messages_executed, 25, 14);
+        assert_eq_oriented!(remote_subnet_messages_executed_lower_bound, 5, 5);
+        assert_eq_oriented!(local_subnet_messages_executed_upper_bound, 20, 8);
+        assert_eq_oriented!(http_outcalls_executed, 10, 0);
+        assert_eq_oriented!(heartbeats_and_global_timers_executed, 315, 379);
         let canisters_with_broken_local_connections =
             broken_connections.map(|connections| connections.len() as u64);
         assert_eq_oriented!(canisters_with_broken_local_connections, 1, 1);

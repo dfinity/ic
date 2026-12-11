@@ -223,7 +223,7 @@ impl RosettaRequestHandler {
         let signed_transaction = SignedTransaction { requests };
 
         Ok(ConstructionCombineResponse {
-            signed_transaction: hex::encode(serde_cbor::to_vec(&signed_transaction).map_err(
+            signed_transaction: hex::encode(serde_cbor_2::to_vec(&signed_transaction).map_err(
                 |err| {
                     ApiError::InternalError(
                         false,

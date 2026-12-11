@@ -1056,7 +1056,7 @@ impl Display for IDkgDealing {
 
 impl SignedBytesWithoutDomainSeparator for IDkgDealing {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -1101,7 +1101,7 @@ impl Display for SignedIDkgDealing {
 
 impl SignedBytesWithoutDomainSeparator for SignedIDkgDealing {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 

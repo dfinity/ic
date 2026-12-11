@@ -256,6 +256,7 @@ pub(crate) struct InitialBalances {
 }
 
 #[derive(Eq, PartialEq, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NnsProposal {
     title: String,
     summary: String,
@@ -333,6 +334,18 @@ fn parse_image_path(
 }
 
 impl SnsConfigurationFile {
+    /// Parses the contents of an SNS configuration file.
+    pub fn from_yaml(contents: &str) -> Result<Self, serde_saphyr::Error> {
+        let options = serde_saphyr::options! {
+            // Read plain `null`, `~` and empty values of string fields as text, and list fields
+            // without a value as empty lists.
+            null_as_string: true,
+            // Read only the YAML 1.2 spellings of `true` and `false` as booleans.
+            strict_booleans: true,
+        };
+        serde_saphyr::from_str_with_options(contents, options)
+    }
+
     pub fn try_convert_to_nns_proposal(&self, base_path: &Path) -> Result<MakeProposalRequest> {
         // Extract the proposal action from the config file
         let create_service_nervous_system =

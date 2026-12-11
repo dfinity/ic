@@ -46,7 +46,7 @@ pub fn csp_sk_ed25519_from_hex(hex: &str) -> CspSecretKey {
     let key_bytes = hex_to_32_bytes(hex);
     let mut cbor = vec![161, 103, 69, 100, 50, 53, 53, 49, 57, 88, 32];
     cbor.extend_from_slice(&key_bytes);
-    serde_cbor::from_slice(&cbor).expect("failed to convert hex value to ed25519 CSP secret key")
+    serde_cbor_2::from_slice(&cbor).expect("failed to convert hex value to ed25519 CSP secret key")
 }
 
 pub fn csp_sk_multi_bls12381_from_hex(hex: &str) -> CspSecretKey {
@@ -55,7 +55,7 @@ pub fn csp_sk_multi_bls12381_from_hex(hex: &str) -> CspSecretKey {
         161, 110, 77, 117, 108, 116, 105, 66, 108, 115, 49, 50, 95, 51, 56, 49, 88, 32,
     ];
     cbor.extend_from_slice(&key_bytes);
-    serde_cbor::from_slice(&cbor)
+    serde_cbor_2::from_slice(&cbor)
         .expect("failed to convert hex value to multi_bls12381 CSP secret key")
 }
 
@@ -65,7 +65,7 @@ pub fn csp_sig_thres_bls12381_indiv_from_array_of(byte: u8) -> CspSignature {
         100, 105, 118, 105, 100, 117, 97, 108, 88, 48,
     ];
     cbor.extend_from_slice(&[byte; 48]);
-    serde_cbor::from_slice(&cbor)
+    serde_cbor_2::from_slice(&cbor)
         .expect("failed to convert hex value to multi_bls12381_individual CSP signature")
 }
 
@@ -75,6 +75,6 @@ pub fn csp_sig_thres_bls12381_combined_from_array_of(byte: u8) -> CspSignature {
         109, 98, 105, 110, 101, 100, 88, 48,
     ];
     cbor.extend_from_slice(&[byte; 48]);
-    serde_cbor::from_slice(&cbor)
+    serde_cbor_2::from_slice(&cbor)
         .expect("failed to convert hex value to multi_bls12381_combined CSP signature")
 }

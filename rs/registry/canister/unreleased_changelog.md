@@ -11,8 +11,6 @@ on the process that this file is part of, see
 
 ## Changed
 
-* `add_node` accepts SEV-SNP attestation reports from AMD EPYC Turin CPUs with models 0x12 to 0x1F, as
-  it already did for models 0x00 to 0x11.
 * `recover_subnet` now only accepts a `state_hash` that is exactly 32 bytes long (length of every state
   hash a replica computes) and a `height` that is a multiple of the subnet's DKG interval length (as
   expected for CUPs).
@@ -20,11 +18,6 @@ on the process that this file is part of, see
 ## Deprecated
 
 ## Removed
-
-* The `update_node_operator_config_directly` method. It let a node provider reassign one of its
-  node operators to another node provider without an NNS proposal. It has never been used on
-  mainnet. Changing a node operator's node
-  provider now always requires an `UpdateNodeOperatorConfig` proposal.
 
 ## Fixed
 

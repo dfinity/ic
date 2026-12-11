@@ -5,11 +5,12 @@ use crate::{
     },
     layout::Layout,
     steps::{
-        CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
-        CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
-        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        CheckCoolingDownStep, CheckMergeReadinessStep, CheckMergedStateInvariantsStep,
+        CheckRegistryVersionOnAllSubnetsStep, CheckRoutingTableStep, CheckSourceSubnetDeletedStep,
+        ComputeExpectedMergedManifestStep, DownloadStateStep, MergeStatesStep,
+        ProposeRecoveryCupStep, RestartDestinationReplicaStep, StartSourceNodeStep,
+        StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep, ValidateCupStep,
+        WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -81,11 +82,13 @@ pub enum StepType {
     WaitForHaltingCupOnDestinationSubnet,
     /// Wait until the node of the source subnet the state is downloaded from
     /// holds a finished checkpoint at the height of the CUP the subnet halts
-    /// at, then stop its replica and crypto vault.
+    /// at and has persisted its manifest, then stop its replica and crypto
+    /// vault.
     StopSourceReplica,
     /// Wait until the node of the destination subnet the state is downloaded
     /// from holds a finished checkpoint at the height of the CUP the subnet
-    /// halts at, then stop its replica and crypto vault.
+    /// halts at and has persisted its manifest, then stop its replica and
+    /// crypto vault.
     StopDestinationReplica,
     /// Download the checkpoint at the height of the CUP the source subnet
     /// halted at.
@@ -105,14 +108,24 @@ pub enum StepType {
     /// Assemble the merged state from the two downloaded states, and check its
     /// manifest against the expected one.
     MergeStates,
+    /// Load the merged state from its checkpoint, without modifying it, and
+    /// check that the invariants of the replicated state hold for it and that
+    /// it does not exceed any capacity of the destination subnet. Also check
+    /// that the adjustments made in the first round after the merge raise no
+    /// critical error and leave an ingress history with an entry for every
+    /// message in the ingress history of either subnet's halted state, and as
+    /// many entries as these two ingress histories in total.
+    CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.
     MergeSubnets,
     /// Wait until the registry routes no canister ID range to the source subnet
     /// anymore, and record the registry version at which this was read.
     CheckRegistryForRoutingTableEntry,
-    /// Submit a proposal for a recovery CUP of the destination subnet at the
-    /// merged state.
+    /// Wait until 6 minutes have passed since the time of the CUP the source
+    /// subnet halted at, so that every ingress message it accepted has
+    /// expired, then submit a proposal for a recovery CUP of the destination
+    /// subnet at the merged state.
     ProposeCupForDestinationSubnet,
     /// Upload the merged state to a node of the destination subnet.
     UploadStateToDestinationSubnet,
@@ -128,7 +141,8 @@ pub enum StepType {
     /// Submit a proposal to delete the source subnet.
     DeleteSourceSubnet,
     /// Wait until the registry no longer holds the source subnet, i.e. until
-    /// the proposal deleting it has been executed.
+    /// the proposal deleting it has been executed, and record the registry
+    /// versions that the subnet merging canister takes with the merge.
     CheckRegistryForSourceSubnetDeletion,
     /// Start the crypto vault and orchestrator on the source download node so it can
     /// observe the deletion, remove its subnet state and accept a new assignment.
@@ -405,9 +419,8 @@ impl SubnetMerging {
             // destination subnet.
             is_halted: _,
             halt_at_cup_height: _,
-            // Capacity, not checked yet: a follow-up is to load the merged
-            // state into a `StateMachine` with the destination subnet's
-            // settings and check that the merged state is fine there.
+            // Capacity, checked against the merged state by
+            // `CheckMergedStateInvariants`.
             max_number_of_canisters: _,
             resource_limits: _,
             // Settings of each subnet on its own: the merged subnet keeps those
@@ -691,15 +704,24 @@ impl SubnetMerging {
 
     /// The URL of the dashboard evaluating the merge readiness condition, for
     /// the registry version `V` recorded by `CheckRegistryForCoolingDownFlag`.
+    ///
+    /// Also prints `V`, so that the operator can check that the dashboard uses
+    /// it.
     fn dashboard_url(&self) -> String {
         let source_subnet_id = self.params.source_subnet_id;
         match self
             .layout
             .read_cooling_down_registry_version(source_subnet_id)
         {
-            Ok(registry_version) => format!(
-                "https://grafana.mainnet.dfinity.network/d/subnet-merging?var-ic=mercury&var-ic_subnet={source_subnet_id}&var-registry_version={registry_version}",
-            ),
+            Ok(registry_version) => {
+                warn!(
+                    self.logger,
+                    "Registry version to use for the dashboard: {}", registry_version
+                );
+                format!(
+                    "https://grafana.mainnet.dfinity.network/d/subnet-merging?var-ic=mercury&var-ic_subnet={source_subnet_id}&var-registry_version={registry_version}",
+                )
+            }
             Err(err) => {
                 warn!(
                     self.logger,
@@ -778,6 +800,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             | StepType::ValidateDestinationSubnetCup
             | StepType::ComputeExpectedMergedManifest
             | StepType::MergeStates
+            | StepType::CheckMergedStateInvariants
             | StepType::MergeSubnets
             | StepType::CheckRegistryForRoutingTableEntry
             | StepType::ProposeCupForDestinationSubnet
@@ -869,6 +892,15 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             }
             .into(),
 
+            StepType::CheckMergedStateInvariants => CheckMergedStateInvariantsStep {
+                source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
+                registry_helper: self.recovery.registry_helper.clone(),
+                layout: self.layout.clone(),
+                logger: self.recovery.logger.clone(),
+            }
+            .into(),
+
             StepType::MergeSubnets => AdminStep {
                 logger: self.recovery.logger.clone(),
                 ic_admin_cmd: get_propose_to_merge_subnets_command(
@@ -928,7 +960,9 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             .into(),
             StepType::CheckRegistryForSourceSubnetDeletion => CheckSourceSubnetDeletedStep {
                 source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
                 registry_helper: self.recovery.registry_helper.clone(),
+                layout: self.layout.clone(),
                 timeout: Duration::from_secs(self.params.registry_timeout_secs),
                 poll_interval: Duration::from_secs(self.params.poll_interval_secs),
                 logger: self.recovery.logger.clone(),
