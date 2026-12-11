@@ -147,12 +147,19 @@ fn should_mint_with_ckerc20_setup() {
 
 mod deposit_eth {
     use assert_matches::assert_matches;
+    use candid::{Decode, Encode};
     use candid::{Nat, Principal};
     use ic_cketh_minter::endpoints::events::{Asset as EventAsset, EventPayload};
-    use ic_cketh_minter::endpoints::{DepositEthStatus, DepositStatus};
-    use ic_cketh_minter::state::automatic_deposits::DEPOSIT_ADDRESS_SCAN_WINDOW;
+    use ic_cketh_minter::endpoints::{
+        DepositEthArg, DepositEthError, DepositEthResponse, DepositEthStatus, DepositMode,
+        DepositStatus,
+    };
+    use ic_cketh_minter::state::automatic_deposits::{
+        BASE_REGISTRATION_PRICE, DEPOSIT_ADDRESS_SCAN_WINDOW, FREE_ACTIVE_DEPOSITS,
+    };
     use ic_cketh_test_utils::ckerc20::{CkErc20Setup, ckwbtc};
     use ic_cketh_test_utils::{DEFAULT_USER_SUBACCOUNT, format_ethereum_address_to_eip_55};
+    use ic_ledger_suite_orchestrator_test_utils::pocket_ic::universal_canister::UniversalCanister;
 
     const MINIMUM_ETH_DEPOSIT_WEI: u64 = 5_000_000_000_000_000;
 
@@ -404,6 +411,106 @@ mod deposit_eth {
         CkErc20Setup::default()
             .call_minter_deposit_eth(Principal::anonymous(), None)
             .expect_trap("anonymous");
+    }
+
+    #[test]
+    fn should_charge_cycles_once_the_free_slots_are_taken() {
+        let mut ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+        let subaccount = |i: usize| {
+            let mut subaccount = [0_u8; 32];
+            subaccount[24..].copy_from_slice(&(i as u64 + 1).to_be_bytes());
+            Some(subaccount)
+        };
+        for i in 0..FREE_ACTIVE_DEPOSITS {
+            (ckerc20, _) = ckerc20
+                .call_minter_deposit_eth(caller, subaccount(i))
+                .expect_deposit_response();
+        }
+        let price = BASE_REGISTRATION_PRICE;
+        assert_eq!(
+            ckerc20.cketh.get_minter_info().deposit_registration_price,
+            Some(Nat::from(price))
+        );
+
+        // An ingress message cannot carry cycles.
+        let ckerc20 = ckerc20
+            .call_minter_deposit_eth(caller, subaccount(FREE_ACTIVE_DEPOSITS))
+            .expect_error(DepositEthError::InsufficientCycles {
+                expected: Nat::from(price),
+                received: Nat::from(0_u8),
+            });
+
+        let payer = UniversalCanister::new(ckerc20.env.clone());
+        let deposit_eth_with_cycles = |subaccount: Option<[u8; 32]>, cycles: u128| {
+            let balance_before = ckerc20.env.cycle_balance(payer.canister_id);
+            let reply = payer.update_call_with_cycles(
+                ckerc20.cketh.minter_id,
+                "deposit_eth",
+                Encode!(&DepositEthArg {
+                    mode: DepositMode::Unsponsored { subaccount },
+                })
+                .unwrap(),
+                cycles,
+            );
+            let spent = balance_before - ckerc20.env.cycle_balance(payer.canister_id);
+            let response = Decode!(&reply, Result<DepositEthResponse, DepositEthError>).unwrap();
+            (response, spent)
+        };
+        // Covers the payer's own execution and messaging, but not another registration.
+        const CALL_OVERHEAD: u128 = 1_000_000_000;
+
+        let (response, spent) = deposit_eth_with_cycles(None, 3 * price);
+        assert_matches!(
+            response,
+            Ok(DepositEthResponse {
+                status: DepositEthStatus::Scanning { .. },
+                ..
+            })
+        );
+        assert!(
+            (price..price + CALL_OVERHEAD).contains(&spent),
+            "BUG: arming a pair cost {spent} cycles, expected {price} plus the refund of the rest"
+        );
+
+        let (response, spent) = deposit_eth_with_cycles(None, 0);
+        assert_matches!(
+            response,
+            Ok(DepositEthResponse {
+                status: DepositEthStatus::Scanning { .. },
+                ..
+            })
+        );
+        assert!(
+            spent < CALL_OVERHEAD,
+            "BUG: the status of an armed pair cost {spent} cycles"
+        );
+
+        let (response, spent) = deposit_eth_with_cycles(subaccount(0), price - 1);
+        assert_eq!(
+            response,
+            Err(DepositEthError::InsufficientCycles {
+                expected: Nat::from(price),
+                received: Nat::from(price - 1),
+            })
+        );
+        assert!(
+            spent < CALL_OVERHEAD,
+            "BUG: a refused registration cost {spent} cycles"
+        );
+
+        ckerc20
+            .cketh
+            .check_minter_metrics()
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="armed"\} 101 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="existing"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="insufficient_cycles"\} 2 \d+"#,
+            );
     }
 }
 
@@ -2591,6 +2698,7 @@ fn should_retrieve_minter_info() {
             ),
             cketh_ledger_id: Some(ckerc20.cketh_ledger_id()),
             evm_rpc_id: Some(ckerc20.cketh.evm_rpc_id),
+            deposit_registration_price: Some(Nat::from(0_u8)),
         }
     );
 }

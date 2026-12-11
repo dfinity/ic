@@ -1254,6 +1254,7 @@ fn should_retrieve_minter_info() {
             ),
             cketh_ledger_id: Some(cketh.ledger_id),
             evm_rpc_id: Some(cketh.evm_rpc_id),
+            deposit_registration_price: Some(Nat::from(0_u8)),
         }
     );
 
