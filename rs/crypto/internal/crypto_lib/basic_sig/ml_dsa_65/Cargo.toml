@@ -10,9 +10,9 @@ documentation.workspace = true
 aws-lc-rs = { workspace = true }
 hex = { workspace = true }
 ic-types = { path = "../../../../../types/types" }
-rand = { workspace = true }
-zeroize = { workspace = true }
 
 [dev-dependencies]
 assert_matches = { workspace = true }
+ic-crypto-test-utils-ml-dsa-65 = { path = "../../../../test_utils/ml_dsa_65" }
+rand = { workspace = true }
 ic-crypto-test-utils-reproducible-rng = { path = "../../../../test_utils/reproducible_rng" }
