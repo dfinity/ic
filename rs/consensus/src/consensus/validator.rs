@@ -5579,7 +5579,13 @@ pub mod test {
 
     const INITIAL_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(1);
 
+    /// The members of the source and destination subnets after the split in the tests below.
+    /// Before the split, the source subnet consists of all of them.
+    const SOURCE_SUBNET_MEMBERS: [NodeId; 2] = [NODE_1, NODE_2];
+    const DESTINATION_SUBNET_MEMBERS: [NodeId; 2] = [NODE_3, NODE_4];
+
     /// The subnet splitting statuses of the summary blocks of the split in the tests below.
+    const NOT_SCHEDULED: SubnetSplittingStatus = SubnetSplittingStatus::NotScheduled;
     const SPLIT_SCHEDULED: SubnetSplittingStatus =
         SubnetSplittingStatus::Scheduled(SplittingArgs {
             source_subnet_id: SOURCE_SUBNET_ID,
@@ -5593,6 +5599,15 @@ pub mod test {
         SubnetSplittingStatus::PostSplit(PostSplitArgs {
             new_subnet_id: DESTINATION_SUBNET_ID,
         });
+
+    /// The subnet to which a member of the source subnet belongs after the split.
+    fn post_split_subnet_id(node_id: NodeId) -> SubnetId {
+        if SOURCE_SUBNET_MEMBERS.contains(&node_id) {
+            SOURCE_SUBNET_ID
+        } else {
+            DESTINATION_SUBNET_ID
+        }
+    }
 
     /// Returns `catch_up_package` with a fake signature by `subnet_id`, which
     /// [`verify_fake_catch_up_package_signature`] accepts against the key of `subnet_id`.
@@ -5654,7 +5669,7 @@ pub mod test {
             SOURCE_SUBNET_ID,
             vec![(
                 INITIAL_REGISTRY_VERSION.get(),
-                subnet_record(&[NODE_1, NODE_2, NODE_3, NODE_4]),
+                subnet_record(&[SOURCE_SUBNET_MEMBERS, DESTINATION_SUBNET_MEMBERS].concat()),
             )],
         )
         .with_replica_config(ReplicaConfig {
@@ -5699,26 +5714,24 @@ pub mod test {
             .expect_latest_state_height()
             .return_const(splitting_block.height);
 
-        let registry_data_provider = &dependencies.registry_data_provider;
-        add_single_subnet_record(
-            registry_data_provider,
-            SUBNET_SPLIT_REGISTRY_VERSION.get(),
-            SOURCE_SUBNET_ID,
-            subnet_record(&[NODE_1, NODE_2]),
-        );
-        add_single_subnet_record(
-            registry_data_provider,
-            SUBNET_SPLIT_REGISTRY_VERSION.get(),
-            DESTINATION_SUBNET_ID,
-            subnet_record(&[NODE_3, NODE_4]),
-        );
+        for (subnet_id, members) in [
+            (SOURCE_SUBNET_ID, SOURCE_SUBNET_MEMBERS),
+            (DESTINATION_SUBNET_ID, DESTINATION_SUBNET_MEMBERS),
+        ] {
+            add_single_subnet_record(
+                &dependencies.registry_data_provider,
+                SUBNET_SPLIT_REGISTRY_VERSION.get(),
+                subnet_id,
+                subnet_record(&members),
+            );
+        }
         add_subnet_list_record(
-            registry_data_provider,
+            &dependencies.registry_data_provider,
             SUBNET_SPLIT_REGISTRY_VERSION.get(),
             vec![SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID],
         );
         dependencies.registry.reload();
-        schedule_subnet_split(registry_data_provider, &dependencies.registry);
+        schedule_subnet_split(&dependencies.registry_data_provider, &dependencies.registry);
 
         (dependencies, splitting_block)
     }
@@ -5729,15 +5742,6 @@ pub mod test {
         RegistryVersion,
         Height,
         Signer,
-    }
-
-    /// The subnet to which the node will belong after the subnet split.
-    fn post_split_subnet_id(node_id: NodeId) -> SubnetId {
-        if node_id == NODE_1 || node_id == NODE_2 {
-            SOURCE_SUBNET_ID
-        } else {
-            DESTINATION_SUBNET_ID
-        }
     }
 
     #[rstest]
@@ -5943,20 +5947,20 @@ pub mod test {
     // the registry.
     #[case::lagging_source_node(
         NODE_1,
-        SubnetSplittingStatus::NotScheduled,
+        NOT_SCHEDULED,
         CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         SOURCE_SUBNET_ID
     )]
     #[case::lagging_destination_node(
         NODE_3,
-        SubnetSplittingStatus::NotScheduled,
+        NOT_SCHEDULED,
         CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         DESTINATION_SUBNET_ID
     )]
     // A node on neither subnet after the split sticks to the source subnet.
     #[case::lagging_unassigned_node(
         NODE_6,
-        SubnetSplittingStatus::NotScheduled,
+        NOT_SCHEDULED,
         CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         SOURCE_SUBNET_ID
     )]
@@ -5984,7 +5988,7 @@ pub mod test {
     // before the split.
     #[case::lagging_destination_node_and_pre_split_cup(
         NODE_3,
-        SubnetSplittingStatus::NotScheduled,
+        NOT_SCHEDULED,
         CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.decrement()),
         SOURCE_SUBNET_ID
     )]
