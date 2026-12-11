@@ -32,6 +32,7 @@ ic-types = { path = "../../types/types" }
 prometheus-parse = { workspace = true }
 prost = { workspace = true }
 reqwest = { workspace = true }
+rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
@@ -48,6 +49,7 @@ ic-registry-keys = { path = "../../registry/keys" }
 ic-registry-proto-data-provider = { path = "../../registry/proto_data_provider" }
 ic-replicated-state = { path = "../../replicated_state" }
 ic-test-utilities-consensus = { path = "../../test_utilities/consensus" }
+rusty-fork = { workspace = true }
 tempfile = { workspace = true }
 
 [[bin]]
