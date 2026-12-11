@@ -11,6 +11,21 @@ here were moved from the adjacent `unreleased_changelog.md` file.
 INSERT NEW RELEASES HERE
 
 
+# 2026-12-11: Proposal 145684
+
+http://dashboard.internetcomputer.org/proposal/145684
+
+## Changed
+
+* A refresh of a neuron by someone other than its controller fails, unless the
+  neuron's account balance is below its stake or exceeds it by at least the
+  minimum stake (1 ICP).
+
+## Fixed
+
+* Reduced contention when refreshing a neuron.
+
+
 # 2026-12-04: Proposal 145270
 
 http://dashboard.internetcomputer.org/proposal/145270
