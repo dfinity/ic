@@ -21,4 +21,7 @@ on the process that this file is part of, see
 
 ## Fixed
 
+- Failed ICP burns are now retried after successful CMC notification processing instead of only being logged.
+  ICP burn blocks now carry the notification's block index as their memo.
+
 ## Security
