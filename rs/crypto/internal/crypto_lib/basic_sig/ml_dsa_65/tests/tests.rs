@@ -2,18 +2,25 @@ use assert_matches::assert_matches;
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_crypto_internal_basic_sig_ml_dsa_65::*;
-use ic_crypto_test_utils_reproducible_rng::{ReproducibleRng, reproducible_rng};
+use ic_crypto_test_utils_ml_dsa_65::{PrivateKey, SEED_BYTES};
+use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use ic_types::crypto::{AlgorithmId, CryptoError};
 use rand::RngExt;
 
 const MESSAGE: &[u8] = b"\x0Aic-request some request id";
 
+/// Returns a key pair from RustCrypto's `ml-dsa`, which is independent of the
+/// AWS-LC code under test.
 fn random_key<R: rand::CryptoRng>(rng: &mut R) -> PrivateKey {
     PrivateKey::generate_using_rng(rng)
 }
 
+fn public_key(key: &PrivateKey) -> PublicKey {
+    PublicKey::from_raw(&key.public_key_raw()).expect("valid public key")
+}
+
 #[test]
-fn should_verify_own_signatures() {
+fn should_verify_signatures_of_independent_implementation() {
     let rng = &mut reproducible_rng();
     for _ in 0..10 {
         let key = random_key(rng);
@@ -22,25 +29,28 @@ fn should_verify_own_signatures() {
             .collect();
         let signature = key.sign(&message);
         assert_eq!(signature.len(), SIGNATURE_BYTES);
-        assert_eq!(key.public_key().verify(&message, &signature), Ok(()));
+        assert_eq!(public_key(&key).verify(&message, &signature), Ok(()));
     }
 }
 
 #[test]
-fn should_produce_different_signatures_that_both_verify_since_signing_is_hedged() {
-    let key = random_key(&mut reproducible_rng());
-    let first = key.sign(MESSAGE);
-    let second = key.sign(MESSAGE);
-    assert_ne!(first, second);
-    assert_eq!(key.public_key().verify(MESSAGE, &first), Ok(()));
-    assert_eq!(key.public_key().verify(MESSAGE, &second), Ok(()));
+fn should_derive_same_public_key_from_seed_as_independent_implementation() {
+    let rng = &mut reproducible_rng();
+    for _ in 0..10 {
+        let seed: [u8; SEED_BYTES] = rng.random();
+        let aws_lc_key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
+        assert_eq!(
+            aws_lc_key_pair.public_key().as_ref(),
+            PrivateKey::from_seed(&seed).public_key_raw()
+        );
+    }
 }
 
 #[test]
 fn should_reject_signature_under_other_key() {
     let rng = &mut reproducible_rng();
     let signature = random_key(rng).sign(MESSAGE);
-    let other = random_key(rng).public_key();
+    let other = public_key(&random_key(rng));
     assert_matches!(
         other.verify(MESSAGE, &signature),
         Err(CryptoError::SignatureVerification { algorithm: AlgorithmId::MlDsa65, public_key_bytes, sig_bytes, .. })
@@ -55,11 +65,11 @@ fn should_reject_signature_on_other_message() {
     let mut other_message = MESSAGE.to_vec();
     other_message[0] ^= 1;
     assert_matches!(
-        key.public_key().verify(&other_message, &signature),
+        public_key(&key).verify(&other_message, &signature),
         Err(CryptoError::SignatureVerification { .. })
     );
     assert_matches!(
-        key.public_key().verify(&MESSAGE[1..], &signature),
+        public_key(&key).verify(&MESSAGE[1..], &signature),
         Err(CryptoError::SignatureVerification { .. })
     );
 }
@@ -68,7 +78,7 @@ fn should_reject_signature_on_other_message() {
 fn should_reject_signature_with_a_flipped_bit_in_any_byte() {
     let rng = &mut reproducible_rng();
     let key = random_key(rng);
-    let public_key = key.public_key();
+    let public_key = public_key(&key);
     let signature = key.sign(MESSAGE);
     for i in 0..SIGNATURE_BYTES {
         let mut corrupted = signature.clone();
@@ -89,7 +99,7 @@ fn should_reject_signature_of_wrong_length() {
     too_long.push(0);
     for wrong in [&[][..], &signature[..SIGNATURE_BYTES - 1], &too_long[..]] {
         assert_matches!(
-            key.public_key().verify(MESSAGE, wrong),
+            public_key(&key).verify(MESSAGE, wrong),
             Err(CryptoError::MalformedSignature { algorithm: AlgorithmId::MlDsa65, sig_bytes, .. })
                 if sig_bytes == wrong
         );
@@ -97,20 +107,8 @@ fn should_reject_signature_of_wrong_length() {
 }
 
 #[test]
-fn should_derive_same_key_from_same_seed_and_different_keys_from_different_seeds() {
-    let rng = &mut reproducible_rng();
-    let seed: [u8; SEED_BYTES] = rng.random();
-    let mut other_seed = seed;
-    other_seed[SEED_BYTES - 1] ^= 1;
-
-    let public_key = PrivateKey::from_seed(&seed).public_key();
-    assert_eq!(PrivateKey::from_seed(&seed).public_key(), public_key);
-    assert_ne!(PrivateKey::from_seed(&other_seed).public_key(), public_key);
-}
-
-#[test]
 fn should_roundtrip_raw_and_der_encodings() {
-    let public_key = random_key(&mut reproducible_rng()).public_key();
+    let public_key = public_key(&random_key(&mut reproducible_rng()));
     let raw = public_key.serialize_raw();
     let der = public_key.serialize_der();
 
@@ -122,19 +120,8 @@ fn should_roundtrip_raw_and_der_encodings() {
 }
 
 #[test]
-fn should_encode_der_exactly_as_aws_lc() {
-    let rng = &mut reproducible_rng();
-    let seed: [u8; SEED_BYTES] = rng.random();
-    let aws_lc_key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
-    let aws_lc_der = aws_lc_key_pair.public_key().as_der().unwrap();
-
-    let public_key = PrivateKey::from_seed(&seed).public_key();
-    assert_eq!(public_key.serialize_der(), aws_lc_der.as_ref());
-}
-
-#[test]
 fn should_reject_raw_key_of_wrong_length() {
-    let public_key = random_key(&mut reproducible_rng()).public_key();
+    let public_key = public_key(&random_key(&mut reproducible_rng()));
     let raw = public_key.serialize_raw();
     let mut too_long = raw.clone();
     too_long.push(0);
@@ -155,10 +142,19 @@ fn should_reject_raw_key_of_wrong_length() {
 }
 
 #[test]
+fn should_encode_der_exactly_as_aws_lc() {
+    let rng = &mut reproducible_rng();
+    let seed: [u8; SEED_BYTES] = rng.random();
+    let aws_lc_key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
+    let aws_lc_der = aws_lc_key_pair.public_key().as_der().unwrap();
+
+    let public_key = public_key(&PrivateKey::from_seed(&seed));
+    assert_eq!(public_key.serialize_der(), aws_lc_der.as_ref());
+}
+
+#[test]
 fn should_reject_non_canonical_or_wrong_der_encodings() {
-    let raw = random_key(&mut reproducible_rng())
-        .public_key()
-        .serialize_raw();
+    let raw = random_key(&mut reproducible_rng()).public_key_raw();
     let der = [DER_PREFIX.as_slice(), &raw].concat();
     let with_prefix = |prefix: &[u8]| [prefix, &raw].concat();
 
@@ -199,24 +195,4 @@ fn should_reject_non_canonical_or_wrong_der_encodings() {
                 if key_bytes == wrong
         );
     }
-}
-
-#[test]
-fn should_not_print_private_key_material_in_debug_output() {
-    let key = random_key(&mut reproducible_rng());
-    let debug = format!("{key:?}");
-    assert!(debug.starts_with("PrivateKey { public_key: PublicKey { raw: \""));
-    assert!(debug.ends_with("\" }, .. }"));
-    assert!(debug.contains(&hex::encode(key.public_key().serialize_raw())));
-}
-
-#[test]
-fn should_generate_keys_reproducibly_from_rng() {
-    let seed = reproducible_rng().random();
-    let mut rng = ReproducibleRng::from_seed_for_debugging(seed);
-    let mut same_rng = ReproducibleRng::from_seed_for_debugging(seed);
-    assert_eq!(
-        PrivateKey::generate_using_rng(&mut rng).public_key(),
-        PrivateKey::generate_using_rng(&mut same_rng).public_key()
-    );
 }

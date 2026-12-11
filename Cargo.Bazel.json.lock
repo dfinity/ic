@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "fa85185b68c729b5d33bff96b5662145542907340e9967de3acc3a9c332cad72",
+  "checksum": "52101b1e74ba1f3750bde423371b02a69afaf2b9eda026d5d57bc76b877c5a8b",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16807,6 +16807,10 @@
             "target": "minicbor"
           },
           {
+            "id": "ml-dsa 0.1.3",
+            "target": "ml_dsa"
+          },
+          {
             "id": "mockall 0.15.0",
             "target": "mockall"
           },
@@ -24255,10 +24259,16 @@
       "common_attrs": {
         "crate_features": [
           "alloc",
+          "ctutils",
+          "extra-sizes",
           "subtle",
           "zeroize"
         ],
         "deps": [
+          {
+            "id": "ctutils 0.4.8",
+            "target": "ctutils"
+          },
           {
             "id": "subtle 2.6.1",
             "target": "subtle"
@@ -34566,6 +34576,65 @@
       ],
       "version": "1.2.5"
     },
+    "ml-dsa 0.1.3": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc"
+        ],
+        "deps": [
+          {
+            "alias": "common",
+            "id": "crypto-common 0.2.2",
+            "target": "crypto_common"
+          },
+          {
+            "id": "ctutils 0.4.8",
+            "target": "ctutils"
+          },
+          {
+            "id": "hybrid-array 0.4.15",
+            "target": "hybrid_array"
+          },
+          {
+            "id": "module-lattice 0.2.6",
+            "target": "module_lattice"
+          },
+          {
+            "id": "shake 0.1.0",
+            "target": "shake"
+          },
+          {
+            "id": "signature 3.0.0",
+            "target": "signature"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "ml_dsa",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "ml-dsa",
+      "package_url": "https://github.com/RustCrypto/signatures",
+      "repository": {
+        "Http": {
+          "sha256": "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f",
+          "url": "https://static.crates.io/crates/ml-dsa/0.1.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "ml_dsa",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.3"
+    },
     "mockall 0.15.0": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -34783,6 +34852,54 @@
         }
       ],
       "version": "1.7.2"
+    },
+    "module-lattice 0.2.6": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "ctutils"
+        ],
+        "deps": [
+          {
+            "id": "ctutils 0.4.8",
+            "target": "ctutils"
+          },
+          {
+            "alias": "array",
+            "id": "hybrid-array 0.4.15",
+            "target": "hybrid_array"
+          },
+          {
+            "id": "num-traits 0.2.19",
+            "target": "num_traits"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "module_lattice",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "module-lattice",
+      "package_url": "https://github.com/RustCrypto/KEMs",
+      "repository": {
+        "Http": {
+          "sha256": "fd2d44726fa99101900dbaee1ee3821fecffe3eac435ac75ffa18be3a538e8aa",
+          "url": "https://static.crates.io/crates/module-lattice/0.2.6/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "module_lattice",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.6"
     },
     "moka 0.12.16": {
       "common_attrs": {
@@ -50611,6 +50728,49 @@
       ],
       "version": "0.12.0"
     },
+    "shake 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "digest 0.11.3",
+            "target": "digest"
+          },
+          {
+            "id": "keccak 0.2.2",
+            "target": "keccak"
+          },
+          {
+            "id": "sponge-cursor 0.1.0",
+            "target": "sponge_cursor"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "shake",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "shake",
+      "package_url": "https://github.com/RustCrypto/XOFs",
+      "repository": {
+        "Http": {
+          "sha256": "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a",
+          "url": "https://static.crates.io/crates/shake/0.1.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "shake",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "sharded-slab 0.1.7": {
       "common_attrs": {
         "deps": [
@@ -65460,6 +65620,7 @@
     "maxminddb 0.32.0",
     "memmap2 0.9.12",
     "minicbor 0.22.0",
+    "ml-dsa 0.1.3",
     "mockall 0.15.0",
     "mockito 1.7.2",
     "moka 0.12.16",

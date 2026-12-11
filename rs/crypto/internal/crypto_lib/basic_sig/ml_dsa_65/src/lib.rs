@@ -6,18 +6,14 @@
 //! `aws-lc-rs`.
 #![forbid(unsafe_code)]
 
-use aws_lc_rs::signature::{KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, ParsedPublicKey, PqdsaKeyPair};
+use aws_lc_rs::signature::{ML_DSA_65, ParsedPublicKey};
 use ic_types::crypto::{AlgorithmId, CryptoError, CryptoResult};
-use zeroize::Zeroizing;
 
 /// Byte length of a raw ML-DSA-65 public key (`pkEncode` in FIPS 204).
 pub const PUBLIC_KEY_BYTES: usize = 1952;
 
 /// Byte length of an ML-DSA-65 signature (`sigEncode` in FIPS 204).
 pub const SIGNATURE_BYTES: usize = 3309;
-
-/// Byte length of the seed ξ that ML-DSA key generation expands into a key pair.
-pub const SEED_BYTES: usize = 32;
 
 /// DER encoding of everything in an ML-DSA-65 SubjectPublicKeyInfo that precedes
 /// the raw public key.
@@ -63,8 +59,11 @@ impl PublicKey {
 
     /// Parses a raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn from_raw(bytes: &[u8]) -> CryptoResult<Self> {
-        // `ParsedPublicKey::new` also accepts DER, so the length check is what
-        // limits this function to raw keys.
+        // `ParsedPublicKey::new` also accepts DER, and tries it before the raw
+        // encoding. The length check rejects DER-encoded ML-DSA-65 keys, which
+        // are longer. A raw key that starts with the ML-DSA-44
+        // SubjectPublicKeyInfo header is still parsed as DER and then rejected.
+        // Key generation produces such a key with negligible probability.
         if bytes.len() != PUBLIC_KEY_BYTES {
             return Err(malformed_public_key(
                 bytes,
@@ -122,57 +121,6 @@ impl std::fmt::Debug for PublicKey {
         f.debug_struct("PublicKey")
             .field("raw", &hex::encode(self.key.as_ref()))
             .finish()
-    }
-}
-
-/// An ML-DSA-65 private key, for clients and tests that sign ingress messages.
-///
-/// The replica only verifies signatures and never uses this type.
-pub struct PrivateKey {
-    key_pair: PqdsaKeyPair,
-}
-
-impl PrivateKey {
-    /// Derives a key pair from the seed ξ (`ML-DSA.KeyGen_internal` in FIPS 204).
-    pub fn from_seed(seed: &[u8; SEED_BYTES]) -> Self {
-        let key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, seed)
-            .expect("ML-DSA-65 key generation from a seed of the right length must succeed");
-        Self { key_pair }
-    }
-
-    /// Generates a key pair from a seed drawn from `rng`.
-    pub fn generate_using_rng<R: rand::CryptoRng>(rng: &mut R) -> Self {
-        let mut seed = Zeroizing::new([0_u8; SEED_BYTES]);
-        rng.fill_bytes(seed.as_mut_slice());
-        Self::from_seed(&seed)
-    }
-
-    /// Returns the public key of this key pair.
-    pub fn public_key(&self) -> PublicKey {
-        PublicKey::from_raw(self.key_pair.public_key().as_ref())
-            .expect("AWS-LC must produce a valid ML-DSA-65 public key")
-    }
-
-    /// Signs `message` with pure ML-DSA-65 and the empty context.
-    ///
-    /// Signing is hedged: AWS-LC mixes fresh randomness into every signature, so
-    /// two signatures on the same message differ. Both verify.
-    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
-        let mut signature = vec![0_u8; SIGNATURE_BYTES];
-        let len = self
-            .key_pair
-            .sign(message, &mut signature)
-            .expect("ML-DSA-65 signing into a buffer of the right length must succeed");
-        assert_eq!(len, SIGNATURE_BYTES);
-        signature
-    }
-}
-
-impl std::fmt::Debug for PrivateKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PrivateKey")
-            .field("public_key", &self.public_key())
-            .finish_non_exhaustive()
     }
 }
 
