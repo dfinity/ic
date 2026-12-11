@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 const MEMINFO: &str = "/proc/meminfo";
 const MEMORY_PRESSURE: &str = "/proc/pressure/memory";
 const UPTIME: &str = "/proc/uptime";
+const VMSTAT: &str = "/proc/vmstat";
 
 /// The `/proc/meminfo` fields that this service uses, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,53 @@ fn parse_memory_stall_us(text: &str) -> Result<u64> {
     Ok(total.parse()?)
 }
 
+/// Reads how much memory the kernel has reclaimed since boot, in bytes: the page cache it evicted
+/// and the anonymous memory it swapped out.
+pub fn read_reclaimed() -> Result<u64> {
+    let text =
+        std::fs::read_to_string(VMSTAT).with_context(|| format!("failed to read {VMSTAT}"))?;
+    let pages =
+        parse_reclaimed_pages(&text).with_context(|| format!("failed to parse {VMSTAT}"))?;
+    pages
+        .checked_mul(page_size()?)
+        .context("size overflows u64")
+}
+
+/// Parses the pages reclaimed since boot, which `/proc/vmstat` counts apart for anonymous and
+/// file-backed memory, in `pgsteal_anon` and `pgsteal_file`.
+fn parse_reclaimed_pages(text: &str) -> Result<u64> {
+    let mut anon = None;
+    let mut file = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(' ') else {
+            continue;
+        };
+        let field = match key {
+            "pgsteal_anon" => &mut anon,
+            "pgsteal_file" => &mut file,
+            _ => continue,
+        };
+        *field = Some(
+            value
+                .parse::<u64>()
+                .with_context(|| format!("invalid line {line:?}"))?,
+        );
+    }
+    let anon = anon.context("no pgsteal_anon")?;
+    let file = file.context("no pgsteal_file")?;
+    anon.checked_add(file).context("count overflows u64")
+}
+
+/// The size of the pages that `/proc/vmstat` counts, in bytes.
+fn page_size() -> Result<u64> {
+    // SAFETY: `sysconf` only reads a system setting.
+    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    u64::try_from(size)
+        .ok()
+        .filter(|&size| size > 0)
+        .context("failed to read the page size")
+}
+
 /// Seconds since boot, if `/proc/uptime` can be read.
 pub fn uptime_secs() -> Option<f64> {
     let text = std::fs::read_to_string(UPTIME).ok()?;
@@ -146,5 +194,34 @@ full avg10=0.20 avg60=0.05 avg300=0.01 total=7890
         assert!(parse_memory_stall_us("full avg10=0.00 total=1\n").is_err());
         assert!(parse_memory_stall_us("some avg10=0.00\n").is_err());
         assert!(parse_memory_stall_us("some total=x\n").is_err());
+    }
+
+    #[test]
+    fn parses_reclaimed_pages() {
+        let text = "\
+pgsteal_kswapd 300
+pgsteal_direct 20
+pgsteal_khugepaged 0
+pgsteal_anon 70
+pgsteal_file 250
+pgscan_anon 900
+";
+        assert_eq!(parse_reclaimed_pages(text).unwrap(), 320);
+    }
+
+    #[test]
+    fn rejects_malformed_vmstat() {
+        assert!(parse_reclaimed_pages("pgsteal_anon 1\n").is_err());
+        assert!(parse_reclaimed_pages("pgsteal_file 1\n").is_err());
+        assert!(parse_reclaimed_pages("pgsteal_anon x\npgsteal_file 1\n").is_err());
+        assert!(
+            parse_reclaimed_pages(&format!("pgsteal_anon {}\npgsteal_file 1\n", u64::MAX)).is_err()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_reclaimed() {
+        read_reclaimed().unwrap();
     }
 }

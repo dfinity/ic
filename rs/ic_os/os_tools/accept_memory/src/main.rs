@@ -14,6 +14,7 @@
 //! early, releasing all of it, if
 //!
 //! * other processes stall on memory;
+//! * the kernel reclaims more than a little memory, evicting page cache or swapping;
 //! * it fails to claim memory, as memory is short;
 //! * claimed memory doesn't get accepted, i.e. comes from memory that was already accepted; or
 //! * it takes much longer than expected.
@@ -64,6 +65,11 @@ struct Args {
     #[arg(long, default_value_t = 10.0)]
     max_pressure_percent: f64,
 
+    /// Stop early if the kernel reclaims more than this much memory in the meantime, evicting page
+    /// cache or swapping, in GiB.
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u64).range(0..=1 << 20))]
+    max_reclaim_gib: u64,
+
     /// Stop early after this many minutes.
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=24 * 60))]
     timeout_mins: u64,
@@ -87,6 +93,7 @@ fn run(args: &Args) -> Result<()> {
         floor: args.reserve_gib * GIB + args.workers * chunk_size,
         overdraw_slack: OVERDRAW_SLACK,
         max_pressure_percent: args.max_pressure_percent,
+        max_reclaim: args.max_reclaim_gib * GIB,
         timeout: Duration::from_secs(args.timeout_mins * 60),
     };
     if unaccepted <= limits.floor {
@@ -100,6 +107,13 @@ fn run(args: &Args) -> Result<()> {
     let baseline = Baseline {
         unaccepted,
         accepted_free: meminfo.accepted_free(),
+        reclaimed: match proc::read_reclaimed() {
+            Ok(reclaimed) => Some(reclaimed),
+            Err(err) => {
+                log(format!("not checking reclaim: {err:#}"));
+                None
+            }
+        },
     };
     log(format!(
         "{} unaccepted, {} accepted and free; claiming memory from {} workers until {} is left \
@@ -252,6 +266,10 @@ fn supervise(
         let sample = Sample {
             unaccepted: proc::read_meminfo()?.unaccepted.unwrap_or(0),
             pressure_percent,
+            reclaimed: baseline
+                .reclaimed
+                .map(|_| proc::read_reclaimed())
+                .transpose()?,
             claimed,
             elapsed: start.elapsed(),
         };

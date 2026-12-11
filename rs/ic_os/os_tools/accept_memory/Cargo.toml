@@ -10,7 +10,5 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
-nix = { workspace = true }
-
-[dev-dependencies]
 libc = { workspace = true }
+nix = { workspace = true }

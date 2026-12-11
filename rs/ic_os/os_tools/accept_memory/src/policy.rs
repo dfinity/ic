@@ -14,6 +14,8 @@ pub struct Limits {
     pub overdraw_slack: u64,
     /// The highest share of the time, in percent, during which a task may stall on memory.
     pub max_pressure_percent: f64,
+    /// The most memory that the kernel may reclaim in the meantime.
+    pub max_reclaim: u64,
     pub timeout: Duration,
 }
 
@@ -21,6 +23,8 @@ pub struct Limits {
 pub struct Baseline {
     pub unaccepted: u64,
     pub accepted_free: u64,
+    /// Memory reclaimed since boot, if the kernel reports it.
+    pub reclaimed: Option<u64>,
 }
 
 /// The state at a later point.
@@ -29,6 +33,8 @@ pub struct Sample {
     /// The share of the last interval, in percent, during which a task stalled on memory, if the
     /// kernel reports memory pressure.
     pub pressure_percent: Option<f64>,
+    /// Memory reclaimed since boot, if the baseline has it.
+    pub reclaimed: Option<u64>,
     /// Memory locked so far, including that of chunks still being claimed.
     pub claimed: u64,
     pub elapsed: Duration,
@@ -37,6 +43,7 @@ pub struct Sample {
 #[derive(Debug, PartialEq)]
 pub enum StopReason {
     MemoryPressure { percent: f64 },
+    Reclaim { reclaimed: u64 },
     Overdraw { overdraw: u64 },
     Timeout { after: Duration },
 }
@@ -47,6 +54,11 @@ impl fmt::Display for StopReason {
             StopReason::MemoryPressure { percent } => {
                 write!(f, "tasks stalled on memory {percent:.1}% of the time")
             }
+            StopReason::Reclaim { reclaimed } => write!(
+                f,
+                "the kernel reclaimed {} MiB in the meantime, evicting page cache or swapping",
+                reclaimed / MIB
+            ),
             StopReason::Overdraw { overdraw } => write!(
                 f,
                 "{} MiB of the claimed memory was not newly accepted, so the kernel isn't \
@@ -67,9 +79,20 @@ pub fn check(limits: &Limits, baseline: &Baseline, sample: &Sample) -> Option<St
         return Some(StopReason::MemoryPressure { percent });
     }
 
+    // The kernel is evicting page cache or swapping, maybe to back the memory claimed. Unlike the
+    // memory pressure, this counts reclaim that no task stalls on, such as in the background; and
+    // unlike the overdraw, it counts reclaim whatever other processes allocate in the meantime.
+    if let (Some(start), Some(now)) = (baseline.reclaimed, sample.reclaimed) {
+        let reclaimed = now.saturating_sub(start);
+        if reclaimed > limits.max_reclaim {
+            return Some(StopReason::Reclaim { reclaimed });
+        }
+    }
+
     // Memory claimed should be memory that the kernel accepts for it, once the accepted free
     // memory runs out. Memory that other processes allocate in the meantime makes the kernel accept
-    // more, which only lowers the overdraw.
+    // more, which lowers the overdraw, so this misses memory claimed from reclaim meanwhile; the
+    // reclaim check above catches that.
     let newly_accepted = baseline.unaccepted.saturating_sub(sample.unaccepted);
     let overdraw = sample.claimed.saturating_sub(newly_accepted);
     if overdraw > baseline.accepted_free.saturating_add(limits.overdraw_slack) {
@@ -100,6 +123,7 @@ mod tests {
             floor: 17 * GIB,
             overdraw_slack: 4 * GIB,
             max_pressure_percent: 10.0,
+            max_reclaim: 4 * GIB,
             timeout: Duration::from_secs(30 * 60),
         }
     }
@@ -107,6 +131,7 @@ mod tests {
     const BASELINE: Baseline = Baseline {
         unaccepted: 450 * GIB,
         accepted_free: 2 * GIB,
+        reclaimed: Some(GIB),
     };
 
     /// A sample taken after `claimed` bytes were claimed, all of them newly accepted.
@@ -114,6 +139,7 @@ mod tests {
         Sample {
             unaccepted: BASELINE.unaccepted - claimed,
             pressure_percent: Some(0.0),
+            reclaimed: BASELINE.reclaimed,
             claimed,
             elapsed: Duration::from_secs(60),
         }
@@ -153,6 +179,55 @@ mod tests {
             ..healthy_sample(GIB)
         };
         assert_eq!(check(&limits(), &BASELINE, &sample), None);
+    }
+
+    #[test]
+    fn stops_on_reclaim() {
+        let at_limit = Sample {
+            reclaimed: Some(GIB + 4 * GIB),
+            ..healthy_sample(GIB)
+        };
+        assert_eq!(check(&limits(), &BASELINE, &at_limit), None);
+
+        let over_limit = Sample {
+            reclaimed: Some(GIB + 4 * GIB + MIB),
+            ..healthy_sample(GIB)
+        };
+        assert_eq!(
+            check(&limits(), &BASELINE, &over_limit),
+            Some(StopReason::Reclaim {
+                reclaimed: 4 * GIB + MIB
+            })
+        );
+    }
+
+    #[test]
+    fn stops_on_reclaim_that_memory_accepted_for_others_hides_from_overdraw() {
+        // 10 GiB claimed from reclaimed memory, while other processes made the kernel accept 20 GiB.
+        let sample = Sample {
+            unaccepted: BASELINE.unaccepted - 20 * GIB,
+            reclaimed: Some(GIB + 10 * GIB),
+            ..healthy_sample(10 * GIB)
+        };
+        assert_eq!(
+            check(&limits(), &BASELINE, &sample),
+            Some(StopReason::Reclaim {
+                reclaimed: 10 * GIB
+            })
+        );
+    }
+
+    #[test]
+    fn ignores_reclaim_if_unreported() {
+        let baseline = Baseline {
+            reclaimed: None,
+            ..BASELINE
+        };
+        let sample = Sample {
+            reclaimed: None,
+            ..healthy_sample(GIB)
+        };
+        assert_eq!(check(&limits(), &baseline, &sample), None);
     }
 
     #[test]
