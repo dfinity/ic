@@ -5956,13 +5956,13 @@ pub mod test {
     #[case::source_node_after_split(
         NODE_1,
         SOURCE_POST_SPLIT,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.increment()),
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         SOURCE_SUBNET_ID
     )]
     #[case::destination_node_after_split(
         NODE_3,
         DESTINATION_POST_SPLIT,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.increment()),
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         DESTINATION_SUBNET_ID
     )]
     #[trace]
