@@ -5,11 +5,12 @@ use crate::{
     },
     layout::Layout,
     steps::{
-        CheckCoolingDownStep, CheckMergeReadinessStep, CheckRegistryVersionOnAllSubnetsStep,
-        CheckRoutingTableStep, CheckSourceSubnetDeletedStep, ComputeExpectedMergedManifestStep,
-        DownloadStateStep, MergeStatesStep, ProposeRecoveryCupStep, RestartDestinationReplicaStep,
-        StartSourceNodeStep, StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep,
-        ValidateCupStep, WaitForHaltingCupStep, WaitForRecoveryCupStep,
+        CheckCoolingDownStep, CheckMergeReadinessStep, CheckMergedStateInvariantsStep,
+        CheckRegistryVersionOnAllSubnetsStep, CheckRoutingTableStep, CheckSourceSubnetDeletedStep,
+        ComputeExpectedMergedManifestStep, DownloadStateStep, MergeStatesStep,
+        ProposeRecoveryCupStep, RestartDestinationReplicaStep, StartSourceNodeStep,
+        StopReplicaAtHaltingCheckpointStep, UploadMergedStateStep, ValidateCupStep,
+        WaitForHaltingCupStep, WaitForRecoveryCupStep,
     },
     utils::ensure_default_initial_dkg_subnet_is_not_merged,
 };
@@ -107,6 +108,10 @@ pub enum StepType {
     /// Assemble the merged state from the two downloaded states, and check its
     /// manifest against the expected one.
     MergeStates,
+    /// Load the merged state from its checkpoint, without modifying it, and
+    /// check that the invariants of the replicated state hold for it and that
+    /// it does not exceed any capacity of the destination subnet.
+    CheckMergedStateInvariants,
     /// Submit a proposal to route the canister ID ranges of the source subnet
     /// to the destination subnet.
     MergeSubnets,
@@ -410,9 +415,8 @@ impl SubnetMerging {
             // destination subnet.
             is_halted: _,
             halt_at_cup_height: _,
-            // Capacity, not checked yet: a follow-up is to load the merged
-            // state into a `StateMachine` with the destination subnet's
-            // settings and check that the merged state is fine there.
+            // Capacity, checked against the merged state by
+            // `CheckMergedStateInvariants`.
             max_number_of_canisters: _,
             resource_limits: _,
             // Settings of each subnet on its own: the merged subnet keeps those
@@ -792,6 +796,7 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             | StepType::ValidateDestinationSubnetCup
             | StepType::ComputeExpectedMergedManifest
             | StepType::MergeStates
+            | StepType::CheckMergedStateInvariants
             | StepType::MergeSubnets
             | StepType::CheckRegistryForRoutingTableEntry
             | StepType::ProposeCupForDestinationSubnet
@@ -878,6 +883,15 @@ impl RecoveryIterator<StepType, StepTypeIter> for SubnetMerging {
             StepType::MergeStates => MergeStatesStep {
                 source_subnet_id: self.params.source_subnet_id,
                 destination_subnet_id: self.params.destination_subnet_id,
+                layout: self.layout.clone(),
+                logger: self.recovery.logger.clone(),
+            }
+            .into(),
+
+            StepType::CheckMergedStateInvariants => CheckMergedStateInvariantsStep {
+                source_subnet_id: self.params.source_subnet_id,
+                destination_subnet_id: self.params.destination_subnet_id,
+                registry_helper: self.recovery.registry_helper.clone(),
                 layout: self.layout.clone(),
                 logger: self.recovery.logger.clone(),
             }

@@ -2,6 +2,7 @@
 //! they download and produce.
 
 use ic_base_types::SubnetId;
+use ic_protobuf::registry::subnet::v1::SubnetRecord;
 use ic_recovery::{
     error::{RecoveryError, RecoveryResult},
     file_sync_helper::write_file,
@@ -9,6 +10,7 @@ use ic_recovery::{
 use ic_registry_routing_table::CanisterIdRange;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{Height, Time};
+use slog::Logger;
 
 use std::{fs::File, path::Path};
 
@@ -112,4 +114,21 @@ pub fn merge_checkpoints(base: &Path, source: &Path, output: &Path) -> RecoveryR
         output.to_path_buf(),
     )
     .map_err(|err| RecoveryError::StateToolError(format!("Failed to merge the states: {err}")))
+}
+
+/// Loads the replicated state from the checkpoint at `dir`, without modifying
+/// it, and checks that its invariants hold and that it does not exceed any
+/// capacity of a subnet with the settings of `subnet_record`. Violations found
+/// while loading are logged to `logger`.
+pub fn check_state_invariants(
+    dir: &Path,
+    subnet_record: &SubnetRecord,
+    logger: &Logger,
+) -> RecoveryResult<()> {
+    ic_state_tool::commands::check_invariants::check_invariants(
+        dir.to_path_buf(),
+        subnet_record,
+        logger.clone(),
+    )
+    .map_err(|err| RecoveryError::validation_failed("The state invariants do not hold", err))
 }
