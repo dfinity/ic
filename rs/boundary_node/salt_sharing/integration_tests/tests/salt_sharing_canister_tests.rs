@@ -63,13 +63,7 @@ async fn main() {
         canister_id,
         pocket_ic: &pocket_ic,
     };
-    // Salt should not be initialized immediately after canister's installation
-    let salt_id = metrics_extractor
-        .try_get_metric::<u64>(SALT_METRIC)
-        .await
-        .unwrap();
-    assert_eq!(salt_id, 0);
-    // But once some rounds pass, salt should be initialized
+    // Once some rounds pass, salt should be initialized
     tick_n_times(&pocket_ic, TICKS).await;
     let salt_id = metrics_extractor
         .try_get_metric::<u64>(SALT_METRIC)

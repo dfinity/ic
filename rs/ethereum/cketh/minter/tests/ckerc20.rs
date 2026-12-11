@@ -98,6 +98,9 @@ fn should_retry_to_add_usdc_when_minter_stopped() {
     let mut ckerc20 = CkErc20Setup::default();
     let usdc = usdc();
     let stop_msg_id = ckerc20.cketh.submit_stop_minter();
+    // The stop takes effect once the minter is done with any message it is still
+    // executing.
+    ckerc20.env.tick();
     assert_eq!(ckerc20.cketh.minter_status(), CanisterStatusType::Stopping);
 
     ckerc20.orchestrator = ckerc20
@@ -2405,24 +2408,29 @@ fn should_deposit_cketh_and_ckerc20_when_ledger_temporary_offline() {
     ckerc20.advance_time(MINT_RETRY_DELAY);
     ckerc20.env.tick();
 
-    let ckerc20 = ckerc20.check_events().assert_has_unique_events_in_order(&[
-        EventPayload::MintedCkEth {
-            event_source: EventSource {
-                transaction_hash: DEFAULT_DEPOSIT_TRANSACTION_HASH.to_string(),
-                log_index: Nat::from(DEFAULT_DEPOSIT_LOG_INDEX),
-            },
-            mint_block_index: Nat::from(0_u8),
-        },
-        EventPayload::MintedCkErc20 {
-            event_source: EventSource {
-                transaction_hash: DEFAULT_ERC20_DEPOSIT_TRANSACTION_HASH.to_string(),
-                log_index: Nat::from(DEFAULT_ERC20_DEPOSIT_LOG_INDEX),
-            },
-            ckerc20_token_symbol: ckusdc.ckerc20_token_symbol,
-            erc20_contract_address: ckusdc.erc20_contract_address,
-            mint_block_index: Nat::from(0_u8),
-        },
-    ]);
+    // The two mints are independent of each other, so their order is not checked.
+    let ckerc20 =
+        ckerc20
+            .check_events()
+            .assert_has_unique_events_in_order(&[EventPayload::MintedCkEth {
+                event_source: EventSource {
+                    transaction_hash: DEFAULT_DEPOSIT_TRANSACTION_HASH.to_string(),
+                    log_index: Nat::from(DEFAULT_DEPOSIT_LOG_INDEX),
+                },
+                mint_block_index: Nat::from(0_u8),
+            }]);
+    let ckerc20 =
+        ckerc20
+            .check_events()
+            .assert_has_unique_events_in_order(&[EventPayload::MintedCkErc20 {
+                event_source: EventSource {
+                    transaction_hash: DEFAULT_ERC20_DEPOSIT_TRANSACTION_HASH.to_string(),
+                    log_index: Nat::from(DEFAULT_ERC20_DEPOSIT_LOG_INDEX),
+                },
+                ckerc20_token_symbol: ckusdc.ckerc20_token_symbol,
+                erc20_contract_address: ckusdc.erc20_contract_address,
+                mint_block_index: Nat::from(0_u8),
+            }]);
 
     assert_eq!(
         call_ledger_icrc1_total_supply(&ckerc20.env, ckerc20.cketh.ledger_id,),
