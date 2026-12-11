@@ -3552,6 +3552,7 @@ dependencies = [
  "assert_matches",
  "async-stream",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "axum-extra",
  "axum-otel-metrics",

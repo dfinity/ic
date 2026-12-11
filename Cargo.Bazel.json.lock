@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "23739c65259609679c05de7fcb51a6361b354bd294a75d3a0918f316a3eb0aa2",
+  "checksum": "fa85185b68c729b5d33bff96b5662145542907340e9967de3acc3a9c332cad72",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -16267,6 +16267,10 @@
           {
             "id": "async-stream 0.3.6",
             "target": "async_stream"
+          },
+          {
+            "id": "aws-lc-rs 1.19.0",
+            "target": "aws_lc_rs"
           },
           {
             "id": "axum 0.8.9",
@@ -65321,6 +65325,7 @@
     "assert_matches 1.5.0",
     "async-stream 0.3.6",
     "async-trait 0.1.92",
+    "aws-lc-rs 1.19.0",
     "axum 0.8.9",
     "axum-extra 0.12.6",
     "axum-otel-metrics 0.14.1",
