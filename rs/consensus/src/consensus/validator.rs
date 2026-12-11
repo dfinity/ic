@@ -3570,7 +3570,7 @@ pub mod test {
     /// The registry version at which the subnet split is scheduled in the tests below.
     const SUBNET_SPLIT_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(3);
 
-    /// Schedules a split of [`SOURCE_DESTINATION_ID`] into itself and [`DESTINATION_SUBNET_ID`] at
+    /// Schedules a split of [`SOURCE_SUBNET_ID`] into itself and [`DESTINATION_SUBNET_ID`] at
     /// [`SUBNET_SPLIT_REGISTRY_VERSION`], by writing CUPs for each subnet in the registry.
     fn schedule_subnet_split(
         registry_data_provider: &Arc<ProtoRegistryDataProvider>,
