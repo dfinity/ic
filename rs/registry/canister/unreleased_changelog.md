@@ -9,6 +9,11 @@ on the process that this file is part of, see
 
 ## Added
 
+* The optional `node_operator_id` field of `add_node`. With it, the node can send `add_node` itself,
+  signed with its own node signing key, if the named node operator approved it with
+  `approve_add_node`. The approval is used up when the node is added. `add_node` calls without
+  `node_operator_id` work as before.
+
 ## Changed
 
 ## Deprecated

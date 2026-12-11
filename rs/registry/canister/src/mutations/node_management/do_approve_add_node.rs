@@ -21,7 +21,7 @@ impl Registry {
         self.do_approve_add_node_(payload, caller_id, now_system_time())
     }
 
-    fn do_approve_add_node_(
+    pub(super) fn do_approve_add_node_(
         &self,
         payload: ApproveAddNodePayload,
         caller_id: PrincipalId,

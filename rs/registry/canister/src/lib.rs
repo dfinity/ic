@@ -13,8 +13,6 @@ pub mod registry;
 pub mod registry_lifecycle;
 pub mod storage;
 
-pub(crate) mod invariants;
-// Nothing reads approvals outside of tests yet.
-#[cfg_attr(not(test), expect(dead_code))]
 mod add_node_approvals;
+pub(crate) mod invariants;
 mod rate_limits;
