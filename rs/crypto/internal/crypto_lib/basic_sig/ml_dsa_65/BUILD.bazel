@@ -27,7 +27,6 @@ rust_test_suite(
     deps = DEPENDENCIES + [
         # Keep sorted.
         ":ml_dsa_65",
-        "//rs/crypto/test_utils/ml_dsa_65",
         "//rs/crypto/test_utils/reproducible_rng",
         "@crate_index//:assert_matches",
         "@crate_index//:rand",

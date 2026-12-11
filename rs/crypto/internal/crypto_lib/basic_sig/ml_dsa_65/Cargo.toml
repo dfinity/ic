@@ -13,6 +13,5 @@ ic-types = { path = "../../../../../types/types" }
 
 [dev-dependencies]
 assert_matches = { workspace = true }
-ic-crypto-test-utils-ml-dsa-65 = { path = "../../../../test_utils/ml_dsa_65" }
 rand = { workspace = true }
 ic-crypto-test-utils-reproducible-rng = { path = "../../../../test_utils/reproducible_rng" }
