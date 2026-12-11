@@ -695,6 +695,13 @@ impl Step for MergeStatesStep {
 /// capacities are those of the destination subnet's settings in the latest
 /// registry version.
 ///
+/// The step also applies, to the loaded state only, the adjustments the
+/// destination subnet makes in its first round after the merge, and checks that
+/// they raise no critical error and that afterwards the ingress history has an
+/// entry for every message in the ingress history of either of the two states
+/// the subnets halted at, and as many entries as these two ingress histories in
+/// total.
+///
 /// The manifest check of [MergeStatesStep] ties the merged state to the states
 /// the two subnets halted at, but not that a replica can load and run it: the
 /// two states are combined file by file, so nothing checks that their parts
@@ -712,24 +719,44 @@ impl Step for CheckMergedStateInvariantsStep {
         format!(
             "Load the merged state from its checkpoint in {}, without modifying it, and check \
              that the invariants of the replicated state hold for it and that it does not \
-             exceed any capacity of the destination subnet {}.",
+             exceed any capacity of the destination subnet {}. Also check that the \
+             adjustments made in the first round after the merge raise no critical error and \
+             leave an ingress history with exactly the entries of those of the two halted \
+             states.",
             self.layout.merged_checkpoints_dir().display(),
             self.destination_subnet_id,
         )
     }
 
     fn exec(&self) -> RecoveryResult<()> {
-        let height = merged_state_height(
+        let (source_height, destination_height) = halting_heights(
             &self.layout,
             self.source_subnet_id,
             self.destination_subnet_id,
         )?;
+        let height = merged_recovery_height(source_height, destination_height);
         let checkpoint = self.layout.merged_checkpoint_dir(height);
         if !checkpoint.is_dir() {
             return Err(RecoveryError::UnexpectedError(format!(
                 "the merged checkpoint {} was not assembled",
                 checkpoint.display()
             )));
+        }
+        // The checkpoints the two subnets halted at, which [MergeStatesStep]
+        // merged.
+        let merged_from = [
+            self.layout
+                .checkpoint_dir(TargetSubnet::Source, source_height),
+            self.layout
+                .checkpoint_dir(TargetSubnet::Destination, destination_height),
+        ];
+        for input_checkpoint in &merged_from {
+            if !input_checkpoint.is_dir() {
+                return Err(RecoveryError::UnexpectedError(format!(
+                    "the checkpoint {} the merged state was assembled from is missing",
+                    input_checkpoint.display()
+                )));
+            }
         }
 
         let destination_subnet_id = self.destination_subnet_id;
@@ -750,7 +777,12 @@ impl Step for CheckMergedStateInvariantsStep {
              {registry_version}"
         );
         raise_checkpoint_open_file_limit(&self.logger)?;
-        state_tool_helper::check_state_invariants(&checkpoint, &subnet_record, &self.logger)?;
+        state_tool_helper::check_state_invariants(
+            &checkpoint,
+            &merged_from,
+            &subnet_record,
+            &self.logger,
+        )?;
         info!(
             self.logger,
             "The invariants hold for the merged state at height {height}"
@@ -874,10 +906,21 @@ fn merged_state_height(
     source_subnet_id: SubnetId,
     destination_subnet_id: SubnetId,
 ) -> RecoveryResult<Height> {
+    let (source_height, destination_height) =
+        halting_heights(layout, source_subnet_id, destination_subnet_id)?;
+    Ok(merged_recovery_height(source_height, destination_height))
+}
+
+/// The heights of the CUPs the source and the destination subnet halted at.
+fn halting_heights(
+    layout: &Layout,
+    source_subnet_id: SubnetId,
+    destination_subnet_id: SubnetId,
+) -> RecoveryResult<(Height, Height)> {
     let source_height = read_cup_file(&layout.halting_cup_file(source_subnet_id))?.height();
     let destination_height =
         read_cup_file(&layout.halting_cup_file(destination_subnet_id))?.height();
-    Ok(merged_recovery_height(source_height, destination_height))
+    Ok((source_height, destination_height))
 }
 
 /// The state hash of the merged state assembled by [MergeStatesStep]: the root

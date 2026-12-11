@@ -12,7 +12,10 @@ use ic_registry_subnet_type::SubnetType;
 use ic_types::{Height, Time};
 use slog::Logger;
 
-use std::{fs::File, path::Path};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
 
 /// Computes manifest of a checkpoint at `dir` and writes it to `output_path`.
 pub fn compute_manifest(dir: &Path, output_path: &Path) -> RecoveryResult<()> {
@@ -118,15 +121,22 @@ pub fn merge_checkpoints(base: &Path, source: &Path, output: &Path) -> RecoveryR
 
 /// Loads the replicated state from the checkpoint at `dir`, without modifying
 /// it, and checks that its invariants hold and that it does not exceed any
-/// capacity of a subnet with the settings of `subnet_record`. Violations found
-/// while loading are logged to `logger`.
+/// capacity of a subnet with the settings of `subnet_record`. If the state
+/// results from a subnet merge, also checks that the adjustments of the first
+/// round after the merge raise no critical error and leave an entry in the
+/// ingress history for every message in the ingress history of the checkpoints
+/// in `merged_from`, the checkpoints it was merged from, and as many entries as
+/// these ingress histories in total. Violations found while loading are logged
+/// to `logger`.
 pub fn check_state_invariants(
     dir: &Path,
+    merged_from: &[PathBuf],
     subnet_record: &SubnetRecord,
     logger: &Logger,
 ) -> RecoveryResult<()> {
     ic_state_tool::commands::check_invariants::check_invariants(
         dir.to_path_buf(),
+        merged_from,
         subnet_record,
         logger.clone(),
     )

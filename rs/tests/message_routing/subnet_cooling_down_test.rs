@@ -151,8 +151,11 @@ Runbook::
    holds exactly the canisters of the two downloaded checkpoints of `S` and `D`.
 17. The following steps of the tool are executed:
    `CheckMergedStateInvariants`, which loads the merged state and checks that
-   the invariants of the replicated state hold for it and that it does not
-   exceed any capacity of `D`; `MergeSubnets`, which
+   the invariants of the replicated state hold for it, that it does not exceed
+   any capacity of `D`, and that the adjustments of the first round after the
+   merge raise no critical error and leave an ingress history with exactly
+   the entries of those of the downloaded states of `S` and `D`;
+   `MergeSubnets`, which
    submits a proposal rerouting the canister ID ranges of `S` to `D`, and
    `CheckRegistryForRoutingTableEntry`, which waits until the registry routes
    no canister ID range to `S` anymore and records the registry version at
