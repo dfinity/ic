@@ -26,8 +26,11 @@ pub struct PublicKey {
 impl PublicKey {
     /// Parses a raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn from_raw(bytes: &[u8]) -> CryptoResult<Self> {
-        // `ParsedPublicKey::new` also accepts DER, so the length check is what
-        // limits this function to raw keys.
+        // `ParsedPublicKey::new` also accepts DER, and tries it before the raw
+        // encoding. The length check rejects DER-encoded ML-DSA-65 keys, which
+        // are longer. A raw key that starts with the ML-DSA-44
+        // SubjectPublicKeyInfo header is still parsed as DER and then rejected.
+        // Key generation produces such a key with negligible probability.
         if bytes.len() != PUBLIC_KEY_BYTES {
             return Err(malformed_public_key(
                 bytes,
