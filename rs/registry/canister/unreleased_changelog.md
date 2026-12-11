@@ -9,13 +9,11 @@ on the process that this file is part of, see
 
 ## Added
 
-* The `approve_add_node` method. A node operator can approve a node ID with it. Approvals are kept
-  for one hour. They have no effect yet.
-
 ## Changed
 
-* When a subnet is split, the subnet being split (the source subnet) is now assigned a fresh range of
-  canister IDs, just like the newly created subnet. This does not change externally visible behaviour.
+* `recover_subnet` now only accepts a `state_hash` that is exactly 32 bytes long (length of every state
+  hash a replica computes) and a `height` that is a multiple of the subnet's DKG interval length (as
+  expected for CUPs).
 
 ## Deprecated
 
