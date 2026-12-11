@@ -734,6 +734,72 @@ mod authenticated_requests_direct_ed25519 {
     }
 }
 
+mod authenticated_requests_direct_rsa {
+    use super::*;
+    use crate::RequestValidationError::InvalidSignature;
+    use ic_validator_http_request_test_utils::AuthenticationScheme::Direct;
+    use ic_validator_http_request_test_utils::{plain_rsa_key_pair, webauthn_rsa_key_pair};
+
+    #[test]
+    fn should_reject_request_signed_with_plain_rsa_key() {
+        let verifier = verifier_at_time(CURRENT_TIME).build();
+
+        test(&verifier, HttpRequestBuilder::new_update_call());
+        test(&verifier, HttpRequestBuilder::new_query());
+        test(&verifier, HttpRequestBuilder::new_read_state());
+
+        fn test<ReqContent, EnvContent, Verifier>(
+            verifier: &Verifier,
+            builder: HttpRequestBuilder<EnvContent>,
+        ) where
+            ReqContent: HttpRequestContent,
+            EnvContent: EnvelopeContent<ReqContent>,
+            Verifier: HttpRequestVerifier<ReqContent>,
+        {
+            let builder_info = format!("{builder:?}");
+            let request = builder
+                .with_ingress_expiry_at(CURRENT_TIME)
+                .with_authentication(Direct(plain_rsa_key_pair()))
+                .build();
+
+            let result = verifier.validate_request(&request);
+
+            assert_matches!(result, Err(InvalidSignature(InvalidBasicSignature(e)))
+                if e.contains(RSA_NOT_ALLOWED),
+                "Test with {builder_info} failed"
+            );
+        }
+    }
+
+    #[test]
+    fn should_validate_request_signed_with_webauthn_rsa_key() {
+        let verifier = verifier_at_time(CURRENT_TIME).build();
+
+        test(&verifier, HttpRequestBuilder::new_update_call());
+        test(&verifier, HttpRequestBuilder::new_query());
+        test(&verifier, HttpRequestBuilder::new_read_state());
+
+        fn test<ReqContent, EnvContent, Verifier>(
+            verifier: &Verifier,
+            builder: HttpRequestBuilder<EnvContent>,
+        ) where
+            ReqContent: HttpRequestContent,
+            EnvContent: EnvelopeContent<ReqContent>,
+            Verifier: HttpRequestVerifier<ReqContent>,
+        {
+            let builder_info = format!("{builder:?}");
+            let request = builder
+                .with_ingress_expiry_at(CURRENT_TIME)
+                .with_authentication(Direct(webauthn_rsa_key_pair()))
+                .build();
+
+            let result = verifier.validate_request(&request);
+
+            assert_eq!(result, Ok(()), "Test with {builder_info} failed");
+        }
+    }
+}
+
 mod authenticated_requests_direct_canister_signature {
     use super::*;
     use crate::RequestValidationError::InvalidSignature;
@@ -1932,6 +1998,99 @@ mod authenticated_requests_delegations {
         chain_builder
     }
 
+    mod rsa {
+        use super::*;
+        use ic_validator_http_request_test_utils::{plain_rsa_key_pair, webauthn_rsa_key_pair};
+
+        #[test]
+        fn should_reject_delegation_signed_with_plain_rsa_key_at_any_position() {
+            let rng = &mut reproducible_rng();
+            let verifier = verifier_at_time(CURRENT_TIME).build();
+
+            // The key at position 0 is the sender's public key and signs the
+            // first delegation; the key at position `i` signs delegation `i + 1`.
+            for rsa_position in 0..MAXIMUM_NUMBER_OF_DELEGATIONS {
+                let chain = chain_with_key_at_position(plain_rsa_key_pair(), rsa_position, rng);
+
+                test_all_request_types_with_delegation_chain(
+                    &verifier,
+                    chain,
+                    |result, builder_info| {
+                        assert_matches!(result, Err(InvalidDelegation(InvalidBasicSignature(e)))
+                            if e.contains(RSA_NOT_ALLOWED),
+                            "Test with RSA key at position {rsa_position} and {builder_info} failed"
+                        );
+                    },
+                );
+            }
+        }
+
+        #[test]
+        fn should_reject_request_signed_with_plain_rsa_key_at_end_of_delegation_chain() {
+            let rng = &mut reproducible_rng();
+            let verifier = verifier_at_time(CURRENT_TIME).build();
+            let chain = DelegationChain::rooted_at(random_user_key_pair(rng))
+                .delegate_to(plain_rsa_key_pair(), CURRENT_TIME)
+                .build();
+
+            test_all_request_types_with_delegation_chain(
+                &verifier,
+                chain,
+                |result, builder_info| {
+                    assert_matches!(result, Err(InvalidSignature(InvalidBasicSignature(e)))
+                        if e.contains(RSA_NOT_ALLOWED),
+                        "Test with {builder_info} failed"
+                    );
+                },
+            );
+        }
+
+        #[test]
+        fn should_validate_delegation_chain_with_webauthn_rsa_key_at_any_position() {
+            let rng = &mut reproducible_rng();
+            let verifier = verifier_at_time(CURRENT_TIME).build();
+
+            // Position `MAXIMUM_NUMBER_OF_DELEGATIONS` is the end of the chain,
+            // whose key signs the request.
+            for rsa_position in 0..=MAXIMUM_NUMBER_OF_DELEGATIONS {
+                let chain = chain_with_key_at_position(webauthn_rsa_key_pair(), rsa_position, rng);
+
+                test_all_request_types_with_delegation_chain(
+                    &verifier,
+                    chain,
+                    |result, builder_info| {
+                        assert_eq!(
+                            result,
+                            Ok(()),
+                            "Test with RSA key at position {rsa_position} and {builder_info} failed"
+                        );
+                    },
+                );
+            }
+        }
+
+        /// Returns a chain of `MAXIMUM_NUMBER_OF_DELEGATIONS` delegations
+        /// between Ed25519 keys, except that the key at `position` is `key`.
+        fn chain_with_key_at_position<R: Rng + CryptoRng>(
+            key: DirectAuthenticationScheme,
+            position: usize,
+            rng: &mut R,
+        ) -> DelegationChain {
+            let key_at = |i: usize, rng: &mut R| {
+                if i == position {
+                    key.clone()
+                } else {
+                    random_user_key_pair(rng)
+                }
+            };
+            let mut chain_builder = DelegationChain::rooted_at(key_at(0, rng));
+            for i in 1..=MAXIMUM_NUMBER_OF_DELEGATIONS {
+                chain_builder = chain_builder.delegate_to(key_at(i, rng), CURRENT_TIME);
+            }
+            chain_builder.build()
+        }
+    }
+
     fn test_all_request_types_with_delegation_chain<
         Verifier: HttpRequestVerifier<SignedIngressContent>
             + HttpRequestVerifier<ReadState>
@@ -1970,6 +2129,10 @@ mod authenticated_requests_delegations {
         expect(result, builder_info);
     }
 }
+
+/// The reason for rejecting a plain RSA key, i.e., one that is not used for
+/// WebAuthn.
+const RSA_NOT_ALLOWED: &str = "RSA signatures are not allowed except in webauthn context";
 
 fn auth_with_random_user_key_pair<R: Rng + CryptoRng>(rng: &mut R) -> AuthenticationScheme {
     AuthenticationScheme::Direct(random_user_key_pair(rng))
