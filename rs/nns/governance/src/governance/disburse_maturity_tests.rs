@@ -402,6 +402,30 @@ fn test_initiate_maturity_disbursement_not_controller() {
 }
 
 #[test]
+fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small() {
+    let mut neuron_store = NeuronStore::new(BTreeMap::new());
+    let neuron = create_neuron_builder()
+        .with_maturity_e8s_equivalent(9_900_000_000)
+        .build();
+    neuron_store.add_neuron(neuron).unwrap();
+
+    assert_eq!(
+        initiate_maturity_disbursement(
+            &mut neuron_store,
+            &PrincipalId::new_user_test_id(2),
+            &NeuronId { id: 1 },
+            &DisburseMaturity {
+                percentage_to_disburse: 1,
+                to_account: None,
+                to_account_identifier: None,
+            },
+            NOW_SECONDS,
+        ),
+        Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController)
+    );
+}
+
+#[test]
 fn test_initiate_maturity_disbursement_too_many_disbursements() {
     let mut neuron_store = NeuronStore::new(BTreeMap::new());
     let neuron = create_neuron_builder().build();

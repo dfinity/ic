@@ -288,6 +288,10 @@ pub fn initiate_maturity_disbursement(
         })
         .map_err(|_| InitiateMaturityDisbursementError::NeuronNotFound)?;
 
+    if !is_neuron_controlled_by_caller {
+        return Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController);
+    }
+
     let disbursement_maturity_e8s =
         percentage_of_maturity(maturity_e8s_equivalent, *percentage_to_disburse)?;
     if disbursement_maturity_e8s < MINIMUM_DISBURSEMENT_E8S {
@@ -299,9 +303,6 @@ pub fn initiate_maturity_disbursement(
 
     if is_neuron_spawning {
         return Err(InitiateMaturityDisbursementError::NeuronSpawning);
-    }
-    if !is_neuron_controlled_by_caller {
-        return Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController);
     }
     if num_disbursements >= MAX_NUM_DISBURSEMENTS {
         return Err(InitiateMaturityDisbursementError::TooManyDisbursements);
