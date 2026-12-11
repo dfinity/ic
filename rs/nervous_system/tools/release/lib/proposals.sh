@@ -58,6 +58,9 @@ does not have a huge amount of changes in it.'
         ARGS_HASH=$(sha_256 "$FILE")
     fi
 
+    NEW_COMMITS=$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+    WASM_FILE_BASE_NAME=$(_canister_download_name_for_nns_canister_type "$CANISTER_NAME")
+
     OUTPUT=$(
         cat <<++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 # Upgrade the $CAPITALIZED_CANISTER_NAME Canister to Commit $SHORT_NEXT_COMMIT
@@ -82,7 +85,7 @@ $FEATURES_AND_FIXES
 
 \`\`\`
 \$ git log --format="%C(auto) %h %s" $LAST_COMMIT..$NEXT_COMMIT --  $RELATIVE_CODE_LOCATION
-$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+${NEW_COMMITS}
 \`\`\`$(if [ ! -z "$CANDID_ARGS" ]; then
             echo "
 
@@ -129,7 +132,7 @@ git checkout $NEXT_COMMIT
 ./ci/container/build-ic.sh -c
 
 # 3. Fingerprint the result.
-sha256sum ./artifacts/canisters/$(_canister_download_name_for_nns_canister_type "$CANISTER_NAME").wasm.gz
+sha256sum ./artifacts/canisters/${WASM_FILE_BASE_NAME}.wasm.gz
 \`\`\`
 
 This should match \`wasm_module_hash\` field of this proposal.$(if [ ! -z "$CANDID_ARGS" ]; then
@@ -209,6 +212,9 @@ does not have a huge amount of changes in it.'
         print_yellow 'The "Features & Fixes" section will need to be written by hand.' >&2
     fi
 
+    NEW_COMMITS=$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+    WASM_FILE_BASE_NAME=$(_canister_download_name_for_sns_canister_type "$CANISTER_TYPE")
+
     OUTPUT=$(
         cat <<++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 # Publish SNS $CAPITALIZED_CANISTER_TYPE WASM Built at Commit $SHORT_NEXT_COMMIT
@@ -232,7 +238,7 @@ $FEATURES_AND_FIXES
 
 \`\`\`
 \$ git log --format="%C(auto) %h %s" $LAST_COMMIT..$NEXT_COMMIT --  $RELATIVE_CODE_LOCATION
-$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+${NEW_COMMITS}
 \`\`\`
 
 
@@ -259,7 +265,7 @@ git checkout $NEXT_COMMIT
 ./ci/container/build-ic.sh -c
 
 # 3. Fingerprint the result.
-sha256sum ./artifacts/canisters/$(_canister_download_name_for_sns_canister_type "$CANISTER_TYPE").wasm.gz
+sha256sum ./artifacts/canisters/${WASM_FILE_BASE_NAME}.wasm.gz
 \`\`\`
 
 This should match \`wasm\` field of this proposal.
