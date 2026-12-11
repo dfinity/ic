@@ -2418,7 +2418,8 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
         self.root.join(format!("{}.{BIN_FILE}", self.name_stem))
     }
 
-    /// Overlay path encoding, consistent with `overlay_height()` and `overlay_shard()`
+    /// Overlay path encoding, consistent with `overlay_name_parts()`. Fixed-width
+    /// hex, so that overlays sort by height, then shard.
     fn overlay(&self, height: Height, shard: Shard) -> PathBuf {
         self.root.join(format!(
             "{:016x}_{:04x}_{}.{OVERLAY}",
@@ -2436,61 +2437,40 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 
     /// Get overlay height as encoded in the file name.
     fn overlay_height(&self, overlay: &Path) -> StorageResult<Height> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .next()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16)
-            .map(Height::new)
-            .map_err(|err| {
-                Box::new(LayoutError::CorruptedLayout {
-                    path: overlay.to_path_buf(),
-                    message: format!("failed to get height for overlay {hex}: {err}"),
-                }) as Box<dyn std::error::Error + Send>
-            })
+        overlay_name_number(overlay, |(height, _, _)| height).map(Height::new)
     }
 
     /// Get overlay shard as encoded in the file name.
     fn overlay_shard(&self, overlay: &Path) -> StorageResult<Shard> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .nth(1)
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16).map(Shard::new).map_err(|err| {
+        overlay_name_number(overlay, |(_, shard, _)| shard).map(Shard::new)
+    }
+}
+
+/// The height, shard and stem parts of a `PageMap` overlay's file name (see
+/// `PageMapLayout::overlay()`), unparsed; `None` for other file names.
+pub fn overlay_filename_parts(file_name: &str) -> Option<(&str, &str, &str)> {
+    let name = file_name.strip_suffix(OVERLAY)?.strip_suffix('.')?;
+    let (height, name) = name.split_once('_')?;
+    let (shard, stem) = name.split_once('_')?;
+    Some((height, shard, stem))
+}
+
+/// The hex number that `part` picks from `overlay`'s name parts.
+fn overlay_name_number(
+    overlay: &Path,
+    part: for<'a> fn((&'a str, &'a str, &'a str)) -> &'a str,
+) -> StorageResult<u64> {
+    overlay
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(overlay_filename_parts)
+        .and_then(|parts| u64::from_str_radix(part(parts), 16).ok())
+        .ok_or_else(|| {
             Box::new(LayoutError::CorruptedLayout {
                 path: overlay.to_path_buf(),
-                message: format!("failed to get shard for overlay {hex}: {err}"),
+                message: "Cannot parse overlay file name".to_owned(),
             }) as Box<dyn std::error::Error + Send>
         })
-    }
 }
 
 pub struct CanisterLayout<Permissions: AccessPolicy> {
