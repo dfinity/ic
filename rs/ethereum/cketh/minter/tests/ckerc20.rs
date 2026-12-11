@@ -2752,6 +2752,7 @@ fn should_not_scrape_when_no_erc20_token() {
     let latest_finalized_block = LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL + max_eth_logs_block_range;
     ckerc20.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
     MockJsonRpcProviders::when(JsonRpcMethod::EthGetBlockByNumber)
+        .with_request_params(json!(["finalized", false]))
         .respond_for_all_with(block_response(latest_finalized_block))
         .build()
         .expect_rpc_calls(&ckerc20);

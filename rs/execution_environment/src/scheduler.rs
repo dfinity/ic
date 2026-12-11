@@ -40,7 +40,9 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::ingress::{IngressState, IngressStatus};
-use ic_types::messages::{Ingress, MessageId, NO_DEADLINE, Response, SubnetMessage};
+use ic_types::messages::{
+    Ingress, MessageId, NO_DEADLINE, Request, RequestOrResponse, Response, SubnetMessage,
+};
 use ic_types::{
     CanisterId, ComputeAllocation, ExecutionRound, MemoryAllocation, NumBytes, NumInstructions,
     NumMessages, NumSlices, Randomness, ReplicaVersion, Time,
@@ -243,6 +245,9 @@ impl SchedulerImpl {
     }
 
     /// Drains the subnet queues, executing all messages not blocked by long executions.
+    ///
+    /// `raw_rand` requests are not executed but postponed to the start of the next
+    /// round, see `execute_round()`.
     fn drain_subnet_queues(
         &self,
         mut state: ReplicatedState,
@@ -281,6 +286,21 @@ impl SchedulerImpl {
                 break;
             }
             if let Some(msg) = state.pop_subnet_input() {
+                // A valid `raw_rand` request is postponed without its payload; an
+                // invalid one is executed (and rejected) right away.
+                let msg = match msg {
+                    SubnetMessage::Request(request) if is_valid_raw_rand(&request) => {
+                        let mut request = Arc::unwrap_or_clone(request);
+                        request.method_payload = raw_rand_payload();
+                        let time = state.time();
+                        state
+                            .metadata
+                            .subnet_call_context_manager
+                            .push_raw_rand_request(request, current_round, time);
+                        continue;
+                    }
+                    msg => msg,
+                };
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
                     msg,
                     state,
@@ -954,9 +974,8 @@ impl SchedulerImpl {
     /// moving them from the source to the destination canister if the
     /// destination canister has room for them.
     ///
-    /// This method only handles messages sent to self and to other canisters.
-    /// Messages sent to the subnet are not handled i.e. they take the slow path
-    /// through message routing.
+    /// Requests to the management canister are moved into the subnet input queues,
+    /// to be executed in the next iteration.
     pub fn induct_messages_on_same_subnet(&self, state: &mut ReplicatedState) {
         // Compute subnet available memory *before* taking out the canisters.
         let mut subnet_available_guaranteed_response_memory = self
@@ -972,8 +991,10 @@ impl SchedulerImpl {
             .map(|canister| canister.canister_id())
             .collect();
 
+        let own_subnet_id = state.metadata.own_subnet_id;
         let mut inducted_messages_to_self = 0;
         let mut inducted_messages_to_others = 0;
+        let mut inducted_messages_to_subnet = 0;
         for source_canister_id in canisters_with_outputs {
             // Remove the source canister from the map so that we can
             // `get_mut()` on the map further below for the destination canister.
@@ -1004,13 +1025,30 @@ impl SchedulerImpl {
             inducted_messages_to_self +=
                 messages_before_induction.saturating_sub(messages_after_induction);
 
-            let messages_before_induction = source_canister
-                .system_state
-                .queues()
-                .output_queues_message_count();
             source_canister
                 .system_state
                 .output_queues_for_each(|canister_id, msg| {
+                    if canister_id.get_ref() == own_subnet_id.get_ref() {
+                        // The management canister makes no calls, so it is only sent requests.
+                        let RequestOrResponse::Request(request) = msg else {
+                            return Err(());
+                        };
+                        state
+                            .push_local_subnet_request(
+                                request,
+                                &mut subnet_available_guaranteed_response_memory,
+                            )
+                            .map_err(|err| {
+                                error!(
+                                    self.log,
+                                    "Inducting {:?} on same subnet failed with error '{}'.",
+                                    request,
+                                    &err
+                                );
+                            })?;
+                        inducted_messages_to_subnet += 1;
+                        return Ok(());
+                    }
                     let own_subnet_type = state.metadata.own_subnet_type;
                     match state.canister_state_make_mut(canister_id) {
                         Some(dest_canister) => dest_canister
@@ -1020,7 +1058,7 @@ impl SchedulerImpl {
                                 own_subnet_type,
                                 InputQueueType::LocalSubnet,
                             )
-                            .map(|_| ())
+                            .map(|_| inducted_messages_to_others += 1)
                             .map_err(|(err, msg)| {
                                 error!(
                                     self.log,
@@ -1032,12 +1070,6 @@ impl SchedulerImpl {
                         None => Err(()),
                     }
                 });
-            let messages_after_induction = source_canister
-                .system_state
-                .queues()
-                .output_queues_message_count();
-            inducted_messages_to_others +=
-                messages_before_induction.saturating_sub(messages_after_induction);
             state.put_canister_state(source_canister_arc);
         }
 
@@ -1049,6 +1081,10 @@ impl SchedulerImpl {
             .inducted_messages
             .with_label_values(&["others"])
             .inc_by(inducted_messages_to_others as u64);
+        self.metrics
+            .inducted_messages
+            .with_label_values(&["subnet"])
+            .inc_by(inducted_messages_to_subnet as u64);
     }
 
     /// Iterates through the provided canisters and checks if the invariants are still valid.
@@ -1278,6 +1314,40 @@ impl Scheduler for SchedulerImpl {
             }
         };
 
+        // Answer the `raw_rand` requests postponed in earlier rounds first, also in
+        // rounds that are skipped below.
+        {
+            let measurement_scope = MeasurementScope::nested(
+                &self.metrics.round_postponed_raw_rand_queue,
+                &root_measurement_scope,
+            );
+            let mut subnet_round_limits = scheduler_round_limits.subnet_round_limits();
+
+            // `raw_rand` consumes no instructions, so all postponed requests are
+            // answered.
+            while let Some(raw_rand_context) = state
+                .metadata
+                .subnet_call_context_manager
+                .raw_rand_contexts
+                .pop_front()
+            {
+                debug_assert_lt!(raw_rand_context.execution_round_id, current_round);
+                let (new_state, _) = self.execute_subnet_message(
+                    SubnetMessage::Request(raw_rand_context.request.into()),
+                    state,
+                    &mut csprng,
+                    current_round,
+                    &mut subnet_round_limits,
+                    registry_settings,
+                    replica_version,
+                    &measurement_scope,
+                    &chain_key_data,
+                );
+                state = new_state;
+            }
+            scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
+        }
+
         // Execute subnet messages.
         {
             // Drain the consensus queue.
@@ -1365,42 +1435,6 @@ impl Scheduler for SchedulerImpl {
                 accumulate_round_subnet_metrics(&mut state, &root_measurement_scope);
                 return state;
             }
-        }
-
-        // Execute postponed `raw_rand` subnet messages.
-        {
-            // Drain the queue holding postponed `raw_rand`` queue.
-            let measurement_scope = MeasurementScope::nested(
-                &self.metrics.round_postponed_raw_rand_queue,
-                &root_measurement_scope,
-            );
-            let mut subnet_round_limits = scheduler_round_limits.subnet_round_limits();
-
-            // Each round, we check for any postponed `raw_rand` requests.
-            // If found, they are processed immediately. Raw rand is not
-            // consuming instructions, so all existing raw_rand requests
-            // will be processed.
-            while let Some(raw_rand_context) = state
-                .metadata
-                .subnet_call_context_manager
-                .raw_rand_contexts
-                .pop_front()
-            {
-                debug_assert_lt!(raw_rand_context.execution_round_id, current_round);
-                let (new_state, _) = self.execute_subnet_message(
-                    SubnetMessage::Request(raw_rand_context.request.into()),
-                    state,
-                    &mut csprng,
-                    current_round,
-                    &mut subnet_round_limits,
-                    registry_settings,
-                    replica_version,
-                    &measurement_scope,
-                    &chain_key_data,
-                );
-                state = new_state;
-            }
-            scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
         }
 
         // Subnet queues: execute long running install code call if present.
@@ -1828,6 +1862,22 @@ fn execute_canisters_on_thread(
         heap_delta: total_heap_delta,
         round_limits,
     }
+}
+
+/// Returns `true` if `request` calls the management canister's `raw_rand` with a
+/// valid argument.
+fn is_valid_raw_rand(request: &Request) -> bool {
+    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
+    matches!(
+        Ic00Method::from_str(&request.method_name),
+        Ok(Ic00Method::RawRand)
+    ) && EmptyBlob::decode(&request.method_payload).is_ok()
+}
+
+/// Returns the canonical encoding of `raw_rand`'s (empty) argument.
+fn raw_rand_payload() -> Vec<u8> {
+    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
+    EmptyBlob.encode()
 }
 
 /// Checks whether a subnet message can be executed.

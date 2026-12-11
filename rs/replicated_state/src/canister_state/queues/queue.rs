@@ -147,6 +147,17 @@ impl<T> CanisterQueue<T> {
         self.capacity - self.response_slots
     }
 
+    /// Returns `Ok(())` if a response slot is available for reservation,
+    /// `Err(StateError::QueueFull)` otherwise.
+    pub(super) fn check_has_response_slot(&self) -> Result<(), StateError> {
+        if self.response_slots >= self.capacity {
+            return Err(StateError::QueueFull {
+                capacity: self.capacity,
+            });
+        }
+        Ok(())
+    }
+
     /// Reserves a slot for a response, if available; else returns
     /// `Err(StateError::QueueFull)`.
     pub(super) fn try_reserve_response_slot(&mut self) -> Result<(), StateError> {

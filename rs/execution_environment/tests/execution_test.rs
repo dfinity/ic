@@ -3247,17 +3247,17 @@ fn list_canisters_via_inter_canister_call_rejected_for_non_admin() {
     assert_eq!(env.subnet_message_instructions(), instructions_baseline);
 }
 
-/// Number of rounds one [`read_subnet_metrics`] takes: the ingress executes in
-/// the first, the `subnet_metrics` request it makes in the second, and the reply
-/// reaches the caller in the third.
-const ROUNDS_PER_SUBNET_METRICS_READ: u64 = 3;
+/// Number of rounds one [`read_subnet_metrics`] takes: the ingress and the
+/// `subnet_metrics` request it makes execute in the first, and the reply reaches
+/// the caller in the second.
+const ROUNDS_PER_SUBNET_METRICS_READ: u64 = 2;
 
 /// Calls `subnet_metrics` for the subnet under test from `caller` and returns the
 /// reply. The call has to go through a canister, as `subnet_metrics` cannot be
 /// called by a user.
 ///
 /// Asserts on the way that `block_height` is the height of the block in whose
-/// execution the call was processed, i.e. the second of the
+/// execution the call was processed, i.e. the first of the
 /// [`ROUNDS_PER_SUBNET_METRICS_READ`] rounds this read takes.
 fn read_subnet_metrics(env: &StateMachine, caller: CanisterId) -> SubnetMetricsResponse {
     let payload = SubnetMetricsArgs {
@@ -3281,7 +3281,7 @@ fn read_subnet_metrics(env: &StateMachine, caller: CanisterId) -> SubnetMetricsR
         env.state_manager.latest_state_height().get(),
         height_before + ROUNDS_PER_SUBNET_METRICS_READ
     );
-    assert_eq!(response.block_height, candid::Nat::from(height_before + 2));
+    assert_eq!(response.block_height, candid::Nat::from(height_before + 1));
 
     response
 }
@@ -3309,8 +3309,8 @@ fn subnet_metrics_reports_the_subnets_metrics() {
     // Message routing recomputes `canister_state_bytes` only in rounds whose
     // height is a multiple of 10. Idle the subnet up to such a round, so that the
     // stored value is the memory the canisters take with nothing in flight; the
-    // three rounds of the read below are then 1, 2 and 3 modulo 10, so none of
-    // them can refresh it in between.
+    // two rounds of the read below are then 1 and 2 modulo 10, so neither of them
+    // can refresh it in between.
     while !env
         .state_manager
         .latest_state_height()
@@ -3339,26 +3339,21 @@ fn subnet_metrics_reports_the_subnets_metrics() {
         response.canister_state_bytes,
         candid::Nat::from(memory_usage.get())
     );
-    // `update_transactions_total`: the messages executed in replicated mode.
-    // Exactly one was executed since the snapshot above, namely the ingress that
-    // made this call. The `subnet_metrics` request itself executes one round
-    // later still, and the handler reports the round before that, so it is not
-    // counted yet.
+    // `update_transactions_total`: the messages executed in replicated mode. The
+    // `subnet_metrics` request executes in the round of the ingress that made this
+    // call, and the handler reports the round before that, i.e. the snapshot above.
     assert_eq!(
         response.update_transactions_total,
-        candid::Nat::from(metrics_before.update_transactions_total + 1)
+        candid::Nat::from(metrics_before.update_transactions_total)
     );
     // `consumed_cycles_total`: the subnet-wide monotonic aggregate, including
     // the cycles consumed by the canisters that still exist -- non-zero here only
     // because `commit_and_certify` refreshes the canisters' part on every
-    // committed state. Creating and installing the caller charged cycles, and
-    // executing the ingress that made this call charged more, so the reported
-    // total is above the snapshot.
-    //
-    // The aggregate is monotonic: it leaves out the prepayment for the response
-    // that the caller made while the call was in flight, and the charges for
-    // executing the response come on top afterwards. So the reported total is
-    // below the total the state holds now that the call has completed.
+    // committed state. Like `update_transactions_total`, the reported total is the
+    // snapshot's, which counts the cycles charged for creating and installing the
+    // caller. Executing the ingress that made this call and its response charged
+    // more, so the reported total is below the total the state holds now that the
+    // call has completed.
     let consumed_before = metrics_before.consumed_cycles_total_including_canisters_monotonic();
     let consumed_now = env
         .get_latest_state()
@@ -3366,7 +3361,7 @@ fn subnet_metrics_reports_the_subnets_metrics() {
         .subnet_metrics
         .consumed_cycles_total_including_canisters_monotonic();
     assert_gt!(consumed_before.get(), 0);
-    assert_gt!(
+    assert_eq!(
         response.consumed_cycles_total,
         candid::Nat::from(consumed_before.get())
     );
