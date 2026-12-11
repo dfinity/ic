@@ -18,11 +18,15 @@ use ic_state_manager::{
     CheckpointMetrics, NUMBER_OF_CHECKPOINT_THREADS, checkpoint::load_checkpoint,
 };
 use ic_types::Height;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The name of the metric that counts critical errors, by type.
 const CRITICAL_ERRORS_METRIC: &str = "critical_errors";
+
+/// The label of [CRITICAL_ERRORS_METRIC] that holds the type of the error.
+const CRITICAL_ERROR_TYPE_LABEL: &str = "error";
 
 /// Loads the replicated state from the checkpoint at `checkpoint_dir` and checks
 /// that it is a state a subnet with the settings of `subnet_record` can run:
@@ -72,12 +76,16 @@ pub fn check_invariants(
 
     // Loading reports a broken soft invariant only as a critical error, after
     // logging it.
-    let critical_error_count = count_critical_errors(&metrics_registry);
-    if critical_error_count > 0 {
+    let critical_errors = raised_critical_errors(&metrics_registry);
+    if !critical_errors.is_empty() {
+        let critical_errors: Vec<String> = critical_errors
+            .iter()
+            .map(|(error, count)| format!("{error} ({count}x)"))
+            .collect();
         return Err(format!(
-            "loading the checkpoint {} raised {critical_error_count} critical error(s), see the \
-             log",
-            checkpoint_dir.display()
+            "loading the checkpoint {} raised critical error(s): {}; see the log for details",
+            checkpoint_dir.display(),
+            critical_errors.join(", ")
         ));
     }
 
@@ -191,16 +199,29 @@ fn find_capacity_violations(
     violations
 }
 
-/// Counts the critical errors recorded in `metrics_registry`, of any type.
-fn count_critical_errors(metrics_registry: &MetricsRegistry) -> u64 {
-    metrics_registry
+/// Returns the type of each critical error recorded in `metrics_registry` at
+/// least once, with the number of times it was recorded.
+fn raised_critical_errors(metrics_registry: &MetricsRegistry) -> BTreeMap<String, u64> {
+    let mut raised = BTreeMap::new();
+    for metric in metrics_registry
         .prometheus_registry()
         .gather()
         .iter()
         .filter(|family| family.name() == CRITICAL_ERRORS_METRIC)
         .flat_map(|family| family.get_metric())
-        .map(|metric| metric.get_counter().get_or_default().value() as u64)
-        .sum()
+    {
+        let count = metric.get_counter().get_or_default().value() as u64;
+        if count == 0 {
+            continue;
+        }
+        let error = metric
+            .get_label()
+            .iter()
+            .find(|label| label.name() == CRITICAL_ERROR_TYPE_LABEL)
+            .map_or("unknown", |label| label.value());
+        *raised.entry(error.to_string()).or_default() += count;
+    }
+    raised
 }
 
 #[cfg(test)]

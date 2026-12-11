@@ -151,3 +151,26 @@ fn missing_checkpoint_fails_to_load() {
 
     assert!(err.contains("failed to load the checkpoint"), "{err}");
 }
+
+#[test]
+fn raised_critical_errors_lists_each_type_with_its_count() {
+    let metrics_registry = MetricsRegistry::new();
+    let first = metrics_registry.error_counter("first_error");
+    let second = metrics_registry.error_counter("second_error");
+    metrics_registry.error_counter("unraised_error");
+    first.inc();
+    second.inc_by(2);
+
+    assert_eq!(
+        raised_critical_errors(&metrics_registry),
+        BTreeMap::from([
+            ("first_error".to_string(), 1),
+            ("second_error".to_string(), 2),
+        ])
+    );
+}
+
+#[test]
+fn no_critical_errors_are_raised_by_default() {
+    assert!(raised_critical_errors(&MetricsRegistry::new()).is_empty());
+}
