@@ -1501,6 +1501,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 "State has resulted from a subnet merge, making post-merge state adjustments"
             );
             state.after_merge(
+                ExecutionRound::from(batch.batch_number.decrement().get()),
                 batch.time,
                 self.ingress_history_memory_capacity,
                 |message_id, status| {

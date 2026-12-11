@@ -30,7 +30,7 @@ use ic_registry_routing_table::RoutingTable;
 use ic_registry_subnet_features::SubnetFeatures;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{
-    CanisterId, NumBytes, SubnetId, Time,
+    CanisterId, ExecutionRound, NumBytes, SubnetId, Time,
     batch::{ConsensusResponse, RawQueryStats},
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
@@ -1627,6 +1627,8 @@ impl ReplicatedState {
     ///
     ///  * Resets the "subnet was merged" marker.
     ///  * Updates canisters' input schedules, based on `self.canister_states`.
+    ///  * Adds the canisters that must be in the subnet schedule and are missing from
+    ///    it, initializing the start round of their long executions.
     ///  * Records all in-progress ingress messages as `Processing` in the ingress
     ///    history: those with a not yet responded call context, and those whose
     ///    execution is paused or aborted.
@@ -1636,6 +1638,15 @@ impl ReplicatedState {
     /// subnet split, the schedules are explicitly re-partitioned, because a queue
     /// in the wrong schedule is only corrected once it becomes empty (which is not
     /// guaranteed to ever happen).
+    ///
+    /// The subnet schedule of the merged subnet only covers the canisters of one of
+    /// the merged subnets. The canisters of the others that must be in the schedule
+    /// (see `CanisterState::must_be_in_schedule()`) are added to it, so that the
+    /// scheduler keeps granting them their heap delta and install code credits. A
+    /// long execution among them gets `checkpoint_round` as its start round: the
+    /// round that produced the state resulting from the merge, i.e. the one before
+    /// the round of the batch being processed, as the execution was already in
+    /// progress by then.
     ///
     /// The ingress history of the merged subnet does not necessarily cover the
     /// in-progress ingress messages of all merged subnets, so the corresponding
@@ -1654,6 +1665,7 @@ impl ReplicatedState {
     /// `on_unexpected_ingress_status()` (as it indicates a bug).
     pub fn after_merge(
         &mut self,
+        checkpoint_round: ExecutionRound,
         batch_time: Time,
         ingress_memory_capacity: NumBytes,
         on_unexpected_ingress_status: impl Fn(&MessageId, &IngressStatus),
@@ -1680,6 +1692,20 @@ impl ReplicatedState {
         // Adjust `CanisterQueues::(local|remote)_subnet_input_schedule` based on which
         // canisters are present in `canister_states`.
         repartition_input_schedules(canister_states);
+
+        // Add the canisters that must be in the subnet schedule and are missing from
+        // it; and initialize the start round of their long executions. Such canisters
+        // have a task or a debit, so they are all in the hot pool.
+        for (canister_id, canister) in canister_states.hot_iter() {
+            if canister.must_be_in_schedule() {
+                let canister_priority = metadata.subnet_schedule.get_mut(*canister_id);
+                if canister.has_long_execution() {
+                    canister_priority
+                        .long_execution_start_round
+                        .get_or_insert(checkpoint_round);
+                }
+            }
+        }
 
         // Record all in-progress ingress messages as `Processing` in the ingress
         // history: those with a not yet responded call context, and those whose

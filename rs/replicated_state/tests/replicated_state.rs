@@ -13,9 +13,9 @@ use ic_management_canister_types_private::{
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
-    CallContext, CallOrigin, CanisterQueues, CanisterState, ExecutionTask, IngressHistoryState,
-    InputSource, OutputRequest, RefundPool, ReplicatedState, SchedulerState, StateError,
-    SystemMetadata, SystemState,
+    CallContext, CallOrigin, CanisterPriority, CanisterQueues, CanisterState, ExecutionTask,
+    IngressHistoryState, InputSource, OutputRequest, RefundPool, ReplicatedState, SchedulerState,
+    StateError, SystemMetadata, SystemState,
     canister_state::{
         canister_snapshots::{CanisterSnapshot, CanisterSnapshots},
         execution_state::{CustomSection, CustomSectionType, WasmMetadata},
@@ -50,7 +50,7 @@ use ic_types::messages::{
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
-use ic_types::{CountBytes, MemoryAllocation, SnapshotId, Time};
+use ic_types::{CountBytes, ExecutionRound, MemoryAllocation, SnapshotId, Time};
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, Instructions, Memory,
     NominalCycles, NominalCyclesTesting,
@@ -1682,6 +1682,8 @@ fn online_split() {
 fn after_merge() {
     const CANISTER_1: CanisterId = CanisterId::from_u64(1);
     const CANISTER_2: CanisterId = CanisterId::from_u64(2);
+    const CANISTER_3: CanisterId = CanisterId::from_u64(3);
+    const CANISTER_4: CanisterId = CanisterId::from_u64(4);
 
     // A time different from the state time (`UNIX_EPOCH`), so that pre-existing
     // ingress history entries can be told apart from newly recorded ones.
@@ -1839,11 +1841,54 @@ fn after_merge() {
         );
     }
 
+    // Two more canisters that were hosted by the other subnet before the merge:
+    // `CANISTER_3` has a heap delta debit; `CANISTER_4` has a task, but nothing that
+    // requires it to be in the subnet schedule.
+    for canister_id in [CANISTER_3, CANISTER_4] {
+        let canister_state = ReplicatedStateFixture::with_canisters(&[canister_id])
+            .state
+            .canister_state(&canister_id)
+            .unwrap()
+            .clone();
+        fixture.state.put_canister_state(canister_state);
+    }
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_3)
+        .unwrap()
+        .scheduler_state
+        .heap_delta_debit = NumBytes::from(1);
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_4)
+        .unwrap()
+        .system_state
+        .task_queue
+        .enqueue(ExecutionTask::Heartbeat);
+
     let mut state = fixture.state;
     state.metadata.subnet_merged = true;
 
+    // The subnet schedule only covers `CANISTER_1`, with a long execution start
+    // round. The other canisters were hosted by the other subnet, so they have no
+    // scheduling priority.
+    let original_start_round = ExecutionRound::new(7);
+    let checkpoint_round = ExecutionRound::new(20);
+    state
+        .canister_priority_mut(CANISTER_1)
+        .long_execution_start_round = Some(original_start_round);
+    let scheduled_canisters = |state: &ReplicatedState| {
+        state
+            .canister_priorities()
+            .iter()
+            .map(|(canister_id, _)| *canister_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(vec![CANISTER_1], scheduled_canisters(&state));
+
     let unexpected_statuses = RefCell::new(Vec::new());
     state.after_merge(
+        checkpoint_round,
         batch_time,
         NumBytes::from(u64::MAX),
         |message_id, status| {
@@ -1851,6 +1896,32 @@ fn after_merge() {
                 .borrow_mut()
                 .push((message_id.clone(), status.clone()));
         },
+    );
+
+    // `CANISTER_2` (long execution) and `CANISTER_3` (heap delta debit) were added
+    // to the subnet schedule; `CANISTER_4` was not.
+    assert_eq!(
+        vec![CANISTER_1, CANISTER_2, CANISTER_3],
+        scheduled_canisters(&state)
+    );
+    // The long execution start round of `CANISTER_1` was preserved; that of
+    // `CANISTER_2` was initialized; and `CANISTER_3` has none.
+    assert_eq!(
+        state
+            .canister_priority(&CANISTER_1)
+            .long_execution_start_round,
+        Some(original_start_round)
+    );
+    assert_eq!(
+        state.canister_priority(&CANISTER_2),
+        &CanisterPriority {
+            long_execution_start_round: Some(checkpoint_round),
+            ..CanisterPriority::DEFAULT
+        }
+    );
+    assert_eq!(
+        state.canister_priority(&CANISTER_3),
+        &CanisterPriority::DEFAULT
     );
 
     // The merge marker was reset.
@@ -1908,6 +1979,7 @@ fn after_merge() {
 #[should_panic(expected = "Not a state resulting from a subnet merge")]
 fn after_merge_without_merge_marker() {
     ReplicatedStateFixture::new().state.after_merge(
+        ExecutionRound::new(1),
         UNIX_EPOCH,
         NumBytes::from(u64::MAX),
         |_, _| {},
