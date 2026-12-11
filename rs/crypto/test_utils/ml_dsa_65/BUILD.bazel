@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = [
+    "//rs/crypto:__subpackages__",
+    "//rs/tests/crypto:__subpackages__",
+    "//rs/validator:__subpackages__",
+])
+
+rust_library(
+    name = "ml_dsa_65",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "ic_crypto_test_utils_ml_dsa_65",
+    version = "0.9.0",
+    deps = [
+        # Keep sorted.
+        "@crate_index//:ml-dsa",
+        "@crate_index//:rand",
+    ],
+)
+
+rust_test(
+    name = "ml_dsa_65_test",
+    crate = ":ml_dsa_65",
+)
