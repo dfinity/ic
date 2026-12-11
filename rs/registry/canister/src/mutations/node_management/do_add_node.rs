@@ -1804,32 +1804,32 @@ mod tests {
     }
 
     #[test]
-    fn should_fail_for_node_adding_itself_with_approval_by_other_node_operator() {
-        // Arrange: only another node operator approves the node.
-        let other_node_operator_id = PrincipalId::new_user_test_id(1);
+    fn should_fail_for_approved_node_naming_other_node_operator() {
+        // Arrange
         let mut registry = REGISTRY_WITH_TYPE1_NODE_OPERATOR.clone();
-        registry.maybe_apply_mutation_internal(vec![insert(
-            make_node_operator_record_key(other_node_operator_id),
-            NodeOperatorRecord::default().encode_to_vec(),
-        )]);
         let now = now_system_time();
         registry
             .do_approve_add_node_(
                 APPROVE_ADD_NODE_PAYLOAD.clone(),
-                /* caller = */ other_node_operator_id,
+                /* caller = */ *NODE_OPERATOR_ID,
                 now,
             )
             .unwrap();
 
         // Act
-        let payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        let other_node_operator_id = PrincipalId::new_user_test_id(1);
+        let mut payload = PRE_APPROVED_ADD_NODE_PAYLOAD.clone();
+        payload.node_operator_id = Some(other_node_operator_id);
         let result = registry.do_add_node_(payload, /* caller = */ NODE_ID.get(), now);
 
         // Assert
         let error = result.unwrap_err();
         assert!(error.contains("no active approval"), "{error}");
         assert!(error.contains(&NODE_ID.to_string()), "{error}");
-        assert!(error.contains(&NODE_OPERATOR_ID.to_string()), "{error}");
+        assert!(
+            error.contains(&other_node_operator_id.to_string()),
+            "{error}"
+        );
         assert!(registry.get_node(*NODE_ID).is_none());
     }
 
