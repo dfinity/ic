@@ -667,7 +667,6 @@ fn scheduled_heap_delta_limit_corner_cases(
     #[strategy(scheduled_heap_delta_limit_option_values())] next_checkpoint_round: Option<u64>,
     #[strategy(scheduled_heap_delta_limit_option_values())] current_interval_length: Option<u64>,
     #[strategy(scheduled_heap_delta_limit_corner_values())] subnet_heap_delta_capacity: u64,
-    #[strategy(scheduled_heap_delta_limit_corner_values())] heap_delta_initial_reserve: u64,
 ) {
     let round_summary = if next_checkpoint_round.is_none() || current_interval_length.is_none() {
         None
@@ -682,17 +681,11 @@ fn scheduled_heap_delta_limit_corner_cases(
         current_round.into(),
         round_summary.clone(),
         subnet_heap_delta_capacity.into(),
-        heap_delta_initial_reserve.into(),
     )
     .get();
 
     // The result should never exceed the heap delta capacity.
     prop_assert!(res <= subnet_heap_delta_capacity);
-    // The result should be at least the initial reserve, provided the reserve is below
-    // the heap delta capacity.
-    if heap_delta_initial_reserve <= subnet_heap_delta_capacity {
-        prop_assert!(res >= heap_delta_initial_reserve);
-    }
 
     // The result should be just the capacity if the round summary is not defined.
     if round_summary.is_none() {
@@ -710,7 +703,6 @@ fn scheduled_heap_delta_limit_scaling() {
         next_checkpoint_round: u64,
         current_interval_length: u64,
         subnet_heap_delta_capacity: u64,
-        heap_delta_initial_reserve: u64,
     ) -> u64 {
         let round_summary = ExecutionRoundSummary {
             next_checkpoint_round: next_checkpoint_round.into(),
@@ -721,47 +713,86 @@ fn scheduled_heap_delta_limit_scaling() {
             current_round.into(),
             Some(round_summary.clone()),
             subnet_heap_delta_capacity.into(),
-            heap_delta_initial_reserve.into(),
         )
         .get()
     }
 
-    // Scaling with no initial reserve.
-    assert_eq!(0, scheduled_limit(0, 10, 9, 10, 0));
-    assert_eq!(5, scheduled_limit(5, 10, 9, 10, 0));
-    assert_eq!(10, scheduled_limit(10, 10, 9, 10, 0));
-    assert_eq!(10, scheduled_limit(15, 10, 9, 10, 0));
-
-    // Scaling with 50% initial reserve.
-    assert_eq!(5, scheduled_limit(0, 10, 9, 10, 5));
-    assert_eq!(8, scheduled_limit(5, 10, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(10, 10, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(15, 10, 9, 10, 5));
+    // A 10-round interval: its first 2 and last 2 rounds weigh 1, the 6 in between
+    // 2, so with a capacity of 16 each unit of weight is 1 byte. Rounds an interval
+    // or more before the next checkpoint (checkpoint rounds, which are told the
+    // following checkpoint, or invalid summaries) get the whole capacity.
+    assert_eq!(16, scheduled_limit(0, 10, 9, 16));
+    assert_eq!(1, scheduled_limit(1, 10, 9, 16));
+    assert_eq!(8, scheduled_limit(5, 10, 9, 16));
+    assert_eq!(16, scheduled_limit(10, 10, 9, 16));
+    assert_eq!(16, scheduled_limit(15, 10, 9, 16));
 
     // Scaling across checkpoints.
-    assert_eq!(5, scheduled_limit(0, 10, 9, 10, 5));
-    assert_eq!(8, scheduled_limit(5, 10, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(9, 10, 9, 10, 5));
-    assert_eq!(5, scheduled_limit(10, 20, 9, 10, 5));
-    assert_eq!(6, scheduled_limit(11, 20, 9, 10, 5));
-    assert_eq!(8, scheduled_limit(15, 20, 9, 10, 5));
+    assert_eq!(15, scheduled_limit(9, 10, 9, 16));
+    assert_eq!(16, scheduled_limit(10, 20, 9, 16));
+    assert_eq!(1, scheduled_limit(11, 20, 9, 16));
+    assert_eq!(8, scheduled_limit(15, 20, 9, 16));
 
     // Scaling with invalid round summary (`next_checkpoint_round` is 5).
-    assert_eq!(8, scheduled_limit(0, 5, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(5, 5, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(10, 5, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(15, 5, 9, 10, 5));
+    assert_eq!(8, scheduled_limit(0, 5, 9, 16));
+    assert_eq!(16, scheduled_limit(5, 5, 9, 16));
+    assert_eq!(16, scheduled_limit(10, 5, 9, 16));
+    assert_eq!(16, scheduled_limit(15, 5, 9, 16));
 
     // Scaling with invalid round summary (`next_checkpoint_round` is 50).
-    assert_eq!(5, scheduled_limit(0, 50, 9, 10, 5));
-    assert_eq!(5, scheduled_limit(5, 50, 9, 10, 5));
-    assert_eq!(5, scheduled_limit(10, 50, 9, 10, 5));
-    assert_eq!(5, scheduled_limit(15, 50, 9, 10, 5));
-    // No scaling up until the `next_checkpoint_round` - `current_interval_length`.
-    assert_eq!(5, scheduled_limit(40, 50, 9, 10, 5));
-    assert_eq!(8, scheduled_limit(45, 50, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(50, 50, 9, 10, 5));
-    assert_eq!(10, scheduled_limit(55, 50, 9, 10, 5));
+    assert_eq!(16, scheduled_limit(0, 50, 9, 16));
+    assert_eq!(16, scheduled_limit(5, 50, 9, 16));
+    assert_eq!(16, scheduled_limit(10, 50, 9, 16));
+    assert_eq!(16, scheduled_limit(15, 50, 9, 16));
+    // No limit until the `next_checkpoint_round` - `current_interval_length`.
+    assert_eq!(16, scheduled_limit(40, 50, 9, 16));
+    assert_eq!(1, scheduled_limit(41, 50, 9, 16));
+    assert_eq!(8, scheduled_limit(45, 50, 9, 16));
+    assert_eq!(16, scheduled_limit(50, 50, 9, 16));
+    assert_eq!(16, scheduled_limit(55, 50, 9, 16));
+
+    // Without checkpoints (`StateMachine` sets `u64::MAX`), the whole capacity.
+    assert_eq!(16, scheduled_limit(5, u64::MAX, u64::MAX, 16));
+}
+
+#[test]
+fn scheduled_heap_delta_limit_grows_slower_at_both_ends_of_the_interval() {
+    let limit = |round: u64, interval_length: u64, capacity: u64| {
+        let round_summary = ExecutionRoundSummary {
+            next_checkpoint_round: (interval_length + 1).into(),
+            current_interval_length: interval_length.into(),
+        };
+        scheduled_heap_delta_limit(round.into(), Some(round_summary), capacity.into()).get()
+    };
+
+    // A 500-round interval: the first 100 rounds and the last 50 weigh 1, the 350
+    // in between 2, so each unit of weight is 1/850 of the 850KB capacity, so 1KB.
+    // Round 0 is the previous interval's checkpoint round: the whole capacity.
+    assert_eq!(limit(0, 499, 850_000), 850_000);
+    assert_eq!(limit(1, 499, 850_000), 1_000);
+    assert_eq!(limit(100, 499, 850_000), 100_000);
+    assert_eq!(limit(101, 499, 850_000), 102_000);
+    assert_eq!(limit(450, 499, 850_000), 800_000);
+    // Just a sanity check: in production code, the next checkpoint round is always
+    // beyond the current round.
+    assert_eq!(limit(500, 499, 850_000), 850_000);
+
+    // A 200-round interval: still the last 50 rounds, but only the first 40, so
+    // each weight is 1/310 of the capacity.
+    assert_eq!(limit(40, 199, 310_000), 40_000);
+    assert_eq!(limit(150, 199, 310_000), 260_000);
+    assert_eq!(limit(200, 199, 310_000), 310_000);
+
+    // Strictly increasing within an interval, starting with round 1 (after the
+    // previous interval's checkpoint round).
+    for interval_length in [9, 199, 499] {
+        for round in 1..=interval_length {
+            assert!(
+                limit(round, interval_length, 1_000_000)
+                    < limit(round + 1, interval_length, 1_000_000)
+            );
+        }
+    }
 }
 
 #[test]
