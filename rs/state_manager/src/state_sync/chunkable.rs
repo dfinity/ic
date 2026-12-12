@@ -1760,15 +1760,17 @@ fn maliciously_alter_chunk_data(
 /// `file_ranks()` of protobuf files: they change at nearly every checkpoint.
 const PROTOBUF_RANK: u64 = u64::MAX;
 
-/// Each manifest file's rank: its position from the bottom of its `PageMap`
-/// shard's stack of files for base files and overlays; `PROTOBUF_RANK` for
-/// protobufs; 0 for other files (e.g. Wasm modules, which rarely change).
+/// Each manifest file's rank in the download order: its position from the
+/// bottom of its `PageMap` shard's stack of files for base files and overlays;
+/// `PROTOBUF_RANK` for protobufs; 0 for other files (e.g. Wasm modules, which
+/// rarely change).
 fn file_ranks(manifest: &Manifest) -> Vec<u64> {
     // A `PageMap` shard in a manifest: its directory, name stem and shard.
     // Directories as `OsStr`: comparing `Path`s parses them into components.
     type ShardKey<'a> = (&'a OsStr, &'a str, &'a str);
 
     let mut ranks = vec![0; manifest.file_table.len()];
+
     // `PageMap`s with a base file, by directory and name stem.
     let mut bases = BTreeSet::new();
     // Each shard's overlays, as (height, file index). Heights are fixed-width
@@ -1782,6 +1784,7 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
         ) else {
             continue;
         };
+
         if let Some((height, shard, stem)) = overlay_filename_parts(name) {
             overlays
                 .entry((dir, stem, shard))
@@ -1796,6 +1799,7 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
             ranks[index] = PROTOBUF_RANK;
         }
     }
+
     for ((dir, stem, _), mut stack) in overlays {
         stack.sort_unstable();
         // A base lies under all of its `PageMap`'s shards.
@@ -1809,31 +1813,34 @@ fn file_ranks(manifest: &Manifest) -> Vec<u64> {
 
 /// The order to fetch the chunks with IDs `fetch_chunks` of `manifest` in: by
 /// `file_ranks()` (merges replace a shard's newest files first, so lower ones
-/// are likelier to be reused once the next checkpoint interrupts the sync);
+/// are more likely to be reused once the next checkpoint interrupts the sync);
 /// then from the files with the smallest share of their chunks left (an
 /// interrupted sync hard-links complete files, but copies the chunks of partial
 /// ones one at a time); then by offset. File group chunks come last.
 ///
-/// Takes time in the size of `manifest`, but `chunks_to_download()` is called
-/// about twice per sync attempt (see `Chunkable::chunks_to_download()`).
+/// Complexity: `O(|manifest|)`, but `chunks_to_download()` is called once per
+/// sync attempt, and again only for chunks whose downloads were lost (see
+/// `Chunkable::chunks_to_download()`).
 fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<ChunkId> {
     let file_ranks = file_ranks(manifest);
     let mut chunks_per_file = vec![0_u64; manifest.file_table.len()];
     for chunk in manifest.chunk_table.iter() {
         chunks_per_file[chunk.file_index as usize] += 1;
     }
+
     let mut file_chunks = Vec::with_capacity(fetch_chunks.len());
-    let mut other_chunks = Vec::new();
+    let mut other_chunk_ids = Vec::new();
     for &id in fetch_chunks {
         let id = id as u32;
         match state_sync_chunk_type(id) {
             StateSyncChunk::FileChunk(index) => file_chunks.push(index),
-            _ => other_chunks.push(id),
+            _ => other_chunk_ids.push(id),
         }
     }
     // The chunk table lists each file's chunks together, by offset.
     file_chunks.sort_unstable();
-    other_chunks.sort_unstable();
+    other_chunk_ids.sort_unstable();
+
     let file = |index: &u32| manifest.chunk_table[*index as usize].file_index as usize;
     // Each file's chunks left, keyed by the file's rank, then the share of its
     // chunks left (in units of 2^-32), then the file.
@@ -1846,9 +1853,10 @@ fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<Chu
         })
         .collect();
     runs.sort_unstable_by_key(|(key, _)| *key);
+
     runs.into_iter()
         .flat_map(|(_, run)| run.iter().map(|index| index + FILE_CHUNK_ID_OFFSET as u32))
-        .chain(other_chunks)
+        .chain(other_chunk_ids)
         .map(ChunkId::new)
         .collect()
 }

@@ -2388,8 +2388,8 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
         self.root.join(format!("{}.{BIN_FILE}", self.name_stem))
     }
 
-    /// Overlay path encoding, consistent with `overlay_name_parts()`. Fixed-width
-    /// hex, so that overlays sort by height, then shard.
+    /// Overlay path encoding, consistent with `overlay_filename_parts()`.
+    /// Fixed-width hex, so that overlays sort by height, then shard.
     fn overlay(&self, height: Height, shard: Shard) -> PathBuf {
         self.root.join(format!(
             "{:016x}_{:04x}_{}.{OVERLAY}",
@@ -2407,12 +2407,12 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 
     /// Get overlay height as encoded in the file name.
     fn overlay_height(&self, overlay: &Path) -> StorageResult<Height> {
-        overlay_name_number(overlay, |(height, _, _)| height).map(Height::new)
+        overlay_filename_number(overlay, |(height, _, _)| height).map(Height::new)
     }
 
     /// Get overlay shard as encoded in the file name.
     fn overlay_shard(&self, overlay: &Path) -> StorageResult<Shard> {
-        overlay_name_number(overlay, |(_, shard, _)| shard).map(Shard::new)
+        overlay_filename_number(overlay, |(_, shard, _)| shard).map(Shard::new)
     }
 }
 
@@ -2420,13 +2420,13 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 /// `PageMapLayout::overlay()`), unparsed; `None` for other file names.
 pub fn overlay_filename_parts(file_name: &str) -> Option<(&str, &str, &str)> {
     let name = file_name.strip_suffix(OVERLAY)?.strip_suffix('.')?;
-    let (height, name) = name.split_once('_')?;
-    let (shard, stem) = name.split_once('_')?;
+    let (height, shard_and_stem) = name.split_once('_')?;
+    let (shard, stem) = shard_and_stem.split_once('_')?;
     Some((height, shard, stem))
 }
 
 /// The hex number that `part` picks from `overlay`'s name parts.
-fn overlay_name_number(
+fn overlay_filename_number(
     overlay: &Path,
     part: for<'a> fn((&'a str, &'a str, &'a str)) -> &'a str,
 ) -> StorageResult<u64> {

@@ -5,7 +5,8 @@ use ic_interfaces::p2p::state_sync::ChunkId;
 
 /// Maintains a list of chunks that still need to be downloaded.
 ///
-/// New chunks are handed out in the order they were added. The most recently failed chunk is retried before new ones, from a peer it has not failed from
+/// New chunks are handed out in the order in which they were added.
+/// The most recently failed chunk is retried before new ones, from a peer it has not failed from
 /// yet. A peer that fails a download without being dropped (e.g. by answering "overloaded") frees
 /// the slot that gets refilled next, so handing it the same chunk again could stall the sync
 /// forever. Older failed chunks wait until they are the most recent again to avoid a quadratic
