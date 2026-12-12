@@ -218,11 +218,11 @@ impl ThresholdEcdsaSigShareInternal {
     }
 
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
+        serde_cbor_2::to_vec(self).map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
     }
 
     pub fn deserialize(raw: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(raw)
+        serde_cbor_2::from_slice::<Self>(raw)
             .map_err(|e| CanisterThresholdSerializationError(format!("{e}")))
     }
 }

@@ -589,6 +589,44 @@ fn checkpoints_files_are_removed_after_flushing_removal_channel() {
 }
 
 #[test]
+fn moving_or_removing_a_checkpoint_removes_its_manifest_file() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout =
+            StateLayout::try_new(log, tempdir.path().to_path_buf(), &metrics_registry).unwrap();
+        let scratchpad_dir = tmpdir("scratchpad");
+        for h in (1..=4).map(Height::new) {
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                scratchpad_dir.path().join(h.get().to_string()),
+                h,
+            )
+            .unwrap();
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, h)
+                .unwrap()
+                .as_readonly()
+                .finalize_and_remove_unverified_marker(None)
+                .unwrap();
+            std::fs::write(state_layout.manifest_file(h), b"manifest").unwrap();
+        }
+
+        state_layout.archive_checkpoint(Height::new(1)).unwrap();
+        state_layout
+            .mark_checkpoint_diverged(Height::new(2))
+            .unwrap();
+        state_layout
+            .force_remove_checkpoint(Height::new(3))
+            .unwrap();
+
+        assert_eq!(
+            state_layout.manifest_heights().unwrap(),
+            vec![Height::new(4)]
+        );
+    });
+}
+
+#[test]
 #[should_panic]
 #[cfg(debug_assertions)]
 fn test_last_removal_panics_in_debug() {
@@ -725,6 +763,79 @@ fn test_state_sync_checkpoint_stays_unverified_between_marker_removals() {
             state_layout.verified_checkpoint_heights().unwrap(),
             vec![height]
         );
+    });
+}
+
+#[test]
+fn clone_checkpoint_rejects_unverified_checkpoints() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout =
+            StateLayout::try_new(log, tempdir.path().to_path_buf(), &metrics_registry).unwrap();
+
+        // An unverified checkpoint, made by state sync if `state_sync`.
+        let unverified_checkpoint = |height: Height, state_sync: bool| {
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                state_layout.state_sync_scratchpad(height),
+                height,
+            )
+            .unwrap();
+            File::create(scratchpad_layout.raw_path().join(SYSTEM_METADATA_FILE)).unwrap();
+            if state_sync {
+                scratchpad_layout
+                    .create_state_sync_checkpoint_marker()
+                    .unwrap();
+            }
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, height)
+                .unwrap()
+                .as_readonly()
+        };
+        let to = Height::new(10);
+        let assert_clone_rejected = |from: Height| {
+            assert!(matches!(
+                state_layout.clone_checkpoint(from, to, None),
+                Err(LayoutError::CheckpointUnverified(height)) if height == from
+            ));
+            // Neither the checkpoint nor its scratchpad was created.
+            assert!(matches!(
+                state_layout.checkpoint_status(to),
+                Err(LayoutError::NotFound(_))
+            ));
+            assert!(
+                std::fs::read_dir(state_layout.fs_tmp())
+                    .unwrap()
+                    .next()
+                    .is_none()
+            );
+        };
+
+        let regular = unverified_checkpoint(Height::new(1), false);
+        assert!(matches!(
+            state_layout.checkpoint_status(Height::new(1)),
+            Ok(CheckpointStatus::UnverifiedRegular)
+        ));
+        assert_clone_rejected(Height::new(1));
+
+        // Only the state sync marker left, as between the marker removals of
+        // `finalize_and_remove_unverified_marker()`.
+        let state_synced = unverified_checkpoint(Height::new(2), true);
+        state_synced.remove_unverified_checkpoint_marker().unwrap();
+        assert!(matches!(
+            state_layout.checkpoint_status(Height::new(2)),
+            Ok(CheckpointStatus::UnverifiedStateSync)
+        ));
+        assert_clone_rejected(Height::new(2));
+
+        regular.finalize_and_remove_unverified_marker(None).unwrap();
+        state_layout
+            .clone_checkpoint(Height::new(1), to, None)
+            .unwrap();
+        assert!(matches!(
+            state_layout.checkpoint_status(to),
+            Ok(CheckpointStatus::Verified)
+        ));
     });
 }
 

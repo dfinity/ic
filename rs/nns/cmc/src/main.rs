@@ -862,7 +862,7 @@ fn convert_conversion_rate_to_payload(
         }))
         .expect("failed to produce a hash tree");
 
-    let mut serializer = serde_cbor::ser::Serializer::new(vec![]);
+    let mut serializer = serde_cbor_2::ser::Serializer::new(vec![]);
     serializer.self_describe().unwrap();
     mixed_hash_tree
         .serialize(&mut serializer)

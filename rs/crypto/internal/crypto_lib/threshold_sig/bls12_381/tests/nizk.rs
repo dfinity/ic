@@ -287,7 +287,7 @@ fn chunking_nizk_is_stable() {
     );
 
     let nizk_cbor =
-        serde_cbor::to_vec(&prove_chunking(&instance, &witness, rng).serialize()).unwrap();
+        serde_cbor_2::to_vec(&prove_chunking(&instance, &witness, rng).serialize()).unwrap();
 
     assert_eq!(nizk_cbor.len(), 6942);
     let sha256_nizk_cbor = ic_crypto_sha2::Sha256::hash(&nizk_cbor);

@@ -283,16 +283,15 @@ fn load_configuration_and_validate(
     })?;
 
     // Parse its contents.
-    let init_config_file = serde_yaml::from_str::<
-        crate::init_config_file::friendly::SnsConfigurationFile,
-    >(&init_config_file)
-    .map_err(|err| {
-        anyhow!(
-            "Unable to parse the SNS configuration file ({:?}):\n{}",
-            init_config_file,
-            err,
-        )
-    })?;
+    let init_config_file =
+        crate::init_config_file::friendly::SnsConfigurationFile::from_yaml(&init_config_file)
+            .map_err(|err| {
+                anyhow!(
+                    "Unable to parse the SNS configuration file ({:?}):\n{}",
+                    init_config_file,
+                    err,
+                )
+            })?;
     let base_path = match configuration_file_path.parent() {
         Some(ok) => ok,
         None => {
@@ -491,8 +490,7 @@ mod test {
 
         let contents: String =
             std::fs::read_to_string(test_root_dir.join("test_sns_init_v2.yaml")).unwrap();
-        let sns_configuration_file =
-            serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+        let sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
         // Step 2: Call code under test.
         let create_service_nervous_system = sns_configuration_file
@@ -539,8 +537,7 @@ Once the swap is completed, the SNS will be in normal mode and these proposal ac
 
         let contents: String =
             std::fs::read_to_string(test_root_dir.join("test_sns_init_v2.yaml")).unwrap();
-        let sns_configuration_file =
-            serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+        let sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
         // Step 2: Call code under test.
         let create_service_nervous_system = {

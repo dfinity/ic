@@ -15,5 +15,5 @@ ic-base-types = { path = "../../../types/base_types" }
 rewards-calculation = { path = "../../rewards_calculation" }
 ic-protobuf = { path = "../../../protobuf" }
 serde = { workspace = true }
-chrono = { workspace = true }
 rust_decimal = { workspace = true }
+time = { workspace = true }

@@ -36,9 +36,6 @@ serde_json = { workspace = true }
 time = { workspace = true }
 url = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-ic-dummy-getrandom-for-wasm = { path = "../../../packages/ic-dummy-getrandom-for-wasm" }
-
 [dev-dependencies]
 candid_parser = { workspace = true }
 ic-base-types = { path = "../../types/base_types" }

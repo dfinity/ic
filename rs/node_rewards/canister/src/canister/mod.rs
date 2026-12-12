@@ -1,10 +1,11 @@
-use crate::chrono_utils::last_unix_timestamp_nanoseconds;
+use crate::date_utils::{
+    date_from_unix_timestamp_nanoseconds, date_from_ymd, days_from, last_unix_timestamp_nanoseconds,
+};
 use crate::metrics::MetricsManager;
 use crate::registry_querier::RegistryQuerier;
 use crate::storage::{NaiveDateStorable, VM};
 use crate::telemetry;
 use candid::Principal;
-use chrono::{DateTime, NaiveDate};
 use ic_base_types::{PrincipalId, SubnetId};
 use ic_node_rewards_canister_api::RewardsCalculationAlgorithmVersion;
 use ic_node_rewards_canister_api::monthly_rewards::{
@@ -45,6 +46,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::thread::LocalKey;
+use time::Date;
 
 #[cfg(test)]
 mod test;
@@ -100,12 +102,12 @@ impl NodeRewardsCanister {
             .map_err(|e| format!("Failed to get registry value: {:?}", e))
     }
 
-    pub fn get_last_day_synced(&self) -> Option<NaiveDate> {
+    pub fn get_last_day_synced(&self) -> Option<Date> {
         self.last_day_synced
             .with_borrow(|last_day_synced| last_day_synced.get().clone().map(|d| d.0))
     }
 
-    pub fn set_last_day_synced(&self, last_day_synced: NaiveDate) {
+    pub fn set_last_day_synced(&self, last_day_synced: Date) {
         self.last_day_synced.with_borrow_mut(|cell| {
             cell.set(Some(NaiveDateStorable(last_day_synced)));
         });
@@ -146,8 +148,7 @@ impl NodeRewardsCanister {
                 },
             )
             .collect();
-        let last_day_synced: NaiveDate =
-            metrics_manager.update_subnets_metrics(subnets_list).await?;
+        let last_day_synced: Date = metrics_manager.update_subnets_metrics(subnets_list).await?;
         canister.with_borrow(|canister| {
             canister.set_last_day_synced(last_day_synced);
         });
@@ -155,11 +156,7 @@ impl NodeRewardsCanister {
         Ok(())
     }
 
-    fn validate_reward_period(
-        &self,
-        from_date: NaiveDate,
-        to_date: NaiveDate,
-    ) -> Result<(), String> {
+    fn validate_reward_period(&self, from_date: Date, to_date: Date) -> Result<(), String> {
         let last_day_synced = self
             .get_last_day_synced()
             .ok_or("Metrics and registry are not synced up")?;
@@ -173,8 +170,7 @@ impl NodeRewardsCanister {
         }
 
         let today =
-            DateTime::from_timestamp_nanos(current_time().as_nanos_since_unix_epoch() as i64)
-                .date_naive();
+            date_from_unix_timestamp_nanoseconds(current_time().as_nanos_since_unix_epoch());
 
         if to_date >= today {
             return Err("to_date must be earlier than today".to_string());
@@ -185,7 +181,7 @@ impl NodeRewardsCanister {
 
     fn calculate_rewards_for_date(
         &self,
-        date: &NaiveDate,
+        date: &Date,
         algorithm_version: Option<RewardsCalculationAlgorithmVersion>,
     ) -> Result<DailyResults, String> {
         // Default to currently used algorithm
@@ -385,7 +381,7 @@ const REWARD_REDUCTIONS: &[RewardReduction] = &[
 ];
 
 /// One reduction window and the multiplier that applies within it.
-type ReductionWindow = (NaiveDate, NaiveDate, Decimal);
+type ReductionWindow = (Date, Date, Decimal);
 
 thread_local! {
     /// `REWARD_REDUCTIONS` indexed by node provider, parsed once and reused across calculations
@@ -400,7 +396,7 @@ fn parse_reward_reductions(
     reductions: &[RewardReduction],
 ) -> BTreeMap<PrincipalId, Vec<ReductionWindow>> {
     let to_date = |(y, m, d): (i32, u32, u32)| {
-        NaiveDate::from_ymd_opt(y, m, d).expect("invalid reward reduction date constant")
+        date_from_ymd(y, m, d).expect("invalid reward reduction date constant")
     };
 
     let mut by_provider: BTreeMap<PrincipalId, Vec<ReductionWindow>> = BTreeMap::new();
@@ -431,7 +427,7 @@ fn parse_reward_reductions(
 /// multiplier among the windows containing `date`, or `None` if none of them does.
 ///
 /// Overlapping reductions deliberately do not compound; see the design notes above.
-fn effective_multiplier(windows: &[ReductionWindow], date: &NaiveDate) -> Option<Decimal> {
+fn effective_multiplier(windows: &[ReductionWindow], date: &Date) -> Option<Decimal> {
     windows
         .iter()
         .filter(|(start, end, _)| date >= start && date < end)
@@ -440,7 +436,7 @@ fn effective_multiplier(windows: &[ReductionWindow], date: &NaiveDate) -> Option
 }
 
 /// Applies the temporary node provider reward reductions to `results` for `date`.
-fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &NaiveDate) {
+fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &Date) {
     REDUCTIONS_BY_NODE_PROVIDER.with(|reductions| {
         reduce_provider_results(&mut results.provider_results, date, reductions);
     });
@@ -454,7 +450,7 @@ fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &Naive
 /// the total. Base rewards are left untouched.
 fn reduce_provider_results(
     provider_results: &mut BTreeMap<PrincipalId, DailyNodeProviderRewards>,
-    date: &NaiveDate,
+    date: &Date,
     reductions_by_provider: &BTreeMap<PrincipalId, Vec<ReductionWindow>>,
 ) {
     for (provider_id, windows) in reductions_by_provider {
@@ -480,7 +476,7 @@ fn reduce_provider_results(
 impl rewards_calculation::performance_based_algorithm::PerformanceBasedAlgorithmInputProvider
     for &NodeRewardsCanister
 {
-    fn get_rewards_table(&self, date: &NaiveDate) -> Result<NodeRewardsTable, String> {
+    fn get_rewards_table(&self, date: &Date) -> Result<NodeRewardsTable, String> {
         let registry_querier = RegistryQuerier::new(self.registry_client.clone());
 
         let version = registry_querier
@@ -491,21 +487,18 @@ impl rewards_calculation::performance_based_algorithm::PerformanceBasedAlgorithm
 
     fn get_daily_metrics_by_subnet(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>, String> {
         let metrics = self.metrics_manager.metrics_by_subnet(date);
         if metrics.is_empty() {
-            return Err(format!(
-                "No metrics found for day {}",
-                date.format("%Y-%m-%d")
-            ));
+            return Err(format!("No metrics found for day {date}"));
         }
         Ok(metrics)
     }
 
     fn get_rewardable_nodes(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<PrincipalId, Vec<RewardableNode>>, String> {
         let registry_client = self.get_registry_client();
         let registry_querier = RegistryQuerier::new(registry_client.clone());
@@ -590,8 +583,8 @@ impl NodeRewardsCanister {
         canister: &'static LocalKey<RefCell<NodeRewardsCanister>>,
         request: GetNodeProvidersRewardsRequest,
     ) -> GetNodeProvidersRewardsResponse {
-        let from_date = NaiveDate::try_from(request.from_day)?;
-        let to_date = NaiveDate::try_from(request.to_day)?;
+        let from_date = Date::try_from(request.from_day)?;
+        let to_date = Date::try_from(request.to_day)?;
         canister.with_borrow(|c| c.validate_reward_period(from_date, to_date))?;
 
         let mut rewards_per_node_provider: BTreeMap<Principal, u64> = BTreeMap::new();
@@ -605,7 +598,7 @@ impl NodeRewardsCanister {
         let mut max_message_instructions = 0;
 
         let algorithm_version = request.algorithm_version.unwrap_or_default();
-        for day in from_date.iter_days().take_while(|d| *d <= to_date) {
+        for day in days_from(from_date).take_while(|d| *d <= to_date) {
             let result_for_day = canister
                 .with_borrow(|canister| {
                     canister.calculate_rewards_for_date(&day, request.algorithm_version)
@@ -652,7 +645,7 @@ impl NodeRewardsCanister {
         canister: &'static LocalKey<RefCell<NodeRewardsCanister>>,
         request: GetNodeProvidersRewardsCalculationRequest,
     ) -> GetNodeProvidersRewardsCalculationResponse {
-        let date = NaiveDate::try_from(request.day)?;
+        let date = Date::try_from(request.day)?;
         canister.with_borrow(|c| c.validate_reward_period(date, date))?;
         let daily_results = canister
             .with_borrow(|canister| {
@@ -726,14 +719,14 @@ mod reward_reduction_tests {
         }
     }
 
-    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    fn d(y: i32, m: u32, day: u32) -> Date {
+        date_from_ymd(y, m, day).unwrap()
     }
 
     /// Applies a single 0.5 reduction over 2026-07-15..2026-10-15 to `reduced`.
     fn reduce(
         results: &mut BTreeMap<PrincipalId, DailyNodeProviderRewards>,
-        on: NaiveDate,
+        on: Date,
         reduced: &[PrincipalId],
     ) {
         let windows = vec![(d(2026, 7, 15), d(2026, 10, 15), Decimal::new(5, 1))];
@@ -905,7 +898,7 @@ mod reward_reduction_tests {
     const SECOND_TO_FOURTH_ROUND_PROVIDER: &str =
         "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae"; // Starbase
 
-    fn real_multiplier_on(provider: &str, date: NaiveDate) -> Option<Decimal> {
+    fn real_multiplier_on(provider: &str, date: Date) -> Option<Decimal> {
         let by_provider = parse_reward_reductions(REWARD_REDUCTIONS);
         let provider_id = PrincipalId::from_str(provider).unwrap();
         by_provider

@@ -35,7 +35,7 @@ rsa = { workspace = true }
 simple_asn1 = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
 tokio = { workspace = true }

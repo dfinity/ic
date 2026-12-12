@@ -3,7 +3,6 @@
 members = [
     "packages/canlog",
     "packages/canlog_derive",
-    "packages/ic-dummy-getrandom-for-wasm",
     "packages/ic-ed25519",
     "packages/ic-error-types",
     "packages/ic-ethereum-types",
@@ -539,6 +538,7 @@ members = [
     "rs/universal_canister/lib",
     "rs/utils",
     "rs/utils/ensure",
+    "rs/utils/humantime-vendored",
     "rs/utils/lru_cache",
     "rs/utils/mem-lru",
     "rs/utils/rustfmt",
@@ -653,11 +653,6 @@ canbench-rs = "0.7.0"
 candid = { version = "0.10.37" }
 candid_parser = { version = "0.4.2" }
 cargo_metadata = "0.23"
-chrono = { version = "0.4.42", default-features = false, features = [
-    "alloc",
-    "clock",
-    "serde",
-] }
 ciborium = "0.2.2"
 clap = { version = "4.5.20", features = ["derive", "string"] }
 colored = "3.1.1"
@@ -697,7 +692,6 @@ flate2 = "1.1.11"
 fs_extra = "1.2.0"
 futures = "0.3.33"
 futures-util = "0.3.33"
-getrandom = { version = "0.2", features = ["custom"] }
 gpt = "4.1"
 hex = { version = "0.4.3", features = ["serde"] }
 hex-literal = "1.1"
@@ -707,7 +701,6 @@ hmac = "^0.13"
 http = "1.5.0"
 http-body = "1.0.1"
 http-body-util = "0.1.5"
-humantime = "2.4"
 hyper = { version = "1.6.0", features = ["full"] }
 hyper-rustls = { version = "0.27.5", default-features = false, features = [
     "http1",
@@ -835,7 +828,7 @@ pairing = "0.23"
 parking_lot = "0.12.3"
 pastey = "0.2.3"
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
-pin-project-lite = "^0.2"
+pin-project-lite = "^0.2.19"
 ping = "0.10.0"
 pprof = { git = "https://github.com/dfinity/pprof-rs", rev = "d153f32547d4a09085caf0987ac401183c53c446", default-features = false, features = [
     "criterion",
@@ -885,7 +878,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 rgb = "^0.8.37"
-rolling-file = "0.2.0"
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rstest = { version = "0.28.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["fallible_uint"] }
@@ -901,11 +893,12 @@ rustix = { version = "1.1.4", default-features = false, features = [
     "stdio",
     "termios",
 ] }
-rustls = { version = "0.23.46", default-features = false, features = [
+# Pinned exactly because 0.23.49 deprecates the config builders that use the
+# process-default crypto provider, e.g. `ClientConfig::builder()`.
+rustls = { version = "=0.23.48", default-features = false, features = [
     "aws_lc_rs",
     "std",
     "brotli",
-    "prefer-post-quantum",
     "tls12",
 ] }
 rusty-fork = "^0.3.0"
@@ -914,13 +907,13 @@ scoped_threadpool = "^0.1.9"
 scopeguard = "1.2.0"
 scraper = { version = "0.29.0", default-features = false }
 semver = { version = "1.0.9", features = ["serde"] }
-serde = { version = "1.0.203", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
-serde_cbor = "0.11.2"
-serde_json = { version = "^1.0.107" }
+serde_cbor_2 = "0.13.0"
+serde_json = { version = "^1.0.157" }
 serde_regex = "1.1.0"
 serde_with = "3.21.0"
-serde_yaml = "0.9.33"
 # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
 # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
 sev = { git = "https://github.com/DGonzalezVillal/virtee-sev", rev = "2539202729be739909c80ff807245e2030302557", default-features = false, features = [
@@ -1006,21 +999,21 @@ uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4"] }
 virt = "0.4"
 walkdir = "2.3.3"
 walrus = "0.28.0"
-wasm-encoder = { version = "0.254.0", features = ["wasmparser"] }
-wasm-smith = { version = "0.254.0", default-features = false, features = [
+wasm-encoder = { version = "0.263.0", features = ["wasmparser"] }
+wasm-smith = { version = "0.263.0", default-features = false, features = [
     "wasmparser",
 ] }
-wasmparser = "0.254.0"
-wasmprinter = "0.254.0"
-wasmtime = { version = "48.0.7", default-features = false, features = [
+wasmparser = "0.263.0"
+wasmprinter = "0.263.0"
+wasmtime = { version = "51.0.1", default-features = false, features = [
     "cranelift",
     "gc",
     "gc-null",
     "parallel-compilation",
     "runtime",
 ] }
-wast = "254.0.0"
-wat = "~1.254.0"
+wast = "263.0.0"
+wat = "~1.263.0"
 webpki-roots = "1.0.6"
 wirm = { version = "5.2.0", features = ["parallel"] }
 wycheproof = { version = "0.7", default-features = false }

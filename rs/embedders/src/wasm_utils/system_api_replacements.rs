@@ -275,9 +275,8 @@ pub(super) fn replacement_functions(
                 const BYTEMAP_END: u32 = 4;
                 const ACCESSED_PAGE_COUNT: u32 = 5;
                 const BYTEMAP_ITERATOR: u32 = 6;
-                const SHOULD_CALL_READ_API: u32 = 7;
                 make_body(
-                    vec![(5, DataType::I32)], // src on bytemap, src + len on bytemap, accessed page cnt, mark bytemap iterator, should call first read api
+                    vec![(4, DataType::I32)], // src on bytemap, src + len on bytemap, accessed page cnt, mark bytemap iterator
                     vec![
                         // Decrement instruction counter by the size of the copy
                         // and fixed overhead.
@@ -374,21 +373,8 @@ pub(super) fn replacement_functions(
                         },
                         // On top of the stack we have the number of pages
                         // that haven't been accessed in the given range.
-                        // We need to call the first read API if this
-                        // matches the total range.
-                        LocalTee {
-                            local_index: ACCESSED_PAGE_COUNT,
-                        },
-                        LocalGet {
-                            local_index: BYTEMAP_END,
-                        },
-                        LocalGet {
-                            local_index: BYTEMAP_START,
-                        },
-                        I32Sub,
-                        I32Eq,
                         LocalSet {
-                            local_index: SHOULD_CALL_READ_API,
+                            local_index: ACCESSED_PAGE_COUNT,
                         },
                         Drop, // Drop the number of unwritten pages.
                         LocalGet {
@@ -478,23 +464,8 @@ pub(super) fn replacement_functions(
                     // The copy writes to the heap range [dst, dst + len).
                     .chain(check_heap_range(DST, LEN, DataType::I32))
                     .chain([
-                        // perform the copy, calling API if it's the first access.
-                        LocalGet {
-                            local_index: SHOULD_CALL_READ_API,
-                        },
-                        If {
-                            blockty: BlockType::Empty,
-                        },
-                        LocalGet { local_index: DST },
-                        I64ExtendI32U,
-                        LocalGet { local_index: SRC },
-                        I64ExtendI32U,
-                        LocalGet { local_index: LEN },
-                        I64ExtendI32U,
-                        Call {
-                            function_index: injected_functions.stable_read_first_access,
-                        },
-                        Else,
+                        // Perform the copy. The memory tracker charges for
+                        // the stable pages that it maps.
                         LocalGet { local_index: DST },
                         LocalGet { local_index: SRC },
                         I64ExtendI32U,
@@ -503,7 +474,6 @@ pub(super) fn replacement_functions(
                             dst_mem: 0,
                             src_mem: stable_memory_index,
                         },
-                        End, // End actual copy.
                         GlobalGet {
                             global_index: accessed_pages_counter_index,
                         },
@@ -530,9 +500,8 @@ pub(super) fn replacement_functions(
                 const BYTEMAP_END: u32 = 4;
                 const ACCESSED_PAGE_COUNT: u32 = 5;
                 const BYTEMAP_ITERATOR: u32 = 6;
-                const SHOULD_CALL_READ_API: u32 = 7;
                 make_body(
-                    vec![(5, DataType::I32)], // src on bytemap, src + len on bytemap, accessed page cnt, mark bytemap iterator, should call first read api
+                    vec![(4, DataType::I32)], // src on bytemap, src + len on bytemap, accessed page cnt, mark bytemap iterator
                     vec![
                         // if size is 0 we return
                         // (correctness of the code that follows depends on the size being > 0)
@@ -662,22 +631,9 @@ pub(super) fn replacement_functions(
                         },
                         // On top of the stack we have the number of pages
                         // that haven't been accessed in the given range.
-                        // We need to call the first read API if this
-                        // matches the total range.
-                        LocalTee {
+                        LocalSet {
                             local_index: ACCESSED_PAGE_COUNT,
                         },
-                        LocalGet {
-                            local_index: BYTEMAP_END,
-                        },
-                        LocalGet {
-                            local_index: BYTEMAP_START,
-                        },
-                        I32Sub,
-                        I32Eq,
-                        LocalSet {
-                            local_index: SHOULD_CALL_READ_API,
-                        }, // Should use first read API
                         Drop, // Drop the number of unwritten pages.
                         LocalGet {
                             local_index: ACCESSED_PAGE_COUNT,
@@ -766,20 +722,8 @@ pub(super) fn replacement_functions(
                     // The copy writes to the heap range [dst, dst + len).
                     .chain(check_heap_range(DST, LEN, DataType::I64))
                     .chain([
-                        // perform the copy, calling API if it's the first access.
-                        LocalGet {
-                            local_index: SHOULD_CALL_READ_API,
-                        },
-                        If {
-                            blockty: BlockType::Empty,
-                        },
-                        LocalGet { local_index: DST },
-                        LocalGet { local_index: SRC },
-                        LocalGet { local_index: LEN },
-                        Call {
-                            function_index: injected_functions.stable_read_first_access,
-                        },
-                        Else,
+                        // Perform the copy. The memory tracker charges for
+                        // the stable pages that it maps.
                         LocalGet { local_index: DST },
                         cast_to_heap_addr_type.clone(),
                         LocalGet { local_index: SRC },
@@ -789,7 +733,6 @@ pub(super) fn replacement_functions(
                             dst_mem: 0,
                             src_mem: stable_memory_index,
                         },
-                        End, // End actual copy.
                         GlobalGet {
                             global_index: accessed_pages_counter_index,
                         },

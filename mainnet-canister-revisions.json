@@ -3,6 +3,10 @@
     "rev": "3ae3649a2366aaca83404b692fc58e4c6e604a25",
     "sha256": "5bf34cb029e437c4ccb990b1595876d4c869566d66b8b58059d0ee742891c219"
   },
+  "bitcoin_mainnet": {
+    "sha256": "b539b2cef300cf2f30ab7080c1fcb8319ad5de04a4c7a8790f6050af4e06e4e8",
+    "tag": "release/2026-11-02"
+  },
   "bitcoin_testnet": {
     "sha256": "38943988a0bf168efb236ce4b371eb558004b972cf9eacdd0bd470104131f5a8",
     "tag": "release/2026-04-15"
@@ -72,24 +76,24 @@
     "sha256": "7a628302f262b2453c11abcbb58ee7d5bcb7c424dc3f3635eef32588720a66ff"
   },
   "governance": {
-    "rev": "3925f1e7e16cda257960604fa89d6470b56f6a05",
-    "sha256": "b2f3010fa4471ca90cfe4f36de2b4d23d56f8d072976899068b3a769e1cc0b3c"
+    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
+    "sha256": "3fd454dc4eba21ddc656fb71a110c68f45fed8e16e23d7bef6a5d4a1d3209c8e"
   },
   "governance-canister_test": {
-    "rev": "3925f1e7e16cda257960604fa89d6470b56f6a05",
-    "sha256": "afa8a8f29aeddbcfb26f9953fd6a4d36fd42bc0031ceb99d60c0c7a7b6fdb949"
+    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
+    "sha256": "3281051ecac96017f82dd39680a875a80886f49ea334157a943cd96d5d006bd9"
   },
   "index": {
     "rev": "3ae3649a2366aaca83404b692fc58e4c6e604a25",
     "sha256": "b443df3315902404b142d60f3cfd2f580181683310f6e6321b52de297deffcda"
   },
   "internet_identity_backend": {
-    "sha256": "433ab9644fc045ea45cc15278aae13c6da95e61a254d3dcfa28b66f3f0118de4",
-    "tag": "release-2026-11-27"
+    "sha256": "46655936a6207cb1ed504a49b477f81ff6b785b1833cd4937bec355e4b1ecd37",
+    "tag": "release-2026-12-04"
   },
   "internet_identity_frontend": {
-    "sha256": "f95ef9bf94805417c9e4b33e9dd0b1717d38c2c06eb8a034c0c66a42e8a09c89",
-    "tag": "release-2026-11-27"
+    "sha256": "546cec2135d8780f3a716e1cbca605bb28010749faae912901422d958938cc65",
+    "tag": "release-2026-12-10"
   },
   "ledger": {
     "rev": "69b755062f5ef0a7d6efc9a127172b46121420c8",
@@ -112,8 +116,8 @@
     "sha256": "ec0fb1a27a198b16e397c50ca1f10b21632b01fe02d610bcb87c3a75487bd7c4"
   },
   "registry": {
-    "rev": "3925f1e7e16cda257960604fa89d6470b56f6a05",
-    "sha256": "8c02a025acb5ab82f77c945882c0eea597e60b2ebd4fac56e8da7bd0a2d675b0"
+    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
+    "sha256": "3a4d53da3db88b9f75f9b93c536e0972a1dca9ef88d903485fc0cb71b75e279c"
   },
   "root": {
     "rev": "3ec5d044f5dc45a93943ec14258891a1c3c272be",

@@ -1,6 +1,6 @@
 use crate::{
     admin_helper::get_propose_recovery_cup_command,
-    layout::Layout,
+    layout::{Layout, SubmitMergeRegistryVersions},
     readiness,
     subnet_merging::TargetSubnet,
     utils::{
@@ -12,9 +12,9 @@ use ic_base_types::{RegistryVersion, SubnetId};
 use ic_cup_explorer::get_cup;
 use ic_interfaces_registry::RegistryClient;
 use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT};
-use ic_protobuf::types::v1 as pb;
+use ic_protobuf::{registry::subnet::v1::catch_up_package_contents::CupType, types::v1 as pb};
 use ic_recovery::{
-    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery, STATES_METADATA,
+    IC_CHECKPOINTS_PATH, IC_DATA_PATH, IC_STATE, Recovery,
     admin_helper::AdminHelper,
     command_helper::confirm_exec_cmd,
     error::{RecoveryError, RecoveryResult},
@@ -38,6 +38,7 @@ use ic_types::{
     Height, Time,
     consensus::{CatchUpPackage, HasHeight},
 };
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use slog::{Logger, info};
 use url::Url;
 
@@ -278,8 +279,8 @@ impl WaitForHaltingCupStep {
 ///
 /// Nor does a finished checkpoint imply a persisted manifest: the state manager
 /// computes the manifest of a checkpoint only after verifying it, and persists
-/// it to `states_metadata.pbuf` once computed. [ValidateCupStep] reads the
-/// manifest from there, and a replica stopped before persisting it does not
+/// it once computed (see `StateLayout::manifest_file`). [ValidateCupStep] reads
+/// the persisted manifest, and a replica stopped before persisting it does not
 /// persist it until it is restarted.
 pub(crate) struct StopReplicaAtHaltingCheckpointStep {
     pub(crate) subnet_id: SubnetId,
@@ -376,22 +377,36 @@ impl StopReplicaAtHaltingCheckpointStep {
         }
     }
 
-    /// Succeeds if the `states_metadata.pbuf` of the node holds the manifest of
-    /// the checkpoint at `height`. A remote node's file is copied to read it.
+    /// Succeeds if the node has persisted the manifest of the checkpoint at
+    /// `height`. A remote node's files that may hold it are copied to read them.
     fn check_manifest_persisted(&self, height: Height) -> RecoveryResult<()> {
-        let states_metadata = PathBuf::from(IC_DATA_PATH)
-            .join(IC_STATE)
-            .join(STATES_METADATA);
-        let readable_states_metadata = match &self.node {
-            ExecutionMode::Local => states_metadata,
+        let ic_state = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
+        let readable_ic_state = match &self.node {
+            ExecutionMode::Local => ic_state,
             ExecutionMode::Remote(ssh_helper) => {
-                let copy = self.layout.node_states_metadata_file(self.subnet_id);
-                ssh_helper.rsync(ssh_helper.remote_path(&states_metadata), &copy)?;
+                let copy = self.layout.node_ic_state_dir(self.subnet_id);
+                remove_dir(&copy)?;
+                for path in Recovery::get_state_includes_with_given_checkpoint(
+                    &StateLayout::checkpoint_name(height),
+                )
+                .into_iter()
+                .filter(|path| Recovery::is_manifest_path(path))
+                {
+                    let remote = ic_state.join(&path);
+                    if !self.node.path_exists(&remote)? {
+                        continue;
+                    }
+                    let local = copy.join(&path);
+                    if let Some(parent) = local.parent() {
+                        create_dir(parent)?;
+                    }
+                    ssh_helper.rsync(ssh_helper.remote_path(&remote), &local)?;
+                }
                 copy
             }
         };
 
-        if state_tool_helper::has_persisted_manifest(&readable_states_metadata, height)? {
+        if state_tool_helper::has_persisted_manifest(&readable_ic_state, height)? {
             Ok(())
         } else {
             Err(RecoveryError::UnexpectedError(format!(
@@ -534,7 +549,7 @@ impl Step for ValidateCupStep {
         let manifest_path = self.layout.actual_manifest_file(self.subnet_id);
 
         state_tool_helper::read_persisted_manifest(
-            &self.layout.states_metadata_file(self.target_subnet),
+            &self.layout.ic_state_dir(self.target_subnet),
             height,
             &manifest_path,
         )?;
@@ -673,6 +688,140 @@ impl Step for MergeStatesStep {
     }
 }
 
+/// Checks that the invariants of the replicated state hold for the merged state
+/// assembled by [MergeStatesStep], and that the merged state does not exceed any
+/// capacity of the destination subnet (number of canisters, memory, compute
+/// allocation), by loading it from its checkpoint without modifying it. The
+/// capacities are those of the destination subnet's settings in the latest
+/// registry version.
+///
+/// The step also applies, to the loaded state only, the adjustments the
+/// destination subnet makes in its first round after the merge, and checks that
+/// they raise no critical error and that afterwards the ingress history has an
+/// entry for every message in the ingress history of either of the two states
+/// the subnets halted at, and as many entries as these two ingress histories in
+/// total.
+///
+/// The manifest check of [MergeStatesStep] ties the merged state to the states
+/// the two subnets halted at, but not that a replica can load and run it: the
+/// two states are combined file by file, so nothing checks that their parts
+/// add up to a valid state until a replica of the destination subnet loads it.
+pub(crate) struct CheckMergedStateInvariantsStep {
+    pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
+    pub(crate) registry_helper: RegistryHelper,
+    pub(crate) layout: Layout,
+    pub(crate) logger: Logger,
+}
+
+impl Step for CheckMergedStateInvariantsStep {
+    fn descr(&self) -> String {
+        format!(
+            "Load the merged state from its checkpoint in {}, without modifying it, and check \
+             that the invariants of the replicated state hold for it and that it does not \
+             exceed any capacity of the destination subnet {}. Also check that the \
+             adjustments made in the first round after the merge raise no critical error and \
+             leave an ingress history with exactly the entries of those of the two halted \
+             states.",
+            self.layout.merged_checkpoints_dir().display(),
+            self.destination_subnet_id,
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        let (source_height, destination_height) = halting_heights(
+            &self.layout,
+            self.source_subnet_id,
+            self.destination_subnet_id,
+        )?;
+        let height = merged_recovery_height(source_height, destination_height);
+        let checkpoint = self.layout.merged_checkpoint_dir(height);
+        if !checkpoint.is_dir() {
+            return Err(RecoveryError::UnexpectedError(format!(
+                "the merged checkpoint {} was not assembled",
+                checkpoint.display()
+            )));
+        }
+        // The checkpoints the two subnets halted at, which [MergeStatesStep]
+        // merged.
+        let merged_from = [
+            self.layout
+                .checkpoint_dir(TargetSubnet::Source, source_height),
+            self.layout
+                .checkpoint_dir(TargetSubnet::Destination, destination_height),
+        ];
+        for input_checkpoint in &merged_from {
+            if !input_checkpoint.is_dir() {
+                return Err(RecoveryError::UnexpectedError(format!(
+                    "the checkpoint {} the merged state was assembled from is missing",
+                    input_checkpoint.display()
+                )));
+            }
+        }
+
+        let destination_subnet_id = self.destination_subnet_id;
+        let (registry_version, subnet_record) = self
+            .registry_helper
+            .get_subnet_record(destination_subnet_id)?;
+        let Some(subnet_record) = subnet_record else {
+            return Err(RecoveryError::RegistryError(format!(
+                "No record of subnet {destination_subnet_id} at registry version \
+                 {registry_version}"
+            )));
+        };
+
+        info!(
+            self.logger,
+            "Checking the invariants of the merged state at height {height}, and its capacities \
+             against the settings of subnet {destination_subnet_id} at registry version \
+             {registry_version}"
+        );
+        raise_checkpoint_open_file_limit(&self.logger)?;
+        state_tool_helper::check_state_invariants(
+            &checkpoint,
+            &merged_from,
+            &subnet_record,
+            &self.logger,
+        )?;
+        info!(
+            self.logger,
+            "The invariants hold for the merged state at height {height}"
+        );
+
+        Ok(())
+    }
+}
+
+/// Loading a checkpoint holds open the files backing canister logs. A recovery
+/// shell can start with a much lower soft limit than the replica service.
+fn raise_checkpoint_open_file_limit(logger: &Logger) -> RecoveryResult<()> {
+    // LimitNOFILE in ic-os/components/guestos/ic-replica.service.
+    const REPLICA_OPEN_FILE_LIMIT: u64 = 16_777_216;
+    let limit = getrlimit(Resource::Nofile);
+    let target = REPLICA_OPEN_FILE_LIMIT.min(limit.maximum.unwrap_or(u64::MAX));
+    if limit.current.is_some_and(|soft| soft < target) {
+        let raised = Rlimit {
+            current: Some(target),
+            ..limit
+        };
+        setrlimit(Resource::Nofile, raised).map_err(|err| {
+            RecoveryError::IoError(
+                format!("Failed to raise the open-file limit to {target} for checkpoint loading"),
+                err.into(),
+            )
+        })?;
+    }
+    if target < REPLICA_OPEN_FILE_LIMIT {
+        info!(
+            logger,
+            "Checkpoint loading is limited to {target} open files by the shell's hard limit. \
+             If more are needed, increase the hard limit and restart the tool. The replica \
+             uses {REPLICA_OPEN_FILE_LIMIT}."
+        );
+    }
+    Ok(())
+}
+
 /// Overlay files retain the heights at which either subnet wrote them. The
 /// recovery height must exceed both halting heights so that subsequent writes
 /// take precedence over all imported overlays when the page maps are reloaded.
@@ -757,10 +906,21 @@ fn merged_state_height(
     source_subnet_id: SubnetId,
     destination_subnet_id: SubnetId,
 ) -> RecoveryResult<Height> {
+    let (source_height, destination_height) =
+        halting_heights(layout, source_subnet_id, destination_subnet_id)?;
+    Ok(merged_recovery_height(source_height, destination_height))
+}
+
+/// The heights of the CUPs the source and the destination subnet halted at.
+fn halting_heights(
+    layout: &Layout,
+    source_subnet_id: SubnetId,
+    destination_subnet_id: SubnetId,
+) -> RecoveryResult<(Height, Height)> {
     let source_height = read_cup_file(&layout.halting_cup_file(source_subnet_id))?.height();
     let destination_height =
         read_cup_file(&layout.halting_cup_file(destination_subnet_id))?.height();
-    Ok(merged_recovery_height(source_height, destination_height))
+    Ok((source_height, destination_height))
 }
 
 /// The state hash of the merged state assembled by [MergeStatesStep]: the root
@@ -1130,9 +1290,14 @@ impl Step for CheckRegistryVersionOnAllSubnetsStep {
 /// Waits until the registry no longer holds the source subnet, i.e. until the
 /// proposal deleting it has been executed. `ic-admin` returns once the proposal
 /// is submitted, which does not mean that it is adopted and executed.
+///
+/// Then records the registry versions that the subnet merging canister takes
+/// with the merge, which only the registry holds from then on.
 pub(crate) struct CheckSourceSubnetDeletedStep {
     pub(crate) source_subnet_id: SubnetId,
+    pub(crate) destination_subnet_id: SubnetId,
     pub(crate) registry_helper: RegistryHelper,
+    pub(crate) layout: Layout,
     pub(crate) timeout: Duration,
     pub(crate) poll_interval: Duration,
     pub(crate) logger: Logger,
@@ -1141,7 +1306,8 @@ pub(crate) struct CheckSourceSubnetDeletedStep {
 impl Step for CheckSourceSubnetDeletedStep {
     fn descr(&self) -> String {
         format!(
-            "Wait until the registry no longer holds subnet {}.",
+            "Wait until the registry no longer holds subnet {}, and record the registry versions \
+             that the subnet merging canister takes with the merge.",
             self.source_subnet_id,
         )
     }
@@ -1168,8 +1334,76 @@ impl Step for CheckSourceSubnetDeletedStep {
             self.logger,
             "Subnet {source_subnet_id} is gone from the registry as of version {registry_version}"
         );
+
+        let destination_subnet_id = self.destination_subnet_id;
+        let registry_versions = submit_merge_registry_versions(
+            &*self.registry_helper.registry_client(),
+            source_subnet_id,
+            destination_subnet_id,
+            registry_version,
+        )?;
+        self.layout
+            .write_submit_merge_registry_versions(source_subnet_id, registry_versions)?;
+        info!(
+            self.logger,
+            "Recorded in {} that subnet {destination_subnet_id} was recovered from the merged \
+             state at registry version {} and that subnet {source_subnet_id} was deleted at \
+             registry version {}",
+            self.layout.submit_merge_registry_versions_file().display(),
+            registry_versions.merged_registry_version,
+            registry_versions.source_deletion_registry_version,
+        );
         Ok(())
     }
+}
+
+/// The registry versions that the subnet merging canister takes with the
+/// merge, as of `registry_version`: the versions at which the
+/// `catch_up_package_contents` registry records of the destination and source
+/// subnets last changed, which have to be the recovery of the destination
+/// subnet and the deletion of the source subnet.
+fn submit_merge_registry_versions(
+    registry_client: &dyn RegistryClient,
+    source_subnet_id: SubnetId,
+    destination_subnet_id: SubnetId,
+    registry_version: RegistryVersion,
+) -> RecoveryResult<SubmitMergeRegistryVersions> {
+    let cup_contents = |subnet_id: SubnetId| {
+        registry_client
+            .get_cup_contents(subnet_id, registry_version)
+            .map_err(|err| {
+                RecoveryError::RegistryError(format!(
+                    "Failed to read the CUP contents of subnet {subnet_id} at registry version \
+                     {registry_version}: {err}"
+                ))
+            })
+    };
+
+    let recovery = cup_contents(destination_subnet_id)?;
+    let recovered = recovery
+        .value
+        .as_ref()
+        .is_some_and(|contents| matches!(contents.cup_type, Some(CupType::Recovery(_))));
+    if !recovered {
+        return Err(RecoveryError::RegistryError(format!(
+            "The CUP contents of subnet {destination_subnet_id} at registry version \
+             {registry_version}, last changed at version {}, are not for a recovery",
+            recovery.version
+        )));
+    }
+
+    let deletion = cup_contents(source_subnet_id)?;
+    if deletion.value.is_some() {
+        return Err(RecoveryError::RegistryError(format!(
+            "The registry holds CUP contents of subnet {source_subnet_id} at version \
+             {registry_version}"
+        )));
+    }
+
+    Ok(SubmitMergeRegistryVersions {
+        merged_registry_version: recovery.version.get(),
+        source_deletion_registry_version: deletion.version.get(),
+    })
 }
 
 /// Fails unless the registry records `subnet_id` as deleted at

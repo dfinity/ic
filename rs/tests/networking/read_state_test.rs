@@ -251,7 +251,7 @@ fn read_state_with_identity_and_principal_id(
         }
     };
 
-    let certificate: Certificate = serde_cbor::from_slice(&certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&certificate).unwrap();
 
     Ok(certificate)
 }
@@ -739,7 +739,7 @@ fn test_module_hash_and_controllers<F>(
     .unwrap();
     let value = lookup_value(&cert, controllers_path).unwrap();
     let controllers_read_state: Vec<PrincipalId> =
-        serde_cbor::from_slice(value).expect("Failed to decode CBOR");
+        serde_cbor_2::from_slice(value).expect("Failed to decode CBOR");
 
     // The returned controllers should be equal to what we set them to
     assert_eq!(controllers_read_state.len(), controllers.len());
@@ -1025,7 +1025,7 @@ fn validate_canister_ranges(
             panic!("State tree doesn't contain the requested path: {path:?}");
         };
         let ranges: Vec<(PrincipalId, PrincipalId)> =
-            serde_cbor::from_slice(value).expect("Failed to deserialize a canister ranges leaf");
+            serde_cbor_2::from_slice(value).expect("Failed to deserialize a canister ranges leaf");
 
         canister_ranges_from_state_tree.extend(ranges.into_iter().map(|(start, end)| {
             CanisterIdRange {
@@ -1094,7 +1094,7 @@ impl Endpoint {
         };
 
         let mut serialized_bytes = Vec::new();
-        let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+        let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
         serializer.self_describe().unwrap();
         envelope.serialize(&mut serializer).unwrap();
 
@@ -1139,7 +1139,7 @@ where
         }));
     }
 
-    Ok(serde_cbor::from_slice(&response)
+    Ok(serde_cbor_2::from_slice(&response)
         .map_err(|err| format!("Failed to deserialize response: {err:?}. Response: {response:?}"))
         .unwrap())
 }

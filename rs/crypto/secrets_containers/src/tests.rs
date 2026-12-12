@@ -123,12 +123,12 @@ mod secret_array {
 
         let sec = SecretArray::new_and_dont_zeroize_argument(&[137; SECRET_SIZE]);
 
-        let serialized = serde_cbor::to_vec(&sec).expect("failed to serialize SecretArray");
+        let serialized = serde_cbor_2::to_vec(&sec).expect("failed to serialize SecretArray");
 
         assert_eq!(serialized.len(), 66);
 
         let deserialized: SecretArray<SECRET_SIZE> =
-            serde_cbor::from_slice(&serialized[..]).expect("failed to deserialize SecretArray");
+            serde_cbor_2::from_slice(&serialized[..]).expect("failed to deserialize SecretArray");
 
         assert_eq!(sec, deserialized);
     }
@@ -139,10 +139,10 @@ mod secret_array {
 
         let sec = SecretArray::new_and_dont_zeroize_argument(&[137; SECRET_SIZE]);
 
-        let serialized = serde_cbor::to_vec(&sec).expect("failed to serialize SecretArray");
+        let serialized = serde_cbor_2::to_vec(&sec).expect("failed to serialize SecretArray");
 
         let bytes = serde_bytes::ByteBuf::from(vec![137; SECRET_SIZE]);
-        let expected = serde_cbor::to_vec(&bytes).expect("failed to serialize array");
+        let expected = serde_cbor_2::to_vec(&bytes).expect("failed to serialize array");
 
         assert_eq!(serialized, expected);
     }
@@ -156,7 +156,8 @@ mod secret_array {
         // Include CBOR header (88 to indicate array, followed by length)
         let bad_serialized = [vec![88_u8, BAD_LENGTH as u8], vec![137; BAD_LENGTH]].concat();
 
-        let deserialized_err = serde_cbor::from_slice::<SecretArray<SECRET_SIZE>>(&bad_serialized);
+        let deserialized_err =
+            serde_cbor_2::from_slice::<SecretArray<SECRET_SIZE>>(&bad_serialized);
 
         let err = deserialized_err.unwrap_err();
         let err_msg = format!("{err}");
@@ -308,12 +309,12 @@ mod secret_vec {
 
         let sec = SecretVec::new_and_dont_zeroize_argument(&[137; SECRET_SIZE]);
 
-        let serialized = serde_cbor::to_vec(&sec).expect("failed to serialize SecretVec");
+        let serialized = serde_cbor_2::to_vec(&sec).expect("failed to serialize SecretVec");
 
         assert_eq!(serialized.len(), 144);
 
         let deserialized =
-            serde_cbor::from_slice(&serialized[..]).expect("failed to deserialize SecretVec");
+            serde_cbor_2::from_slice(&serialized[..]).expect("failed to deserialize SecretVec");
 
         assert_eq!(sec, deserialized);
     }
@@ -456,12 +457,12 @@ mod secret_bytes {
 
         let sec = SecretBytes::new_from_unowned(&[137; SECRET_SIZE]);
 
-        let serialized = serde_cbor::to_vec(&sec).expect("failed to serialize SecretBytes");
+        let serialized = serde_cbor_2::to_vec(&sec).expect("failed to serialize SecretBytes");
 
         assert_eq!(serialized.len(), 66);
 
         let deserialized =
-            serde_cbor::from_slice(&serialized[..]).expect("failed to deserialize SecretBytes");
+            serde_cbor_2::from_slice(&serialized[..]).expect("failed to deserialize SecretBytes");
 
         assert_eq!(sec, deserialized);
     }
@@ -472,10 +473,10 @@ mod secret_bytes {
 
         let sec = SecretBytes::new_from_unowned(&[137; SECRET_SIZE]);
 
-        let serialized = serde_cbor::to_vec(&sec).expect("failed to serialize SecretBytes");
+        let serialized = serde_cbor_2::to_vec(&sec).expect("failed to serialize SecretBytes");
 
         let bytes = serde_bytes::ByteBuf::from(vec![137; SECRET_SIZE]);
-        let expected = serde_cbor::to_vec(&bytes).expect("failed to serialize array");
+        let expected = serde_cbor_2::to_vec(&bytes).expect("failed to serialize array");
 
         assert_eq!(serialized, expected);
     }

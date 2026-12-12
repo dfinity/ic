@@ -4,7 +4,7 @@ use std::{
 };
 
 use candid::Principal;
-use humantime::{format_duration, parse_duration};
+use humantime_vendored::{format_duration, parse_duration};
 use ipnet::IpNet;
 use regex::Regex;
 use serde::{
@@ -245,16 +245,43 @@ impl RateLimitRule {
         serde_json::to_vec(self)
     }
 
-    pub fn to_bytes_yaml(&self) -> Result<Vec<u8>, serde_yaml::Error> {
-        serde_yaml::to_string(self).map(|x| x.into())
+    pub fn to_bytes_yaml(&self) -> Result<Vec<u8>, serde_saphyr::SerializeError> {
+        let options = serde_saphyr::ser_options! {
+            // Quote only strings that YAML 1.2 would read as another type, without a `%YAML`
+            // directive.
+            yaml_12: true,
+            no_lang_directive: true,
+            // Keep long strings on one line instead of folding them.
+            folded_wrap_chars: usize::MAX,
+        };
+        serde_saphyr::to_string_with_options(self, options).map(|x| x.into())
     }
 
     pub fn from_bytes_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
         serde_json::from_slice(bytes)
     }
 
-    pub fn from_bytes_yaml(bytes: &[u8]) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_slice(bytes)
+    pub fn from_bytes_yaml(bytes: &[u8]) -> Result<Self, serde_saphyr::Error> {
+        serde_saphyr::from_slice_with_options(bytes, yaml_options())
+    }
+
+    /// Parses a YAML list of rules. A document without content, such as an empty file or a
+    /// lone `---`, is an empty list.
+    pub fn list_from_bytes_yaml(bytes: &[u8]) -> Result<Vec<Self>, serde_saphyr::Error> {
+        let rules: Option<Vec<Self>> =
+            serde_saphyr::from_slice_with_options(bytes, yaml_options())?;
+        Ok(rules.unwrap_or_default())
+    }
+}
+
+/// Options for reading rules from YAML.
+fn yaml_options() -> serde_saphyr::Options {
+    serde_saphyr::options! {
+        // Single-line error messages, without an excerpt of the input.
+        with_snippet: false,
+        // Pass repeated keys on to the rule, which ignores unknown fields and rejects repeated
+        // ones.
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
     }
 }
 
@@ -267,6 +294,7 @@ mod test {
 
     use super::*;
     use indoc::indoc;
+    use serde::de::IntoDeserializer;
 
     #[test]
     fn test_action() {
@@ -277,11 +305,11 @@ mod test {
         );
 
         assert_eq!(
-            serde_yaml::from_slice::<Action>(b"block").unwrap(),
+            serde_saphyr::from_slice::<Action>(b"block").unwrap(),
             Action::Block,
         );
         assert_eq!(
-            serde_yaml::from_slice::<Action>(b"30/1h 1s").unwrap(),
+            serde_saphyr::from_slice::<Action>(b"30/1h 1s").unwrap(),
             Action::Limit(30, Duration::from_secs(3601))
         );
     }
@@ -428,7 +456,7 @@ mod test {
           limit: 100/1s
           "};
 
-        let rules: Vec<RateLimitRule> = serde_yaml::from_str(rules).unwrap();
+        let rules = RateLimitRule::list_from_bytes_yaml(rules.as_bytes()).unwrap();
 
         assert_eq!(
             rules,
@@ -541,8 +569,10 @@ mod test {
         - canister_id: aaaaa-zzz
           limit: 100/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("canister_id"));
+        assert_eq!(
+            rules_error(rules),
+            "CRC32 check sequence doesn't match with calculated from Principal bytes. at line 1, column 16"
+        );
 
         // Bad regex
         let rules = indoc! {"
@@ -550,51 +580,63 @@ mod test {
           methods_regex: foo(bar
           limit: 100/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("regex"));
+        // The message escapes the line breaks of the regex error.
+        assert_eq!(
+            rules_error(rules),
+            r"regex parse error:\n    foo(bar\n       ^\nerror: unclosed group at line 2, column 18"
+        );
 
         // Bad limits
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 100/
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(rules_error(rules), "value was empty at line 2, column 10");
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: /100s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(
+            rules_error(rules),
+            "cannot parse integer from empty string at line 2, column 10"
+        );
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: /
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(
+            rules_error(rules),
+            "cannot parse integer from empty string at line 2, column 10"
+        );
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 0/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(
+            rules_error(rules),
+            "count and interval should be > 0 at line 2, column 10"
+        );
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 1/0s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(
+            rules_error(rules),
+            "count and interval should be > 0 at line 2, column 10"
+        );
 
         let rules = indoc! {"
         - canister_id: aaaaa-aa
           limit: 1/1
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("limit"));
+        assert_eq!(
+            rules_error(rules),
+            "time unit needed, for example 1sec or 1ms at line 2, column 10"
+        );
 
         // Bad request type
         let rules = indoc! {"
@@ -602,8 +644,12 @@ mod test {
           request_types: [blah]
           limit: 10/1s
         "};
-        let rules = serde_yaml::from_str::<Vec<RateLimitRule>>(rules);
-        assert!(rules.unwrap_err().to_string().contains("request_type"));
+        assert_eq!(
+            rules_error(rules),
+            "unknown variant `blah`, expected one of `unknown`, `query_v2`, `query_v3`, `call`, \
+             `call_v2`, `call_v3`, `sync_call`, `call_v4`, `read_state_v2`, `read_state_v3`, \
+             `read_state_subnet_v2`, `read_state_subnet_v3` at line 2, column 19"
+        );
 
         // Backwards compatibility for call_v2 (call) and call_v3 (sync_call)
         let rules = indoc! {"
@@ -624,7 +670,7 @@ mod test {
           limit: pass
           "};
 
-        let rules: Vec<RateLimitRule> = serde_yaml::from_str(rules).unwrap();
+        let rules = RateLimitRule::list_from_bytes_yaml(rules.as_bytes()).unwrap();
 
         assert_eq!(
             rules,
@@ -660,6 +706,232 @@ mod test {
                     limit: Action::Pass,
                 },
             ],
+        );
+    }
+
+    #[test]
+    fn test_action_parse_and_format() {
+        fn limit(count: u32, millis: u64) -> Action {
+            Action::Limit(count, Duration::from_millis(millis))
+        }
+
+        // Inputs and their parsed and formatted limits, or the errors' messages.
+        let limits = [
+            ("block", Ok((Action::Block, "block"))),
+            ("pass", Ok((Action::Pass, "pass"))),
+            ("100/1s", Ok((limit(100, 1000), "100/1s"))),
+            ("60/1m", Ok((limit(60, 60_000), "60/1m"))),
+            ("90/1m", Ok((limit(90, 60_000), "90/1m"))),
+            ("30/1h 1s", Ok((limit(30, 3_601_000), "30/1h 1s"))),
+            ("60/1s", Ok((limit(60, 1000), "60/1s"))),
+            ("2/1h", Ok((limit(2, 3_600_000), "2/1h"))),
+            ("10/1h", Ok((limit(10, 3_600_000), "10/1h"))),
+            ("20/1h", Ok((limit(20, 3_600_000), "20/1h"))),
+            ("1/10s", Ok((limit(1, 10_000), "1/10s"))),
+            ("10/1m", Ok((limit(10, 60_000), "10/1m"))),
+            ("2500/1s", Ok((limit(2500, 1000), "2500/1s"))),
+            ("5/1min", Ok((limit(5, 60_000), "5/1m"))),
+            ("10/1s", Ok((limit(10, 1000), "10/1s"))),
+            ("100/30s", Ok((limit(100, 30_000), "100/30s"))),
+            ("300/1m", Ok((limit(300, 60_000), "300/1m"))),
+            ("1/1.5s", Ok((limit(1, 1500), "1/1s 500ms"))),
+            ("1/500ms", Ok((limit(1, 500), "1/500ms"))),
+            ("500/1h", Ok((limit(500, 3_600_000), "500/1h"))),
+            ("100/", Err("value was empty")),
+            ("/100s", Err("cannot parse integer from empty string")),
+            ("/", Err("cannot parse integer from empty string")),
+            ("0/1s", Err("count and interval should be > 0")),
+            ("1/0s", Err("count and interval should be > 0")),
+            ("1/1", Err("time unit needed, for example 1sec or 1ms")),
+            ("1/0", Err("count and interval should be > 0")),
+            ("-1/1s", Err("invalid digit found in string")),
+            ("1/-1s", Err("expected number at 0")),
+            ("Block", Err("invalid limit format")),
+            ("1/1s/1s", Err("invalid character at 2")),
+            ("1 /1s", Err("invalid digit found in string")),
+            ("1/ 1s", Ok((limit(1, 1000), "1/1s"))),
+        ];
+
+        for (input, expected) in limits {
+            let deserializer: de::value::StrDeserializer<'_, de::value::Error> =
+                input.into_deserializer();
+            let parsed = Action::deserialize(deserializer).map_err(|err| err.to_string());
+            match expected {
+                Ok((action, formatted)) => {
+                    assert_eq!(parsed.as_ref(), Ok(&action), "input: {input:?}");
+                    assert_eq!(action.to_string(), formatted, "input: {input:?}");
+                }
+                Err(err) => assert_eq!(parsed, Err(err.to_string()), "input: {input:?}"),
+            }
+        }
+    }
+
+    fn rule_with_all_fields() -> RateLimitRule {
+        RateLimitRule {
+            canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
+            subnet_id: Some(
+                Principal::from_text(
+                    "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                )
+                .unwrap(),
+            ),
+            sender_id: Some(Principal::from_text("2vxsx-fae").unwrap()),
+            methods_regex: Some(Regex::new("^(foo|bar)$").unwrap()),
+            ip: Some(IpNet::from_str("2001:db8::/32").unwrap()),
+            request_types: Some(vec![RequestType::QueryV2, RequestType::CallV3]),
+            ip_prefix_group: Some(IpPrefixes { v4: 24, v6: 64 }),
+            limit: Action::Limit(100, Duration::from_secs(3601)),
+        }
+    }
+
+    // A regex that YAML has to quote: it starts with a flow indicator and contains `: `,
+    // ` #`, both kinds of quotes and a backslash.
+    fn rule_with_special_characters() -> RateLimitRule {
+        RateLimitRule {
+            canister_id: Some(Principal::from_text("5s2ji-faaaa-aaaaa-qaaaq-cai").unwrap()),
+            methods_regex: Some(Regex::new(r#"[a-z]+: #"x" 'y' \.z"#).unwrap()),
+            ip: Some(IpNet::from_str("::1/128").unwrap()),
+            limit: Action::Block,
+            ..Default::default()
+        }
+    }
+
+    // The rate-limit canister stores rules as JSON (see `to_bytes_json`), which ic-boundary
+    // reads with `from_bytes_json`.
+    #[test]
+    fn test_json_rules() {
+        for rule in [rule_with_all_fields(), rule_with_special_characters()] {
+            let json = rule.to_bytes_json().unwrap();
+            assert_eq!(RateLimitRule::from_bytes_json(&json).unwrap(), rule);
+        }
+
+        let json = indoc! {r#"
+        {
+          "canister_id": "aaaaa-aa",
+          "methods_regex": "^caf\u00e9\\.\/x$",
+          "request_types": ["call", "query_v2"],
+          "ip": null,
+          "ip_prefix_group": {"v4": 24, "v6": 64},
+          "limit": "10/1m"
+        }
+        "#};
+        assert_eq!(
+            RateLimitRule::from_bytes_json(json.as_bytes()).unwrap(),
+            RateLimitRule {
+                canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
+                methods_regex: Some(Regex::new(r"^café\./x$").unwrap()),
+                request_types: Some(vec![RequestType::CallV2, RequestType::QueryV2]),
+                ip_prefix_group: Some(IpPrefixes { v4: 24, v6: 64 }),
+                limit: Action::Limit(10, Duration::from_secs(60)),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn test_to_bytes_yaml() {
+        for (rule, expected) in [
+            (
+                rule_with_all_fields(),
+                indoc! {"
+                canister_id: aaaaa-aa
+                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
+                sender_id: 2vxsx-fae
+                methods_regex: ^(foo|bar)$
+                ip: 2001:db8::/32
+                request_types:
+                - query_v2
+                - call_v3
+                ip_prefix_group:
+                  v4: 24
+                  v6: 64
+                limit: 100/1h 1s
+                "},
+            ),
+            (
+                rule_with_special_characters(),
+                indoc! {r#"
+                canister_id: 5s2ji-faaaa-aaaaa-qaaaq-cai
+                subnet_id: null
+                sender_id: null
+                methods_regex: "[a-z]+: #\"x\" 'y' \\.z"
+                ip: "::1/128"
+                request_types: null
+                ip_prefix_group: null
+                limit: block
+                "#},
+            ),
+        ] {
+            let yaml = String::from_utf8(rule.to_bytes_yaml().unwrap()).unwrap();
+            assert_eq!(yaml, expected);
+            assert_eq!(
+                RateLimitRule::from_bytes_yaml(yaml.as_bytes()).unwrap(),
+                rule
+            );
+        }
+    }
+
+    fn rules_error(rules: &str) -> String {
+        RateLimitRule::list_from_bytes_yaml(rules.as_bytes())
+            .unwrap_err()
+            .to_string()
+    }
+
+    fn block_aaaaa_aa() -> RateLimitRule {
+        RateLimitRule {
+            canister_id: Some(Principal::from_text("aaaaa-aa").unwrap()),
+            limit: Action::Block,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_documents_without_rules() {
+        for rules in [
+            "",
+            "# No rules\n",
+            "---\n",
+            "---\n# All rules removed:\n# - canister_id: aaaaa-aa\n#   limit: block\n",
+            "%YAML 1.2\n---\n",
+            "---\n...\n",
+            "[]\n",
+        ] {
+            assert_eq!(
+                RateLimitRule::list_from_bytes_yaml(rules.as_bytes()).unwrap(),
+                vec![],
+                "{rules:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_repeated_keys() {
+        // Repeated unknown keys are ignored.
+        let rules = indoc! {"
+        - canister_id: aaaaa-aa
+          limit: block
+          unknown: 1
+          unknown: {a: 1, a: 2}
+        "};
+        assert_eq!(
+            RateLimitRule::list_from_bytes_yaml(rules.as_bytes()).unwrap(),
+            vec![block_aaaaa_aa()]
+        );
+        let json = br#"{"canister_id":"aaaaa-aa","limit":"block","x":1,"x":{"a":1,"a":2}}"#;
+        assert_eq!(
+            RateLimitRule::from_bytes_yaml(json).unwrap(),
+            block_aaaaa_aa()
+        );
+
+        // Repeated fields are rejected.
+        let rules = indoc! {"
+        - canister_id: aaaaa-aa
+          canister_id: aaaaa-aa
+          limit: block
+        "};
+        assert_eq!(
+            rules_error(rules),
+            "duplicate field `canister_id` at line 1, column 3"
         );
     }
 }

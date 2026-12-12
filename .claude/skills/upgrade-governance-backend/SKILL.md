@@ -276,7 +276,11 @@ identified in step 2 to see if any production changes are missing.
   2. If the user confirms none need entries (or all commits are chore/test/docs),
      replace the entire TODO block with: `This is a maintenance release.`
 
-- Show the user the final proposal text for review before proceeding.
+- Link to proposal files using clickable links, absolute paths (because the
+  files are not in the repo). Ask the user to inspect the proposals. Point out
+  anything that deserves particular attention. Do not go on to step 5 until the
+  user says they have looked. (Running cat does not count as showing, because
+  users often do not look at the results of your commands.)
 
 Store the proposal file paths as `NNS_PROPOSAL_PATHS` and `SNS_PROPOSAL_PATHS`.
 

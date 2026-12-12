@@ -90,6 +90,7 @@ const STATUS_QUEUE_FULL: &str = "queue_full";
 const STATUS_SUCCESS: &str = "success";
 
 const PHASE_LOAD_STATE: &str = "load_state";
+const PHASE_BLOCKMAKER_METRICS: &str = "blockmaker_metrics";
 const PHASE_GARBAGE_COLLECT: &str = "garbage_collect";
 const PHASE_COMMIT: &str = "commit";
 
@@ -1519,6 +1520,7 @@ impl BatchProcessor for BatchProcessorImpl {
             CertificationScope::Metadata
         };
 
+        let blockmaker_metrics_timer = self.metrics.start_phase_timer(PHASE_BLOCKMAKER_METRICS);
         if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
             self.metrics.blocks_proposed_total.inc();
             self.metrics
@@ -1535,6 +1537,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 .blockmaker_metrics_time_series
                 .observe(batch.time, blockmaker_metrics);
         }
+        blockmaker_metrics_timer.observe_duration();
 
         let registry_version = batch.registry_version;
         let batch_summary = batch.batch_summary.clone();

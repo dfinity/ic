@@ -12,12 +12,12 @@ rust_library(
         "//rs/config",
         "//rs/protobuf",
         "//rs/utils",
-        "@crate_index//:chrono",
         "@crate_index//:slog",
         "@crate_index//:slog-async",
         "@crate_index//:slog-json",
         "@crate_index//:slog-scope",
         "@crate_index//:slog-term",
+        "@crate_index//:time",
     ],
 )
 

@@ -311,7 +311,7 @@ impl LedgerTransaction for Transaction {
 
     fn hash(&self) -> HashOf<Self> {
         let mut state = Sha256::new();
-        state.write(&serde_cbor::ser::to_vec_packed(&self).unwrap());
+        state.write(&serde_cbor_2::ser::to_vec_packed(&self).unwrap());
         HashOf::new(state.finish())
     }
 

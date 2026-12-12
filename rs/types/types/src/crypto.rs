@@ -155,7 +155,6 @@ impl FromStr for KeyPurpose {
     Serialize,
 )]
 #[cfg_attr(all(test, not(target_arch = "wasm32")), derive(Arbitrary))]
-#[cfg_attr(test, derive(ExhaustiveSet))]
 #[allow(non_camel_case_types)]
 #[strum(serialize_all = "snake_case")]
 pub enum AlgorithmId {
@@ -179,7 +178,8 @@ pub enum AlgorithmId {
     ThresholdEcdsaSecp256r1 = 17,
     ThresholdSchnorrBip340 = 18,
     ThresholdEd25519 = 19,
-    VetKD = 20, // Verifiably Encrypted Threshold Key Derivation
+    VetKD = 20,   // Verifiably Encrypted Threshold Key Derivation
+    MlDsa65 = 21, // ML-DSA-65 (FIPS 204)
 }
 
 impl AlgorithmId {
@@ -258,6 +258,7 @@ impl From<i32> for AlgorithmId {
             18 => AlgorithmId::ThresholdSchnorrBip340,
             19 => AlgorithmId::ThresholdEd25519,
             20 => AlgorithmId::VetKD,
+            21 => AlgorithmId::MlDsa65,
             _ => AlgorithmId::Unspecified,
         }
     }
