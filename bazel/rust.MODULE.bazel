@@ -1312,6 +1312,9 @@ crate.spec(
     package = "rustix",
     version = "1.1.4",
 )
+
+# Pinned exactly because 0.23.49 deprecates the config builders that use the
+# process-default crypto provider, e.g. `ClientConfig::builder()`.
 crate.spec(
     default_features = False,
     features = [
@@ -1321,7 +1324,7 @@ crate.spec(
         "tls12",
     ],
     package = "rustls",
-    version = "^0.23.46",
+    version = "=0.23.48",
 )
 crate.spec(
     package = "rusty-fork",

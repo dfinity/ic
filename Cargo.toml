@@ -893,7 +893,9 @@ rustix = { version = "1.1.4", default-features = false, features = [
     "stdio",
     "termios",
 ] }
-rustls = { version = "0.23.46", default-features = false, features = [
+# Pinned exactly because 0.23.49 deprecates the config builders that use the
+# process-default crypto provider, e.g. `ClientConfig::builder()`.
+rustls = { version = "=0.23.48", default-features = false, features = [
     "aws_lc_rs",
     "std",
     "brotli",
