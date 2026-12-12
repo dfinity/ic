@@ -9,7 +9,7 @@ use attestation::SevAttestationPackage;
 use candid::Encode;
 use config_tool::guestos::{cloud::CloudType, generate_ic_config::get_best_interface_ipv6_address};
 use ic_agent::{
-    Agent, Identity,
+    Agent, AgentError, Identity,
     export::{Principal, reqwest},
 };
 use ic_config::{Config, initial_ipv4_config::IPv4Config as InitialIPv4Config};
@@ -23,14 +23,17 @@ use ic_logger::{ReplicaLogger, error, info, warn};
 use ic_nns_constants::REGISTRY_CANISTER_ID;
 use ic_protobuf::registry::crypto::v1::PublicKey;
 use ic_registry_canister_api::{
-    AddNodePayload, IPv4Config, NodeRegistrationAttestationCustomData, UpdateNodeDirectlyPayload,
+    AddNodePayload, ApproveAddNodePayload, IPv4Config, NodeRegistrationAttestationCustomData,
+    UpdateNodeDirectlyPayload,
 };
 use ic_registry_client_helpers::{
     crypto::CryptoRegistry,
     subnet::{SubnetRegistry, SubnetTransportRegistry},
 };
 use ic_sys::utility_command::UtilityCommand;
-use ic_types::{NodeId, RegistryVersion, SubnetId, crypto::KeyPurpose, messages::MessageId};
+use ic_types::{
+    NodeId, PrincipalId, RegistryVersion, SubnetId, crypto::KeyPurpose, messages::MessageId,
+};
 use idna::domain_to_ascii_strict;
 use prost::Message;
 use qrcode::{QrCode, render::unicode};
@@ -241,35 +244,70 @@ impl NodeRegistration {
         );
     }
 
+    /// Registers this node in two steps:
+    ///
+    /// 1. The node operator approves this node, by calling `approve_add_node`
+    ///    signed with the node operator's key.
+    /// 2. The node calls `add_node` signed with its own node signing key,
+    ///    naming the node operator in the payload.
+    ///
+    /// If the registry canister does not offer `approve_add_node` yet, the node
+    /// operator sends `add_node` instead, as before.
     async fn do_register_node(&mut self, add_node_payload: &AddNodePayload) -> Result<(), String> {
-        let signer = self
+        let node_operator_identity = self
             .signer
             .get()
             .map_err(|e| format!("Failed to create the message signer: {}", e))?;
+        let node_operator_id = node_operator_identity
+            .sender()
+            .map_err(|e| format!("Failed to determine the node operator principal: {e}"))?;
+        let node_operator_agent = self.build_registration_agent(node_operator_identity)?;
 
-        let nns_url = self
-            .get_random_nns_url_from_config()
-            .ok_or("Failed to get random NNS URL from config")?;
-
-        let agent = Agent::builder()
-            .with_url(nns_url)
-            .with_identity(signer)
-            .build()
-            .map_err(|e| format!("Failed to create IC agent: {}", e))?;
-
-        if let Some(nns_pub_key) = self.get_nns_pub_key_der_from_config() {
-            agent.set_root_key(nns_pub_key);
-        } else {
-            // If we cannot determine the NNS public key, we log a warning but still proceed. The
-            // agent will use the mainnet public key hardcoded in the agent library.
-            let message = "Failed to get NNS public key from config";
-            warn!(self.log, "{}", message);
-            UtilityCommand::notify_host(
-                format!("node-id {}: {}", self.node_id, message).as_str(),
-                1,
-            );
+        let approve_add_node_payload = ApproveAddNodePayload {
+            node_id: Some(self.node_id.get()),
+        };
+        let approval_result = node_operator_agent
+            .update(&Principal::from(REGISTRY_CANISTER_ID), "approve_add_node")
+            .with_arg(
+                Encode!(&approve_add_node_payload)
+                    .expect("Could not encode payload for the approval request"),
+            )
+            .call_and_wait()
+            .await;
+        match approval_result {
+            Ok(_) => (),
+            Err(err) if is_method_not_found(&err) => {
+                warn!(
+                    self.log,
+                    "The registry does not support approve_add_node yet ({err}). \
+                     The node operator sends add_node instead."
+                );
+                return self
+                    .send_add_node(&node_operator_agent, add_node_payload)
+                    .await;
+            }
+            Err(err) => {
+                return Err(format!(
+                    "Node {} registration approval request failed with error: {}",
+                    self.node_id, err
+                ));
+            }
         }
 
+        let node_identity = NodeSender::for_this_node(self.key_handler.clone())?;
+        let node_agent = self.build_registration_agent(node_identity)?;
+        let node_signed_payload = AddNodePayload {
+            node_operator_id: Some(PrincipalId::from(node_operator_id)),
+            ..add_node_payload.clone()
+        };
+        self.send_add_node(&node_agent, &node_signed_payload).await
+    }
+
+    async fn send_add_node(
+        &self,
+        agent: &Agent,
+        add_node_payload: &AddNodePayload,
+    ) -> Result<(), String> {
         let add_node_encoded = Encode!(add_node_payload)
             .expect("Could not encode payload for the registration request");
 
@@ -286,6 +324,39 @@ impl NodeRegistration {
             })?;
 
         Ok(())
+    }
+
+    /// Builds an agent that reaches the NNS for registering this node. The node
+    /// is not registered yet, so the NNS URL and public key come from the node
+    /// configuration, not from the registry.
+    fn build_registration_agent<I: 'static + Identity>(
+        &self,
+        identity: I,
+    ) -> Result<Agent, String> {
+        let nns_url = self
+            .get_random_nns_url_from_config()
+            .ok_or("Failed to get random NNS URL from config")?;
+
+        let agent = Agent::builder()
+            .with_url(nns_url)
+            .with_identity(identity)
+            .build()
+            .map_err(|e| format!("Failed to create IC agent: {}", e))?;
+
+        if let Some(nns_pub_key) = self.get_nns_pub_key_der_from_config() {
+            agent.set_root_key(nns_pub_key);
+        } else {
+            // If we cannot determine the NNS public key, we log a warning but still proceed. The
+            // agent will use the mainnet public key hardcoded in the agent library.
+            let message = "Failed to get NNS public key from config";
+            warn!(self.log, "{}", message);
+            UtilityCommand::notify_host(
+                format!("node-id {}: {}", self.node_id, message).as_str(),
+                1,
+            );
+        }
+
+        Ok(agent)
     }
 
     async fn assemble_add_node_message(&self) -> anyhow::Result<AddNodePayload> {
@@ -363,7 +434,7 @@ impl NodeRegistration {
             } else {
                 self.node_config.registration.node_reward_type.clone()
             },
-            // The node operator sends the request.
+            // Depends on who sends the request; see `do_register_node`.
             node_operator_id: None,
 
             // The following fields are unused.
@@ -772,6 +843,21 @@ fn process_domain_name(log: &ReplicaLogger, domain: &str) -> OrchestratorResult<
     Ok(Some(domain.to_string()))
 }
 
+/// The IC error code with which a canister rejects a call to a method it does
+/// not have.
+const CANISTER_METHOD_NOT_FOUND_ERROR_CODE: &str = "IC0536";
+
+/// Whether `error` says that the called canister has no such method.
+fn is_method_not_found(error: &AgentError) -> bool {
+    let reject = match error {
+        AgentError::CertifiedReject { reject, .. } => reject,
+        AgentError::UncertifiedReject { reject, .. } => reject,
+        _ => return false,
+    };
+
+    reject.error_code.as_deref() == Some(CANISTER_METHOD_NOT_FOUND_ERROR_CODE)
+}
+
 fn protobuf_to_vec<M: Message>(entry: M) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     entry.encode(&mut buf).expect("This must not fail");
@@ -929,6 +1015,25 @@ mod tests {
     use super::*;
     use ic_sys::utility_command::UtilityCommand;
     use ic_types::PrincipalId;
+
+    fn certified_reject(error_code: Option<&str>) -> AgentError {
+        AgentError::CertifiedReject {
+            reject: ic_agent::agent::RejectResponse {
+                reject_code: ic_agent::agent::RejectCode::DestinationInvalid,
+                reject_message: "rejected".to_string(),
+                error_code: error_code.map(str::to_string),
+            },
+            operation: None,
+        }
+    }
+
+    #[test]
+    fn test_is_method_not_found() {
+        assert!(is_method_not_found(&certified_reject(Some("IC0536"))));
+        assert!(!is_method_not_found(&certified_reject(Some("IC0503"))));
+        assert!(!is_method_not_found(&certified_reject(None)));
+        assert!(!is_method_not_found(&AgentError::InvalidReplicaStatus));
+    }
 
     #[test]
     fn encoding_node_ids_works() {
