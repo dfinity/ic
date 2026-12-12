@@ -271,7 +271,8 @@ pub(crate) fn spawn_tip_thread(
     // after completing large numbers of writes (all protos; or `reset_tip`), so the
     // kernel starts flushing that dirty data early instead of leaving it all for
     // the blocking `syncfs` in `finalize_and_remove_unverified_marker`. This is
-    // purely an optimization, so its errors are non-fatal.
+    // purely an optimization, so its errors are non-fatal: the blocking `syncfs`
+    // fails on them instead (see `StateLayout::syncfs()`).
     let (syncfs_sender, syncfs_receiver) = bounded::<()>(1);
     {
         let state_layout = state_layout.clone();
