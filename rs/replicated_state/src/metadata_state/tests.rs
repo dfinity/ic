@@ -44,9 +44,10 @@ use ic_types::canister_http::{
 };
 use ic_types::consensus::idkg::{IDkgMasterPublicKeyId, PreSigId, common::PreSignature};
 use ic_types::consensus::upgrade::UpgradePermitAction;
-use ic_types::consensus::{UpgradeAuthorizationContent, UpgradePermitRequest};
+use ic_types::consensus::{
+    BatchSignedAuthorizationShares, UpgradeAuthorizationContent, UpgradePermitRequest,
+};
 use ic_types::crypto::AlgorithmId;
-use ic_types::crypto::Signed;
 use ic_types::crypto::canister_threshold_sig::SchnorrPreSignatureTranscript;
 use ic_types::crypto::canister_threshold_sig::idkg::{IDkgDealers, IDkgReceivers, IDkgTranscript};
 use ic_types::crypto::threshold_sig::ni_dkg::NiDkgTargetId;
@@ -3574,7 +3575,7 @@ fn upgrade_request_action(requestor: NodeId) -> UpgradePermitAction {
 }
 
 fn upgrade_authorize_action(requestor: NodeId, request_height: Height) -> UpgradePermitAction {
-    UpgradePermitAction::AuthorizePermit(Signed {
+    UpgradePermitAction::AuthorizePermit(BatchSignedAuthorizationShares {
         content: UpgradeAuthorizationContent {
             requestor,
             request_height,
