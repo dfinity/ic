@@ -313,6 +313,58 @@ fn smooth_heap_delta_rate_limiting_reaches_the_limit() {
 
 #[test]
 #[cfg(not(all(target_arch = "aarch64", target_vendor = "apple")))]
+fn rounds_before_checkpoint_pay_back_heap_delta_beyond_their_budget() {
+    fn rounds_skipped_for_debt(test: &SchedulerTest) -> u64 {
+        test.scheduler()
+            .metrics
+            .round_skipped_due_to_heap_delta_debt
+            .get()
+    }
+
+    // A 20-round interval weighs 31 and its last 5 rounds form its slow end (see
+    // `end_window_heap_delta_budget`), so each of them gets 2 pages. The next
+    // checkpoint is 3 rounds away, so every round is in the slow end, with the
+    // scheduled limit far above the heap delta.
+    let mut test = SchedulerTestBuilder::new()
+        .with_scheduler_config(SchedulerConfig {
+            subnet_heap_delta_capacity: PAGE_SIZE * 62,
+            max_heap_delta_per_iteration: PAGE_SIZE,
+            ..SchedulerConfig::application_subnet()
+        })
+        .with_round_summary(ExecutionRoundSummary {
+            next_checkpoint_round: 3.into(),
+            current_interval_length: 19.into(),
+        })
+        .build();
+    let canister_id = test.create_canister();
+
+    // Each message dirties 6 pages, 4 beyond the round's budget, which the next 2
+    // rounds pay back by being skipped.
+    let executed_after_round = [1, 1, 1, 2, 2, 2];
+    for executed in executed_after_round {
+        test.send_ingress(canister_id, ingress(10).dirty_pages(6));
+        test.execute_round(ExecutionRoundType::OrdinaryRound);
+        assert_eq!(
+            test.state()
+                .metadata
+                .subnet_metrics
+                .update_transactions_total,
+            executed
+        );
+    }
+    assert_eq!(rounds_skipped_for_debt(&test), 4);
+    assert_eq!(test.state().metadata.heap_delta_debt, NumBytes::new(0));
+
+    // A debt left at the checkpoint is dropped with the heap delta estimate.
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(test.state().metadata.heap_delta_debt, PAGE_SIZE * 4);
+    test.execute_round(ExecutionRoundType::CheckpointRound);
+    assert_eq!(rounds_skipped_for_debt(&test), 5);
+    assert_eq!(test.state().metadata.heap_delta_debt, NumBytes::new(0));
+}
+
+#[test]
+#[cfg(not(all(target_arch = "aarch64", target_vendor = "apple")))]
 fn smooth_heap_delta_rate_limiting_for_two_canisters() {
     // Create scheduler test allowing one dirty page per round.
     let mut test = SchedulerTestBuilder::new()
