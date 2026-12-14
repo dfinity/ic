@@ -758,40 +758,34 @@ fn test_filtering_with_multiple_records_in_same_segment() {
 }
 
 #[test]
-fn test_cache_lifecycle() {
+fn test_metadata_lifecycle() {
     let mut s = LogMemoryStore::new();
 
-    // 1. Initial state: Uninitialized (None in OnceLock)
-    assert!(s.header_cache.get().is_none());
-
-    // 2. Read triggers load: Uninitialized -> Empty (since no ring buffer yet)
+    // 1. No ring buffer, no metadata.
+    assert_eq!(s.metadata, None);
     assert_eq!(s.byte_capacity(), 0);
-    assert_eq!(s.header_cache.get(), Some(&None));
 
-    // 3. Set limit: Empty -> Initialized
+    // 2. Set limit: describes the new ring buffer.
     s.resize_for_testing(TEST_LOG_MEMORY_LIMIT);
-    match s.header_cache.get() {
-        Some(Some(h)) => {
-            assert_eq!(h.data_capacity.get() as usize, TEST_LOG_MEMORY_LIMIT);
-        }
-        state => panic!("Expected Initialized, got {:?}", state),
-    }
+    let metadata = s.metadata.expect("ring buffer exists");
+    assert_eq!(metadata.byte_capacity() as usize, TEST_LOG_MEMORY_LIMIT);
+    assert_eq!(metadata.first_timestamp(), None);
 
-    // 4. Append: Initialized -> Initialized (updated)
+    // 3. Append: updated.
     let mut delta = CanisterLog::default_delta();
     delta.add_record(1, b"test".to_vec());
     s.append_delta_log(&mut delta);
+    let metadata = s.metadata.expect("ring buffer exists");
+    assert_gt!(metadata.header.data_size.get(), 0);
+    assert_eq!(metadata.first_timestamp(), Some(1));
 
-    match s.header_cache.get() {
-        Some(Some(h)) => {
-            assert_gt!(h.data_size.get(), 0);
-        }
-        state => panic!("Expected Initialized, got {:?}", state),
-    }
-
-    // 5. Strip deltas: cache is preserved.
+    // 4. Strip deltas: preserved.
     s.maybe_page_map_mut();
-    assert!(s.header_cache.get().is_some());
+    assert_eq!(s.metadata, Some(metadata));
+
+    // 5. Deallocate: gone.
+    s.deallocate();
+    assert_eq!(s.metadata, None);
 }
 
 #[test]
@@ -929,10 +923,8 @@ fn test_resize_down_preserves_records_and_next_idx() {
 
 #[test]
 fn test_from_checkpoint() {
-    let some_page_map = Some(PageMap::new_for_testing());
-
-    let s = LogMemoryStore::from_checkpoint(some_page_map, TEST_NEXT_IDX);
-    assert!(s.maybe_page_map().is_some());
+    let s = LogMemoryStore::from_checkpoint(None, TEST_NEXT_IDX);
+    assert!(s.maybe_page_map().is_none());
     assert_eq!(s.next_idx(), TEST_NEXT_IDX);
 }
 
@@ -946,11 +938,15 @@ fn store_with_one_record(timestamp: u64) -> LogMemoryStore {
     s
 }
 
-/// Returns a store loaded from the page map of a store holding one record,
-/// logged at `timestamp`.
-fn loaded_store_with_one_record(timestamp: u64) -> LogMemoryStore {
-    let s = store_with_one_record(timestamp);
-    LogMemoryStore::from_checkpoint(s.maybe_page_map().cloned(), s.next_idx())
+/// Returns `store` as loaded from a checkpoint of it.
+fn reload(store: &LogMemoryStore) -> LogMemoryStore {
+    LogMemoryStore::from_checkpoint(
+        store
+            .maybe_page_map()
+            .cloned()
+            .zip(store.checkpoint_metadata()),
+        store.next_idx(),
+    )
 }
 
 /// Returns `store`'s checkpoint metadata after a round trip through its
@@ -991,16 +987,56 @@ fn test_checkpoint_metadata_of_non_empty_store() {
 }
 
 #[test]
-fn test_checkpoint_metadata_fills_empty_caches() {
-    let loaded = loaded_store_with_one_record(1_000_000_000);
-    assert_eq!(loaded.header_cache.get(), None);
-    assert_eq!(loaded.first_timestamp_cache.get(), None);
+fn test_loading_restores_the_store() {
+    for s in [
+        LogMemoryStore::new(),
+        {
+            let mut s = LogMemoryStore::new();
+            s.resize_for_testing(TEST_LOG_MEMORY_LIMIT);
+            s
+        },
+        store_with_one_record(1_000_000_000),
+    ] {
+        let loaded = reload(&s);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.metadata, s.metadata);
+        assert_eq!(loaded.memory_usage(), s.memory_usage());
+        assert_eq!(loaded.byte_capacity(), s.byte_capacity());
+        assert_eq!(loaded.bytes_used(), s.bytes_used());
+        assert_eq!(loaded.next_idx(), s.next_idx());
+        assert_eq!(loaded.retention(), s.retention());
+        assert_eq!(loaded.records(None), s.records(None));
+    }
+}
 
-    // The same metadata as for the store before it was loaded.
-    assert_eq!(
-        loaded.checkpoint_metadata(),
-        store_with_one_record(1_000_000_000).checkpoint_metadata()
-    );
+#[test]
+fn test_validate_eq_rejects_mismatching_metadata() {
+    use ic_validate_eq::ValidateEq;
+
+    let s = store_with_one_record(1_000_000_000);
+    let metadata = s.checkpoint_metadata().unwrap();
+    let mismatching = [
+        // A different first timestamp.
+        LogMemoryStoreMetadata::decode(&metadata.encoded_header(), Some(2_000_000_000)).unwrap(),
+        // A different data capacity.
+        LogMemoryStoreMetadata {
+            header: Header {
+                data_capacity: MemorySize::new(metadata.header.data_capacity.get() * 2),
+                ..metadata.header
+            },
+            ..metadata
+        },
+    ];
+    for metadata in mismatching {
+        // Constructed directly: in debug builds, `from_checkpoint` asserts
+        // that the metadata matches the page map.
+        let loaded = LogMemoryStore {
+            metadata: Some(metadata),
+            ..s.clone()
+        };
+        assert!(loaded.validate_eq(&s).is_err());
+        assert!(s.validate_eq(&loaded).is_err());
+    }
 }
 
 #[test]
@@ -1032,37 +1068,8 @@ fn test_decoding_checkpoint_metadata_rejects_invalid_input() {
 }
 
 #[test]
-fn test_first_timestamp_filled_on_first_use_after_loading() {
-    let loaded = loaded_store_with_one_record(1_000_000_000);
-    // Loading doesn't read the ring buffer.
-    assert_eq!(loaded.first_timestamp_cache.get(), None);
-
-    // Filled through a clone, it's there for the original too.
-    let clone = loaded.clone();
-    assert_eq!(clone.first_timestamp(), Some(1_000_000_000));
-    assert_eq!(
-        loaded.first_timestamp_cache.get(),
-        Some(&Some(1_000_000_000))
-    );
-}
-
-#[test]
-fn test_fill_caches_reads_the_header_and_first_timestamp() {
-    let loaded = loaded_store_with_one_record(1_000_000_000);
-    assert_eq!(loaded.header_cache.get(), None);
-    assert_eq!(loaded.first_timestamp_cache.get(), None);
-
-    loaded.fill_caches();
-    assert!(matches!(loaded.header_cache.get(), Some(Some(_))));
-    assert_eq!(
-        loaded.first_timestamp_cache.get(),
-        Some(&Some(1_000_000_000))
-    );
-}
-
-#[test]
 fn test_mutating_a_clone_leaves_the_first_timestamp_of_the_others() {
-    let loaded = loaded_store_with_one_record(1_000_000_000);
+    let loaded = reload(&store_with_one_record(1_000_000_000));
     let mut clone = loaded.clone();
     clone.clear();
     assert_eq!(clone.first_timestamp(), None);

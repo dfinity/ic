@@ -7,7 +7,7 @@ pub mod wasm_chunk_store;
 pub use self::task_queue::{TaskQueue, is_low_wasm_memory_hook_condition_satisfied};
 
 use self::{
-    log_memory_store::LogMemoryStore,
+    log_memory_store::{LogMemoryStore, LogMemoryStoreMetadata},
     wasm_chunk_store::{WasmChunkStore, WasmChunkStoreMetadata},
 };
 pub use super::queues::CanisterOutputQueuesIterator;
@@ -902,7 +902,7 @@ impl SystemState {
         log_visibility: LogVisibilityV2,
         snapshot_visibility: SnapshotVisibility,
         status_visibility: StatusVisibility,
-        log_memory_store_data: Option<PageMap>,
+        log_memory_store_data: Option<(PageMap, LogMemoryStoreMetadata)>,
         log_memory_store_persistent_next_idx: u64,
         wasm_memory_limit: Option<NumBytes>,
         next_snapshot_id: u64,
