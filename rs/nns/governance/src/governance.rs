@@ -3141,12 +3141,12 @@ impl Governance {
         set_following: &manage_neuron::SetFollowing,
     ) -> Result<(), GovernanceError> {
         // Start with original following of the neuron.
-        let (neuron, mut topic_to_followees) = self.with_neuron(
+        let (controller, mut topic_to_followees) = self.with_neuron(
             id,
-            |neuron| -> Result<(Neuron, HashMap</* topic */ i32, Followees>), GovernanceError> {
+            |neuron| -> Result<(PrincipalId, HashMap</* topic */ i32, Followees>), GovernanceError> {
                 set_following.validate(caller, neuron)?;
 
-                Ok((neuron.clone(), neuron.followees.clone()))
+                Ok((neuron.controller(), neuron.followees.clone()))
             },
         )??;
 
@@ -3158,7 +3158,7 @@ impl Governance {
 
             topic_to_followees = modify_followees(
                 &self.neuron_store,
-                &neuron,
+                controller,
                 &topic_to_followees,
                 topic,
                 Followees { followees },
@@ -5841,7 +5841,7 @@ impl Governance {
         let new_neuron_followees = self.with_neuron(id, |neuron| {
             modify_followees(
                 &self.neuron_store,
-                neuron,
+                neuron.controller(),
                 &neuron.followees,
                 topic as i32,
                 Followees {
@@ -8542,14 +8542,16 @@ impl TimeWarp {
     }
 }
 
+/// Returns `topic_to_followees` with the followees for `topic` replaced by
+/// `new_followees`. Fails if a neuron controlled by `controller` is not allowed
+/// to follow one of the newly added followees.
 fn modify_followees(
     neuron_store: &NeuronStore,
-    neuron: &Neuron,
+    controller: PrincipalId,
     topic_to_followees: &HashMap<i32, Followees>,
     topic: i32,
     new_followees: Followees,
 ) -> Result<HashMap<i32, Followees>, GovernanceError> {
-    let controller = neuron.controller();
     let mut updated_followees = topic_to_followees.clone();
     if new_followees.followees.is_empty() {
         // If the new followees list is empty, remove the entry for the topic.
