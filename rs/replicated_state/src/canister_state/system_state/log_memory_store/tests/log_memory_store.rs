@@ -1038,6 +1038,54 @@ fn test_checkpoint_metadata_is_ignored_without_page_map() {
 }
 
 #[test]
+fn test_validate_eq_accepts_store_loaded_with_its_metadata() {
+    use ic_validate_eq::ValidateEq;
+
+    let s = store_with_one_record(1_000_000_000);
+    let loaded = reload_with_metadata(&s, s.checkpoint_metadata());
+    assert_eq!(loaded.validate_eq(&s), Ok(()));
+    assert_eq!(s.validate_eq(&loaded), Ok(()));
+
+    // Also when the caches of one side are empty.
+    let without_metadata = reload_with_metadata(&s, None);
+    assert_eq!(loaded.validate_eq(&without_metadata), Ok(()));
+    assert_eq!(without_metadata.validate_eq(&loaded), Ok(()));
+}
+
+#[test]
+fn test_validate_eq_rejects_store_loaded_with_mismatching_metadata() {
+    use ic_validate_eq::ValidateEq;
+
+    let s = store_with_one_record(1_000_000_000);
+    let metadata = s.checkpoint_metadata().unwrap();
+    let mismatching = [
+        // A different first timestamp.
+        LogMemoryStoreMetadata::decode(&metadata.encoded_header(), Some(2_000_000_000)).unwrap(),
+        // A different data capacity, as recorded in the persisted header.
+        LogMemoryStoreMetadata {
+            header: Header {
+                data_capacity: MemorySize::new(metadata.header.data_capacity.get() * 2),
+                ..metadata.header
+            },
+            ..metadata
+        },
+    ];
+    for metadata in mismatching {
+        // Constructed directly: in debug builds, `from_checkpoint` asserts
+        // that the metadata matches the page map.
+        let loaded = LogMemoryStore {
+            maybe_page_map: s.maybe_page_map.clone(),
+            persistent_next_idx: s.persistent_next_idx,
+            header_cache: OnceLock::from(Some(metadata.header)),
+            first_timestamp_cache: Arc::new(OnceLock::from(metadata.first_timestamp)),
+        };
+        let err = loaded.validate_eq(&s).unwrap_err();
+        assert!(err.starts_with("checkpoint_metadata"), "{err}");
+        assert!(s.validate_eq(&loaded).is_err());
+    }
+}
+
+#[test]
 fn test_decoding_checkpoint_metadata_rejects_invalid_input() {
     let empty = {
         let mut s = LogMemoryStore::new();

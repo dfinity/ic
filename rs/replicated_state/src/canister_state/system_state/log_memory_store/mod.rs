@@ -17,7 +17,6 @@ use crate::page_map::{PageAllocatorFileDescriptor, PageMap};
 use ic_management_canister_types_private::{CanisterLogRecord, FetchCanisterLogsFilter};
 use ic_types::CanisterLog;
 use ic_validate_eq::ValidateEq;
-use ic_validate_eq_derive::ValidateEq;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -110,12 +109,11 @@ impl LogMemoryStoreMetadata {
 /// filtered queries by record index or timestamp without scanning
 /// the entire ring buffer. Returned results are trimmed to fit within
 /// the maximum message response size.
-#[derive(Debug, ValidateEq)]
+#[derive(Debug)]
 pub struct LogMemoryStore {
     /// Optional PageMap for storing log records ring-buffer with metadata.
     /// It can be None when canister code is uninstalled and logs are
     /// removed.
-    #[validate_eq(CompareWithValidateEq)]
     maybe_page_map: Option<PageMap>,
 
     /// A persistent high-water mark for log record indexing.
@@ -132,7 +130,6 @@ pub struct LogMemoryStore {
     /// Seeded from `LogMemoryStoreMetadata` when loading from a checkpoint. Empty
     /// after loading a checkpoint without it, until the first read or
     /// `fill_caches`.
-    #[validate_eq(Ignore)]
     header_cache: OnceLock<Option<Header>>,
 
     /// Cached timestamp of the oldest live record. Makes the retention
@@ -145,7 +142,6 @@ pub struct LogMemoryStore {
     /// `first_timestamp` or `fill_caches`. Clones share the cell until mutated,
     /// so a value filled in one (e.g. when observing the metrics of a committed
     /// state) is there for all.
-    #[validate_eq(Ignore)]
     first_timestamp_cache: Arc<OnceLock<Option<u64>>>,
 }
 
@@ -543,6 +539,26 @@ impl Clone for LogMemoryStore {
             },
             first_timestamp_cache: Arc::clone(&self.first_timestamp_cache),
         }
+    }
+}
+
+impl ValidateEq for LogMemoryStore {
+    fn validate_eq(&self, rhs: &Self) -> Result<(), String> {
+        if let Err(err) = self.maybe_page_map.validate_eq(&rhs.maybe_page_map) {
+            return Err(format!("maybe_page_map.{err}"));
+        }
+        if self.persistent_next_idx != rhs.persistent_next_idx {
+            return Err("persistent_next_idx".to_string());
+        }
+        // Which caches are filled may differ, but not the values they hold or
+        // would be filled with. A store loaded from a checkpoint takes them from
+        // the persisted `LogMemoryStoreMetadata` instead of the page map, so this
+        // also checks that metadata against the store it was taken from.
+        let (lhs, rhs) = (self.checkpoint_metadata(), rhs.checkpoint_metadata());
+        if lhs != rhs {
+            return Err(format!("checkpoint_metadata: lhs = {lhs:?}, rhs = {rhs:?}"));
+        }
+        Ok(())
     }
 }
 
