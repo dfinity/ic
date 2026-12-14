@@ -119,23 +119,25 @@ pub fn merge_checkpoints(base: &Path, source: &Path, output: &Path) -> RecoveryR
     .map_err(|err| RecoveryError::StateToolError(format!("Failed to merge the states: {err}")))
 }
 
-/// Loads the replicated state from the checkpoint at `dir`, without modifying
-/// it, and checks that its invariants hold and that it does not exceed any
-/// capacity of a subnet with the settings of `subnet_record`. If the state
-/// results from a subnet merge, also checks that the adjustments of the first
-/// round after the merge raise no critical error and leave an entry in the
-/// ingress history for every message in the ingress history of the checkpoints
-/// in `merged_from`, the checkpoints it was merged from, and as many entries as
-/// these ingress histories in total. Violations found while loading are logged
-/// to `logger`.
+/// Loads the replicated state from the checkpoint at `dir`, the checkpoint at
+/// `height`, without modifying it, and checks that its invariants hold and that
+/// it does not exceed any capacity of a subnet with the settings of
+/// `subnet_record`. If the state results from a subnet merge, also checks that
+/// the adjustments of the first round after the merge raise no critical error
+/// and leave an entry in the ingress history for every message in the ingress
+/// history of the checkpoints in `merged_from`, the checkpoints it was merged
+/// from, and as many entries as these ingress histories in total. Violations
+/// found while loading are logged to `logger`.
 pub fn check_state_invariants(
     dir: &Path,
+    height: Height,
     merged_from: &[PathBuf],
     subnet_record: &SubnetRecord,
     logger: &Logger,
 ) -> RecoveryResult<()> {
     ic_state_tool::commands::check_invariants::check_invariants(
         dir.to_path_buf(),
+        height,
         merged_from,
         subnet_record,
         logger.clone(),
