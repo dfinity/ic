@@ -72,10 +72,8 @@ impl PublicKey {
     /// Parses `der`, which must be [`DER_PREFIX`] followed by a raw key. Errors
     /// report `input`, the bytes the caller was given.
     ///
-    /// `ParsedPublicKey::new` accepts both DER and raw keys and tries DER first,
-    /// ignoring trailing bytes. Given a raw key that happens to start with another
-    /// algorithm's SubjectPublicKeyInfo header, it would parse that header and
-    /// reject the key, so it is only ever given the canonical DER encoding.
+    /// `ParsedPublicKey::new` tries DER first, so it could misread a raw key as
+    /// DER; it is therefore only given DER.
     fn parse_canonical_der(der: &[u8], input: &[u8]) -> CryptoResult<Self> {
         let key = ParsedPublicKey::new(&ML_DSA_65, der)
             .map_err(|e| malformed_public_key(input, format!("{e:?}")))?;
