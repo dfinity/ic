@@ -6045,6 +6045,8 @@ pub mod test {
         CatchUpPackagePosition::PostSplit,
         DESTINATION_SUBNET_ID
     )]
+    // A node which reached the `Scheduled` summary block, but is on neither subnet after the split,
+    // sticks to the source subnet.
     #[case::unassigned_node_at_split(
         UNASSIGNED_AT_SPLIT,
         SPLIT_SCHEDULED,
