@@ -29,10 +29,10 @@ use prost::Message;
 /// Together, these imply that all shards concatenated form a valid routing table: the shards'
 /// bounds do not overlap, so neither do the ranges of different shards.
 ///
-/// Besides, the shard keys and values must be decodable, and the canister IDs in the shard keys
-/// must be strictly increasing. For keys produced by `make_canister_ranges_key`, the latter follows
-/// from the key encoding (fixed-width hex), but a non-canonical key could still decode to a
-/// canister ID that is out of order.
+/// Besides, the shard values must be decodable, and each shard key must be exactly
+/// `make_canister_ranges_key` of a canister ID: that is the key under which routing table updates
+/// rewrite or delete the shard. Since such keys encode the canister ID as fixed-width lowercase
+/// hex, the shards come in increasing order of their canister IDs.
 ///
 /// Returns that routing table, so that other checks that need it (e.g.,
 /// `check_canister_migrations_invariants`) do not have to decode it again.
@@ -46,18 +46,6 @@ pub(crate) fn check_routing_table_invariants(
     let mut entries = Vec::<(CanisterIdRange, SubnetId)>::new();
     while let Some((shard_key, shard)) = shards.next() {
         let next_shard_key = shards.peek().map(|(next_shard_key, _)| *next_shard_key);
-
-        if let Some(next_shard_key) = next_shard_key
-            && next_shard_key <= shard_key
-        {
-            return Err(InvariantCheckError {
-                msg: format!(
-                    "Routing table shard key {shard_key} is not smaller than \
-                     the next shard key {next_shard_key}"
-                ),
-                source: None,
-            });
-        }
 
         let routing_table = RoutingTable::try_from(shard).map_err(|err| InvariantCheckError {
             msg: format!("Invalid routing table shard at key {shard_key}: {err}"),
@@ -125,7 +113,7 @@ fn try_decode_routing_table_shards(
             .and_then(|key| hex::decode(key).ok())
             .and_then(|key| PrincipalId::try_from(key).ok())
             // Unlike `CanisterId::try_from`, this rejects principals that are not canister IDs,
-            // which `make_canister_ranges_key` (used to rewrite or delete the shard) refuses.
+            // for which `make_canister_ranges_key` panics.
             .and_then(|principal_id| CanisterId::try_from_principal_id(principal_id).ok())
         else {
             return Err(InvariantCheckError {
@@ -136,6 +124,19 @@ fn try_decode_routing_table_shards(
                 source: None,
             });
         };
+
+        // Rejects, e.g., uppercase hex: routing table updates would look for the shard under the
+        // canonical key, and thus fail to rewrite or delete it.
+        let canonical_key = make_canister_ranges_key(shard_key);
+        if key.as_slice() != canonical_key.as_bytes() {
+            return Err(InvariantCheckError {
+                msg: format!(
+                    "Routing table shard key {} is not canonical: expected {canonical_key}.",
+                    String::from_utf8_lossy(key)
+                ),
+                source: None,
+            });
+        }
 
         let shard =
             pbRoutingTable::decode(value.as_slice()).map_err(|err| InvariantCheckError {
@@ -604,6 +605,33 @@ mod tests {
             error.msg
         );
         assert!(error.msg.contains(&shard_key), "{}", error.msg);
+    }
+
+    #[test]
+    fn test_non_canonical_routing_table_shard_key_fails_invariants_check() {
+        // Step 1: Prepare the world: an empty shard whose key encodes the canister ID 10 in
+        // uppercase hex, while `make_canister_ranges_key` produces lowercase hex.
+        let mut snapshot = RegistrySnapshot::new();
+        let shard_key = format!("{CANISTER_RANGES_PREFIX}000000000000000A0101");
+        snapshot.insert(
+            shard_key.clone().into_bytes(),
+            PbRoutingTable { entries: vec![] }.encode_to_vec(),
+        );
+
+        // Step 2: Run the code under test.
+        let result = check_routing_table_invariants(&snapshot);
+
+        // Step 3: Verify result: an error naming both the stored and the canonical key.
+        let error = result.unwrap_err();
+        assert!(error.msg.contains("not canonical"), "{}", error.msg);
+        assert!(error.msg.contains(&shard_key), "{}", error.msg);
+        assert!(
+            error
+                .msg
+                .contains(&make_canister_ranges_key(CanisterId::from(10))),
+            "{}",
+            error.msg
+        );
     }
 
     fn insert_canister_id_allocation_to_snapshot(
