@@ -474,14 +474,26 @@ fn check_canisters_reachable(
             .unwrap_or_else(|e| {
                 panic!("canister {canister_id} did not execute an update call {stage}: {e}")
             });
-            let read = canister
-                .read_stable(0, msg.len() as u32)
-                .await
-                .unwrap_or_else(|e| panic!("failed to query canister {canister_id} {stage}: {e}"));
-            assert_eq!(
-                read, msg,
-                "canister {canister_id} did not return the stored message {stage}"
-            );
+            // A query can reach a replica that has not yet certified the update.
+            retry_with_msg_async!(
+                format!("reading the message back from canister {canister_id} {stage}"),
+                &logger,
+                REACHABLE_TIMEOUT,
+                RETRY_BACKOFF,
+                || async {
+                    let read = tokio::time::timeout(
+                        REACHABLE_ATTEMPT_TIMEOUT,
+                        canister.read_stable(0, msg.len() as u32),
+                    )
+                    .await??;
+                    anyhow::ensure!(read == msg, "read {:?}", String::from_utf8_lossy(&read));
+                    Ok(())
+                }
+            )
+            .await
+            .unwrap_or_else(|e| {
+                panic!("canister {canister_id} did not return the stored message {stage}: {e}")
+            });
             info!(logger, "Canister {canister_id} is reachable {stage}");
         }
     });
