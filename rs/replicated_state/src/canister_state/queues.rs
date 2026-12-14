@@ -1678,7 +1678,7 @@ impl CanisterQueues {
                 InputQueueType::RemoteSubnet
             }
         };
-        self.input_schedule.split(&input_queue_type_fn);
+        self.input_schedule.split(input_queue_type_fn);
 
         debug_assert_eq!(Ok(()), self.schedules_ok(&input_queue_type_fn));
     }
