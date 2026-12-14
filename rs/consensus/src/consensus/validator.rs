@@ -5729,7 +5729,6 @@ pub mod test {
         pool.notarize(&proposal);
         pool.finalize(&proposal);
 
-        // The latest state is at the splitting height.
         dependencies
             .state_manager
             .get_mut()
