@@ -386,6 +386,7 @@ fn checkpoint_persists_canister_log_metadata() {
 
 /// A broken soft invariant panics in debug builds.
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "assertion failed: false")]
 fn loading_reports_mismatching_canister_log_metadata() {
     with_test_replica_logger(|log| {
