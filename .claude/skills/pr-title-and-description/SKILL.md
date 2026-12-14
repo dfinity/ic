@@ -10,7 +10,7 @@ patch is difficult to read.
 # Titles & Descriptions
 
 The main question, the lede is WHAT the code changes "actually do", the behavior
-change (e.g. a new feture, a bug fix). This is SEPARATE from HOW that behavior
+change (e.g. a new feature, a bug fix). This is SEPARATE from HOW that behavior
 is achieved, implemented.
 
 As in all writing, lead with the lede. Do not bury the lead (e.g. with
@@ -41,7 +41,7 @@ is in the PR, not count on the title + description to say so.
 
 - Tests are required.
 
-- Test must pass. This is enforced by CI. CI includes lint (e.g. rustfmt,
+- Tests must pass. This is enforced by CI. CI includes lint (e.g. rustfmt,
   clippy).
 
 - Adding a changelog entry is required, depending on who owns the code (e.g. the
@@ -115,7 +115,8 @@ safe." or so, not repeat the answer.
 
 ## Example(s)
  
-The title is "fix(governance): Move disperse authorization check to the beginning".
+The title is "fix(governance): Move disburse authorization check to the
+beginning".
 
 In this case, explaining HOW is gratuitous, because the reader can easily
 "picture" the code change "in their heads", even if they cannot prattle off the
