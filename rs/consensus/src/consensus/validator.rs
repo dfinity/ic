@@ -441,10 +441,8 @@ fn get_maybe_different_subnet_id_due_to_split(
             if post_split_subnet_id == destination_subnet_id {
                 Ok(destination_subnet_id)
             } else {
-                // We stay on the source subnet.
-                // Should we be on neither subnet (unexpected), just like above if unassigned, we
-                // keep validating the CUPs of the source subnet and wait for the orchestrator to
-                // kill us.
+                // We stay on the source subnet. Being on neither subnet (unexpected) is handled
+                // like being unassigned, above.
                 Ok(current_subnet_id)
             }
         }
