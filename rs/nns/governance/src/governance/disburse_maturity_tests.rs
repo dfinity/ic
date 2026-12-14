@@ -409,6 +409,9 @@ fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small
         .build();
     neuron_store.add_neuron(neuron).unwrap();
 
+    // The caller requests 1% of 99 ICP, i.e. 0.99 ICP, which is below the minimum disbursement
+    // amount (MINIMUM_DISBURSEMENT_E8S, 1 ICP). Therefore, if the caller controlled the neuron,
+    // the result would be DisbursementTooSmall.
     assert_eq!(
         initiate_maturity_disbursement(
             &mut neuron_store,
