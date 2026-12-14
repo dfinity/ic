@@ -1128,6 +1128,7 @@ impl SchedulerImpl {
         match current_round_type {
             ExecutionRoundType::CheckpointRound => {
                 state.metadata.heap_delta_estimate = NumBytes::new(0);
+                state.metadata.heap_delta_debt = NumBytes::new(0);
                 // The set of compiled Wasms must be cleared when taking a
                 // checkpoint to keep it in sync with the protobuf serialization
                 // of `ReplicatedState` which doesn't store this field.
@@ -1161,9 +1162,11 @@ impl Scheduler for SchedulerImpl {
         // When making changes to this method, please make sure each piece of code is covered by duration metrics.
         // The goal is to ensure that we can track the performance of `execute_round` and its individual components.
         let root_measurement_scope = MeasurementScope::root(&self.metrics.round);
+        let heap_delta_estimate_at_round_start = state.metadata.heap_delta_estimate;
 
         let round_log;
         let mut csprng;
+        let end_window_budget;
         let long_running_canisters: Vec<_>;
         let mut canister_ingress_latencies = CanisterIngressQueueLatencies::new(
             state.time(),
@@ -1325,24 +1328,58 @@ impl Scheduler for SchedulerImpl {
                 subnet_heap_delta_capacity(&self.config, state.resource_limits());
             let scheduled_heap_delta_limit = scheduled_heap_delta_limit(
                 current_round,
+                round_summary.clone(),
+                subnet_heap_delta_capacity,
+            );
+            // In the last rounds before the checkpoint, each round also has its own
+            // budget (see `end_window_heap_delta_budget`).
+            end_window_budget = end_window_heap_delta_budget(
+                current_round,
                 round_summary,
                 subnet_heap_delta_capacity,
             );
-            if state.metadata.heap_delta_estimate > scheduled_heap_delta_limit {
-                warn!(
-                    round_log,
-                    "At Round {} @ time {}, current heap delta estimate {} \
-                        exceeds scheduled limit {} out of {}, so not executing any messages.",
-                    current_round,
-                    state.time(),
-                    state.metadata.heap_delta_estimate,
-                    scheduled_heap_delta_limit,
-                    subnet_heap_delta_capacity,
-                );
+            let over_scheduled_limit =
+                state.metadata.heap_delta_estimate > scheduled_heap_delta_limit;
+            let in_heap_delta_debt =
+                end_window_budget.is_some_and(|budget| state.metadata.heap_delta_debt >= budget);
+            if over_scheduled_limit || in_heap_delta_debt {
+                if over_scheduled_limit {
+                    warn!(
+                        round_log,
+                        "At Round {} @ time {}, current heap delta estimate {} \
+                            exceeds scheduled limit {} out of {}, so not executing any messages.",
+                        current_round,
+                        state.time(),
+                        state.metadata.heap_delta_estimate,
+                        scheduled_heap_delta_limit,
+                        subnet_heap_delta_capacity,
+                    );
+                    self.metrics
+                        .round_skipped_due_to_current_heap_delta_above_limit
+                        .inc();
+                } else {
+                    warn!(
+                        round_log,
+                        "At Round {} @ time {}, heap delta debt {} uses up the round's budget {} \
+                            before the checkpoint, so not executing any messages.",
+                        current_round,
+                        state.time(),
+                        state.metadata.heap_delta_debt,
+                        end_window_budget.unwrap_or_default(),
+                    );
+                    self.metrics.round_skipped_due_to_heap_delta_debt.inc();
+                }
+                // A skipped round's budget pays back the debt.
+                if let Some(budget) = end_window_budget {
+                    state.metadata.heap_delta_debt = NumBytes::new(
+                        state
+                            .metadata
+                            .heap_delta_debt
+                            .get()
+                            .saturating_sub(budget.get()),
+                    );
+                }
                 self.finish_round(&mut state, current_round_type);
-                self.metrics
-                    .round_skipped_due_to_current_heap_delta_above_limit
-                    .inc();
                 // The nested scope propagates into the root only on drop, so the root
                 // total is short by whatever was drained above until it is gone — and
                 // would silently stay so if anything ever cloned it.
@@ -1514,6 +1551,24 @@ impl Scheduler for SchedulerImpl {
             {
                 let _timer = self.metrics.round_finalization_scheduling.start_timer();
                 round_schedule.finish_round(&mut final_state, current_round, &self.metrics);
+            }
+
+            // The round's heap delta beyond its budget, if any, becomes a debt for the
+            // following rounds (see `end_window_heap_delta_budget`).
+            if let Some(budget) = end_window_budget {
+                let round_heap_delta = final_state
+                    .metadata
+                    .heap_delta_estimate
+                    .get()
+                    .saturating_sub(heap_delta_estimate_at_round_start.get());
+                final_state.metadata.heap_delta_debt = NumBytes::new(
+                    final_state
+                        .metadata
+                        .heap_delta_debt
+                        .get()
+                        .saturating_add(round_heap_delta)
+                        .saturating_sub(budget.get()),
+                );
             }
 
             // Abort (some) paused executions.
@@ -2161,10 +2216,11 @@ fn unavailable_heap_delta_capacity(
     debug_assert!(interval_length <= MAX_CHECKPOINT_INTERVAL_LENGTH);
     debug_assert!(remaining_rounds < interval_length);
 
-    let slow_start_rounds = interval_length / HEAP_DELTA_SLOW_START_DIVISOR;
-    let slow_end_rounds = HEAP_DELTA_SLOW_END_ROUNDS.min(interval_length / 4);
-    let fast_rounds = interval_length - slow_start_rounds - slow_end_rounds;
-    let total_weight = interval_length + fast_rounds;
+    let HeapDeltaScheduleShape {
+        slow_end_rounds,
+        fast_rounds,
+        total_weight,
+    } = HeapDeltaScheduleShape::new(interval_length);
 
     // All remaining rounds weigh at least 1; +1 for the remaining fast rounds (the
     // ones before the slow end).
@@ -2174,6 +2230,71 @@ fn unavailable_heap_delta_capacity(
             .min(fast_rounds);
 
     (capacity as u128 * remaining_weight as u128 / total_weight as u128) as u64
+}
+
+/// The shape of the heap delta schedule over a checkpoint interval (see
+/// `scheduled_heap_delta_limit`): rounds in its slow start and slow end weigh 1,
+/// the fast rounds between them 2.
+struct HeapDeltaScheduleShape {
+    /// Rounds at the end of the interval that weigh 1.
+    slow_end_rounds: u64,
+    /// Rounds in the middle of the interval that weigh 2.
+    fast_rounds: u64,
+    /// The weight of the whole interval.
+    total_weight: u64,
+}
+
+impl HeapDeltaScheduleShape {
+    fn new(interval_length: u64) -> Self {
+        let slow_start_rounds = interval_length / HEAP_DELTA_SLOW_START_DIVISOR;
+        let slow_end_rounds = HEAP_DELTA_SLOW_END_ROUNDS.min(interval_length / 4);
+        let fast_rounds = interval_length - slow_start_rounds - slow_end_rounds;
+        Self {
+            slow_end_rounds,
+            fast_rounds,
+            total_weight: interval_length + fast_rounds,
+        }
+    }
+}
+
+/// Returns the current round's heap delta budget if it is in the slow end of its
+/// checkpoint interval, the checkpoint round included; `None` otherwise.
+///
+/// The checkpoint writes these rounds' heap delta while blocking execution, but
+/// the scheduled limit alone doesn't bound it: capacity left unused earlier in the
+/// interval remains available until the checkpoint. So each of these rounds also
+/// gets only its own share of the capacity, that of a round weighing 1 in the
+/// schedule: unused, it is lost; exceeded, the excess becomes a debt
+/// (`heap_delta_debt`) that the following rounds pay back by being skipped.
+fn end_window_heap_delta_budget(
+    current_round: ExecutionRound,
+    round_summary: Option<ExecutionRoundSummary>,
+    subnet_heap_delta_capacity: NumBytes,
+) -> Option<NumBytes> {
+    // Only tests have no round summary.
+    let round_summary = round_summary?;
+
+    let current_interval_length = round_summary.current_interval_length.get();
+    if current_interval_length >= MAX_CHECKPOINT_INTERVAL_LENGTH {
+        return None;
+    }
+    // Consensus' interval length is 499 for a 500-round checkpoint interval.
+    let current_interval_length = current_interval_length + 1;
+
+    let remaining_rounds = round_summary
+        .next_checkpoint_round
+        .get()
+        .saturating_sub(current_round.get());
+    let shape = HeapDeltaScheduleShape::new(current_interval_length);
+    // A checkpoint round is told the following checkpoint (see
+    // `scheduled_heap_delta_limit`).
+    if remaining_rounds < current_interval_length && remaining_rounds >= shape.slow_end_rounds {
+        return None;
+    }
+
+    Some(NumBytes::new(
+        subnet_heap_delta_capacity.get() / shape.total_weight,
+    ))
 }
 
 /// Returns the subnet heap delta capacity.

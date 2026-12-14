@@ -623,6 +623,8 @@ impl TryFrom<(pb_metadata::SystemMetadata, &dyn CheckpointLoadingMetrics)> for S
             },
 
             heap_delta_estimate: NumBytes::from(item.heap_delta_estimate),
+            // Zero at checkpoints, so not persisted.
+            heap_delta_debt: NumBytes::from(0),
             subnet_metrics: match item.subnet_metrics {
                 Some(subnet_metrics) => subnet_metrics.try_into()?,
                 None => SubnetMetrics::default(),

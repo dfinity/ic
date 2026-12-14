@@ -163,6 +163,12 @@ pub struct SystemMetadata {
     /// 2).
     pub heap_delta_estimate: NumBytes,
 
+    /// Heap delta that the last rounds before the next checkpoint executed beyond
+    /// their per-round budget, which the scheduler pays back by skipping later
+    /// such rounds. Reset at each checkpoint, so it is zero in every checkpointed
+    /// state and not persisted.
+    pub heap_delta_debt: NumBytes,
+
     #[validate_eq(CompareWithValidateEq)]
     pub subnet_metrics: SubnetMetrics,
 
@@ -673,6 +679,7 @@ impl SystemMetadata {
             certification_version: CURRENT_CERTIFICATION_VERSION,
 
             heap_delta_estimate: NumBytes::from(0),
+            heap_delta_debt: NumBytes::from(0),
             subnet_metrics: Default::default(),
             expected_compiled_wasms: Arc::new(BTreeSet::new()),
             bitcoin_get_successors_follow_up_responses: BTreeMap::default(),
@@ -910,6 +917,7 @@ impl SystemMetadata {
         assert_eq!(None, self.subnet_split_from);
         assert!(!self.subnet_merged);
         assert_eq!(0, self.heap_delta_estimate.get());
+        assert_eq!(0, self.heap_delta_debt.get());
         assert!(self.expected_compiled_wasms.is_empty());
 
         // No-op for subnet A'.
@@ -984,8 +992,8 @@ impl SystemMetadata {
     ///    by Message Routing before the start of the next round.
     ///  * `state_sync_version` and `certification_version` will be set by
     ///    `commit_and_certify()` at the end of the round; and not used before.
-    ///  * `heap_delta_estimate` and `expected_compiled_wasms` are expected to be
-    ///    empty/zero.
+    ///  * `heap_delta_estimate`, `heap_delta_debt` and `expected_compiled_wasms` are
+    ///    expected to be empty/zero.
     pub(crate) fn after_split<F>(
         &mut self,
         is_local_canister: F,
@@ -1023,6 +1031,7 @@ impl SystemMetadata {
             // Set by `commit_and_certify()` at the end of the round. Not used before.
             certification_version: _,
             ref heap_delta_estimate,
+            ref heap_delta_debt,
             subnet_metrics: _,
             ref expected_compiled_wasms,
             bitcoin_get_successors_follow_up_responses: _,
@@ -1037,6 +1046,7 @@ impl SystemMetadata {
         assert_eq!(None, subnet_split_from);
         assert!(!subnet_merged);
         assert_eq!(0, heap_delta_estimate.get());
+        assert_eq!(0, heap_delta_debt.get());
         assert!(expected_compiled_wasms.is_empty());
 
         // Prune the ingress history.
@@ -1095,8 +1105,8 @@ impl SystemMetadata {
     ///    by Message Routing before the start of the next round.
     ///  * `state_sync_version` and `certification_version` will be set by
     ///    `commit_and_certify()` at the end of the round; and not used before.
-    ///  * `heap_delta_estimate` and `expected_compiled_wasms` are expected to be
-    ///    empty/zero.
+    ///  * `heap_delta_estimate`, `heap_delta_debt` and `expected_compiled_wasms` are
+    ///    expected to be empty/zero.
     ///  * `unflushed_checkpoint_ops` contains both arbitrary pending operations;
     ///    and the delete operations recorded by `ReplicatedState::online_split()`
     ///    for the canisters dropped by the split. It is therefore preserved
@@ -1129,6 +1139,7 @@ impl SystemMetadata {
             state_sync_version,
             certification_version,
             heap_delta_estimate,
+            heap_delta_debt,
             mut subnet_metrics,
             expected_compiled_wasms,
             mut bitcoin_get_successors_follow_up_responses,
@@ -1142,6 +1153,7 @@ impl SystemMetadata {
         assert_eq!(None, subnet_split_from);
         assert!(!subnet_merged);
         assert_eq!(0, heap_delta_estimate.get());
+        assert_eq!(0, heap_delta_debt.get());
         assert!(expected_compiled_wasms.is_empty());
 
         let is_local_canister = |canister_id: CanisterId| {
@@ -1236,6 +1248,7 @@ impl SystemMetadata {
             state_sync_version,
             certification_version,
             heap_delta_estimate,
+            heap_delta_debt,
             subnet_metrics,
             expected_compiled_wasms,
             bitcoin_get_successors_follow_up_responses,
@@ -2547,6 +2560,7 @@ pub mod testing {
             state_sync_version: CURRENT_STATE_SYNC_VERSION,
             certification_version: CURRENT_CERTIFICATION_VERSION,
             heap_delta_estimate: Default::default(),
+            heap_delta_debt: Default::default(),
             subnet_metrics: Default::default(),
             expected_compiled_wasms: Default::default(),
             bitcoin_get_successors_follow_up_responses: Default::default(),

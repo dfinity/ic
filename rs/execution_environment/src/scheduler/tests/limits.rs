@@ -697,6 +697,46 @@ fn scheduled_heap_delta_limit_corner_cases(
 }
 
 #[test]
+fn end_window_heap_delta_budget_covers_the_slow_end_and_the_checkpoint_round() {
+    fn budget(
+        current_round: u64,
+        next_checkpoint_round: u64,
+        current_interval_length: u64,
+    ) -> Option<u64> {
+        let round_summary = ExecutionRoundSummary {
+            next_checkpoint_round: next_checkpoint_round.into(),
+            current_interval_length: current_interval_length.into(),
+        };
+        end_window_heap_delta_budget(
+            current_round.into(),
+            Some(round_summary),
+            NumBytes::new(160),
+        )
+        .map(|budget| budget.get())
+    }
+
+    // A 10-round interval weighs 16 and its last 2 rounds form its slow end (see
+    // `scheduled_heap_delta_limit_scaling`). Each of them, and the checkpoint round
+    // (which is told the following checkpoint), gets the share of a round weighing
+    // 1; the other rounds have no budget of their own.
+    assert_eq!(Some(10), budget(0, 10, 9));
+    assert_eq!(None, budget(1, 10, 9));
+    assert_eq!(None, budget(8, 10, 9));
+    assert_eq!(Some(10), budget(9, 10, 9));
+
+    // A 500-round interval weighs 850; its slow end is its last 50 rounds.
+    assert_eq!(None, budget(950, 1000, 499));
+    assert_eq!(Some(160 / 850), budget(951, 1000, 499));
+
+    // Without checkpoints or a round summary, no round has a budget.
+    assert_eq!(None, budget(9, 10, u64::MAX));
+    assert_eq!(
+        None,
+        end_window_heap_delta_budget(9.into(), None, NumBytes::new(160))
+    );
+}
+
+#[test]
 fn scheduled_heap_delta_limit_scaling() {
     fn scheduled_limit(
         current_round: u64,
