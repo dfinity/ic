@@ -38,7 +38,7 @@ fn data_capacity_for_limit(limit: usize) -> usize {
 /// The ring buffer's header and the timestamp of its oldest record, as
 /// persisted in the canister's checkpoint bits. Together they describe the
 /// store (e.g. its memory usage) without reading the ring buffer.
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub struct LogMemoryStoreMetadata {
     header: Header,
     first_timestamp: Option<u64>,
@@ -46,6 +46,7 @@ pub struct LogMemoryStoreMetadata {
 
 impl LogMemoryStoreMetadata {
     /// Returns the header, encoded as it is stored at the start of the ring buffer.
+    /// An empty ring buffer has a header too, with a data size of 0.
     pub fn encoded_header(&self) -> Vec<u8> {
         self.header.to_bytes().to_vec()
     }
@@ -275,11 +276,8 @@ impl LogMemoryStore {
     }
 
     /// Returns the metadata to persist at a checkpoint, or `None` if there is
-    /// no ring buffer.
-    ///
-    /// Reads the ring buffer to fill any empty cache: the result must not
-    /// depend on which caches happen to be filled, since it is part of the
-    /// checkpoint that all replicas must agree on.
+    /// no ring buffer. Takes the values from the caches, and reads the ring
+    /// buffer only for a cache that is still empty.
     pub fn checkpoint_metadata(&self) -> Option<LogMemoryStoreMetadata> {
         let header = self.get_header()?;
         Some(LogMemoryStoreMetadata {

@@ -317,16 +317,6 @@ fn can_recover_from_a_checkpoint() {
     });
 }
 
-/// Records the broken soft invariants it observes instead of panicking.
-#[derive(Default)]
-struct RecordingCheckpointLoadingMetrics(std::sync::Mutex<Vec<String>>);
-
-impl CheckpointLoadingMetrics for RecordingCheckpointLoadingMetrics {
-    fn observe_broken_soft_invariant(&self, msg: String) {
-        self.0.lock().unwrap().push(msg);
-    }
-}
-
 /// Makes a checkpoint at `height` of a canister with two log records and
 /// returns the canister's checkpointed log memory store.
 fn checkpoint_canister_with_logs(
@@ -362,7 +352,7 @@ fn checkpoint_canister_with_logs(
 fn checkpoint_persists_canister_log_metadata() {
     with_test_replica_logger(|log| {
         let tmp = tmpdir("checkpoint");
-        let (_tip_handler, tip_channel, layout, _metrics) = init(tmp.path(), &log);
+        let (_tip_handler, tip_channel, layout, metrics) = init(tmp.path(), &log);
 
         const HEIGHT: Height = Height::new(42);
         let canister_id = canister_test_id(10);
@@ -378,16 +368,15 @@ fn checkpoint_persists_canister_log_metadata() {
             expected.checkpoint_metadata()
         );
 
-        let metrics = RecordingCheckpointLoadingMetrics::default();
+        // Panics if the persisted metadata doesn't match the ring buffer.
         let (canister_state, _) = load_canister_state(
             &canister_layout,
             &canister_id,
             CanisterSnapshots::default(),
             Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
-            &metrics,
+            &metrics.checkpoint_metrics,
         )
         .unwrap();
-        assert_eq!(*metrics.0.lock().unwrap(), Vec::<String>::new());
         assert_eq!(
             canister_state.system_state.log_memory_store.records(None),
             expected.records(None)
@@ -395,12 +384,14 @@ fn checkpoint_persists_canister_log_metadata() {
     });
 }
 
+/// A broken soft invariant panics in debug builds.
 #[test]
+#[should_panic(expected = "assertion failed: false")]
 fn loading_reports_mismatching_canister_log_metadata() {
     with_test_replica_logger(|log| {
         let tmp = tmpdir("checkpoint");
         let root = tmp.path().to_path_buf();
-        let (_tip_handler, tip_channel, layout, _metrics) = init(&root, &log);
+        let (_tip_handler, tip_channel, layout, metrics) = init(&root, &log);
 
         const HEIGHT: Height = Height::new(42);
         let canister_id = canister_test_id(10);
@@ -426,20 +417,12 @@ fn loading_reports_mismatching_canister_log_metadata() {
         std::fs::write(&canister_file, bits.encode_to_vec()).unwrap();
 
         let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
-        let metrics = RecordingCheckpointLoadingMetrics::default();
-        load_canister_state(
+        let _ = load_canister_state(
             &checkpoint.canister(&canister_id).unwrap(),
             &canister_id,
             CanisterSnapshots::default(),
             Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
-            &metrics,
-        )
-        .unwrap();
-        let broken_invariants = metrics.0.lock().unwrap();
-        assert_eq!(broken_invariants.len(), 1, "{broken_invariants:?}");
-        assert!(
-            broken_invariants[0].contains("log memory store metadata"),
-            "{broken_invariants:?}"
+            &metrics.checkpoint_metrics,
         );
     });
 }
