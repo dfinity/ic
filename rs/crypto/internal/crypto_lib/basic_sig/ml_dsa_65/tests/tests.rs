@@ -1,6 +1,6 @@
 use assert_matches::assert_matches;
 use aws_lc_rs::encoding::AsDer;
-use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
+use aws_lc_rs::signature::{KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_crypto_internal_basic_sig_ml_dsa_65::*;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use ic_types::crypto::{AlgorithmId, CryptoError};
@@ -130,6 +130,28 @@ fn should_reject_raw_key_of_wrong_length() {
                 if key_bytes == wrong
         );
     }
+}
+
+#[test]
+fn should_accept_raw_key_that_starts_with_the_ml_dsa_44_spki_header() {
+    let rng = &mut reproducible_rng();
+    let seed: [u8; 32] = rng.random();
+    let ml_dsa_44_der = PqdsaKeyPair::from_seed(&ML_DSA_44_SIGNING, &seed)
+        .unwrap()
+        .public_key()
+        .as_der()
+        .unwrap();
+    // `pkDecode` (FIPS 204) accepts every byte string of the right length, so
+    // this is a valid ML-DSA-65 raw key.
+    let mut raw = random_key(rng).public_key().as_ref().to_vec();
+    raw[..DER_PREFIX.len()].copy_from_slice(&ml_dsa_44_der.as_ref()[..DER_PREFIX.len()]);
+
+    let public_key = PublicKey::from_raw(&raw).expect("valid raw key");
+    assert_eq!(public_key.serialize_raw(), raw);
+    assert_eq!(
+        PublicKey::from_der_spki(&public_key.serialize_der()),
+        Ok(public_key)
+    );
 }
 
 #[test]

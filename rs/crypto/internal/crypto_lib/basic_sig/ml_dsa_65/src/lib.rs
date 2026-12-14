@@ -38,6 +38,7 @@ pub const DER_BYTES: usize = DER_PREFIX.len() + PUBLIC_KEY_BYTES;
 /// An ML-DSA-65 public key, usable for signature verification.
 #[derive(Clone)]
 pub struct PublicKey {
+    /// Parsed from the canonical DER encoding, which `key.as_ref()` returns.
     key: ParsedPublicKey,
 }
 
@@ -49,7 +50,7 @@ impl PublicKey {
     /// self-authenticating principal derived from these bytes unique.
     pub fn from_der_spki(bytes: &[u8]) -> CryptoResult<Self> {
         match bytes.strip_prefix(&DER_PREFIX) {
-            Some(raw) if bytes.len() == DER_BYTES => Self::from_raw(raw),
+            Some(raw) if raw.len() == PUBLIC_KEY_BYTES => Self::parse_canonical_der(bytes, bytes),
             _ => Err(malformed_public_key(
                 bytes,
                 format!("expected {DER_BYTES} bytes starting with the ML-DSA-65 SPKI prefix"),
@@ -59,30 +60,40 @@ impl PublicKey {
 
     /// Parses a raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn from_raw(bytes: &[u8]) -> CryptoResult<Self> {
-        // `ParsedPublicKey::new` also accepts DER, and tries it before the raw
-        // encoding. The length check rejects DER-encoded ML-DSA-65 keys, which
-        // are longer. A raw key that starts with the ML-DSA-44
-        // SubjectPublicKeyInfo header is still parsed as DER and then rejected.
-        // Key generation produces such a key with negligible probability.
         if bytes.len() != PUBLIC_KEY_BYTES {
             return Err(malformed_public_key(
                 bytes,
                 format!("expected {PUBLIC_KEY_BYTES} bytes, got {}", bytes.len()),
             ));
         }
-        let key = ParsedPublicKey::new(&ML_DSA_65, bytes)
-            .map_err(|e| malformed_public_key(bytes, format!("{e:?}")))?;
+        Self::parse_canonical_der(&[DER_PREFIX.as_slice(), bytes].concat(), bytes)
+    }
+
+    /// Parses `der`, which must be [`DER_PREFIX`] followed by a raw key. Errors
+    /// report `input`, the bytes the caller was given.
+    ///
+    /// `ParsedPublicKey::new` accepts both DER and raw keys and tries DER first,
+    /// ignoring trailing bytes. Given a raw key that happens to start with another
+    /// algorithm's SubjectPublicKeyInfo header, it would parse that header and
+    /// reject the key, so it is only ever given the canonical DER encoding.
+    fn parse_canonical_der(der: &[u8], input: &[u8]) -> CryptoResult<Self> {
+        let key = ParsedPublicKey::new(&ML_DSA_65, der)
+            .map_err(|e| malformed_public_key(input, format!("{e:?}")))?;
         Ok(Self { key })
     }
 
     /// Returns the raw public key: the [`PUBLIC_KEY_BYTES`] bytes of `pkEncode`.
     pub fn serialize_raw(&self) -> Vec<u8> {
-        self.key.as_ref().to_vec()
+        self.raw().to_vec()
     }
 
     /// Returns the DER-encoded SubjectPublicKeyInfo as specified in RFC 9881.
     pub fn serialize_der(&self) -> Vec<u8> {
-        [DER_PREFIX.as_slice(), self.key.as_ref()].concat()
+        self.key.as_ref().to_vec()
+    }
+
+    fn raw(&self) -> &[u8] {
+        &self.key.as_ref()[DER_PREFIX.len()..]
     }
 
     /// Verifies a pure ML-DSA-65 signature on `message` with the empty context.
@@ -119,7 +130,7 @@ impl Eq for PublicKey {}
 impl std::fmt::Debug for PublicKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PublicKey")
-            .field("raw", &hex::encode(self.key.as_ref()))
+            .field("raw", &hex::encode(self.raw()))
             .finish()
     }
 }
