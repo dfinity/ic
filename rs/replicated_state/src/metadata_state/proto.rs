@@ -604,7 +604,7 @@ impl TryFrom<(pb_metadata::SystemMetadata, &dyn CheckpointLoadingMetrics)> for S
             last_generated_canister_id,
             prev_state_hash: item
                 .prev_state_hash
-                .map(|b| CryptoHash::try_from(b))
+                .map(CryptoHash::try_from)
                 .transpose()?
                 .map(CryptoHashOfPartialState::new),
             batch_time,
