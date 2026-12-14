@@ -1,9 +1,7 @@
 //! ML-DSA-65 signatures (FIPS 204) for user signatures on ingress messages.
 //!
-//! Signatures are pure ML-DSA with the empty context string. Public keys are
-//! encoded as SubjectPublicKeyInfo with the `id-ml-dsa-65` algorithm identifier
-//! and absent parameters (RFC 9881). The cryptography is AWS-LC's, via
-//! `aws-lc-rs`.
+//! Signatures are pure ML-DSA with the empty context string. The cryptography is
+//! AWS-LC's, via `aws-lc-rs`.
 #![forbid(unsafe_code)]
 
 use aws_lc_rs::signature::{ML_DSA_65, ParsedPublicKey};
