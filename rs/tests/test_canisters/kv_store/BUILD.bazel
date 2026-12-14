@@ -24,7 +24,7 @@ rust_canister(
         "@crate_index//:ic-cdk",
         "@crate_index//:ic-certified-map",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:sha2",
     ],
 )
@@ -46,7 +46,7 @@ rust_test(
         "@crate_index//:ic-cdk",
         "@crate_index//:ic-certified-map",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:sha2",
     ],
 )

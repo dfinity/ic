@@ -74,7 +74,7 @@ rust_fuzz_test_binary_afl(
         "@crate_index//:mockall",
         "@crate_index//:prost",
         "@crate_index//:reqwest",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:tokio",
         "@crate_index//:tokio-util",
         "@crate_index//:tower",

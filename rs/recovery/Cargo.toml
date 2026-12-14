@@ -35,7 +35,7 @@ ic-types = { path = "../types/types" }
 prost = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
 slog-async = { workspace = true }

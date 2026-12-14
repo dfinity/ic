@@ -315,7 +315,7 @@ impl CatchUpPackageProvider {
     ) -> Result<Option<pb::CatchUpPackage>, String> {
         let body = Bytes::from(
             param
-                .and_then(|param| serde_cbor::to_vec(&param).ok())
+                .and_then(|param| serde_cbor_2::to_vec(&param).ok())
                 .unwrap_or_default(),
         );
 

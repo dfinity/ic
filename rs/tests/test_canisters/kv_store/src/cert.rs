@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use ic_cdk::api::{certified_data_set, data_certificate};
 use ic_certified_map::{AsHashTree, Hash as ICHash, RbTree, labeled, labeled_hash};
 use serde::Serialize;
-use serde_cbor::Serializer;
+use serde_cbor_2::Serializer;
 use sha2::{Digest, Sha256};
 
 thread_local! {

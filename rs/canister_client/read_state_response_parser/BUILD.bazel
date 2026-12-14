@@ -14,7 +14,7 @@ rust_library(
         "//rs/tree_deserializer",
         "//rs/types/types",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 

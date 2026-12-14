@@ -29,7 +29,7 @@ ic-crypto-test-utils-root-of-trust = { path = "../crypto/test_utils/root_of_trus
 ic-crypto-temp-crypto = { path = "../crypto/temp_crypto" }
 ic-secp256r1 = { path = "../../packages/ic-secp256r1" }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 simple_asn1 = { workspace = true }
 ic-test-utilities-types = { path = "../test_utilities/types" }

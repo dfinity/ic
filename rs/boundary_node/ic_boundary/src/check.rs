@@ -728,7 +728,7 @@ impl Check for Checker {
             certified_height,
             impl_version,
             ..
-        } = match serde_cbor::from_reader(response_reader) {
+        } = match serde_cbor_2::from_reader(response_reader) {
             Ok(v) => v,
             Err(e) => return Err(CheckError::Cbor(e.to_string())),
         };

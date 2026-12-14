@@ -188,6 +188,7 @@ system_test_nns(
     runtime_deps = UNIVERSAL_CANISTER_RUNTIME_DEPS | {
         "IC_ADMIN_PATH": "//rs/registry/admin:ic-admin",
         "SUBNET_MERGING_CANISTER_WASM_PATH": "//rs/subnet_merging_canister:subnet-merging-canister",
+        "SUBNET_MERGING_TOOL_PATH": "//rs/recovery/subnet_merging:subnet-merging-tool",
     },
     deps = [
         # Keep sorted.
@@ -197,9 +198,8 @@ system_test_nns(
         "//rs/recovery/subnet_tools",
         "//rs/registry/helpers",
         "//rs/registry/subnet_type",
-        "//rs/state_manager/manifest",
-        "//rs/state_tool:state_tool_lib",
         "//rs/subnet_merging_canister",
+        "//rs/test_utilities/identity",
         "//rs/tests/consensus/utils",
         "//rs/tests/driver:ic-system-test-driver",
         "//rs/types/types",

@@ -14,4 +14,4 @@ regex = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]
-serde_yaml = { workspace = true }
+serde-saphyr = { workspace = true }

@@ -15,6 +15,6 @@ ic-protobuf = { path = "../../../protobuf" }
 ic-types = { path = "../../../types/types" } # Would like to get rid of this but as long as the CSP depends on ic-types we can't really.
 # No other ic-dependencies are allowed.
 
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

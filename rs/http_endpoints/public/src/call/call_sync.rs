@@ -41,7 +41,7 @@ use ic_types::{
     CanisterId, Height, PrincipalId, SubnetId,
     messages::{Blob, Certificate, HttpCallContent, HttpRequestEnvelope, MessageId},
 };
-use serde_cbor::Value as CBOR;
+use serde_cbor_2::Value as CBOR;
 use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 use tokio_util::time::FutureExt;
 use tower::{ServiceBuilder, util::BoxCloneService};

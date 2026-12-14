@@ -70,7 +70,7 @@ async fn test_call_canister() {
     let SignedCanisterReply {
         callee_principal_id,
         certificate,
-    } = serde_cbor::from_slice(&stdout).unwrap();
+    } = serde_cbor_2::from_slice(&stdout).unwrap();
 
     assert_eq!(callee_principal_id, callee_canister_id);
 

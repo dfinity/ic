@@ -14,7 +14,7 @@ DEPENDENCIES = [
     "//rs/types/types",
     "@crate_index//:hex",
     "@crate_index//:ic-agent",
-    "@crate_index//:serde_cbor",
+    "@crate_index//:serde_cbor_2",
     "@crate_index//:slog",
     "@crate_index//:url",
 ]

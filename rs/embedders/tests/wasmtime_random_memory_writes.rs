@@ -834,14 +834,15 @@ mod tests {
             )
             .unwrap();
             // Read of `STABLE_OP_BYTES` should cost an additional instruction
-            // for each byte, plus charges for accessing and dirtying the
-            // destination heap page.
+            // for each byte, plus charges for accessing the source stable
+            // page and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );
@@ -858,14 +859,15 @@ mod tests {
             )
             .unwrap();
             // Read of `STABLE_OP_BYTES` should cost an additional instruction
-            // for each byte, plus charges for accessing and dirtying the
-            // destination heap page.
+            // for each byte, plus charges for accessing the source stable
+            // page and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE64_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );
@@ -881,14 +883,15 @@ mod tests {
                 SubnetType::System,
             )
             .unwrap();
-            // Fixed cost plus charges for accessing and dirtying the
-            // destination heap page.
+            // Fixed cost plus charges for accessing the source stable page
+            // and for accessing and dirtying the destination heap page.
             assert_eq!(
                 instructions_consumed.get(),
                 setup_instruction_overhead()
                     + ic_embedders::wasmtime_embedder::system_api_complexity::overhead::STABLE_READ
                         .get()
                     + STABLE_OP_BYTES
+                    + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
                     + dsm_charge_per_wasm_page()
             );

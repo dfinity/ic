@@ -21,7 +21,7 @@ pub struct UnboundedFuzzStruct {
 // The struct has size bounds reflected by Bound::Bounded::max_size
 impl Storable for BoundedFuzzStruct {
     fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
-        Cow::Owned(serde_cbor::ser::to_vec(self).unwrap())
+        Cow::Owned(serde_cbor_2::ser::to_vec(self).unwrap())
     }
 
     fn into_bytes(self) -> Vec<u8> {
@@ -29,7 +29,7 @@ impl Storable for BoundedFuzzStruct {
     }
 
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
-        let value: Self = serde_cbor::de::from_slice(bytes.as_ref()).unwrap();
+        let value: Self = serde_cbor_2::de::from_slice(bytes.as_ref()).unwrap();
         value
     }
 
@@ -42,7 +42,7 @@ impl Storable for BoundedFuzzStruct {
 // The struct has no size bounds
 impl Storable for UnboundedFuzzStruct {
     fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
-        Cow::Owned(serde_cbor::ser::to_vec(self).unwrap())
+        Cow::Owned(serde_cbor_2::ser::to_vec(self).unwrap())
     }
 
     fn into_bytes(self) -> Vec<u8> {
@@ -50,7 +50,7 @@ impl Storable for UnboundedFuzzStruct {
     }
 
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
-        let value: Self = serde_cbor::de::from_slice(bytes.as_ref()).unwrap();
+        let value: Self = serde_cbor_2::de::from_slice(bytes.as_ref()).unwrap();
         value
     }
 

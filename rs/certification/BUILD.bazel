@@ -17,7 +17,7 @@ rust_library(
         "//rs/types/types",
         "@crate_index//:hex",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 
@@ -40,7 +40,7 @@ rust_test(
         "@crate_index//:rand",
         "@crate_index//:rstest",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 
@@ -67,6 +67,6 @@ rust_bench(
         "@crate_index//:rand",
         "@crate_index//:rstest",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )

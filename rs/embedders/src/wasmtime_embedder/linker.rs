@@ -822,17 +822,6 @@ pub fn syscalls<
         })
         .unwrap();
 
-    linker
-        .func_wrap("__", "stable_read_first_access", {
-            move |mut caller: Caller<'_, StoreData>, dst: u64, offset: u64, size: u64| {
-                with_memory_and_system_api(&mut caller, |system_api, memory| {
-                    system_api.stable_read_without_bounds_checks(dst, offset, size, memory)
-                })?;
-                Ok(())
-            }
-        })
-        .unwrap();
-
     // The "slow" path of the heap page limit check that the instrumentation
     // injects before bulk memory operations (`memory.copy`, `memory.fill`,
     // `memory.init`) and into the stable memory copies. It is only called

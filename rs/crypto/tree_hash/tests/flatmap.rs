@@ -264,13 +264,13 @@ fn split_off_after() {
 fn serialization_roundtrip() {
     let map = flatmap!(2 => 20, 1 => 10, 3 => 30);
 
-    let bytes = serde_cbor::to_vec(&map).unwrap();
-    let btree: BTreeMap<i32, i32> = serde_cbor::from_slice(bytes.as_slice()).unwrap();
+    let bytes = serde_cbor_2::to_vec(&map).unwrap();
+    let btree: BTreeMap<i32, i32> = serde_cbor_2::from_slice(bytes.as_slice()).unwrap();
 
     assert_eq!(btreemap!(1 => 10, 2 => 20, 3 => 30), btree);
 
-    let bytes = serde_cbor::to_vec(&btree).unwrap();
-    let out: FlatMap<i32, i32> = serde_cbor::from_slice(bytes.as_slice()).unwrap();
+    let bytes = serde_cbor_2::to_vec(&btree).unwrap();
+    let out: FlatMap<i32, i32> = serde_cbor_2::from_slice(bytes.as_slice()).unwrap();
 
     assert_eq!(map, out);
 }

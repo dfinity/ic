@@ -17,7 +17,7 @@ ic-stable-structures = "0.7.2"
 prometheus = { workspace = true }
 salt-sharing-api = { path = "./api" }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
 
