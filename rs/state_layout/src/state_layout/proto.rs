@@ -120,16 +120,25 @@ impl TryFrom<pb_canister_state_bits::CanisterStateBits> for CanisterStateBits {
         )
         .unwrap_or_default();
 
-        let log_memory_store_metadata = value
-            .log_memory_store_header
-            .map(|header| {
-                LogMemoryStoreMetadata::decode(&header, value.log_memory_store_first_timestamp)
-                    .map_err(|err| ProxyDecodeError::ValueOutOfRange {
+        let log_memory_store_metadata = match (
+            value.log_memory_store_header,
+            value.log_memory_store_first_timestamp,
+        ) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(ProxyDecodeError::MissingField(
+                    "CanisterStateBits::log_memory_store_header",
+                ));
+            }
+            (Some(header), first_timestamp) => Some(
+                LogMemoryStoreMetadata::decode(&header, first_timestamp).map_err(|err| {
+                    ProxyDecodeError::ValueOutOfRange {
                         typ: "CanisterStateBits::log_memory_store_header",
                         err,
-                    })
-            })
-            .transpose()?;
+                    }
+                })?,
+            ),
+        };
 
         let mut controllers = BTreeSet::new();
         for controller in value.controllers.into_iter() {
