@@ -1704,7 +1704,8 @@ fn after_merge_repartitions_canister_and_subnet_input_schedules() {
     };
     assert_eq!(Ok(true), fixture.push_input(response.into()));
 
-    // Both callers are remote when their management requests arrive.
+    // Neither sender is hosted yet, so both management requests are enqueued in the
+    // subnet's remote sender schedule.
     for sender in [OTHER_CANISTER_ID, remote] {
         let request = Request {
             sender,
