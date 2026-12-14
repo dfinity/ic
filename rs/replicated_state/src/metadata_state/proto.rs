@@ -604,8 +604,9 @@ impl TryFrom<(pb_metadata::SystemMetadata, &dyn CheckpointLoadingMetrics)> for S
             last_generated_canister_id,
             prev_state_hash: item
                 .prev_state_hash
-                .map(|b| CryptoHash::try_from(b).map(Into::into))
-                .transpose()?,
+                .map(|b| CryptoHash::try_from(b))
+                .transpose()?
+                .map(CryptoHashOfPartialState::new),
             batch_time,
             // Ingress history is persisted separately. We rely on `load_checkpoint()` to
             // properly set this value.
