@@ -2,6 +2,7 @@
 pub mod canister_metrics;
 pub mod cdiff;
 pub mod chash;
+pub mod check_invariants;
 pub mod convert_ids;
 pub mod copy;
 pub mod decode;

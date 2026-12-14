@@ -16,7 +16,23 @@ use ic_replicated_state::{
     },
 };
 use ic_state_layout::{CheckpointLayout, ReadOnly, WriteOnly};
+use rusty_fork::rusty_fork_test;
 use std::sync::Arc;
+
+rusty_fork_test! {
+    #[test]
+    fn checkpoint_loading_raises_the_soft_open_file_limit() {
+        // Confine the lowered hard limit to this subprocess.
+        let limit = Rlimit { current: Some(32), maximum: Some(128) };
+        setrlimit(Resource::Nofile, limit).unwrap();
+        let logger = Logger::root(slog::Discard, slog::o!());
+        let raised = Rlimit { current: limit.maximum, ..limit };
+        raise_checkpoint_open_file_limit(&logger).unwrap();
+        assert_eq!(getrlimit(Resource::Nofile), raised);
+        raise_checkpoint_open_file_limit(&logger).unwrap();
+        assert_eq!(getrlimit(Resource::Nofile), raised);
+    }
+}
 
 /// Imported overlays must never shadow writes made after recovery, regardless
 /// of which subnet halted at the greater height.

@@ -17,7 +17,7 @@ use ic_registry_keys::{
 };
 use ic_registry_routing_table::{
     CanisterIdRange, CanisterIdRanges, CanisterMigrations, RoutingTable,
-    routing_table_insert_subnet, routing_table_insert_subnet_and_reroute_or_panic,
+    routing_table_insert_subnet, routing_table_split_subnet_or_panic,
 };
 use ic_registry_transport::pb::v1::{RegistryMutation, registry_mutation};
 use ic_registry_transport::{delete, upsert};
@@ -350,22 +350,23 @@ impl Registry {
         mutations
     }
 
-    /// Handle adding a subnet to the routing table, and rerouting `canister_id_ranges` to it.
-    ///
-    /// As in `add_subnet_to_routing_table`, the new subnet is (additionally) assigned canister IDs
-    /// that have never been allocated before.
-    pub fn add_subnet_to_routing_table_and_reroute(
+    /// Makes the registry mutations that split `source_subnet_id` in the routing table: they
+    /// reroute `migrated_canister_id_ranges` to the newly created `destination_subnet_id` and
+    /// assign a fresh canister ID range to each of the two subnets.
+    pub fn split_subnet_in_routing_table(
         &self,
         version: u64,
-        canister_id_ranges: CanisterIdRanges,
-        subnet_id_to_add: SubnetId,
+        source_subnet_id: SubnetId,
+        destination_subnet_id: SubnetId,
+        migrated_canister_id_ranges: CanisterIdRanges,
     ) -> Vec<RegistryMutation> {
         let mut next_unallocated_canister_index = self.get_next_unallocated_canister_index(version);
         let mut mutations = self.modify_routing_table(version, |routing_table| {
-            next_unallocated_canister_index = routing_table_insert_subnet_and_reroute_or_panic(
-                subnet_id_to_add,
+            next_unallocated_canister_index = routing_table_split_subnet_or_panic(
                 routing_table,
-                canister_id_ranges,
+                source_subnet_id,
+                destination_subnet_id,
+                migrated_canister_id_ranges,
                 next_unallocated_canister_index,
             );
         });

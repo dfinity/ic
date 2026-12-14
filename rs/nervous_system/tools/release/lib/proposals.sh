@@ -2,109 +2,6 @@
 
 #### Proposal generators
 
-generate_swap_canister_upgrade_proposal_text() {
-    local LAST_COMMIT=$1
-    local NEXT_COMMIT=$2
-    local CANISTER_ID=$3
-    local OUTPUT_FILE=${4:-}
-
-    PROPOSER=$(git config user.email | sed 's/@/ at /')
-
-    WASM_GZ=$(download_sns_canister_wasm_gz_for_type "swap" "$NEXT_COMMIT")
-    WASM_SHA=$(sha_256 "$WASM_GZ")
-    SHORT_NEXT_COMMIT="${NEXT_COMMIT:0:7}"
-    CANISTER_TYPE="swap"
-    CAPITALIZED_CANISTER_TYPE="Swap"
-    LAST_WASM_HASH=$(canister_hash ic $CANISTER_ID)
-
-    IC_REPO=$(repo_root)
-
-    CANISTER_CODE_LOCATION=$(get_sns_canister_code_location swap)
-    ESCAPED_IC_REPO=$(printf '%s\n' "$IC_REPO" | sed -e 's/[]\/$*.^[]/\\&/g')
-    RELATIVE_CODE_LOCATION=$(echo "$CANISTER_CODE_LOCATION" | sed "s/$ESCAPED_IC_REPO/./g")
-
-    ROOT_CANISTER_ID=$(
-        dfx \
-            --identity default \
-            canister --network ic \
-            call ${CANISTER_ID} get_init '(record {})' \
-            | idl2json \
-            | jq -r ".init[0].sns_root_canister_id"
-    )
-    SNS_PROJECT_NAME=$(curl -s "https://sns-api.internetcomputer.org/api/v1/snses/$ROOT_CANISTER_ID" | jq -r ".name")
-
-    OUTPUT=$(
-        cat <<++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-# Upgrade the $SNS_PROJECT_NAME $CAPITALIZED_CANISTER_TYPE Canister to Commit $SHORT_NEXT_COMMIT
-
-__Proposer__: ${PROPOSER}
-
-__Source code__: [$NEXT_COMMIT][new-commit]
-
-__New wasm hash__: $WASM_SHA
-
-__Target canister__: [$CANISTER_ID](https://dashboard.internetcomputer.org/canister/$CANISTER_ID)
-
-[new-commit]: https://github.com/dfinity/ic/tree/$NEXT_COMMIT
-
-## Summary
-
-TODO add a summary of changes
-
-## New Commits
-
-\`\`\`
-\$ git log --format="%C(auto) %h %s" $LAST_COMMIT..$NEXT_COMMIT --  $RELATIVE_CODE_LOCATION
-$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
-\`\`\`
-
-## Current Version
-
-__Current git hash__: $LAST_COMMIT
-
-__Current wasm hash__: $LAST_WASM_HASH
-
-## Verification
-
-See the general instructions on [how to verify] proposals like this. A "quick
-start" guide is provided here.
-
-[how to verify]: https://github.com/dfinity/ic/tree/${NEXT_COMMIT}/rs/nervous_system/docs/proposal_verification.md
-
-### WASM Verification
-
-See ["Building the code"][prereqs] for prerequisites.
-
-[prereqs]: https://github.com/dfinity/ic/tree/${NEXT_COMMIT}/README.adoc#building-the-code
-
-\`\`\`
-# 1. Get a copy of the code.
-git clone git@github.com:dfinity/ic.git
-cd ic
-# Or, if you already have a copy of the ic repo,
-git fetch
-git checkout $NEXT_COMMIT
-
-# 2. Build canisters.
-./ci/container/build-ic.sh -c
-
-# 3. Fingerprint the result.
-sha256sum ./artifacts/canisters/$(_canister_download_name_for_sns_canister_type "$CANISTER_TYPE").wasm.gz
-\`\`\`
-
-This should match \`wasm_module_hash\` field of this proposal.
-++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-    )
-
-    if [ -z "$OUTPUT_FILE" ]; then
-        echo "$OUTPUT"
-    else
-        echo "$OUTPUT" >"$OUTPUT_FILE"
-        echo "File created at $OUTPUT_FILE"
-    fi
-
-}
-
 generate_nns_upgrade_proposal_text() {
 
     local LAST_COMMIT=$1
@@ -161,6 +58,9 @@ does not have a huge amount of changes in it.'
         ARGS_HASH=$(sha_256 "$FILE")
     fi
 
+    NEW_COMMITS=$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+    WASM_FILE_BASE_NAME=$(_canister_download_name_for_nns_canister_type "$CANISTER_NAME")
+
     OUTPUT=$(
         cat <<++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 # Upgrade the $CAPITALIZED_CANISTER_NAME Canister to Commit $SHORT_NEXT_COMMIT
@@ -185,7 +85,7 @@ $FEATURES_AND_FIXES
 
 \`\`\`
 \$ git log --format="%C(auto) %h %s" $LAST_COMMIT..$NEXT_COMMIT --  $RELATIVE_CODE_LOCATION
-$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+${NEW_COMMITS}
 \`\`\`$(if [ ! -z "$CANDID_ARGS" ]; then
             echo "
 
@@ -232,7 +132,7 @@ git checkout $NEXT_COMMIT
 ./ci/container/build-ic.sh -c
 
 # 3. Fingerprint the result.
-sha256sum ./artifacts/canisters/$(_canister_download_name_for_nns_canister_type "$CANISTER_NAME").wasm.gz
+sha256sum ./artifacts/canisters/${WASM_FILE_BASE_NAME}.wasm.gz
 \`\`\`
 
 This should match \`wasm_module_hash\` field of this proposal.$(if [ ! -z "$CANDID_ARGS" ]; then
@@ -312,6 +212,9 @@ does not have a huge amount of changes in it.'
         print_yellow 'The "Features & Fixes" section will need to be written by hand.' >&2
     fi
 
+    NEW_COMMITS=$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+    WASM_FILE_BASE_NAME=$(_canister_download_name_for_sns_canister_type "$CANISTER_TYPE")
+
     OUTPUT=$(
         cat <<++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 # Publish SNS $CAPITALIZED_CANISTER_TYPE WASM Built at Commit $SHORT_NEXT_COMMIT
@@ -335,7 +238,7 @@ $FEATURES_AND_FIXES
 
 \`\`\`
 \$ git log --format="%C(auto) %h %s" $LAST_COMMIT..$NEXT_COMMIT --  $RELATIVE_CODE_LOCATION
-$(git log --format="%C(auto) %h %s" "$LAST_COMMIT".."$NEXT_COMMIT" -- $CANISTER_CODE_LOCATION)
+${NEW_COMMITS}
 \`\`\`
 
 
@@ -362,7 +265,7 @@ git checkout $NEXT_COMMIT
 ./ci/container/build-ic.sh -c
 
 # 3. Fingerprint the result.
-sha256sum ./artifacts/canisters/$(_canister_download_name_for_sns_canister_type "$CANISTER_TYPE").wasm.gz
+sha256sum ./artifacts/canisters/${WASM_FILE_BASE_NAME}.wasm.gz
 \`\`\`
 
 This should match \`wasm\` field of this proposal.
