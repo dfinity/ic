@@ -5578,11 +5578,20 @@ pub mod test {
     }
 
     const INITIAL_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(1);
+    /// In the tests below, LEAVING_AFTER_SPLIT leaves the destination subnet after the split
+    const LEAVE_REGISTRY_VERSION: RegistryVersion =
+        RegistryVersion::new(SUBNET_SPLIT_REGISTRY_VERSION.get() + 1);
 
     /// The members of the source and destination subnets after the split in the tests below.
-    /// Before the split, the source subnet consists of all of them.
+    /// Before the split, the source subnet consists of all of them and of [`UNASSIGNED_MEMBER`].
     const SOURCE_SUBNET_MEMBERS: [NodeId; 2] = [NODE_1, NODE_2];
     const DESTINATION_SUBNET_MEMBERS: [NodeId; 2] = [NODE_3, NODE_4];
+    /// The member of the source subnet which the split in the tests below assigns to neither
+    /// subnet.
+    const UNASSIGNED_AT_SPLIT: NodeId = NODE_6;
+    /// The member of the destination subnet which leaves the destination subnet after the split in
+    /// the tests below
+    const LEAVING_AFTER_SPLIT: NodeId = NODE_3;
 
     /// The subnet splitting statuses of the summary blocks of the split in the tests below.
     const NOT_SCHEDULED: SubnetSplittingStatus = SubnetSplittingStatus::NotScheduled;
@@ -5642,6 +5651,9 @@ pub mod test {
     /// Builds a validator for `node_id`, running as the source subnet, and finalizes two summary
     /// blocks without creating a CUP for them: a regular one, then one with the given subnet
     /// splitting status. Returns the dependencies and that second summary block.
+    ///
+    /// The registry schedules the split at [`SUBNET_SPLIT_REGISTRY_VERSION`], and NODE_3 leaves the
+    /// destination subnet afterwards, at [`MEMBERSHIP_CHANGE_REGISTRY_VERSION`].
     fn set_up_subnet_split(
         pool_config: ArtifactPoolConfig,
         node_id: NodeId,
@@ -5669,7 +5681,14 @@ pub mod test {
             SOURCE_SUBNET_ID,
             vec![(
                 INITIAL_REGISTRY_VERSION.get(),
-                subnet_record(&[SOURCE_SUBNET_MEMBERS, DESTINATION_SUBNET_MEMBERS].concat()),
+                subnet_record(
+                    &[
+                        &SOURCE_SUBNET_MEMBERS[..],
+                        &DESTINATION_SUBNET_MEMBERS[..],
+                        &[UNASSIGNED_AT_SPLIT],
+                    ]
+                    .concat(),
+                ),
             )],
         )
         .with_replica_config(ReplicaConfig {
@@ -5732,6 +5751,21 @@ pub mod test {
         );
         dependencies.registry.reload();
         schedule_subnet_split(&dependencies.registry_data_provider, &dependencies.registry);
+
+        // LEAVING_AFTER_SPLIT leaves the destination subnet after the split.
+        add_single_subnet_record(
+            &dependencies.registry_data_provider,
+            LEAVE_REGISTRY_VERSION.get(),
+            DESTINATION_SUBNET_ID,
+            subnet_record(
+                &DESTINATION_SUBNET_MEMBERS
+                    .iter()
+                    .copied()
+                    .filter(|&node_id| node_id != LEAVING_AFTER_SPLIT)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        dependencies.registry.reload();
 
         (dependencies, splitting_block)
     }
@@ -5929,6 +5963,29 @@ pub mod test {
         ))
     }
 
+    /// Returns the post-split CUP of `subnet_id`, following the `Scheduled` `splitting_block`.
+    fn make_post_split_catch_up_package(
+        splitting_block: &Block,
+        subnet_id: SubnetId,
+        registry: &dyn RegistryClient,
+    ) -> CatchUpPackage {
+        let block = catchup_package_maker::create_post_split_summary_block(
+            splitting_block,
+            subnet_id,
+            registry,
+        )
+        .expect("Failed to create the post-split summary block");
+        let random_beacon = catchup_package_maker::create_post_split_random_beacon(&block)
+            .expect("Failed to create the post-split random beacon");
+
+        fake_catch_up_package(CatchUpContent::new(
+            HashedBlock::new(ic_types::crypto::crypto_hash, block),
+            HashedRandomBeacon::new(ic_types::crypto::crypto_hash, random_beacon),
+            CryptoHashOf::from(CryptoHash::for_test()),
+            None,
+        ))
+    }
+
     /// Where, in the test below, the CUP lies relative to the validating node's highest finalized
     /// summary block.
     #[derive(Copy, Clone, Debug)]
@@ -5937,6 +5994,8 @@ pub mod test {
         BelowSummary,
         /// At the next summary height, with the given registry version.
         AboveSummary(RegistryVersion),
+        /// At the next summary height: the post-split CUP of the subnet signing it.
+        PostSplit,
     }
 
     /// Tests which subnet a node validates a CUP against, given its highest finalized summary
@@ -5959,29 +6018,37 @@ pub mod test {
     )]
     // A node on neither subnet after the split sticks to the source subnet.
     #[case::lagging_unassigned_node(
-        NODE_6,
+        UNASSIGNED_AT_SPLIT,
         NOT_SCHEDULED,
         CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
         SOURCE_SUBNET_ID
+    )]
+    // The membership at the split's registry version decides, even for a CUP at a later registry
+    // version, at which the node is no longer on the destination subnet.
+    #[case::lagging_destination_node_and_later_leaves(
+        NODE_3,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(LEAVE_REGISTRY_VERSION),
+        DESTINATION_SUBNET_ID
     )]
     // A node which reached the `Scheduled` summary block expects the post-split CUP of the subnet
     // the split assigns it to.
     #[case::source_node_at_split(
         NODE_1,
         SPLIT_SCHEDULED,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        CatchUpPackagePosition::PostSplit,
         SOURCE_SUBNET_ID
     )]
     #[case::destination_node_at_split(
         NODE_3,
         SPLIT_SCHEDULED,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        CatchUpPackagePosition::PostSplit,
         DESTINATION_SUBNET_ID
     )]
     #[case::unassigned_node_at_split(
-        NODE_6,
+        UNASSIGNED_AT_SPLIT,
         SPLIT_SCHEDULED,
-        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        CatchUpPackagePosition::PostSplit,
         SOURCE_SUBNET_ID
     )]
     // CUPs below the split's registry version, or below the `Scheduled` summary block, were signed
@@ -6024,32 +6091,42 @@ pub mod test {
                 ValidatorAndDependencies {
                     membership,
                     validator,
+                    registry,
                     mut pool,
                     ..
                 },
                 splitting_block,
             ) = set_up_subnet_split(pool_config, node_id, summary_subnet_splitting_status);
-            let catch_up_package = match catch_up_package_position {
-                CatchUpPackagePosition::BelowSummary => pool.make_catch_up_package(
-                    splitting_block.height - Height::new(DKG_INTERVAL_LENGTH + 1),
-                ),
-                CatchUpPackagePosition::AboveSummary(registry_version) => {
-                    make_catch_up_package_above(&splitting_block, registry_version)
-                }
-            };
-
-            let subnet_id = get_maybe_different_subnet_id_due_to_split(
-                &catch_up_package,
-                &membership,
-                &PoolReader::new(&pool),
-                node_id,
-            )
-            .expect("Failed to get the subnet ID");
-            assert_eq!(subnet_id, expected_subnet_id);
 
             for signing_subnet_id in [SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID] {
+                let catch_up_package = match catch_up_package_position {
+                    CatchUpPackagePosition::BelowSummary => pool.make_catch_up_package(
+                        splitting_block.height - Height::new(DKG_INTERVAL_LENGTH + 1),
+                    ),
+                    CatchUpPackagePosition::AboveSummary(registry_version) => {
+                        make_catch_up_package_above(&splitting_block, registry_version)
+                    }
+                    CatchUpPackagePosition::PostSplit => make_post_split_catch_up_package(
+                        &splitting_block,
+                        signing_subnet_id,
+                        registry.as_ref(),
+                    ),
+                };
                 let catch_up_package =
-                    sign_catch_up_package_as(signing_subnet_id, catch_up_package.clone());
+                    sign_catch_up_package_as(signing_subnet_id, catch_up_package);
+
+                let subnet_id = get_maybe_different_subnet_id_due_to_split(
+                    &catch_up_package,
+                    &membership,
+                    &PoolReader::new(&pool),
+                    node_id,
+                )
+                .expect("Failed to get the subnet ID");
+                assert_eq!(
+                    subnet_id, expected_subnet_id,
+                    "CUP signed by {signing_subnet_id}"
+                );
+
                 pool.insert_unvalidated(catch_up_package.clone());
 
                 let change_set = validator.validate_catch_up_packages(&PoolReader::new(&pool));
