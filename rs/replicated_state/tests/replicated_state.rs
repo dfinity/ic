@@ -50,7 +50,7 @@ use ic_types::messages::{
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
-use ic_types::{CountBytes, ExecutionRound, MemoryAllocation, SnapshotId, Time};
+use ic_types::{CountBytes, ExecutionRound, Height, MemoryAllocation, SnapshotId, Time};
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, Instructions, Memory,
     NominalCycles, NominalCyclesTesting,
@@ -1873,7 +1873,7 @@ fn after_merge() {
     // round. The other canisters were hosted by the other subnet, so they have no
     // scheduling priority.
     let original_start_round = ExecutionRound::new(7);
-    let checkpoint_round = ExecutionRound::new(20);
+    let merge_height = Height::new(20);
     state
         .canister_priority_mut(CANISTER_1)
         .long_execution_start_round = Some(original_start_round);
@@ -1888,7 +1888,7 @@ fn after_merge() {
 
     let unexpected_statuses = RefCell::new(Vec::new());
     state.after_merge(
-        checkpoint_round,
+        merge_height,
         batch_time,
         NumBytes::from(u64::MAX),
         |message_id, status| {
@@ -1915,7 +1915,7 @@ fn after_merge() {
     assert_eq!(
         state.canister_priority(&CANISTER_2),
         &CanisterPriority {
-            long_execution_start_round: Some(checkpoint_round),
+            long_execution_start_round: Some(ExecutionRound::new(merge_height.get())),
             ..CanisterPriority::DEFAULT
         }
     );
@@ -1979,7 +1979,7 @@ fn after_merge() {
 #[should_panic(expected = "Not a state resulting from a subnet merge")]
 fn after_merge_without_merge_marker() {
     ReplicatedStateFixture::new().state.after_merge(
-        ExecutionRound::new(1),
+        Height::new(1),
         UNIX_EPOCH,
         NumBytes::from(u64::MAX),
         |_, _| {},

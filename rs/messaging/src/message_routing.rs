@@ -1437,10 +1437,8 @@ impl BatchProcessor for BatchProcessorImpl {
         let load_state_timer = self.metrics.start_phase_timer(PHASE_LOAD_STATE);
 
         // Fetch the mutable tip from StateManager
-        let mut state = match self
-            .state_manager
-            .take_tip_at(batch.batch_number.decrement())
-        {
+        let tip_height = batch.batch_number.decrement();
+        let mut state = match self.state_manager.take_tip_at(tip_height) {
             Ok(state) => state,
             Err(StateManagerError::StateRemoved(_)) => {
                 info!(
@@ -1501,7 +1499,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 "State has resulted from a subnet merge, making post-merge state adjustments"
             );
             state.after_merge(
-                ExecutionRound::from(batch.batch_number.decrement().get()),
+                tip_height,
                 batch.time,
                 self.ingress_history_memory_capacity,
                 |message_id, status| {
