@@ -11,7 +11,8 @@ node, reroutes the canister ID ranges, proposes the recovery CUP of the
 destination subnet at the merged state, replaces the state of its own node
 with the merged state, from which the replica on the node then starts, waits
 until its own node reports the recovery CUP, unhalts the destination subnet,
-and deletes the subnet that is merged away. Also verify that the subnet merging
+and deletes the subnet that is merged away. Also verify that the canisters are
+reachable at all stages of the merge. Also verify that the subnet merging
 canister (`rs/subnet_merging_canister`), installed on a System subnet other
 than the NNS subnet, records the merge, i.e. accepts it and returns it from
 `get_merge` from then on, once the tool, run by the test driver, downloads the
@@ -22,19 +23,22 @@ The subnet that is merged away is called `S`, and the Application subnet it is
 merged into is called `D`.
 
 Runbook::
-0. Set up an IC with two System subnets (the NNS subnet and another one) and
-   two Application subnets `S` and `D`, and install the NNS canisters.
-1. Install a universal canister on each of `S` and `D`.
+0. Set up an IC with two System subnets (the NNS subnet and another one), two
+   Application subnets `S` and `D` and an API boundary node, and install the
+   NNS canisters.
+1. Install a universal canister on each of `S` and `D`, and check that both are
+   reachable.
 2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
    with all its steps but `Cleanup`, which would empty the recovery directory
    the checks below inspect: it downloads the state of `S` from a node of `S`
    over SSH and the state of `D` locally, merges them on the node, replaces the
    state of its own node with the merged state, waits until its own node
-   reports the recovery CUP, unhalts `D`, waits until every subnet other than
-   `S` routes the canisters of `S` to `D`, deletes `S`, and waits until the
-   registry no longer holds `S`. It starts the services on the source download
-   node. Check that the driver's registry observes deletion and that the node
-   has wiped its state and local CUP.
+   reports the recovery CUP, unhalts `D`, and waits until every subnet other
+   than `S` routes the canisters of `S` to `D`. Check that both canisters are
+   reachable. Resume the tool: it deletes `S`, waits until the registry no
+   longer holds `S`, and starts the services on the source download node.
+   Check that both canisters are reachable, that the driver's registry
+   observes deletion and that the node has wiped its state and local CUP.
 3. Check that the merged state on the node of `D` is a single checkpoint
    holding the canisters of both `S` and `D`, and that the registry holds the
    recovery CUP of `D` at the height of that checkpoint.
@@ -55,7 +59,7 @@ Runbook::
    registry recovered `D` and deleted `S`.
 
 Success:: The tool completes all its steps but `Cleanup` on the node of `D`,
-deleting `S`, the recovery CUP of `D` is at the merged state it assembled
+deleting `S`, the canisters are reachable at all stages, the recovery CUP of `D` is at the merged state it assembled
 there, the replica on that node runs on the merged state, and the subnet
 merging canister records the merge.
 
@@ -64,7 +68,7 @@ end::catalog[] */
 mod subnet_merging_checks;
 
 use anyhow::Result;
-use candid::{Decode, Encode};
+use candid::{Decode, Encode, Principal};
 use ic_consensus_system_test_utils::node::assert_node_is_unassigned;
 use ic_protobuf::registry::subnet::v1::catch_up_package_contents::CupType;
 use ic_recovery::registry_helper::{RegistryHelper, RegistryPollingStrategy};
@@ -79,12 +83,12 @@ use ic_system_test_driver::driver::ic::{InternetComputer, Subnet};
 use ic_system_test_driver::driver::test_env::{HasIcPrepDir, TestEnv};
 use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsInstallationBuilder,
-    SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_send_to,
+    RETRY_BACKOFF, SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_send_to,
 };
-use ic_system_test_driver::systest;
 use ic_system_test_driver::util::{
     UniversalCanister, assert_create_agent, create_canister, install_canister,
 };
+use ic_system_test_driver::{retry_with_msg_async, systest};
 use ic_test_identity::TEST_IDENTITY_KEYPAIR;
 use ic_types::{Height, RegistryVersion, SubnetId, consensus::HasHeight};
 use slog::info;
@@ -148,6 +152,18 @@ const POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// `CheckRegistryForSourceSubnetDeletion` (`REGISTRY_TIMEOUT` each).
 const TOOL_TIMEOUT: Duration = Duration::from_secs(3000);
 
+/// The steps of the tool that delete `S`. The first run of the tool skips them,
+/// so that the canisters are checked for reachability while `S` still exists.
+const DELETION_STEPS: [&str; 3] = [
+    "delete-source-subnet",
+    "check-registry-for-source-subnet-deletion",
+    "start-source-node",
+];
+
+/// Timeout for the canisters to be reachable, and for each attempt to reach them.
+const REACHABLE_TIMEOUT: Duration = Duration::from_secs(120);
+const REACHABLE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Timeouts for running the merge and checking its results after the
 /// tool. Allow the source node time to observe deletion and wipe its state.
 /// The destination node already reported the recovery CUP during the merge.
@@ -199,6 +215,7 @@ pub fn setup(env: TestEnv) {
         .add_subnet(subnet(SubnetType::System, 1))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
         .add_subnet(subnet(SubnetType::Application, SUBNET_SIZE))
+        .with_api_boundary_nodes(1)
         .setup_and_start(&env)
         .expect("failed to setup IC under test");
     env.topology_snapshot().subnets().for_each(|subnet| {
@@ -206,6 +223,9 @@ pub fn setup(env: TestEnv) {
             .nodes()
             .for_each(|node| node.await_status_is_healthy().unwrap())
     });
+    env.topology_snapshot()
+        .api_boundary_nodes()
+        .for_each(|node| node.await_status_is_healthy().unwrap());
     let nns_node = env
         .topology_snapshot()
         .root_subnet()
@@ -243,31 +263,48 @@ pub fn test(env: TestEnv) {
         logger,
         "Step 1: Installing a universal canister on each of S and D"
     );
-    // The names of the directories the checkpoints keep the states of the
-    // canisters in, i.e. the hex encodings of their IDs.
-    let canisters: BTreeSet<String> = [&s_node, &d_node]
+    let canisters: Vec<Principal> = [&s_node, &d_node]
         .into_iter()
         .map(|node| {
             runtime.block_on(async {
                 let agent = assert_create_agent(node.get_public_url().as_str()).await;
-                let canister = UniversalCanister::new_with_retries(
-                    &agent,
-                    node.effective_canister_id(),
-                    &logger,
-                )
-                .await;
-                hex::encode(canister.canister_id().as_slice())
+                UniversalCanister::new_with_retries(&agent, node.effective_canister_id(), &logger)
+                    .await
+                    .canister_id()
             })
         })
         .collect();
-    info!(logger, "Step 1 done: installed the canisters {canisters:?}");
+    check_canisters_reachable(&env, &runtime, &canisters, "before the merge");
+    info!(
+        logger,
+        "Step 1 done: installed the canisters {}",
+        canisters
+            .iter()
+            .map(Principal::to_text)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 
+    copy_to_node(&env, &d_node);
+    let skip_deletion = DELETION_STEPS
+        .map(|step| format!("--skip {step}"))
+        .join(" ");
     run_tool_on_node(
         &env,
         &s_node,
         &d_node,
         s_subnet.subnet_id,
         d_subnet.subnet_id,
+        &format!("{skip_deletion} --skip cleanup"),
+    );
+    check_canisters_reachable(&env, &runtime, &canisters, "before S is deleted");
+    run_tool_on_node(
+        &env,
+        &s_node,
+        &d_node,
+        s_subnet.subnet_id,
+        d_subnet.subnet_id,
+        &format!("--resume {} --skip cleanup", DELETION_STEPS[0]),
     );
     runtime.block_on(subnet_merging_checks::check_source_subnet_deleted(
         &logger,
@@ -276,6 +313,7 @@ pub fn test(env: TestEnv) {
         REGISTRY_TIMEOUT,
     ));
     assert_node_is_unassigned(&s_node, 1, &logger);
+    check_canisters_reachable(&env, &runtime, &canisters, "after S is deleted");
     info!(
         logger,
         "Step 2 done: the subnet merging tool ran through all its steps but Cleanup on node \
@@ -283,8 +321,14 @@ pub fn test(env: TestEnv) {
         d_node.get_ip_addr()
     );
 
+    // The names of the directories the checkpoints keep the states of the
+    // canisters in, i.e. the hex encodings of their IDs.
+    let canister_dirs: BTreeSet<String> = canisters
+        .iter()
+        .map(|canister_id| hex::encode(canister_id.as_slice()))
+        .collect();
     let merged_checkpoint =
-        check_merged_state_proposed(&env, &d_node, d_subnet.subnet_id, &canisters);
+        check_merged_state_proposed(&env, &d_node, d_subnet.subnet_id, &canister_dirs);
 
     check_state_ownership(&d_node);
     runtime.block_on(subnet_merging_checks::check_merged_state_running(
@@ -308,24 +352,10 @@ pub fn test(env: TestEnv) {
     );
 }
 
-/// Step 2: run the subnet merging tool on `d_node`, with `s_node` as the node
-/// of `S`, through all its steps but `Cleanup` and without prompts. `Cleanup`
-/// is skipped because it would empty the recovery directory of the tool, which
-/// the later steps inspect.
-fn run_tool_on_node(
-    env: &TestEnv,
-    s_node: &IcNodeSnapshot,
-    d_node: &IcNodeSnapshot,
-    s_subnet_id: SubnetId,
-    d_subnet_id: SubnetId,
-) {
+/// Step 2: copy `ic-admin` and the admin key, which the subnet merging tool
+/// needs, to `d_node`.
+fn copy_to_node(env: &TestEnv, d_node: &IcNodeSnapshot) {
     let logger = env.logger();
-    let d_node_ip = d_node.get_ip_addr();
-    info!(
-        logger,
-        "Step 2: Running the subnet merging tool on node {d_node_ip} of subnet D"
-    );
-
     let session = d_node.block_on_ssh_session().unwrap();
     scp_send_to(
         logger.clone(),
@@ -342,7 +372,28 @@ fn run_tool_on_node(
         Path::new(ADMIN_KEY_REMOTE_PATH),
         0o400,
     );
+}
 
+/// Step 2: run the subnet merging tool on `d_node`, with `s_node` as the node
+/// of `S`, without prompts and with the steps given by `step_args`. `Cleanup`
+/// is always skipped because it would empty the recovery directory of the
+/// tool, which the later steps inspect.
+fn run_tool_on_node(
+    env: &TestEnv,
+    s_node: &IcNodeSnapshot,
+    d_node: &IcNodeSnapshot,
+    s_subnet_id: SubnetId,
+    d_subnet_id: SubnetId,
+    step_args: &str,
+) {
+    let logger = env.logger();
+    let d_node_ip = d_node.get_ip_addr();
+    info!(
+        logger,
+        "Step 2: Running the subnet merging tool on node {d_node_ip} of subnet D with {step_args}"
+    );
+
+    let session = d_node.block_on_ssh_session().unwrap();
     let nns_url = env
         .topology_snapshot()
         .root_subnet()
@@ -369,7 +420,7 @@ fn run_tool_on_node(
          --halt-timeout-secs {halt_timeout} \
          --registry-timeout-secs {registry_timeout} \
          --poll-interval-secs {poll_interval} \
-         --skip cleanup \
+         {step_args} \
          2>&1",
         tool_timeout = TOOL_TIMEOUT.as_secs(),
         replica_version = get_guestos_img_version(),
@@ -384,6 +435,56 @@ fn run_tool_on_node(
         Ok(output) => info!(logger, "The subnet merging tool finished:\n{output}"),
         Err(err) => panic!("The subnet merging tool failed on node {d_node_ip}:\n{err}"),
     }
+}
+
+/// Checks that the canisters are reachable: each executes an update call storing
+/// a message for `stage` and returns it from a query.
+fn check_canisters_reachable(
+    env: &TestEnv,
+    runtime: &Runtime,
+    canisters: &[Principal],
+    stage: &str,
+) {
+    let logger = env.logger();
+    let api_bn = env
+        .topology_snapshot()
+        .api_boundary_nodes()
+        .next()
+        .expect("no API boundary node");
+    runtime.block_on(async {
+        let agent = api_bn.build_default_agent_async().await;
+        for &canister_id in canisters {
+            let canister = UniversalCanister::from_canister_id(&agent, canister_id);
+            let msg = format!("{stage}: {canister_id}").into_bytes();
+            retry_with_msg_async!(
+                format!("storing a message in canister {canister_id} {stage}"),
+                &logger,
+                REACHABLE_TIMEOUT,
+                RETRY_BACKOFF,
+                || async {
+                    tokio::time::timeout(
+                        REACHABLE_ATTEMPT_TIMEOUT,
+                        canister.try_store_to_stable(0, &msg),
+                    )
+                    .await??;
+                    Ok(())
+                }
+            )
+            .await
+            .unwrap_or_else(|e| {
+                panic!("canister {canister_id} did not execute an update call {stage}: {e}")
+            });
+            let read = canister
+                .read_stable(0, msg.len() as u32)
+                .await
+                .unwrap_or_else(|e| panic!("failed to query canister {canister_id} {stage}: {e}"));
+            assert_eq!(
+                read, msg,
+                "canister {canister_id} did not return the stored message {stage}"
+            );
+            info!(logger, "Canister {canister_id} is reachable {stage}");
+        }
+    });
 }
 
 /// Step 3: check that the tool assembled the merged state in its directory on
