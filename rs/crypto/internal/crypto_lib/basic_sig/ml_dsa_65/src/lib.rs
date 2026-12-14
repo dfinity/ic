@@ -36,7 +36,6 @@ pub const DER_BYTES: usize = DER_PREFIX.len() + PUBLIC_KEY_BYTES;
 /// An ML-DSA-65 public key, usable for signature verification.
 #[derive(Clone)]
 pub struct PublicKey {
-    /// Parsed from the canonical DER encoding, which `key.as_ref()` returns.
     key: ParsedPublicKey,
 }
 
