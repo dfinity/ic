@@ -1028,12 +1028,10 @@ fn test_validate_eq_rejects_mismatching_metadata() {
         },
     ];
     for metadata in mismatching {
-        // Constructed directly: in debug builds, `from_checkpoint` asserts
-        // that the metadata matches the page map.
-        let loaded = LogMemoryStore {
-            metadata: Some(metadata),
-            ..s.clone()
-        };
+        let loaded = LogMemoryStore::from_checkpoint(
+            s.maybe_page_map().cloned().zip(Some(metadata)),
+            s.next_idx(),
+        );
         assert!(loaded.validate_eq(&s).is_err());
         assert!(s.validate_eq(&loaded).is_err());
     }

@@ -12,7 +12,7 @@ pub(super) const HEADER_ENCODED_SIZE: usize = 3 + 1 + 2 + 2 + 7 * 8;
 
 /// Header structure for the log memory store (version 1).
 /// This is the in-memory representation of the header.
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub(super) struct Header {
     // Validation and compatibility.
     pub magic: [u8; 3],

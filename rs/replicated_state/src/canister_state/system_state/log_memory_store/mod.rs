@@ -37,7 +37,7 @@ fn data_capacity_for_limit(limit: usize) -> usize {
 /// The ring buffer's header and the timestamp of its oldest record, as
 /// persisted in the canister's checkpoint bits. Together they describe the
 /// store (e.g. its memory usage) without reading the ring buffer.
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub struct LogMemoryStoreMetadata {
     header: Header,
     first_timestamp: Option<u64>,
@@ -59,6 +59,7 @@ impl LogMemoryStoreMetadata {
     }
 
     /// Returns the header, encoded as it is stored at the start of the ring buffer.
+    /// An empty ring buffer has a header too, with a data size of 0.
     pub fn encoded_header(&self) -> Vec<u8> {
         self.header.to_bytes().to_vec()
     }
@@ -173,13 +174,11 @@ impl LogMemoryStore {
         persistent_next_idx: u64,
     ) -> Self {
         let (maybe_page_map, metadata) = ring_buffer.unzip();
-        let store = Self {
+        Self {
             maybe_page_map,
             persistent_next_idx,
             metadata,
-        };
-        debug_assert!(store.stats_ok());
-        store
+        }
     }
 
     /// Provides access to the underlying `PageMap`.

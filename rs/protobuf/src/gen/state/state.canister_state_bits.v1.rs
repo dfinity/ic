@@ -780,7 +780,7 @@ pub struct CanisterStateBits {
     #[prost(uint64, tag = "67")]
     pub log_memory_store_persistent_next_idx: u64,
     /// The header of the LogMemoryStore's ring buffer, encoded as it is stored at
-    /// the start of the ring buffer. Absent if there is no ring buffer.
+    /// the start of the ring buffer. Present if and only if there is a ring buffer.
     #[prost(bytes = "vec", optional, tag = "74")]
     pub log_memory_store_header: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     /// The timestamp of the oldest record in the LogMemoryStore's ring buffer.
