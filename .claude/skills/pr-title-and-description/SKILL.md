@@ -51,6 +51,40 @@ is in the PR, not count on the title + description to say so.
 If something has been said in the title, it becomes "common knowledge" by the
 time the description is read.
 
+The same goes for the conventional-commit prefix in the title, including its
+scope. E.g. in "feat(governance): Disburse maturity authorization is checked
+earlier.", the scope is "governance", and so, the content after the CC prefix
+does not need to mention the Governance canister.
+
+
+## Robotic Style
+
+From the rest of this skill, you might be getting the impression that we are
+going for conciseness. Wrong! The goal in all writing is CLARITY (see Strunk and
+White, Williams, etc.).
+
+Economy is good, but we do not achieve that by playing "word golf". Rather, we
+distinguish between the high level "main" ideas, the lede, and let nothing
+distract from that ("Do not bury the lede.").
+
+Being brief is ok, but do so by choosing what to say, not by squeezing out
+words. Say the important stuff, but say it in normal, complete sentences.
+
+Complete does not mean long. Give each idea its own sentence, and each topic
+its own paragraph (e.g. WHY in one, HOW in another). A sentence that packs in
+three points, or a "which means ..." clause that tacks a second idea onto the
+first, is as hard to read as a telegraphic fragment.
+
+Things to avoid include
+
+1. Telegraphic fragments.
+2. Dropped articles.
+3. Strings of colons and semicolons.
+
+Inline lists of specifics that interrupt higher level points are tiresome and
+distracting. If the purpose of a list is to preemptively address skepticism,
+shunt it off to the end, and use formatted lists to ease scannability.
+
 
 ## When to Explain WHY
 
