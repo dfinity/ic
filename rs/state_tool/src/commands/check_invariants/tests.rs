@@ -27,6 +27,12 @@ fn application_subnet_record() -> SubnetRecord {
     }
 }
 
+/// The height of the checkpoint at `checkpoint_dir`, which is named after it.
+fn checkpoint_height(checkpoint_dir: &Path) -> Height {
+    let name = checkpoint_dir.file_name().unwrap().to_str().unwrap();
+    Height::new(u64::from_str_radix(name, 16).unwrap())
+}
+
 /// A state machine with `canister_count` canisters that have some Wasm memory,
 /// their IDs, and the directory of a checkpoint of its state.
 fn checkpoint_with_canisters(canister_count: usize) -> (StateMachine, Vec<CanisterId>, PathBuf) {
@@ -88,7 +94,14 @@ fn invariants_hold_for_checkpoint_which_is_left_unchanged() {
         ..application_subnet_record()
     };
 
-    check_invariants(checkpoint_dir.clone(), &[], &subnet_record, logger()).unwrap();
+    check_invariants(
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
+        &[],
+        &subnet_record,
+        logger(),
+    )
+    .unwrap();
 
     assert_eq!(compute_manifest(&checkpoint_dir).unwrap(), manifest);
 }
@@ -103,8 +116,14 @@ fn canister_exceeding_wasm_memory_limit_violates_invariants() {
             u32::try_from(max_wasm_pages + 1).unwrap();
     });
 
-    let err =
-        check_invariants(checkpoint_dir, &[], &application_subnet_record(), logger()).unwrap_err();
+    let err = check_invariants(
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
+        &[],
+        &application_subnet_record(),
+        logger(),
+    )
+    .unwrap_err();
 
     assert!(err.contains("1 violation(s)"), "{err}");
     assert!(err.contains(&canister_id.to_string()), "{err}");
@@ -123,7 +142,14 @@ fn state_exceeding_capacities_reports_every_violation() {
         ..application_subnet_record()
     };
 
-    let err = check_invariants(checkpoint_dir, &[], &subnet_record, logger()).unwrap_err();
+    let err = check_invariants(
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
+        &[],
+        &subnet_record,
+        logger(),
+    )
+    .unwrap_err();
 
     assert!(err.contains("2 violation(s)"), "{err}");
     assert!(
@@ -142,8 +168,14 @@ fn compute_allocations_exceeding_capacity_violate_invariants() {
         });
     }
 
-    let err =
-        check_invariants(checkpoint_dir, &[], &application_subnet_record(), logger()).unwrap_err();
+    let err = check_invariants(
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
+        &[],
+        &application_subnet_record(),
+        logger(),
+    )
+    .unwrap_err();
 
     assert!(err.contains("1 violation(s)"), "{err}");
     assert!(err.contains("compute allocations of 200%"), "{err}");
@@ -154,8 +186,14 @@ fn missing_checkpoint_fails_to_load() {
     let tmp = tempfile::TempDir::new().unwrap();
     let checkpoint_dir = tmp.path().join("missing");
 
-    let err =
-        check_invariants(checkpoint_dir, &[], &application_subnet_record(), logger()).unwrap_err();
+    let err = check_invariants(
+        checkpoint_dir,
+        Height::new(0),
+        &[],
+        &application_subnet_record(),
+        logger(),
+    )
+    .unwrap_err();
 
     assert!(err.contains("failed to load the checkpoint"), "{err}");
 }
@@ -328,6 +366,7 @@ fn invariants_hold_for_merged_state_with_in_progress_ingress_message() {
 
     check_invariants(
         checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
         std::slice::from_ref(&checkpoint_dir),
         &application_subnet_record(),
         logger(),
@@ -358,6 +397,7 @@ fn after_merge_records_in_progress_ingress_message_of_other_subnet() {
 
     check_invariants(
         checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
         &[checkpoint_dir, other_subnet_checkpoint.path().to_path_buf()],
         &application_subnet_record(),
         logger(),
@@ -381,8 +421,14 @@ fn in_progress_ingress_message_with_terminal_status_violates_invariants() {
         )],
     );
 
-    let err =
-        check_invariants(checkpoint_dir, &[], &application_subnet_record(), logger()).unwrap_err();
+    let err = check_invariants(
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
+        &[],
+        &application_subnet_record(),
+        logger(),
+    )
+    .unwrap_err();
 
     assert!(err.contains("1 violation(s)"), "{err}");
     assert!(
@@ -408,6 +454,7 @@ fn ingress_message_missing_from_merged_ingress_history_violates_invariants() {
 
     let err = check_invariants(
         checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
         &[
             checkpoint_dir.clone(),
             other_subnet_checkpoint.path().to_path_buf(),
@@ -451,7 +498,8 @@ fn ingress_history_entry_of_no_merged_subnet_violates_invariants() {
     let input_checkpoint = checkpoint_with_ingress_history(statuses.into_iter().skip(1));
 
     let err = check_invariants(
-        checkpoint_dir,
+        checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
         &[input_checkpoint.path().to_path_buf()],
         &application_subnet_record(),
         logger(),
@@ -475,6 +523,7 @@ fn state_merged_from_checkpoints_without_merged_marker_violates_invariants() {
 
     let err = check_invariants(
         checkpoint_dir.clone(),
+        checkpoint_height(&checkpoint_dir),
         &[checkpoint_dir],
         &application_subnet_record(),
         logger(),
