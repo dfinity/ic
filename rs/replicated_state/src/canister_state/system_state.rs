@@ -2654,8 +2654,8 @@ pub mod testing {
         /// Testing only: sets the value of 'cycles_balance'.
         fn set_balance(&mut self, balance: Cycles);
 
-        /// Testing only: repartitions the local and remote input schedules after a
-        /// subnet split.
+        /// Testing only: repartitions the local and remote input schedules after
+        /// the set of local senders changes (e.g. after a subnet split or merge).
         fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>);
     }
 

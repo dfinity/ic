@@ -1665,11 +1665,13 @@ impl CanisterQueues {
             || self.input_schedule.peek(RemoteSubnet).is_some()
     }
 
-    /// Repartitions the sender schedules based on the resulting subnet's local senders.
+    /// Repartitions the local and remote sender schedules, treating exactly the
+    /// senders in `local_senders` as local.
     ///
-    /// A busy input queue can remain scheduled indefinitely. An empty queue can also
-    /// remain scheduled after its messages expire or are shed. Repartition both
-    /// kinds of queues when senders move between subnets.
+    /// For use whenever the set of local senders changes, i.e. after a subnet split
+    /// or a subnet merge. This must be done eagerly: a busy input queue can remain
+    /// scheduled indefinitely; and an empty queue can also remain scheduled after
+    /// its messages expire or are shed.
     pub(crate) fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>) {
         let input_queue_type_fn = |sender: &CanisterId| {
             if local_senders.contains(sender) {
