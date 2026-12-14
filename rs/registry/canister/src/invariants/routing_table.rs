@@ -675,36 +675,50 @@ mod tests {
     }
 
     #[test]
-    fn test_routing_table_shard_with_range_beyond_next_shard_key_fails_invariants_check() {
-        // Step 1: Prepare the world. The shard with key 0x000 holds the range 0x200..=0x2ff,
-        // which does not lie within that shard's bounds (it is at or above the next shard key
-        // 0x100). `get_subnet_for_canister` would look up these canister IDs in the shard with key
-        // 0x100 and not find them. (The shards' ranges are also out of order: the shard with the
-        // larger key holds the lower range.)
+    fn test_routing_table_beyond_canister_id_allocation_in_earlier_shard_fails_invariants_check() {
+        // Step 1: Prepare the world. The last shard (key 0x300) is empty, so the highest range,
+        // 0x100..=0x2ff, is in an earlier shard (key 0x100). This layout satisfies the routing
+        // table invariants.
         let mut snapshot = RegistrySnapshot::new();
         let shards = [
-            (0x000, 0x200, 0x2ff, subnet_test_id(1)),
-            (0x100, 0x100, 0x1ff, subnet_test_id(2)),
+            (0x000, Some((0x000, 0x0ff, subnet_test_id(2)))),
+            (0x100, Some((0x100, 0x2ff, subnet_test_id(1)))),
+            (0x300, None),
         ];
-        for (shard_key, start, end, subnet_id) in shards {
-            let range = CanisterIdRange {
-                start: CanisterId::from(start),
-                end: CanisterId::from(end),
+        for (shard_key, entry) in shards {
+            let shard = match entry {
+                Some((start, end, subnet_id)) => {
+                    let range = CanisterIdRange {
+                        start: CanisterId::from(start),
+                        end: CanisterId::from(end),
+                    };
+                    PbRoutingTable::from(
+                        RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap(),
+                    )
+                }
+                None => PbRoutingTable { entries: vec![] },
             };
-            let shard = RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap();
             snapshot.insert(
                 make_canister_ranges_key(CanisterId::from(shard_key)).into_bytes(),
-                PbRoutingTable::from(shard).encode_to_vec(),
+                shard.encode_to_vec(),
             );
         }
+        // The bomb lies here: the table maxes out at 0x2ff,
+        // so this needs to be at least 0x300.
+        insert_canister_id_allocation_to_snapshot(0x200, &mut snapshot);
 
         // Step 2: Run the code under test.
-        let result = check_routing_table_invariants(&snapshot);
+        let result = check_canister_id_allocation_invariants(
+            &snapshot,
+            &get_routing_table(&snapshot),
+            /* previous_next_unallocated_canister_index = */ None,
+        );
 
-        // Step 3: Verify result. The range 0x200..=0x2ff reaches the next shard key.
+        // Step 3: Verify result. The range 0x100..=0x2ff of subnet 1 must be detected.
         let error = result.unwrap_err();
+        assert!(error.msg.contains("at or above"), "{}", error.msg);
         assert!(
-            error.msg.contains("overlaps the next shard key"),
+            error.msg.contains(&subnet_test_id(1).to_string()),
             "{}",
             error.msg
         );
