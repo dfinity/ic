@@ -524,7 +524,9 @@ impl CheckpointLoader {
                 &self.metrics,
             )?;
 
-            // Fill the log store's caches in parallel: `ReplicatedState::new_from_checkpoint`
+            // The log store's caches are seeded from the metadata in the canister's checkpoint
+            // bits, in which case this reads nothing. A checkpoint written without that metadata
+            // has them filled here, in parallel: `ReplicatedState::new_from_checkpoint`
             // sequentially reads every cold canister's header (for its memory usage), and the
             // retention metric requires every store's first timestamp.
             canister_state.system_state.log_memory_store.fill_caches();
@@ -890,6 +892,7 @@ pub fn load_canister_state(
         canister_state_bits.status_visibility,
         log_memory_store_data,
         canister_state_bits.log_memory_store_persistent_next_idx,
+        canister_state_bits.log_memory_store_metadata,
         canister_state_bits.wasm_memory_limit,
         canister_state_bits.next_snapshot_id,
         canister_state_bits.environment_variables,

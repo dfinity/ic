@@ -931,20 +931,138 @@ fn test_resize_down_preserves_records_and_next_idx() {
 fn test_from_checkpoint() {
     let some_page_map = Some(PageMap::new_for_testing());
 
-    let s = LogMemoryStore::from_checkpoint(some_page_map, TEST_NEXT_IDX);
+    let s = LogMemoryStore::from_checkpoint(some_page_map, TEST_NEXT_IDX, None);
     assert!(s.maybe_page_map().is_some());
     assert_eq!(s.next_idx(), TEST_NEXT_IDX);
 }
 
-/// Returns a store loaded from the page map of a store holding one record,
-/// logged at `timestamp`.
-fn loaded_store_with_one_record(timestamp: u64) -> LogMemoryStore {
+/// Returns a store holding one record, logged at `timestamp`.
+fn store_with_one_record(timestamp: u64) -> LogMemoryStore {
     let mut s = LogMemoryStore::new();
     s.resize_for_testing(TEST_LOG_MEMORY_LIMIT);
     let mut delta = CanisterLog::default_delta();
     delta.add_record(timestamp, b"a".to_vec());
     s.append_delta_log(&mut delta);
-    LogMemoryStore::from_checkpoint(s.maybe_page_map().cloned(), s.next_idx())
+    s
+}
+
+/// Returns a store loaded, without metadata, from the page map of a store
+/// holding one record, logged at `timestamp`.
+fn loaded_store_with_one_record(timestamp: u64) -> LogMemoryStore {
+    let s = store_with_one_record(timestamp);
+    LogMemoryStore::from_checkpoint(s.maybe_page_map().cloned(), s.next_idx(), None)
+}
+
+/// Returns `store` reloaded from its page map with the given metadata, as when
+/// loading a checkpoint.
+fn reload_with_metadata(
+    store: &LogMemoryStore,
+    metadata: Option<LogMemoryStoreMetadata>,
+) -> LogMemoryStore {
+    LogMemoryStore::from_checkpoint(store.maybe_page_map().cloned(), store.next_idx(), metadata)
+}
+
+/// Returns `store`'s checkpoint metadata after a round trip through its
+/// encoding.
+fn encoded_and_decoded_metadata(store: &LogMemoryStore) -> Option<LogMemoryStoreMetadata> {
+    store.checkpoint_metadata().map(|metadata| {
+        LogMemoryStoreMetadata::decode(&metadata.encoded_header(), metadata.first_timestamp())
+            .unwrap()
+    })
+}
+
+#[test]
+fn test_checkpoint_metadata_of_unallocated_store_is_none() {
+    assert_eq!(LogMemoryStore::new().checkpoint_metadata(), None);
+}
+
+#[test]
+fn test_checkpoint_metadata_of_empty_store() {
+    let mut s = LogMemoryStore::new();
+    s.resize_for_testing(TEST_LOG_MEMORY_LIMIT);
+
+    let metadata = encoded_and_decoded_metadata(&s);
+    assert_eq!(metadata, s.checkpoint_metadata());
+    assert_eq!(metadata.unwrap().first_timestamp(), None);
+
+    let loaded = reload_with_metadata(&s, metadata);
+    assert_eq!(loaded.header_cache.get(), s.header_cache.get());
+    assert_eq!(loaded.first_timestamp_cache.get(), Some(&None));
+    assert!(loaded.is_empty());
+    assert_eq!(loaded.memory_usage(), s.memory_usage());
+}
+
+#[test]
+fn test_loading_with_checkpoint_metadata_seeds_the_caches() {
+    let s = store_with_one_record(1_000_000_000);
+
+    let metadata = encoded_and_decoded_metadata(&s);
+    assert_eq!(metadata, s.checkpoint_metadata());
+    assert_eq!(metadata.unwrap().first_timestamp(), Some(1_000_000_000));
+
+    let loaded = reload_with_metadata(&s, metadata);
+    assert_eq!(loaded.header_cache.get(), s.header_cache.get());
+    assert_eq!(
+        loaded.first_timestamp_cache.get(),
+        Some(&Some(1_000_000_000))
+    );
+    assert_eq!(loaded.memory_usage(), s.memory_usage());
+    assert_eq!(loaded.byte_capacity(), s.byte_capacity());
+    assert_eq!(loaded.bytes_used(), s.bytes_used());
+    assert_eq!(loaded.next_idx(), s.next_idx());
+    assert_eq!(loaded.retention(), s.retention());
+    assert_eq!(loaded.records(None), s.records(None));
+}
+
+#[test]
+fn test_checkpoint_metadata_fills_empty_caches() {
+    let loaded = loaded_store_with_one_record(1_000_000_000);
+    assert_eq!(loaded.header_cache.get(), None);
+    assert_eq!(loaded.first_timestamp_cache.get(), None);
+
+    // The same metadata as for the store before it was loaded.
+    assert_eq!(
+        loaded.checkpoint_metadata(),
+        store_with_one_record(1_000_000_000).checkpoint_metadata()
+    );
+}
+
+#[test]
+fn test_checkpoint_metadata_is_ignored_without_page_map() {
+    let metadata = store_with_one_record(1_000_000_000).checkpoint_metadata();
+    let loaded = LogMemoryStore::from_checkpoint(None, TEST_NEXT_IDX, metadata);
+    assert!(!loaded.is_allocated());
+    assert_eq!(loaded.memory_usage(), 0);
+    assert_eq!(loaded.first_timestamp(), None);
+    assert_eq!(loaded.next_idx(), TEST_NEXT_IDX);
+}
+
+#[test]
+fn test_decoding_checkpoint_metadata_rejects_invalid_input() {
+    let empty = {
+        let mut s = LogMemoryStore::new();
+        s.resize_for_testing(TEST_LOG_MEMORY_LIMIT);
+        s.checkpoint_metadata().unwrap()
+    };
+    let non_empty = store_with_one_record(1_000_000_000)
+        .checkpoint_metadata()
+        .unwrap();
+
+    // Wrong length.
+    let mut too_long = non_empty.encoded_header();
+    too_long.push(0);
+    assert!(LogMemoryStoreMetadata::decode(&too_long, Some(1)).is_err());
+    let too_short = &non_empty.encoded_header()[1..];
+    assert!(LogMemoryStoreMetadata::decode(too_short, Some(1)).is_err());
+
+    // Invalid magic.
+    let mut bad_magic = non_empty.encoded_header();
+    bad_magic[0] ^= 0xff;
+    assert!(LogMemoryStoreMetadata::decode(&bad_magic, Some(1)).is_err());
+
+    // A first timestamp exactly when the buffer is non-empty.
+    assert!(LogMemoryStoreMetadata::decode(&non_empty.encoded_header(), None).is_err());
+    assert!(LogMemoryStoreMetadata::decode(&empty.encoded_header(), Some(1)).is_err());
 }
 
 #[test]

@@ -7,9 +7,12 @@ use more_asserts::{debug_assert_gt, debug_assert_lt};
 /// Magic prefix that marks a properly initialized canister log buffer.
 pub(super) const MAGIC: &[u8; 3] = b"CLB";
 
+/// Size in bytes of the encoded header (see `Header::to_bytes`).
+pub(super) const HEADER_ENCODED_SIZE: usize = 3 + 1 + 2 + 2 + 7 * 8;
+
 /// Header structure for the log memory store (version 1).
 /// This is the in-memory representation of the header.
-#[derive(Copy, Clone, PartialEq, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) struct Header {
     // Validation and compatibility.
     pub magic: [u8; 3],
@@ -49,6 +52,60 @@ impl Header {
             next_idx: 0,
             max_timestamp: 0,
         }
+    }
+
+    /// Encodes the header as it is stored at the start of the ring buffer:
+    /// the fields in declaration order, integers in little-endian.
+    pub fn to_bytes(self) -> [u8; HEADER_ENCODED_SIZE] {
+        let mut bytes = [0; HEADER_ENCODED_SIZE];
+        let mut offset = 0;
+        let mut put = |field: &[u8]| {
+            bytes[offset..offset + field.len()].copy_from_slice(field);
+            offset += field.len();
+        };
+        put(&self.magic);
+        put(&[self.version]);
+        put(&self.index_table_pages.to_le_bytes());
+        put(&self.index_entries_count.to_le_bytes());
+        put(&self.data_offset.get().to_le_bytes());
+        put(&self.data_capacity.get().to_le_bytes());
+        put(&self.data_size.get().to_le_bytes());
+        put(&self.data_head.get().to_le_bytes());
+        put(&self.data_tail.get().to_le_bytes());
+        put(&self.next_idx.to_le_bytes());
+        put(&self.max_timestamp.to_le_bytes());
+        debug_assert_eq!(offset, HEADER_ENCODED_SIZE);
+        bytes
+    }
+
+    /// Decodes a header encoded by `to_bytes`. Does not validate it.
+    pub fn from_bytes(bytes: &[u8; HEADER_ENCODED_SIZE]) -> Self {
+        fn take<const N: usize>(rest: &mut &[u8]) -> [u8; N] {
+            let (field, tail) = rest
+                .split_first_chunk::<N>()
+                .expect("HEADER_ENCODED_SIZE covers all header fields");
+            *rest = tail;
+            *field
+        }
+        fn take_u64(rest: &mut &[u8]) -> u64 {
+            u64::from_le_bytes(take(rest))
+        }
+        let mut rest: &[u8] = bytes;
+        let header = Self {
+            magic: take(&mut rest),
+            version: u8::from_le_bytes(take(&mut rest)),
+            index_table_pages: u16::from_le_bytes(take(&mut rest)),
+            index_entries_count: u16::from_le_bytes(take(&mut rest)),
+            data_offset: MemoryAddress::new(take_u64(&mut rest)),
+            data_capacity: MemorySize::new(take_u64(&mut rest)),
+            data_size: MemorySize::new(take_u64(&mut rest)),
+            data_head: MemoryPosition::new(take_u64(&mut rest)),
+            data_tail: MemoryPosition::new(take_u64(&mut rest)),
+            next_idx: take_u64(&mut rest),
+            max_timestamp: take_u64(&mut rest),
+        };
+        debug_assert!(rest.is_empty());
+        header
     }
 
     /// Clears log records and index table, but keeps the data capacity.
@@ -176,6 +233,32 @@ mod tests {
         assert!(h.is_alive(MemoryPosition::new(10)));
         assert!(h.is_alive(MemoryPosition::new(49)));
         assert!(!h.is_alive(MemoryPosition::new(50)));
+    }
+
+    #[test]
+    fn encoding_has_the_documented_layout() {
+        let header = Header {
+            magic: *MAGIC,
+            version: 1,
+            index_table_pages: 0x0302,
+            index_entries_count: 0x0504,
+            data_offset: MemoryAddress::new(6),
+            data_capacity: MemorySize::new(7),
+            data_size: MemorySize::new(8),
+            data_head: MemoryPosition::new(9),
+            data_tail: MemoryPosition::new(10),
+            next_idx: 11,
+            max_timestamp: 0x0c0d_0e0f_1011_1213,
+        };
+        let mut expected = b"CLB".to_vec();
+        expected.extend([1, 0x02, 0x03, 0x04, 0x05]);
+        for value in [6_u64, 7, 8, 9, 10, 11, 0x0c0d_0e0f_1011_1213] {
+            expected.extend(value.to_le_bytes());
+        }
+
+        let bytes = header.to_bytes();
+        assert_eq!(bytes.to_vec(), expected);
+        assert_eq!(Header::from_bytes(&bytes), header);
     }
 
     #[test]

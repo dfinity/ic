@@ -6,7 +6,7 @@ mod ring_buffer;
 mod struct_io;
 
 use crate::canister_state::system_state::log_memory_store::{
-    header::Header,
+    header::{HEADER_ENCODED_SIZE, Header, MAGIC},
     log_record::LogRecord,
     memory::MemorySize,
     ring_buffer::{
@@ -33,6 +33,61 @@ fn data_capacity_for_limit(limit: usize) -> usize {
         "non-zero log memory limit {limit} is below the minimum {DATA_CAPACITY_MIN}"
     );
     limit.max(DATA_CAPACITY_MIN)
+}
+
+/// The ring buffer's header and the timestamp of its oldest record, persisted
+/// with the rest of the canister's metadata at every checkpoint.
+///
+/// They are all that the memory usage, the retention metric and the other
+/// header-based accessors of `LogMemoryStore` need. Seeding the store's caches
+/// with them when loading a checkpoint lets the ring buffer's file stay closed
+/// until records are read or written.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct LogMemoryStoreMetadata {
+    header: Header,
+    first_timestamp: Option<u64>,
+}
+
+impl LogMemoryStoreMetadata {
+    /// Returns the header, encoded as it is stored at the start of the ring buffer.
+    pub fn encoded_header(&self) -> Vec<u8> {
+        self.header.to_bytes().to_vec()
+    }
+
+    /// Returns the timestamp of the oldest record, or `None` if the ring buffer
+    /// is empty.
+    pub fn first_timestamp(&self) -> Option<u64> {
+        self.first_timestamp
+    }
+
+    /// Decodes the metadata from the values of `encoded_header` and
+    /// `first_timestamp`.
+    pub fn decode(encoded_header: &[u8], first_timestamp: Option<u64>) -> Result<Self, String> {
+        let bytes: &[u8; HEADER_ENCODED_SIZE] = encoded_header.try_into().map_err(|_| {
+            format!(
+                "log memory store header has {} bytes, expected {HEADER_ENCODED_SIZE}",
+                encoded_header.len()
+            )
+        })?;
+        let header = Header::from_bytes(bytes);
+        if header.magic != *MAGIC {
+            return Err(format!(
+                "log memory store header has invalid magic {:?}",
+                header.magic
+            ));
+        }
+        let is_empty = header.data_size.get() == 0;
+        if first_timestamp.is_some() == is_empty {
+            return Err(format!(
+                "log memory store first timestamp {first_timestamp:?} is inconsistent with data size {}",
+                header.data_size.get()
+            ));
+        }
+        Ok(Self {
+            header,
+            first_timestamp,
+        })
+    }
 }
 
 /// Canister log storage backed by a PageMap-based ring buffer.
@@ -74,7 +129,8 @@ pub struct LogMemoryStore {
     persistent_next_idx: u64,
 
     /// Caches the ring buffer header to avoid expensive reads from the `PageMap`.
-    /// Empty after loading from a checkpoint, until the first read or
+    /// Seeded from `LogMemoryStoreMetadata` when loading from a checkpoint. Empty
+    /// after loading a checkpoint without it, until the first read or
     /// `fill_caches`.
     #[validate_eq(Ignore)]
     header_cache: OnceLock<Option<Header>>,
@@ -84,11 +140,11 @@ pub struct LogMemoryStore {
     /// an O(1) field read instead of a cold page-map read at `data_head`.
     ///
     /// Every mutation sets it, in a cell of its own. A store loaded from a
-    /// checkpoint starts with an empty cell, filled by the first call to
-    /// `first_timestamp` or `fill_caches`, so that loading reads nothing from the
-    /// ring buffer (validating a checkpoint loads every canister only to compare
-    /// and drop it). Clones share the cell until mutated, so a value filled in one
-    /// (e.g. when observing the metrics of a committed state) is there for all.
+    /// checkpoint gets it from `LogMemoryStoreMetadata`; if the checkpoint has
+    /// none, the cell starts empty and is filled by the first call to
+    /// `first_timestamp` or `fill_caches`. Clones share the cell until mutated,
+    /// so a value filled in one (e.g. when observing the metrics of a committed
+    /// state) is there for all.
     #[validate_eq(Ignore)]
     first_timestamp_cache: Arc<OnceLock<Option<u64>>>,
 }
@@ -107,20 +163,29 @@ impl LogMemoryStore {
     /// explicitly resized to a non-zero capacity.
     pub fn new() -> Self {
         const DEFAULT_NEXT_IDX: u64 = 0;
-        Self::new_inner(None, DEFAULT_NEXT_IDX)
+        Self::from_checkpoint(None, DEFAULT_NEXT_IDX, None)
     }
 
     /// Creates a new store from a checkpoint.
-    pub fn from_checkpoint(maybe_page_map: Option<PageMap>, persistent_next_idx: u64) -> Self {
-        Self::new_inner(maybe_page_map, persistent_next_idx)
-    }
-
-    fn new_inner(maybe_page_map: Option<PageMap>, persistent_next_idx: u64) -> Self {
+    ///
+    /// `metadata` is what `checkpoint_metadata` returned for the checkpointed
+    /// store. It seeds the caches, so that nothing is read from the page map
+    /// until records are read or written. Without it (or without a page map),
+    /// the caches start empty.
+    pub fn from_checkpoint(
+        maybe_page_map: Option<PageMap>,
+        persistent_next_idx: u64,
+        metadata: Option<LogMemoryStoreMetadata>,
+    ) -> Self {
+        // Without a page map, empty caches resolve to `None` without any reads.
+        let metadata = metadata.filter(|_| maybe_page_map.is_some());
         let store = Self {
             maybe_page_map,
             persistent_next_idx,
-            header_cache: OnceLock::new(),
-            first_timestamp_cache: Arc::default(),
+            header_cache: metadata.map_or_else(OnceLock::new, |m| OnceLock::from(Some(m.header))),
+            first_timestamp_cache: Arc::new(
+                metadata.map_or_else(OnceLock::new, |m| OnceLock::from(m.first_timestamp)),
+            ),
         };
         debug_assert!(store.stats_ok());
         store
@@ -215,12 +280,27 @@ impl LogMemoryStore {
 
     /// Reads the ring buffer's header and the oldest record's timestamp into
     /// their caches, unless already there, so that later reads (e.g. of
-    /// `memory_usage`) find them. Loading from a checkpoint reads neither, and
-    /// a caller about to need them can fill them ahead of time, e.g. in
-    /// parallel.
+    /// `memory_usage`) find them. Reads nothing if `from_checkpoint` seeded
+    /// them. Loading a checkpoint without `LogMemoryStoreMetadata` reads
+    /// neither, and a caller about to need them can fill them ahead of time,
+    /// e.g. in parallel.
     pub fn fill_caches(&self) {
         self.get_header();
         self.first_timestamp();
+    }
+
+    /// Returns the metadata to persist at a checkpoint, for `from_checkpoint`
+    /// to seed the caches with, or `None` if there is no ring buffer.
+    ///
+    /// Reads the ring buffer to fill any empty cache: the result must not
+    /// depend on which caches happen to be filled, since it is part of the
+    /// checkpoint that all replicas must agree on.
+    pub fn checkpoint_metadata(&self) -> Option<LogMemoryStoreMetadata> {
+        let header = self.get_header()?;
+        Some(LogMemoryStoreMetadata {
+            header,
+            first_timestamp: self.first_timestamp(),
+        })
     }
 
     /// Returns the ring buffer header.

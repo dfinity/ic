@@ -26,7 +26,7 @@ use ic_test_utilities_types::{
     messages::IngressBuilder,
 };
 use ic_types::{
-    CanisterId, Height, NumBytes,
+    CanisterId, CanisterLog, Height, NumBytes,
     malicious_flags::MaliciousFlags,
     messages::{StopCanisterCallId, StopCanisterContext},
     time::UNIX_EPOCH,
@@ -34,7 +34,7 @@ use ic_types::{
 use ic_types_cycles::Cycles;
 use ic_utils_thread::JoinOnDrop;
 use ic_wasm_types::CanisterModule;
-use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
+use std::{collections::BTreeSet, fs::OpenOptions, path::Path, time::Duration};
 
 const INITIAL_CYCLES: Cycles = Cycles::new(1 << 36);
 
@@ -312,6 +312,71 @@ fn can_recover_from_a_checkpoint() {
         );
         buf.read(&mut data[..], 0);
         assert_eq!(data, vec![1, 2, 3, 4]);
+    });
+}
+
+#[test]
+fn can_recover_canister_logs_without_reading_them() {
+    with_test_replica_logger(|log| {
+        let tmp = tmpdir("checkpoint");
+        let root = tmp.path().to_path_buf();
+        let (_tip_handler, tip_channel, layout, state_manager_metrics) = init(&root, &log);
+
+        const HEIGHT: Height = Height::new(42);
+        let canister_id: CanisterId = canister_test_id(10);
+
+        let mut canister_state = new_canister_state(
+            canister_id,
+            user_test_id(24).get(),
+            INITIAL_CYCLES,
+            NumSeconds::from(100_000),
+        );
+        let log_store = &mut canister_state.system_state.log_memory_store;
+        log_store.resize(
+            8 * 1024,
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+        );
+        let mut delta = CanisterLog::default_delta();
+        delta.add_record(1_000, b"first".to_vec());
+        delta.add_record(3_000, b"second".to_vec());
+        log_store.append_delta_log(&mut delta);
+        let expected = log_store.clone();
+
+        let own_subnet_type = SubnetType::Application;
+        let mut state = ReplicatedState::new(subnet_test_id(1), own_subnet_type);
+        state.put_canister_state(canister_state);
+        let _state = make_checkpoint_and_get_state(&mut state, HEIGHT, &tip_channel, &log);
+
+        let recovered_state = load_checkpoint(
+            &layout.checkpoint_verified(HEIGHT).unwrap(),
+            own_subnet_type,
+            &state_manager_metrics.checkpoint_metrics,
+            Some(&mut thread_pool()),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+        )
+        .unwrap();
+
+        let log_store = &recovered_state
+            .canister_state(&canister_id)
+            .unwrap()
+            .system_state
+            .log_memory_store;
+        // Everything but the records comes from the canister's checkpoint bits. In
+        // debug builds, loading reads the ring buffer to check them against it.
+        assert_eq!(log_store.memory_usage(), expected.memory_usage());
+        assert_eq!(log_store.byte_capacity(), expected.byte_capacity());
+        assert_eq!(log_store.bytes_used(), expected.bytes_used());
+        assert_eq!(log_store.next_idx(), expected.next_idx());
+        assert_eq!(log_store.retention(), Some(Duration::from_nanos(2_000)));
+        assert_eq!(
+            log_store.checkpoint_metadata(),
+            expected.checkpoint_metadata()
+        );
+        if !cfg!(debug_assertions) {
+            assert!(!log_store.maybe_page_map().unwrap().is_loaded());
+        }
+
+        assert_eq!(log_store.records(None), expected.records(None));
     });
 }
 
