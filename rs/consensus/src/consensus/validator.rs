@@ -2317,6 +2317,9 @@ pub mod test {
 
     struct ValidatorAndDependenciesBuilder {
         deps_builder: DependenciesBuilder,
+        /// The crypto of the [`Validator`] only, not of the [`Dependencies`].
+        /// Turning [`Dependencies`]'s crypto generic (to make it possible to mock it) is a painful
+        /// battle against Rust's type system that is not worth fighting.
         crypto: Option<Arc<dyn ConsensusCrypto>>,
     }
 
