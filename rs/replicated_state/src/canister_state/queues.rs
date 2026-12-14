@@ -1658,23 +1658,26 @@ impl CanisterQueues {
         }
     }
 
-    /// Re-partitions the local sender schedule and remote sender schedule based on
-    /// the set of all local canisters plus `own_canister_id` (since Rust's
-    /// ownership rules would prevent us from mutating `self` if it was still under
-    /// `local_canisters`).
+    /// Returns whether any sender is enqueued in either input schedule.
+    pub(crate) fn has_scheduled_senders(&self) -> bool {
+        use InputQueueType::{LocalSubnet, RemoteSubnet};
+        self.input_schedule.peek(LocalSubnet).is_some()
+            || self.input_schedule.peek(RemoteSubnet).is_some()
+    }
+
+    /// Repartitions the sender schedules based on the resulting subnet's local senders.
     ///
-    /// For use after a subnet split or other kind of canister migration. While an
-    /// input queue that finds itself in the wrong schedule would get removed from
-    /// said schedule as soon as it became empty (and would then get enqueued into
-    /// the correct schedule), there is no guarantee that a given queue will ever
-    /// become empty. Because of that, we explicitly re-partition schedules during
-    /// canister migrations.
-    pub(crate) fn split_input_schedules(
-        &mut self,
-        own_canister_id: &CanisterId,
-        local_canisters: &CanisterStates,
-    ) {
-        let input_queue_type_fn = input_queue_type_fn(own_canister_id, local_canisters);
+    /// A busy input queue can remain scheduled indefinitely. An empty queue can also
+    /// remain scheduled after its messages expire or are shed. Repartition both
+    /// kinds of queues when senders move between subnets.
+    pub(crate) fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>) {
+        let input_queue_type_fn = |sender: &CanisterId| {
+            if local_senders.contains(sender) {
+                InputQueueType::LocalSubnet
+            } else {
+                InputQueueType::RemoteSubnet
+            }
+        };
         self.input_schedule.split(&input_queue_type_fn);
 
         debug_assert_eq!(Ok(()), self.schedules_ok(&input_queue_type_fn));

@@ -58,7 +58,7 @@ use ic_types_cycles::{
 use maplit::btreemap;
 use proptest::prelude::*;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 use std::sync::Arc;
 use strum::IntoEnumIterator;
@@ -1354,8 +1354,8 @@ fn split() {
             .unwrap()
     );
 
-    // Set up input schedules. Add a couple of input messages to each canister.
-    for sender in CANISTERS {
+    // Each resulting subnet must classify its own principal as local.
+    for sender in [CANISTER_1, CANISTER_2, SUBNET_A.into(), SUBNET_B.into()] {
         for receiver in CANISTERS {
             assert!(
                 fixture
@@ -1371,8 +1371,8 @@ fn split() {
         }
     }
     for canister in CANISTERS {
-        assert_eq!(2, fixture.local_subnet_input_schedule(&canister).len());
-        assert_eq!(0, fixture.remote_subnet_input_schedule(&canister).len());
+        assert_eq!(3, fixture.local_subnet_input_schedule(&canister).len());
+        assert_eq!(1, fixture.remote_subnet_input_schedule(&canister).len());
     }
 
     // Add some refunds. Should be retained on subnet A' only.
@@ -1414,11 +1414,12 @@ fn split() {
     // Ingress history should only contain the message to `CANISTER_1`.
     expected.metadata.ingress_history = make_ingress_history(&[CANISTER_1]);
     // The input schedules of `CANISTER_1` should have been repartitioned.
-    let mut canister_state = expected.take_canister_state(&CANISTER_1).unwrap();
-    Arc::make_mut(&mut canister_state)
+    expected
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_1, expected.canister_states());
-    expected.put_canister_state(canister_state);
+        .split_input_schedules(&BTreeSet::from([CANISTER_1, SUBNET_A.into()]));
+
     // And the split marker should be reset.
     expected.metadata.split_from = None;
     // Everything else should be the same as in phase 1.
@@ -1463,11 +1464,12 @@ fn split() {
     // Ingress history should only contain the message to `CANISTER_2`.
     expected.metadata.ingress_history = make_ingress_history(&[CANISTER_2]);
     // The input schedules of `CANISTER_2` should have been repartitioned.
-    let mut canister_state = expected.take_canister_state(&CANISTER_2).unwrap();
-    Arc::make_mut(&mut canister_state)
+    expected
+        .canister_state_make_mut(&CANISTER_2)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_2, expected.canister_states());
-    expected.put_canister_state(canister_state);
+        .split_input_schedules(&BTreeSet::from([CANISTER_2, SUBNET_B.into()]));
+
     // And the split marker should be reset.
     expected.metadata.split_from = None;
     // The canister priority for `CANISTER_2` is replaced with the default, as it
@@ -1512,8 +1514,8 @@ fn online_split() {
         request_to(CANISTER_2).into(),
     ]);
 
-    // Set up input schedules. Add a couple of input messages to each canister.
-    for sender in CANISTERS {
+    // Each resulting subnet must classify its own principal as local.
+    for sender in [CANISTER_1, CANISTER_2, SUBNET_A.into(), SUBNET_B.into()] {
         for receiver in CANISTERS {
             assert!(
                 fixture
@@ -1529,8 +1531,8 @@ fn online_split() {
         }
     }
     for canister in CANISTERS {
-        assert_eq!(2, fixture.local_subnet_input_schedule(&canister).len());
-        assert_eq!(0, fixture.remote_subnet_input_schedule(&canister).len());
+        assert_eq!(3, fixture.local_subnet_input_schedule(&canister).len());
+        assert_eq!(1, fixture.remote_subnet_input_schedule(&canister).len());
     }
 
     // Subnet queues. Should be preserved on subnet A' only.
@@ -1611,12 +1613,11 @@ fn online_split() {
     // from tip.
     expected.remove_canister(&CANISTER_2);
     // The input schedules of `CANISTER_1` should have been repartitioned.
-    let mut canister_state_arc = expected.take_canister_state(&CANISTER_1).unwrap();
-    let canister_state = Arc::make_mut(&mut canister_state_arc);
-    canister_state
+    expected
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_1, expected.canister_states());
-    expected.put_canister_state(canister_state_arc);
+        .split_input_schedules(&BTreeSet::from([CANISTER_1, SUBNET_A.into()]));
 
     // And the split marker should be set.
     expected.metadata.subnet_split_from = Some(SUBNET_A);
@@ -1642,18 +1643,16 @@ fn online_split() {
     // from tip.
     expected.remove_canister(&CANISTER_1);
     // The input schedules of `CANISTER_2` should have been repartitioned.
-    let mut canister_state_arc = expected.take_canister_state(&CANISTER_2).unwrap();
-    let canister_state = Arc::make_mut(&mut canister_state_arc);
+    let canister_state = expected.canister_state_make_mut(&CANISTER_2).unwrap();
     canister_state
         .system_state
-        .split_input_schedules(&CANISTER_2, expected.canister_states());
+        .split_input_schedules(&BTreeSet::from([CANISTER_2, SUBNET_B.into()]));
     // The in-progress `install_code` task should have been dropped, with the cycles
     // prepaid for it refunded in full.
     canister_state.system_state.task_queue = Default::default();
     canister_state
         .system_state
         .refund_cycles(prepaid_install_code_cycles, prepaid_install_code_cycles);
-    expected.put_canister_state(canister_state_arc);
 
     // Streams, subnet queues and refunds should be empty.
     expected.take_streams();
@@ -1675,6 +1674,106 @@ fn online_split() {
             .system_state
             .balance(),
         canister_2_balance_before_prepayment
+    );
+}
+
+#[test]
+fn after_merge_repartitions_canister_and_subnet_input_schedules() {
+    let subnet = CanisterId::from(SUBNET_ID);
+    let remote = canister_test_id(3);
+    let mut fixture = ReplicatedStateFixture::with_canisters(&[CANISTER_ID, OTHER_CANISTER_ID]);
+    let imported = fixture
+        .state
+        .take_canister_state(&OTHER_CANISTER_ID)
+        .unwrap();
+
+    // A management canister response is already waiting in the caller's local queue.
+    let callback = fixture
+        .push_output_request(
+            OutputRequestBuilder::default()
+                .sender(CANISTER_ID)
+                .receiver(subnet)
+                .build(),
+            UNIX_EPOCH,
+        )
+        .unwrap();
+    fixture.pop_output().unwrap();
+    let response = Response {
+        originator_reply_callback: callback,
+        ..response_from(subnet)
+    };
+    assert_eq!(Ok(true), fixture.push_input(response.into()));
+
+    // Both callers are remote when their management requests arrive.
+    for sender in [OTHER_CANISTER_ID, remote] {
+        let request = Request {
+            sender,
+            ..request_to(subnet)
+        };
+        assert_eq!(Ok(true), fixture.push_input(request.into()));
+    }
+
+    fixture.state.put_canister_state(imported);
+    fixture.state.metadata.subnet_merged = true;
+    fixture
+        .state
+        .after_merge(UNIX_EPOCH, NumBytes::from(u64::MAX), |_, _| {});
+
+    assert_eq!(fixture.local_subnet_input_schedule(&CANISTER_ID), &[subnet]);
+    assert!(
+        fixture
+            .remote_subnet_input_schedule(&CANISTER_ID)
+            .is_empty()
+    );
+    let queues = fixture.state.subnet_queues();
+    assert_eq!(queues.local_sender_schedule(), &[OTHER_CANISTER_ID]);
+    assert_eq!(queues.remote_sender_schedule(), &[remote]);
+}
+
+#[test]
+fn after_merge_repartitions_sender_of_expired_input() {
+    let mut fixture = ReplicatedStateFixture::with_canisters(&[CANISTER_ID, OTHER_CANISTER_ID]);
+    let imported = fixture
+        .state
+        .take_canister_state(&OTHER_CANISTER_ID)
+        .unwrap();
+    assert_eq!(
+        Ok(true),
+        fixture.push_input(best_effort_request_from(OTHER_CANISTER_ID).into())
+    );
+    fixture.state.metadata.batch_time = Time::from_nanos_since_unix_epoch(u64::MAX);
+    assert_eq!(1, fixture.time_out_messages());
+    assert!(
+        !fixture
+            .state
+            .canister_state(&CANISTER_ID)
+            .unwrap()
+            .has_input()
+    );
+    assert_eq!(
+        fixture.remote_subnet_input_schedule(&CANISTER_ID),
+        &[OTHER_CANISTER_ID]
+    );
+
+    fixture.state.put_canister_state(imported);
+    fixture.state.metadata.subnet_merged = true;
+    fixture
+        .state
+        .after_merge(fixture.state.time(), NumBytes::from(u64::MAX), |_, _| {});
+
+    // Refilling an empty queue reuses its existing sender schedule entry.
+    assert_eq!(
+        Ok(true),
+        fixture.push_input(request_from(OTHER_CANISTER_ID).into())
+    );
+    assert_eq!(
+        fixture.local_subnet_input_schedule(&CANISTER_ID),
+        &[OTHER_CANISTER_ID]
+    );
+    assert!(
+        fixture
+            .remote_subnet_input_schedule(&CANISTER_ID)
+            .is_empty()
     );
 }
 

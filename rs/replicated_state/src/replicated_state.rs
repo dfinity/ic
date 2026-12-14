@@ -1576,7 +1576,7 @@ impl ReplicatedState {
     ///
     /// This second phase, during subnet startup:
     ///
-    /// * Updates canisters' input schedules, based on `self.canister_states`.
+    /// * Repartitions the canister and subnet input schedules for the resulting subnet.
     /// * Prunes the ingress history, retaining only messages addressed to this
     ///   subnet and messages in terminal states (which will time out).
     pub fn after_split(&mut self) {
@@ -1598,9 +1598,7 @@ impl ReplicatedState {
             .expect("Not a state resulting from a subnet split");
         assert_eq!(None, metadata.subnet_split_from);
 
-        // Adjust `CanisterQueues::(local|remote)_subnet_input_schedule` based on which
-        // canisters are present in `canister_states`.
-        repartition_input_schedules(canister_states);
+        repartition_input_schedules(metadata.own_subnet_id, canister_states, subnet_queues);
 
         // Drop in-progress management calls being executed by canisters on subnet B
         // (`own_subnet_id != split_from`). The corresponding calls will be rejected on
@@ -1626,7 +1624,7 @@ impl ReplicatedState {
     /// subnet merge:
     ///
     ///  * Resets the "subnet was merged" marker.
-    ///  * Updates canisters' input schedules, based on `self.canister_states`.
+    ///  * Repartitions the canister and subnet input schedules for the resulting subnet.
     ///  * Records all in-progress ingress messages as `Processing` in the ingress
     ///    history: those with a not yet responded call context, and those whose
     ///    execution is paused or aborted.
@@ -1665,7 +1663,7 @@ impl ReplicatedState {
         let Self {
             canister_states,
             metadata,
-            subnet_queues: _,
+            subnet_queues,
             consensus_queue: _,
             refunds: _,
             epoch_query_stats: _,
@@ -1677,9 +1675,7 @@ impl ReplicatedState {
         );
         metadata.subnet_merged = false;
 
-        // Adjust `CanisterQueues::(local|remote)_subnet_input_schedule` based on which
-        // canisters are present in `canister_states`.
-        repartition_input_schedules(canister_states);
+        repartition_input_schedules(metadata.own_subnet_id, canister_states, subnet_queues);
 
         // Record all in-progress ingress messages as `Processing` in the ingress
         // history: those with a not yet responded call context, and those whose
@@ -1799,7 +1795,7 @@ impl ReplicatedState {
     ///  * Retaining only the snapshots of *hosted canisters*.
     ///  * Pruning the ingress history, retaining only messages addressed to this
     ///    subnet and messages in terminal states (which will eventually time out).
-    ///  * Updating canisters' input schedules, based on `self.canister_states`.
+    ///  * Repartitioning the canister and subnet input schedules for the resulting subnet.
     ///  * Retaining all streams, subnet messages (ingress and canister) and refunds
     ///    on *subnet A'* only.
     ///
@@ -1869,10 +1865,6 @@ impl ReplicatedState {
                 .delete_canister(&canister_state);
         }
 
-        // Adjust `CanisterQueues::(local|remote)_subnet_input_schedule` based on which
-        // canisters are present in `canister_states`.
-        repartition_input_schedules(&mut canister_states);
-
         // On *subnet B*:
         if subnet_id != metadata.own_subnet_id {
             // Start with empty subnet queues.
@@ -1901,6 +1893,8 @@ impl ReplicatedState {
                 Arc::make_mut(canister_state).drop_in_progress_management_calls_after_split();
             });
         }
+
+        repartition_input_schedules(subnet_id, &mut canister_states, &mut subnet_queues);
 
         // Split the metadata state.
         //
@@ -1981,23 +1975,26 @@ impl ReplicatedState {
     }
 }
 
-/// Re-partitions the local and remote sender schedules of all canisters in
-/// `canister_states`, based on which canisters are present in `canister_states`.
-///
-/// For use whenever the set of canisters hosted by the subnet changes, i.e. after
-/// a subnet split or a subnet merge. See
-/// [`CanisterQueues::split_input_schedules`] for why this must be done eagerly.
-fn repartition_input_schedules(canister_states: &mut CanisterStates) {
-    let local_canister_ids = canister_states.all_keys().cloned().collect::<Vec<_>>();
-    for canister_id in local_canister_ids.iter() {
-        let mut canister_state = canister_states.remove(canister_id).unwrap();
-        if canister_state.has_input() {
-            Arc::make_mut(&mut canister_state)
+/// Repartitions the canister and subnet input schedules after a subnet split or merge.
+/// As in [`ReplicatedState::push_input`], the subnet itself and all hosted canisters
+/// are local senders.
+fn repartition_input_schedules(
+    subnet_id: SubnetId,
+    canister_states: &mut CanisterStates,
+    subnet_queues: &mut CanisterQueues,
+) {
+    let mut local_senders: BTreeSet<_> = canister_states.all_keys().copied().collect();
+    local_senders.insert(subnet_id.into());
+
+    subnet_queues.split_input_schedules(&local_senders);
+    canister_states.for_each_mut(|_, canister| {
+        // A sender can remain scheduled after its last input expired or was shed.
+        if canister.system_state.queues().has_scheduled_senders() {
+            Arc::make_mut(canister)
                 .system_state
-                .split_input_schedules(canister_id, canister_states);
+                .split_input_schedules(&local_senders);
         }
-        canister_states.insert(canister_state);
-    }
+    });
 }
 
 /// Converts a `CanisterInput` popped from a subnet input queue into a
