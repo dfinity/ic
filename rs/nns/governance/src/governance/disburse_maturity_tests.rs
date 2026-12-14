@@ -405,7 +405,7 @@ fn test_initiate_maturity_disbursement_not_controller() {
 fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small() {
     let mut neuron_store = NeuronStore::new(BTreeMap::new());
     let neuron = create_neuron_builder()
-        .with_maturity_e8s_equivalent(9_900_000_000)
+        .with_maturity_e8s_equivalent(99 * E8)
         .build();
     neuron_store.add_neuron(neuron).unwrap();
 
