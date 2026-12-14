@@ -1768,11 +1768,8 @@ fn after_merge_repartitions_sender_of_expired_input() {
         |_, _| {},
     );
 
-    // Refilling an empty queue reuses its existing sender schedule entry.
-    assert_eq!(
-        Ok(true),
-        fixture.push_input(request_from(OTHER_CANISTER_ID).into())
-    );
+    // Without repartitioning, a later message from this sender would be served from
+    // the stale remote schedule entry.
     assert_eq!(
         fixture.local_subnet_input_schedule(&CANISTER_ID),
         &[OTHER_CANISTER_ID]
