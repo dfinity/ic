@@ -524,9 +524,7 @@ impl CheckpointLoader {
                 &self.metrics,
             )?;
 
-            // The log store's caches are seeded from the metadata in the canister's checkpoint
-            // bits, in which case this reads nothing. A checkpoint written without that metadata
-            // has them filled here, in parallel: `ReplicatedState::new_from_checkpoint`
+            // Fill the log store's caches in parallel: `ReplicatedState::new_from_checkpoint`
             // sequentially reads every cold canister's header (for its memory usage), and the
             // retention metric requires every store's first timestamp.
             canister_state.system_state.log_memory_store.fill_caches();
@@ -892,12 +890,24 @@ pub fn load_canister_state(
         canister_state_bits.status_visibility,
         log_memory_store_data,
         canister_state_bits.log_memory_store_persistent_next_idx,
-        canister_state_bits.log_memory_store_metadata,
         canister_state_bits.wasm_memory_limit,
         canister_state_bits.next_snapshot_id,
         canister_state_bits.environment_variables,
         metrics,
     );
+
+    // The persisted log memory store metadata must describe the ring buffer it
+    // was taken from. Checking it reads the ring buffer's header and oldest
+    // record, which fills the store's caches.
+    if let Some(persisted) = canister_state_bits.log_memory_store_metadata {
+        let actual = system_state.log_memory_store.checkpoint_metadata();
+        if actual != Some(persisted) {
+            metrics.observe_broken_soft_invariant(format!(
+                "{canister_id}: persisted log memory store metadata {persisted:?} \
+                 does not match the ring buffer's {actual:?}"
+            ));
+        }
+    }
 
     let canister_state = CanisterState {
         system_state,

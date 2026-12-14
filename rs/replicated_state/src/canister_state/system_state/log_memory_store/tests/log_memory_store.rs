@@ -931,7 +931,7 @@ fn test_resize_down_preserves_records_and_next_idx() {
 fn test_from_checkpoint() {
     let some_page_map = Some(PageMap::new_for_testing());
 
-    let s = LogMemoryStore::from_checkpoint(some_page_map, TEST_NEXT_IDX, None);
+    let s = LogMemoryStore::from_checkpoint(some_page_map, TEST_NEXT_IDX);
     assert!(s.maybe_page_map().is_some());
     assert_eq!(s.next_idx(), TEST_NEXT_IDX);
 }
@@ -946,20 +946,11 @@ fn store_with_one_record(timestamp: u64) -> LogMemoryStore {
     s
 }
 
-/// Returns a store loaded, without metadata, from the page map of a store
-/// holding one record, logged at `timestamp`.
+/// Returns a store loaded from the page map of a store holding one record,
+/// logged at `timestamp`.
 fn loaded_store_with_one_record(timestamp: u64) -> LogMemoryStore {
     let s = store_with_one_record(timestamp);
-    LogMemoryStore::from_checkpoint(s.maybe_page_map().cloned(), s.next_idx(), None)
-}
-
-/// Returns `store` reloaded from its page map with the given metadata, as when
-/// loading a checkpoint.
-fn reload_with_metadata(
-    store: &LogMemoryStore,
-    metadata: Option<LogMemoryStoreMetadata>,
-) -> LogMemoryStore {
-    LogMemoryStore::from_checkpoint(store.maybe_page_map().cloned(), store.next_idx(), metadata)
+    LogMemoryStore::from_checkpoint(s.maybe_page_map().cloned(), s.next_idx())
 }
 
 /// Returns `store`'s checkpoint metadata after a round trip through its
@@ -983,35 +974,20 @@ fn test_checkpoint_metadata_of_empty_store() {
 
     let metadata = encoded_and_decoded_metadata(&s);
     assert_eq!(metadata, s.checkpoint_metadata());
-    assert_eq!(metadata.unwrap().first_timestamp(), None);
-
-    let loaded = reload_with_metadata(&s, metadata);
-    assert_eq!(loaded.header_cache.get(), s.header_cache.get());
-    assert_eq!(loaded.first_timestamp_cache.get(), Some(&None));
-    assert!(loaded.is_empty());
-    assert_eq!(loaded.memory_usage(), s.memory_usage());
+    let metadata = metadata.unwrap();
+    assert_eq!(Some(metadata.header), s.get_header());
+    assert_eq!(metadata.first_timestamp(), None);
 }
 
 #[test]
-fn test_loading_with_checkpoint_metadata_seeds_the_caches() {
+fn test_checkpoint_metadata_of_non_empty_store() {
     let s = store_with_one_record(1_000_000_000);
 
     let metadata = encoded_and_decoded_metadata(&s);
     assert_eq!(metadata, s.checkpoint_metadata());
-    assert_eq!(metadata.unwrap().first_timestamp(), Some(1_000_000_000));
-
-    let loaded = reload_with_metadata(&s, metadata);
-    assert_eq!(loaded.header_cache.get(), s.header_cache.get());
-    assert_eq!(
-        loaded.first_timestamp_cache.get(),
-        Some(&Some(1_000_000_000))
-    );
-    assert_eq!(loaded.memory_usage(), s.memory_usage());
-    assert_eq!(loaded.byte_capacity(), s.byte_capacity());
-    assert_eq!(loaded.bytes_used(), s.bytes_used());
-    assert_eq!(loaded.next_idx(), s.next_idx());
-    assert_eq!(loaded.retention(), s.retention());
-    assert_eq!(loaded.records(None), s.records(None));
+    let metadata = metadata.unwrap();
+    assert_eq!(Some(metadata.header), s.get_header());
+    assert_eq!(metadata.first_timestamp(), Some(1_000_000_000));
 }
 
 #[test]
@@ -1025,64 +1001,6 @@ fn test_checkpoint_metadata_fills_empty_caches() {
         loaded.checkpoint_metadata(),
         store_with_one_record(1_000_000_000).checkpoint_metadata()
     );
-}
-
-#[test]
-fn test_checkpoint_metadata_is_ignored_without_page_map() {
-    let metadata = store_with_one_record(1_000_000_000).checkpoint_metadata();
-    let loaded = LogMemoryStore::from_checkpoint(None, TEST_NEXT_IDX, metadata);
-    assert!(!loaded.is_allocated());
-    assert_eq!(loaded.memory_usage(), 0);
-    assert_eq!(loaded.first_timestamp(), None);
-    assert_eq!(loaded.next_idx(), TEST_NEXT_IDX);
-}
-
-#[test]
-fn test_validate_eq_accepts_store_loaded_with_its_metadata() {
-    use ic_validate_eq::ValidateEq;
-
-    let s = store_with_one_record(1_000_000_000);
-    let loaded = reload_with_metadata(&s, s.checkpoint_metadata());
-    assert_eq!(loaded.validate_eq(&s), Ok(()));
-    assert_eq!(s.validate_eq(&loaded), Ok(()));
-
-    // Also when the caches of one side are empty.
-    let without_metadata = reload_with_metadata(&s, None);
-    assert_eq!(loaded.validate_eq(&without_metadata), Ok(()));
-    assert_eq!(without_metadata.validate_eq(&loaded), Ok(()));
-}
-
-#[test]
-fn test_validate_eq_rejects_store_loaded_with_mismatching_metadata() {
-    use ic_validate_eq::ValidateEq;
-
-    let s = store_with_one_record(1_000_000_000);
-    let metadata = s.checkpoint_metadata().unwrap();
-    let mismatching = [
-        // A different first timestamp.
-        LogMemoryStoreMetadata::decode(&metadata.encoded_header(), Some(2_000_000_000)).unwrap(),
-        // A different data capacity, as recorded in the persisted header.
-        LogMemoryStoreMetadata {
-            header: Header {
-                data_capacity: MemorySize::new(metadata.header.data_capacity.get() * 2),
-                ..metadata.header
-            },
-            ..metadata
-        },
-    ];
-    for metadata in mismatching {
-        // Constructed directly: in debug builds, `from_checkpoint` asserts
-        // that the metadata matches the page map.
-        let loaded = LogMemoryStore {
-            maybe_page_map: s.maybe_page_map.clone(),
-            persistent_next_idx: s.persistent_next_idx,
-            header_cache: OnceLock::from(Some(metadata.header)),
-            first_timestamp_cache: Arc::new(OnceLock::from(metadata.first_timestamp)),
-        };
-        let err = loaded.validate_eq(&s).unwrap_err();
-        assert!(err.starts_with("checkpoint_metadata"), "{err}");
-        assert!(s.validate_eq(&loaded).is_err());
-    }
 }
 
 #[test]

@@ -11,6 +11,7 @@ use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
     CallContextManager, CanisterStatus, ExecutionState, ExportedFunctions, NumWasmPages, PageIndex,
     canister_state::execution_state::{WasmBinary, WasmMetadata},
+    canister_state::system_state::log_memory_store::LogMemoryStore,
     page_map::{Buffer, TestPageAllocatorFileDescriptorImpl},
     testing::{ReplicatedStateTesting, SystemStateTesting},
 };
@@ -34,7 +35,8 @@ use ic_types::{
 use ic_types_cycles::Cycles;
 use ic_utils_thread::JoinOnDrop;
 use ic_wasm_types::CanisterModule;
-use std::{collections::BTreeSet, fs::OpenOptions, path::Path, time::Duration};
+use prost::Message as _;
+use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
 
 const INITIAL_CYCLES: Cycles = Cycles::new(1 << 36);
 
@@ -315,68 +317,130 @@ fn can_recover_from_a_checkpoint() {
     });
 }
 
+/// Records the broken soft invariants it observes instead of panicking.
+#[derive(Default)]
+struct RecordingCheckpointLoadingMetrics(std::sync::Mutex<Vec<String>>);
+
+impl CheckpointLoadingMetrics for RecordingCheckpointLoadingMetrics {
+    fn observe_broken_soft_invariant(&self, msg: String) {
+        self.0.lock().unwrap().push(msg);
+    }
+}
+
+/// Makes a checkpoint at `height` of a canister with two log records and
+/// returns the canister's checkpointed log memory store.
+fn checkpoint_canister_with_logs(
+    canister_id: CanisterId,
+    height: Height,
+    tip_channel: &Sender<TipRequest>,
+    log: &ReplicaLogger,
+) -> LogMemoryStore {
+    let mut canister_state = new_canister_state(
+        canister_id,
+        user_test_id(24).get(),
+        INITIAL_CYCLES,
+        NumSeconds::from(100_000),
+    );
+    let log_store = &mut canister_state.system_state.log_memory_store;
+    log_store.resize(
+        8 * 1024,
+        Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+    );
+    let mut delta = CanisterLog::default_delta();
+    delta.add_record(1_000, b"first".to_vec());
+    delta.add_record(3_000, b"second".to_vec());
+    log_store.append_delta_log(&mut delta);
+    let log_store = log_store.clone();
+
+    let mut state = ReplicatedState::new(subnet_test_id(1), SubnetType::Application);
+    state.put_canister_state(canister_state);
+    make_checkpoint_and_get_state(&mut state, height, tip_channel, log);
+    log_store
+}
+
 #[test]
-fn can_recover_canister_logs_without_reading_them() {
+fn checkpoint_persists_canister_log_metadata() {
+    with_test_replica_logger(|log| {
+        let tmp = tmpdir("checkpoint");
+        let (_tip_handler, tip_channel, layout, _metrics) = init(tmp.path(), &log);
+
+        const HEIGHT: Height = Height::new(42);
+        let canister_id = canister_test_id(10);
+        let expected = checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
+
+        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
+        let canister_layout = checkpoint.canister(&canister_id).unwrap();
+        let bits =
+            CanisterStateBits::try_from(canister_layout.canister().deserialize().unwrap()).unwrap();
+        assert!(expected.checkpoint_metadata().is_some());
+        assert_eq!(
+            bits.log_memory_store_metadata,
+            expected.checkpoint_metadata()
+        );
+
+        let metrics = RecordingCheckpointLoadingMetrics::default();
+        let (canister_state, _) = load_canister_state(
+            &canister_layout,
+            &canister_id,
+            CanisterSnapshots::default(),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+            &metrics,
+        )
+        .unwrap();
+        assert_eq!(*metrics.0.lock().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            canister_state.system_state.log_memory_store.records(None),
+            expected.records(None)
+        );
+    });
+}
+
+#[test]
+fn loading_reports_mismatching_canister_log_metadata() {
     with_test_replica_logger(|log| {
         let tmp = tmpdir("checkpoint");
         let root = tmp.path().to_path_buf();
-        let (_tip_handler, tip_channel, layout, state_manager_metrics) = init(&root, &log);
+        let (_tip_handler, tip_channel, layout, _metrics) = init(&root, &log);
 
         const HEIGHT: Height = Height::new(42);
-        let canister_id: CanisterId = canister_test_id(10);
+        let canister_id = canister_test_id(10);
+        checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
 
-        let mut canister_state = new_canister_state(
-            canister_id,
-            user_test_id(24).get(),
-            INITIAL_CYCLES,
-            NumSeconds::from(100_000),
-        );
-        let log_store = &mut canister_state.system_state.log_memory_store;
-        log_store.resize(
-            8 * 1024,
-            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
-        );
-        let mut delta = CanisterLog::default_delta();
-        delta.add_record(1_000, b"first".to_vec());
-        delta.add_record(3_000, b"second".to_vec());
-        log_store.append_delta_log(&mut delta);
-        let expected = log_store.clone();
-
-        let own_subnet_type = SubnetType::Application;
-        let mut state = ReplicatedState::new(subnet_test_id(1), own_subnet_type);
-        state.put_canister_state(canister_state);
-        let _state = make_checkpoint_and_get_state(&mut state, HEIGHT, &tip_channel, &log);
-
-        let recovered_state = load_checkpoint(
-            &layout.checkpoint_verified(HEIGHT).unwrap(),
-            own_subnet_type,
-            &state_manager_metrics.checkpoint_metrics,
-            Some(&mut thread_pool()),
-            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+        // Persist a different first timestamp.
+        let canister_file = root
+            .join(CHECKPOINTS_DIR)
+            .join("000000000000002a")
+            .join(CANISTER_STATES_DIR)
+            .join("000000000000000a0101")
+            .join(CANISTER_FILE);
+        let mut bits = ic_protobuf::state::canister_state_bits::v1::CanisterStateBits::decode(
+            std::fs::read(&canister_file).unwrap().as_slice(),
         )
         .unwrap();
+        assert_eq!(bits.log_memory_store_first_timestamp, Some(1_000));
+        bits.log_memory_store_first_timestamp = Some(2_000);
+        let mut permissions = std::fs::metadata(&canister_file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&canister_file, permissions).unwrap();
+        std::fs::write(&canister_file, bits.encode_to_vec()).unwrap();
 
-        let log_store = &recovered_state
-            .canister_state(&canister_id)
-            .unwrap()
-            .system_state
-            .log_memory_store;
-        // Everything but the records comes from the canister's checkpoint bits. In
-        // debug builds, loading reads the ring buffer to check them against it.
-        assert_eq!(log_store.memory_usage(), expected.memory_usage());
-        assert_eq!(log_store.byte_capacity(), expected.byte_capacity());
-        assert_eq!(log_store.bytes_used(), expected.bytes_used());
-        assert_eq!(log_store.next_idx(), expected.next_idx());
-        assert_eq!(log_store.retention(), Some(Duration::from_nanos(2_000)));
-        assert_eq!(
-            log_store.checkpoint_metadata(),
-            expected.checkpoint_metadata()
+        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
+        let metrics = RecordingCheckpointLoadingMetrics::default();
+        load_canister_state(
+            &checkpoint.canister(&canister_id).unwrap(),
+            &canister_id,
+            CanisterSnapshots::default(),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+            &metrics,
+        )
+        .unwrap();
+        let broken_invariants = metrics.0.lock().unwrap();
+        assert_eq!(broken_invariants.len(), 1, "{broken_invariants:?}");
+        assert!(
+            broken_invariants[0].contains("log memory store metadata"),
+            "{broken_invariants:?}"
         );
-        if !cfg!(debug_assertions) {
-            assert!(!log_store.maybe_page_map().unwrap().is_loaded());
-        }
-
-        assert_eq!(log_store.records(None), expected.records(None));
     });
 }
 

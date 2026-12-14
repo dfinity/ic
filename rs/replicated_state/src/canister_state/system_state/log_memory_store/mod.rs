@@ -17,6 +17,7 @@ use crate::page_map::{PageAllocatorFileDescriptor, PageMap};
 use ic_management_canister_types_private::{CanisterLogRecord, FetchCanisterLogsFilter};
 use ic_types::CanisterLog;
 use ic_validate_eq::ValidateEq;
+use ic_validate_eq_derive::ValidateEq;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -34,13 +35,9 @@ fn data_capacity_for_limit(limit: usize) -> usize {
     limit.max(DATA_CAPACITY_MIN)
 }
 
-/// The ring buffer's header and the timestamp of its oldest record, persisted
-/// with the rest of the canister's metadata at every checkpoint.
-///
-/// They are all that the memory usage, the retention metric and the other
-/// header-based accessors of `LogMemoryStore` need. Seeding the store's caches
-/// with them when loading a checkpoint lets the ring buffer's file stay closed
-/// until records are read or written.
+/// The ring buffer's header and the timestamp of its oldest record, as
+/// persisted in the canister's checkpoint bits. Together they describe the
+/// store (e.g. its memory usage) without reading the ring buffer.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct LogMemoryStoreMetadata {
     header: Header,
@@ -109,11 +106,12 @@ impl LogMemoryStoreMetadata {
 /// filtered queries by record index or timestamp without scanning
 /// the entire ring buffer. Returned results are trimmed to fit within
 /// the maximum message response size.
-#[derive(Debug)]
+#[derive(Debug, ValidateEq)]
 pub struct LogMemoryStore {
     /// Optional PageMap for storing log records ring-buffer with metadata.
     /// It can be None when canister code is uninstalled and logs are
     /// removed.
+    #[validate_eq(CompareWithValidateEq)]
     maybe_page_map: Option<PageMap>,
 
     /// A persistent high-water mark for log record indexing.
@@ -127,9 +125,9 @@ pub struct LogMemoryStore {
     persistent_next_idx: u64,
 
     /// Caches the ring buffer header to avoid expensive reads from the `PageMap`.
-    /// Seeded from `LogMemoryStoreMetadata` when loading from a checkpoint. Empty
-    /// after loading a checkpoint without it, until the first read or
+    /// Empty after loading from a checkpoint, until the first read or
     /// `fill_caches`.
+    #[validate_eq(Ignore)]
     header_cache: OnceLock<Option<Header>>,
 
     /// Cached timestamp of the oldest live record. Makes the retention
@@ -137,11 +135,12 @@ pub struct LogMemoryStore {
     /// an O(1) field read instead of a cold page-map read at `data_head`.
     ///
     /// Every mutation sets it, in a cell of its own. A store loaded from a
-    /// checkpoint gets it from `LogMemoryStoreMetadata`; if the checkpoint has
-    /// none, the cell starts empty and is filled by the first call to
-    /// `first_timestamp` or `fill_caches`. Clones share the cell until mutated,
-    /// so a value filled in one (e.g. when observing the metrics of a committed
-    /// state) is there for all.
+    /// checkpoint starts with an empty cell, filled by the first call to
+    /// `first_timestamp` or `fill_caches`, so that loading reads nothing from the
+    /// ring buffer (validating a checkpoint loads every canister only to compare
+    /// and drop it). Clones share the cell until mutated, so a value filled in one
+    /// (e.g. when observing the metrics of a committed state) is there for all.
+    #[validate_eq(Ignore)]
     first_timestamp_cache: Arc<OnceLock<Option<u64>>>,
 }
 
@@ -159,29 +158,20 @@ impl LogMemoryStore {
     /// explicitly resized to a non-zero capacity.
     pub fn new() -> Self {
         const DEFAULT_NEXT_IDX: u64 = 0;
-        Self::from_checkpoint(None, DEFAULT_NEXT_IDX, None)
+        Self::new_inner(None, DEFAULT_NEXT_IDX)
     }
 
     /// Creates a new store from a checkpoint.
-    ///
-    /// `metadata` is what `checkpoint_metadata` returned for the checkpointed
-    /// store. It seeds the caches, so that nothing is read from the page map
-    /// until records are read or written. Without it (or without a page map),
-    /// the caches start empty.
-    pub fn from_checkpoint(
-        maybe_page_map: Option<PageMap>,
-        persistent_next_idx: u64,
-        metadata: Option<LogMemoryStoreMetadata>,
-    ) -> Self {
-        // Without a page map, empty caches resolve to `None` without any reads.
-        let metadata = metadata.filter(|_| maybe_page_map.is_some());
+    pub fn from_checkpoint(maybe_page_map: Option<PageMap>, persistent_next_idx: u64) -> Self {
+        Self::new_inner(maybe_page_map, persistent_next_idx)
+    }
+
+    fn new_inner(maybe_page_map: Option<PageMap>, persistent_next_idx: u64) -> Self {
         let store = Self {
             maybe_page_map,
             persistent_next_idx,
-            header_cache: metadata.map_or_else(OnceLock::new, |m| OnceLock::from(Some(m.header))),
-            first_timestamp_cache: Arc::new(
-                metadata.map_or_else(OnceLock::new, |m| OnceLock::from(m.first_timestamp)),
-            ),
+            header_cache: OnceLock::new(),
+            first_timestamp_cache: Arc::default(),
         };
         debug_assert!(store.stats_ok());
         store
@@ -276,17 +266,16 @@ impl LogMemoryStore {
 
     /// Reads the ring buffer's header and the oldest record's timestamp into
     /// their caches, unless already there, so that later reads (e.g. of
-    /// `memory_usage`) find them. Reads nothing if `from_checkpoint` seeded
-    /// them. Loading a checkpoint without `LogMemoryStoreMetadata` reads
-    /// neither, and a caller about to need them can fill them ahead of time,
-    /// e.g. in parallel.
+    /// `memory_usage`) find them. Loading from a checkpoint reads neither, and
+    /// a caller about to need them can fill them ahead of time, e.g. in
+    /// parallel.
     pub fn fill_caches(&self) {
         self.get_header();
         self.first_timestamp();
     }
 
-    /// Returns the metadata to persist at a checkpoint, for `from_checkpoint`
-    /// to seed the caches with, or `None` if there is no ring buffer.
+    /// Returns the metadata to persist at a checkpoint, or `None` if there is
+    /// no ring buffer.
     ///
     /// Reads the ring buffer to fill any empty cache: the result must not
     /// depend on which caches happen to be filled, since it is part of the
@@ -539,26 +528,6 @@ impl Clone for LogMemoryStore {
             },
             first_timestamp_cache: Arc::clone(&self.first_timestamp_cache),
         }
-    }
-}
-
-impl ValidateEq for LogMemoryStore {
-    fn validate_eq(&self, rhs: &Self) -> Result<(), String> {
-        if let Err(err) = self.maybe_page_map.validate_eq(&rhs.maybe_page_map) {
-            return Err(format!("maybe_page_map.{err}"));
-        }
-        if self.persistent_next_idx != rhs.persistent_next_idx {
-            return Err("persistent_next_idx".to_string());
-        }
-        // Which caches are filled may differ, but not the values they hold or
-        // would be filled with. A store loaded from a checkpoint takes them from
-        // the persisted `LogMemoryStoreMetadata` instead of the page map, so this
-        // also checks that metadata against the store it was taken from.
-        let (lhs, rhs) = (self.checkpoint_metadata(), rhs.checkpoint_metadata());
-        if lhs != rhs {
-            return Err(format!("checkpoint_metadata: lhs = {lhs:?}, rhs = {rhs:?}"));
-        }
-        Ok(())
     }
 }
 
