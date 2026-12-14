@@ -3,7 +3,7 @@ use crate::invariants::common::{InvariantCheckError, RegistrySnapshot};
 use std::collections::BTreeMap;
 use std::convert::TryFrom;
 
-use ic_base_types::{CanisterId, SubnetId};
+use ic_base_types::{CanisterId, PrincipalId, SubnetId};
 use ic_protobuf::registry::routing_table::v1::{
     CanisterIdAllocation as pbCanisterIdAllocation, CanisterMigrations as pbCanisterMigrations,
     RoutingTable as pbRoutingTable,
@@ -123,7 +123,10 @@ fn try_decode_routing_table_shards(
         let Some(shard_key) = key
             .strip_prefix(CANISTER_RANGES_PREFIX.as_bytes())
             .and_then(|key| hex::decode(key).ok())
-            .and_then(|key| CanisterId::try_from(key).ok())
+            .and_then(|key| PrincipalId::try_from(key).ok())
+            // Unlike `CanisterId::try_from`, this rejects principals that are not canister IDs,
+            // which `make_canister_ranges_key` (used to rewrite or delete the shard) refuses.
+            .and_then(|principal_id| CanisterId::try_from_principal_id(principal_id).ok())
         else {
             return Err(InvariantCheckError {
                 msg: format!(
@@ -576,6 +579,31 @@ mod tests {
         assert!(error.msg.contains("Unable to decode"), "{}", error.msg);
         assert!(error.msg.contains(&shard_key), "{}", error.msg);
         assert!(error.source.is_some());
+    }
+
+    #[test]
+    fn test_non_canister_id_routing_table_shard_key_fails_invariants_check() {
+        // Step 1: Prepare the world: an empty shard whose key decodes to a principal (0x0101)
+        // that is not a canister ID. The key lies within the range of shard keys that
+        // `make_canister_ranges_key` produces, so the invariant check sees it.
+        let mut snapshot = RegistrySnapshot::new();
+        let shard_key = format!("{CANISTER_RANGES_PREFIX}0101");
+        snapshot.insert(
+            shard_key.clone().into_bytes(),
+            PbRoutingTable { entries: vec![] }.encode_to_vec(),
+        );
+
+        // Step 2: Run the code under test.
+        let result = check_routing_table_invariants(&snapshot);
+
+        // Step 3: Verify result: an error naming the shard key.
+        let error = result.unwrap_err();
+        assert!(
+            error.msg.contains("Unable to decode the canister ID"),
+            "{}",
+            error.msg
+        );
+        assert!(error.msg.contains(&shard_key), "{}", error.msg);
     }
 
     fn insert_canister_id_allocation_to_snapshot(
