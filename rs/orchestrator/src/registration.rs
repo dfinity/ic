@@ -9,7 +9,7 @@ use attestation::SevAttestationPackage;
 use candid::Encode;
 use config_tool::guestos::{cloud::CloudType, generate_ic_config::get_best_interface_ipv6_address};
 use ic_agent::{
-    Agent, AgentError, Identity,
+    Agent, Identity,
     export::{Principal, reqwest},
 };
 use ic_config::{Config, initial_ipv4_config::IPv4Config as InitialIPv4Config};
@@ -250,9 +250,6 @@ impl NodeRegistration {
     ///    signed with the node operator's key.
     /// 2. The node calls `add_node` signed with its own node signing key,
     ///    naming the node operator in the payload.
-    ///
-    /// If the registry canister does not offer `approve_add_node` yet, the node
-    /// operator sends `add_node` instead, as before.
     async fn do_register_node(&mut self, add_node_payload: &AddNodePayload) -> Result<(), String> {
         let node_operator_identity = self
             .signer
@@ -266,33 +263,20 @@ impl NodeRegistration {
         let approve_add_node_payload = ApproveAddNodePayload {
             node_id: Some(self.node_id.get()),
         };
-        let approval_result = node_operator_agent
+        node_operator_agent
             .update(&Principal::from(REGISTRY_CANISTER_ID), "approve_add_node")
             .with_arg(
                 Encode!(&approve_add_node_payload)
                     .expect("Could not encode payload for the approval request"),
             )
             .call_and_wait()
-            .await;
-        match approval_result {
-            Ok(_) => (),
-            Err(err) if is_method_not_found(&err) => {
-                warn!(
-                    self.log,
-                    "The registry does not support approve_add_node yet ({err}). \
-                     The node operator sends add_node instead."
-                );
-                return self
-                    .send_add_node(&node_operator_agent, add_node_payload)
-                    .await;
-            }
-            Err(err) => {
-                return Err(format!(
+            .await
+            .map_err(|e| {
+                format!(
                     "Node {} registration approval request failed with error: {}",
-                    self.node_id, err
-                ));
-            }
-        }
+                    self.node_id, e
+                )
+            })?;
 
         let node_identity = NodeSender::for_this_node(self.key_handler.clone())?;
         let node_agent = self.build_registration_agent(node_identity)?;
@@ -300,18 +284,10 @@ impl NodeRegistration {
             node_operator_id: Some(PrincipalId::from(node_operator_id)),
             ..add_node_payload.clone()
         };
-        self.send_add_node(&node_agent, &node_signed_payload).await
-    }
-
-    async fn send_add_node(
-        &self,
-        agent: &Agent,
-        add_node_payload: &AddNodePayload,
-    ) -> Result<(), String> {
-        let add_node_encoded = Encode!(add_node_payload)
+        let add_node_encoded = Encode!(&node_signed_payload)
             .expect("Could not encode payload for the registration request");
 
-        agent
+        node_agent
             .update(&Principal::from(REGISTRY_CANISTER_ID), "add_node")
             .with_arg(add_node_encoded)
             .call_and_wait()
@@ -434,7 +410,7 @@ impl NodeRegistration {
             } else {
                 self.node_config.registration.node_reward_type.clone()
             },
-            // Depends on who sends the request; see `do_register_node`.
+            // Set by `do_register_node`.
             node_operator_id: None,
 
             // The following fields are unused.
@@ -843,21 +819,6 @@ fn process_domain_name(log: &ReplicaLogger, domain: &str) -> OrchestratorResult<
     Ok(Some(domain.to_string()))
 }
 
-/// The IC error code with which a canister rejects a call to a method it does
-/// not have.
-const CANISTER_METHOD_NOT_FOUND_ERROR_CODE: &str = "IC0536";
-
-/// Whether `error` says that the called canister has no such method.
-fn is_method_not_found(error: &AgentError) -> bool {
-    let reject = match error {
-        AgentError::CertifiedReject { reject, .. } => reject,
-        AgentError::UncertifiedReject { reject, .. } => reject,
-        _ => return false,
-    };
-
-    reject.error_code.as_deref() == Some(CANISTER_METHOD_NOT_FOUND_ERROR_CODE)
-}
-
 fn protobuf_to_vec<M: Message>(entry: M) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     entry.encode(&mut buf).expect("This must not fail");
@@ -1015,25 +976,6 @@ mod tests {
     use super::*;
     use ic_sys::utility_command::UtilityCommand;
     use ic_types::PrincipalId;
-
-    fn certified_reject(error_code: Option<&str>) -> AgentError {
-        AgentError::CertifiedReject {
-            reject: ic_agent::agent::RejectResponse {
-                reject_code: ic_agent::agent::RejectCode::DestinationInvalid,
-                reject_message: "rejected".to_string(),
-                error_code: error_code.map(str::to_string),
-            },
-            operation: None,
-        }
-    }
-
-    #[test]
-    fn test_is_method_not_found() {
-        assert!(is_method_not_found(&certified_reject(Some("IC0536"))));
-        assert!(!is_method_not_found(&certified_reject(Some("IC0503"))));
-        assert!(!is_method_not_found(&certified_reject(None)));
-        assert!(!is_method_not_found(&AgentError::InvalidReplicaStatus));
-    }
 
     #[test]
     fn encoding_node_ids_works() {
