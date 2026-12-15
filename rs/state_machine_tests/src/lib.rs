@@ -118,17 +118,15 @@ use ic_registry_subnet_features::{
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
-    CheckpointLoadingMetrics, Memory, PageMap, ReplicatedState,
+    Memory, PageMap, ReplicatedState,
     canister_state::{
-        NextExecution, NumWasmPages, WASM_PAGE_SIZE_IN_BYTES,
-        canister_snapshots::CanisterSnapshots, system_state::CanisterHistory,
+        NextExecution, NumWasmPages, WASM_PAGE_SIZE_IN_BYTES, system_state::CanisterHistory,
     },
     metadata_state::subnet_call_context_manager::{SignWithThresholdContext, ThresholdArguments},
     metrics::ReplicatedStateInvariants,
     page_map::Buffer,
     replicated_state::ReplicatedStateMessageRouting,
 };
-use ic_state_layout::{CheckpointLayout, ReadOnly};
 use ic_state_manager::StateManagerImpl;
 use ic_state_manager::testing::StateManagerTesting;
 use ic_test_utilities_consensus::{FakeConsensusPoolCache, batch::MockBatchPayloadBuilder};
@@ -202,7 +200,7 @@ use std::{
     fmt,
     net::Ipv6Addr,
     ops::Deref,
-    path::{Path, PathBuf},
+    path::PathBuf,
     string::ToString,
     sync::{Arc, Mutex, RwLock, atomic::AtomicU64},
     time::{Duration, Instant, SystemTime},
@@ -3516,110 +3514,6 @@ impl StateMachine {
         )
     }
 
-    /// Imports a directory containing a canister snapshot into the state machine.
-    ///
-    /// After you import the canister, you can execute methods on it and upgrade it.
-    /// The original directory is not modified.
-    ///
-    /// This function is useful for local testing and debugging. Do not remove it.
-    ///
-    /// # Panics
-    ///
-    /// This function panics if loading the canister snapshot fails.
-    pub fn import_canister_state<P: AsRef<Path>>(
-        &self,
-        canister_directory: P,
-        canister_id: CanisterId,
-    ) {
-        use ic_replicated_state::testing::SystemStateTesting;
-
-        let canister_directory = canister_directory.as_ref();
-        assert!(
-            canister_directory.is_dir(),
-            "canister state at {} must be a directory",
-            canister_directory.display()
-        );
-
-        let tip: CheckpointLayout<ReadOnly> = CheckpointLayout::new_untracked(
-            self.state_manager.state_layout().raw_path().join("tip"),
-            ic_types::Height::new(0),
-        )
-        .expect("failed to obtain tip");
-        let tip_canister_layout = tip
-            .canister(&canister_id)
-            .expect("failed to obtain canister layout");
-        std::fs::create_dir_all(tip_canister_layout.raw_path())
-            .expect("Failed to create checkpoint dir");
-
-        fn copy_as_writeable(src: &Path, dst: &Path) {
-            assert!(
-                src.is_file(),
-                "Canister layout contains only files, but {} is not a file.",
-                src.display()
-            );
-            std::fs::copy(src, dst).expect("failed to copy file");
-            let file = std::fs::File::open(dst).expect("failed to open file");
-            let mut permissions = file
-                .metadata()
-                .expect("failed to get file permission")
-                .permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            file.set_permissions(permissions)
-                .expect("failed to set file persmission");
-        }
-
-        for entry in std::fs::read_dir(canister_directory).expect("failed to read_dir") {
-            let entry = entry.expect("failed to get directory entry");
-            copy_as_writeable(
-                &entry.path(),
-                &tip_canister_layout.raw_path().join(entry.file_name()),
-            );
-        }
-
-        // A `CheckpointLoadingMetrics` that panics on broken soft invariants.
-        struct StrictCheckpointLoadingMetrics;
-        impl CheckpointLoadingMetrics for StrictCheckpointLoadingMetrics {
-            fn observe_broken_soft_invariant(&self, msg: String) {
-                panic!("{}", msg);
-            }
-        }
-
-        let mut canister_state = ic_state_manager::checkpoint::load_canister_state(
-            &tip_canister_layout,
-            &canister_id,
-            CanisterSnapshots::default(),
-            self.state_manager.get_fd_factory(),
-            &StrictCheckpointLoadingMetrics,
-        )
-        .unwrap_or_else(|e| {
-            panic!(
-                "failed to load canister state from {}: {}",
-                canister_directory.display(),
-                e
-            )
-        })
-        .0;
-
-        let (_h, mut state) = self.state_manager.take_tip();
-
-        // Include the incoming canister itself when repartitioning its sender schedules.
-        let local_senders = state
-            .canister_states()
-            .all_keys()
-            .copied()
-            .chain([canister_id, self.subnet_id.into()])
-            .collect();
-        canister_state
-            .system_state
-            .split_input_schedules(&local_senders);
-
-        state.put_canister_state(canister_state);
-
-        self.state_manager
-            .commit_and_certify(state, CertificationScope::Metadata, None);
-    }
-
     /// Enables checkpoints and makes a tick to write a checkpoint.
     pub fn checkpointed_tick(&self) {
         let checkpoint_interval_length = self.checkpoint_interval_length.load(Ordering::Relaxed);
@@ -3667,39 +3561,6 @@ impl StateMachine {
     pub fn remove_old_states(&self) {
         let h = self.state_manager.latest_state_height();
         self.state_manager.remove_states_below(h);
-    }
-
-    /// Removes a canister state from this state machine and migrates it to another state machine.
-    /// This is done by writing a checkpoint and then removing the canister state from `self`;
-    /// then importing the canister state into `other_env` from the checkpoint.
-    pub fn move_canister_state_to(
-        &self,
-        other_env: &StateMachine,
-        canister_id: CanisterId,
-    ) -> Result<(), String> {
-        self.checkpointed_tick();
-
-        let (height, mut state) = self.state_manager.take_tip();
-        if state.take_canister_state(&canister_id).is_some() {
-            self.state_manager
-                .commit_and_certify(state, CertificationScope::Full, None);
-
-            self.state_manager.flush_tip_channel();
-
-            other_env.import_canister_state(
-                self.state_manager
-                    .state_layout()
-                    .checkpoint_verified(height)
-                    .unwrap()
-                    .canister(&canister_id)
-                    .unwrap()
-                    .raw_path(),
-                canister_id,
-            );
-
-            return Ok(());
-        }
-        Err(format!("No canister state for canister id {canister_id}."))
     }
 
     /// Produces a routing table, a canister migrations list and a subnet list record that reflects

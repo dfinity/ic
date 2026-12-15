@@ -59,7 +59,6 @@ ic-registry-subnet-type = { path = "../registry/subnet_type" }
 ic-replicated-state = { path = "../replicated_state" }
 ic-secp256k1 = { path = "../../packages/ic-secp256k1" }
 ic-secp256r1 = { path = "../../packages/ic-secp256r1" }
-ic-state-layout = { path = "../state_layout" }
 ic-state-manager = { path = "../state_manager" }
 ic-test-state-machine-client = "3.0"
 ic-test-utilities-consensus = { path = "../test_utilities/consensus" }
