@@ -143,7 +143,7 @@ thread_local! {
 }
 
 async fn get_current_governance_canister_wasm() -> Vec<u8> {
-    let status = Call::unbounded_wait(CanisterId::ic_00().get().0, "canister_status")
+    let status = Call::bounded_wait(CanisterId::ic_00().get().0, "canister_status")
         .with_arg(CanisterIdRecord::from(GOVERNANCE_CANISTER_ID))
         .await
         .unwrap()
