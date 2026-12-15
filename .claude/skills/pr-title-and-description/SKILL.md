@@ -113,6 +113,14 @@ description should simply say "Comments (in the code itself) explain why this is
 safe." or so, not repeat the answer.
 
 
+## How to explain HOW
+
+forest > tree
+
+In other words, do not give a literal Rust to English translation. Rather, give
+the reader a MACRO view of the implementation.
+
+
 ## Example(s)
  
 The title is "fix(governance): Move disburse authorization check to the
