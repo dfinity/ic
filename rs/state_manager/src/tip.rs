@@ -57,6 +57,22 @@ const GIB: u64 = 1024 * 1024 * 1024;
 /// checkpointing.
 const MERGE_SOFT_BUDGET_BYTES: u64 = 250 * GIB;
 
+/// Fewest threads computing manifests (see `manifest_thread_count`).
+const MIN_MANIFEST_THREADS: usize = 4;
+
+/// The number of threads computing manifests on a node with `cores` cores:
+/// half of them, at least `MIN_MANIFEST_THREADS` and at most
+/// `NUMBER_OF_CHECKPOINT_THREADS`.
+///
+/// A manifest is computed while execution resumes after its checkpoint, so its
+/// reads and hashing compete with execution for the cores and the disk. On a
+/// small node, a full-sized pool stretches the rounds right after each
+/// checkpoint; on a large node, it finishes the manifest sooner without
+/// slowing execution.
+fn manifest_thread_count(cores: usize) -> u32 {
+    (cores / 2).clamp(MIN_MANIFEST_THREADS, NUMBER_OF_CHECKPOINT_THREADS as usize) as u32
+}
+
 #[derive(Clone, Debug, Default)]
 struct CheckpointState {
     // Latest height of the pagemaps update; Height(0) is always present as the default state.
@@ -227,8 +243,15 @@ pub(crate) fn spawn_tip_thread(
     #[allow(clippy::disallowed_methods)]
     let (manifest_thread_sender, manifest_receiver) = unbounded::<ManifestRequest>();
     {
-        // Own thread pool, to run concurrently with the tip thread's checkpoint work.
-        let mut thread_pool = scoped_threadpool::Pool::new(NUMBER_OF_CHECKPOINT_THREADS);
+        // Own thread pool, to run concurrently with the tip thread's checkpoint
+        // work; the full `NUMBER_OF_CHECKPOINT_THREADS` if the number of cores is
+        // unknown.
+        let threads = std::thread::available_parallelism()
+            .map_or(NUMBER_OF_CHECKPOINT_THREADS, |cores| {
+                manifest_thread_count(cores.get())
+            });
+        info!(log, "Computing manifests on {} threads", threads);
+        let mut thread_pool = scoped_threadpool::Pool::new(threads);
         let metrics = metrics.clone();
         let log = log.clone();
         let malicious_flags = malicious_flags.clone();
@@ -1843,6 +1866,15 @@ mod test {
     use ic_metrics::MetricsRegistry;
     use ic_test_utilities_logger::with_test_replica_logger;
     use ic_test_utilities_tmpdir::tmpdir;
+
+    #[test]
+    fn manifest_thread_count_is_half_the_cores_within_bounds() {
+        assert_eq!(manifest_thread_count(1), 4);
+        assert_eq!(manifest_thread_count(8), 4);
+        assert_eq!(manifest_thread_count(10), 5);
+        assert_eq!(manifest_thread_count(32), 16);
+        assert_eq!(manifest_thread_count(64), 16);
+    }
 
     #[test]
     fn dont_crash_or_hang() {

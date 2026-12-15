@@ -184,6 +184,16 @@ fn test_encode_decode_log_memory_store_metadata() {
     let decoded = CanisterStateBits::try_from(old_pb_bits).unwrap();
     assert_eq!(decoded.log_memory_store_metadata, None);
 
+    // A first timestamp requires a header.
+    let mut missing_header = pb_bits.clone();
+    missing_header.log_memory_store_header = None;
+    assert!(matches!(
+        CanisterStateBits::try_from(missing_header),
+        Err(ic_protobuf::proxy::ProxyDecodeError::MissingField(
+            "CanisterStateBits::log_memory_store_header"
+        ))
+    ));
+
     // A header that does not decode is an error.
     let mut corrupt_pb_bits = pb_bits;
     corrupt_pb_bits.log_memory_store_header = Some(vec![0; 3]);

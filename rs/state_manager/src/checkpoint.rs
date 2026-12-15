@@ -46,7 +46,7 @@ impl CheckpointLoadingMetrics for CheckpointMetrics {
             CRITICAL_ERROR_CHECKPOINT_SOFT_INVARIANT_BROKEN,
             msg
         );
-        debug_assert!(false);
+        debug_assert!(false, "Checkpoint invariant broken: {msg}");
     }
 }
 

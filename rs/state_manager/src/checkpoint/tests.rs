@@ -368,7 +368,6 @@ fn checkpoint_persists_canister_log_metadata() {
             expected.checkpoint_metadata()
         );
 
-        // Panics if the persisted metadata doesn't match the ring buffer.
         let (canister_state, _) = load_canister_state(
             &canister_layout,
             &canister_id,
@@ -428,8 +427,7 @@ fn can_recover_canister_logs_without_reading_them() {
 fn loading_rejects_canister_logs_without_metadata() {
     with_test_replica_logger(|log| {
         let tmp = tmpdir("checkpoint");
-        let root = tmp.path().to_path_buf();
-        let (_tip_handler, tip_channel, layout, metrics) = init(&root, &log);
+        let (_tip_handler, tip_channel, layout, metrics) = init(tmp.path(), &log);
 
         const HEIGHT: Height = Height::new(42);
         let canister_id = canister_test_id(10);
@@ -437,12 +435,9 @@ fn loading_rejects_canister_logs_without_metadata() {
 
         // Drop the metadata, as in a checkpoint written by a replica that
         // doesn't persist it.
-        let canister_file = root
-            .join(CHECKPOINTS_DIR)
-            .join("000000000000002a")
-            .join(CANISTER_STATES_DIR)
-            .join("000000000000000a0101")
-            .join(CANISTER_FILE);
+        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
+        let canister_layout = checkpoint.canister(&canister_id).unwrap();
+        let canister_file = canister_layout.canister().raw_path().to_owned();
         let mut bits = ic_protobuf::state::canister_state_bits::v1::CanisterStateBits::decode(
             std::fs::read(&canister_file).unwrap().as_slice(),
         )
@@ -456,9 +451,8 @@ fn loading_rejects_canister_logs_without_metadata() {
         std::fs::set_permissions(&canister_file, permissions).unwrap();
         std::fs::write(&canister_file, bits.encode_to_vec()).unwrap();
 
-        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
         let result = load_canister_state(
-            &checkpoint.canister(&canister_id).unwrap(),
+            &canister_layout,
             &canister_id,
             CanisterSnapshots::default(),
             Arc::new(TestPageAllocatorFileDescriptorImpl::new()),

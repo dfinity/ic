@@ -449,7 +449,7 @@ message TaskQueue {
   repeated ExecutionTask queue = 3;
 }
 
-// Next ID: 74
+// Next ID: 76
 message CanisterStateBits {
   reserved 1, 2, 3, 5, 6, 9, 10, 14, 16, 17, 22, 24, 30, 35, 36, 42, 43, 44, 47, 48, 49, 52, 53, 66, 72;
 
