@@ -71,6 +71,7 @@ fn default_canister_state_bits() -> CanisterStateBits {
         http_outcalls_executed: 0,
         heartbeats_and_global_timers_executed: 0,
         log_memory_store_persistent_next_idx: 0,
+        log_memory_store_metadata: None,
         connection_metrics: BTreeMap::new(),
     }
 }
@@ -153,6 +154,50 @@ fn test_encode_decode_consumed_cycles_monotonic() {
     let decoded = CanisterStateBits::try_from(pb_bits).unwrap();
 
     assert_eq!(decoded.consumed_cycles_monotonic, NominalCycles::zero());
+}
+
+#[test]
+fn test_encode_decode_log_memory_store_metadata() {
+    use ic_replicated_state::canister_state::system_state::log_memory_store::LogMemoryStore;
+
+    let mut store = LogMemoryStore::new();
+    store.resize_for_testing(8 * 1024);
+    let mut delta = ic_types::CanisterLog::default_delta();
+    delta.add_record(1_000, b"record".to_vec());
+    store.append_delta_log(&mut delta);
+    let metadata = store.checkpoint_metadata();
+    assert!(metadata.is_some());
+
+    let canister_state_bits = CanisterStateBits {
+        log_memory_store_metadata: metadata,
+        ..default_canister_state_bits()
+    };
+    let pb_bits = pb_canister_state_bits::CanisterStateBits::from(canister_state_bits);
+    assert_eq!(pb_bits.log_memory_store_first_timestamp, Some(1_000));
+    let decoded = CanisterStateBits::try_from(pb_bits.clone()).unwrap();
+    assert_eq!(decoded.log_memory_store_metadata, metadata);
+
+    // Absent in checkpoints written before the fields were introduced.
+    let mut old_pb_bits = pb_bits.clone();
+    old_pb_bits.log_memory_store_header = None;
+    old_pb_bits.log_memory_store_first_timestamp = None;
+    let decoded = CanisterStateBits::try_from(old_pb_bits).unwrap();
+    assert_eq!(decoded.log_memory_store_metadata, None);
+
+    // A first timestamp requires a header.
+    let mut missing_header = pb_bits.clone();
+    missing_header.log_memory_store_header = None;
+    assert!(matches!(
+        CanisterStateBits::try_from(missing_header),
+        Err(ic_protobuf::proxy::ProxyDecodeError::MissingField(
+            "CanisterStateBits::log_memory_store_header"
+        ))
+    ));
+
+    // A header that does not decode is an error.
+    let mut corrupt_pb_bits = pb_bits;
+    corrupt_pb_bits.log_memory_store_header = Some(vec![0; 3]);
+    assert!(CanisterStateBits::try_from(corrupt_pb_bits).is_err());
 }
 
 #[test]

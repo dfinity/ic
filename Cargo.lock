@@ -8264,6 +8264,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ic-crypto-internal-basic-sig-ml-dsa-65"
+version = "0.9.0"
+dependencies = [
+ "assert_matches",
+ "aws-lc-rs",
+ "hex",
+ "ic-crypto-test-utils-reproducible-rng",
+ "ic-types",
+ "rand 0.10.4",
+]
+
+[[package]]
 name = "ic-crypto-internal-basic-sig-rsa-pkcs1"
 version = "0.9.0"
 dependencies = [
@@ -9939,7 +9951,6 @@ dependencies = [
  "ic-consensus-features",
  "ic-consensus-mocks",
  "ic-consensus-utils",
- "ic-crypto-sha2",
  "ic-crypto-temp-crypto",
  "ic-error-types 0.2.0",
  "ic-https-outcalls-pricing",
