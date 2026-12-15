@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn test_non_canister_id_routing_table_shard_key_fails_invariants_check() {
+    fn test_short_principal_routing_table_key_fails_invariants_check() {
         // Step 1: Prepare the world: an empty shard whose key decodes to a principal (0x0101)
         // that is not a canister ID. The key lies within the range of shard keys that
         // `make_canister_ranges_key` produces, so the invariant check sees it.
