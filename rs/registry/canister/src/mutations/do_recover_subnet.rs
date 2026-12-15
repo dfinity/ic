@@ -310,7 +310,7 @@ pub struct RecoverSubnetPayload {
     pub height: u64,
     /// The block time to start from (nanoseconds from Epoch)
     pub time_ns: u64,
-    /// The hash of the state.
+    /// The hash of the state
     pub state_hash: Vec<u8>,
     /// Replace the members of the given subnet with these nodes
     pub replacement_nodes: Option<Vec<NodeId>>,
