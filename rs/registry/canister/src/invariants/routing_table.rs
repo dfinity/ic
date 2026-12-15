@@ -627,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn test_non_canonical_routing_table_shard_key_fails_invariants_check() {
+    fn test_upper_case_hex_routing_table_key_fails_invariants_check() {
         // Step 1: Prepare the world: an empty shard whose key encodes the canister ID 10 in
         // uppercase hex, while `make_canister_ranges_key` produces lowercase hex.
         let mut snapshot = RegistrySnapshot::new();
