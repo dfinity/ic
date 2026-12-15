@@ -215,22 +215,16 @@ async fn minter_address() -> String {
 
 #[update]
 async fn deposit_eth(arg: DepositEthArg) -> Result<DepositEthResponse, DepositEthError> {
-    let caller = validate_caller_not_anonymous();
+    let account = deposit_account(arg.mode);
     // Held for the whole call, including across the ECDSA public key fetch in `arm_deposit`, so
     // that the status check and the registration that follows it cannot be interleaved with
-    // another deposit registration from the same principal.
-    let _guard = deposit_registration_guard(caller).unwrap_or_else(|e| {
+    // another deposit registration for an account of the same owner.
+    let _guard = deposit_registration_guard(account.owner).unwrap_or_else(|e| {
         ic_cdk::trap(format!(
-            "Failed retrieving guard for principal {caller}: {e:?}"
+            "Failed retrieving guard for principal {}: {e:?}",
+            account.owner
         ))
     });
-    let subaccount = match arg.mode {
-        DepositMode::Unsponsored { subaccount } => subaccount,
-    };
-    let account = Account {
-        owner: caller,
-        subaccount,
-    };
     Ok(DepositEthResponse::new(
         arm_deposit(account, Asset::Eth).await?,
         min_deposit(&Asset::Eth),
@@ -240,13 +234,14 @@ async fn deposit_eth(arg: DepositEthArg) -> Result<DepositEthResponse, DepositEt
 #[update]
 async fn deposit_erc20(arg: DepositErc20Arg) -> Result<DepositErc20Response, DepositErc20Error> {
     validate_ckerc20_active();
-    let caller = validate_caller_not_anonymous();
+    let account = deposit_account(arg.mode);
     // Held for the whole call, including across the ECDSA public key fetch in `arm_deposit`, so
     // that the status check and the registration that follows it cannot be interleaved with
-    // another deposit registration from the same principal.
-    let _guard = deposit_registration_guard(caller).unwrap_or_else(|e| {
+    // another deposit registration for an account of the same owner.
+    let _guard = deposit_registration_guard(account.owner).unwrap_or_else(|e| {
         ic_cdk::trap(format!(
-            "Failed retrieving guard for principal {caller}: {e:?}"
+            "Failed retrieving guard for principal {}: {e:?}",
+            account.owner
         ))
     });
     let token = Address::from_str(&arg.erc20_contract_address)
@@ -261,18 +256,24 @@ async fn deposit_erc20(arg: DepositErc20Arg) -> Result<DepositErc20Response, Dep
             supported_tokens: Vec::from_iter(supported_tokens),
         });
     }
-    let subaccount = match arg.mode {
-        DepositMode::Unsponsored { subaccount } => subaccount,
-    };
-    let account = Account {
-        owner: caller,
-        subaccount,
-    };
     Ok(DepositErc20Response::new(
         arm_deposit(account, Asset::Erc20(token)).await?,
         token,
         min_deposit(&Asset::Erc20(token)),
     ))
+}
+
+/// The account whose deposit address a `deposit_eth` or `deposit_erc20` call arms: `owner`, or the
+/// caller if it is not given, with the given subaccount. Traps if the caller or the owner is
+/// anonymous, since anyone could spend from an anonymous account.
+fn deposit_account(mode: DepositMode) -> Account {
+    let caller = validate_caller_not_anonymous();
+    let DepositMode::Unsponsored { owner, subaccount } = mode;
+    let owner = owner.unwrap_or(caller);
+    if owner == candid::Principal::anonymous() {
+        ic_cdk::trap("anonymous owner is not allowed");
+    }
+    Account { owner, subaccount }
 }
 
 async fn arm_deposit(

@@ -149,7 +149,7 @@ mod deposit_eth {
     use assert_matches::assert_matches;
     use candid::{Nat, Principal};
     use ic_cketh_minter::endpoints::events::{Asset as EventAsset, EventPayload};
-    use ic_cketh_minter::endpoints::{DepositEthStatus, DepositStatus};
+    use ic_cketh_minter::endpoints::{DepositEthArg, DepositEthStatus, DepositMode, DepositStatus};
     use ic_cketh_minter::state::automatic_deposits::DEPOSIT_ADDRESS_SCAN_WINDOW;
     use ic_cketh_test_utils::ckerc20::{CkErc20Setup, ckwbtc};
     use ic_cketh_test_utils::{DEFAULT_USER_SUBACCOUNT, format_ethereum_address_to_eip_55};
@@ -404,6 +404,67 @@ mod deposit_eth {
         CkErc20Setup::default()
             .call_minter_deposit_eth(Principal::anonymous(), None)
             .expect_trap("anonymous");
+    }
+
+    #[test]
+    fn should_arm_the_pair_of_another_owner() {
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let sponsor = ckerc20.caller();
+        let owner = Principal::self_authenticating(b"deposit owner");
+        assert_ne!(sponsor, owner);
+
+        let (ckerc20, sponsored) = ckerc20
+            .call_minter_deposit_eth_with(
+                sponsor,
+                DepositEthArg {
+                    mode: DepositMode::Unsponsored {
+                        owner: Some(owner),
+                        subaccount: Some(DEFAULT_USER_SUBACCOUNT),
+                    },
+                },
+            )
+            .expect_deposit_response();
+        let (ckerc20, owners_own) = ckerc20
+            .call_minter_deposit_eth(owner, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_eq!(
+            sponsored, owners_own,
+            "BUG: the owner should find the pair the sponsor armed for it"
+        );
+        let (ckerc20, sponsors_own) = ckerc20
+            .call_minter_deposit_eth(sponsor, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_ne!(
+            sponsors_own.address, sponsored.address,
+            "BUG: the sponsor's own account must have a different deposit address"
+        );
+
+        ckerc20
+            .cketh
+            .check_minter_metrics()
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="armed"\} 2 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="existing"\} 1 \d+"#,
+            );
+    }
+
+    #[test]
+    fn should_trap_when_owner_anonymous() {
+        let ckerc20 = CkErc20Setup::default();
+        let caller = ckerc20.caller();
+        ckerc20
+            .call_minter_deposit_eth_with(
+                caller,
+                DepositEthArg {
+                    mode: DepositMode::Unsponsored {
+                        owner: Some(Principal::anonymous()),
+                        subaccount: None,
+                    },
+                },
+            )
+            .expect_trap("anonymous owner");
     }
 }
 

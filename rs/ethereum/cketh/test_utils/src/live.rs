@@ -305,6 +305,7 @@ impl LiveSetup<CkErc20Setup> {
     fn deposit_eth(&self, caller: Principal, subaccount: [u8; 32]) -> DepositEthResponse {
         let arg = DepositEthArg {
             mode: DepositMode::Unsponsored {
+                owner: None,
                 subaccount: Some(subaccount),
             },
         };
@@ -333,6 +334,7 @@ impl LiveSetup<CkErc20Setup> {
         let arg = DepositErc20Arg {
             erc20_contract_address: token.contract.address.clone(),
             mode: DepositMode::Unsponsored {
+                owner: None,
                 subaccount: Some(subaccount),
             },
         };

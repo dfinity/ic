@@ -96,15 +96,16 @@ pub fn retrieve_withdraw_guard(
     Guard::new(principal)
 }
 
-/// Serializes a principal's deposit registrations (`deposit_erc20` and `deposit_eth`).
+/// Serializes the deposit registrations (`deposit_erc20` and `deposit_eth`) for the accounts of
+/// one owner principal, whoever calls on its behalf.
 ///
 /// A registration reads a pair's status, awaits the minter's ECDSA public key, and only then arms
-/// the pair. Without this guard a second call from the same principal could arm the pair — and a
+/// the pair. Without this guard a second call for the same owner could arm the pair — and a
 /// balance scan move it to the sweep queue — while the first is suspended, so the first would then
 /// re-arm a pair that is already awaiting sweep, leaving it in both the watchlist and the sweep
 /// queue. One guard across both endpoints rather than one per endpoint: they await the same lazy
 /// key fetch (two concurrent `ecdsa_public_key` calls trap), and "one in-flight registration per
-/// principal" is the rule the sponsored mode's per-account fee accounting will rely on.
+/// owner" is the rule the sponsored mode's per-account fee accounting will rely on.
 pub fn deposit_registration_guard(
     principal: Principal,
 ) -> Result<Guard<PendingDepositRequests>, GuardError> {

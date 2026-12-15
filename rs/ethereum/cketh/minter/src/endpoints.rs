@@ -235,8 +235,13 @@ pub struct DepositErc20Arg {
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositMode {
     /// The registration fee is deducted from the deposited amount. The deposit
-    /// address is derived from the caller's principal and the given subaccount.
-    Unsponsored { subaccount: Option<[u8; 32]> },
+    /// address is derived from `owner` and the given subaccount, and the deposit is
+    /// minted to that account. `owner` defaults to the caller, so a canister can
+    /// register a deposit address on behalf of a user.
+    Unsponsored {
+        owner: Option<Principal>,
+        subaccount: Option<[u8; 32]>,
+    },
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored {
@@ -248,7 +253,7 @@ pub enum DepositMode {
 /// Response of the `deposit_eth` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositEthResponse {
-    /// The Ethereum deposit address derived for the caller. It is the same address as the one
+    /// The Ethereum deposit address derived for the account. It is the same address as the one
     /// derived by the `deposit_erc20` endpoint for the same account, whatever the ERC-20 token.
     pub address: String,
     /// Minimum balance, in wei, that the deposit address must hold for the balance scan to
@@ -289,7 +294,7 @@ pub struct DetectedEthDeposit {
 /// Response of the `deposit_erc20` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositErc20Response {
-    /// The Ethereum deposit address derived for the caller, the same one whatever the asset.
+    /// The Ethereum deposit address derived for the account, the same one whatever the asset.
     pub address: String,
     /// Minimum balance, in the token's own units, that the deposit address must hold for the
     /// balance scan to detect it. The scan reads the address' whole balance for the token, so
