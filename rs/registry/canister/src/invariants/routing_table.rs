@@ -22,9 +22,9 @@ use prost::Message;
 /// * The canister ID ranges of each shard do not overlap, i.e., each shard is a valid routing
 ///   table.
 /// * The canister ID ranges of each shard lie within the shard's bounds, i.e., they start at or
-///   after the canister ID in the shard's key and end before the canister ID in the next shard's
-///   key. This is what makes a canister findable: `get_subnet_for_canister` only looks in the
-///   shard with the largest key that is not larger than the canister ID.
+///   after the shard's start (the canister ID encoded in the shard's key) and end before the next
+///   shard's start. This is what makes a canister findable: `get_subnet_for_canister` only looks
+///   in the shard with the largest start that is not larger than the canister ID.
 ///
 /// Together, these imply that all shards concatenated form a valid routing table: the shards'
 /// bounds do not overlap, so neither do the ranges of different shards.
@@ -32,7 +32,7 @@ use prost::Message;
 /// Besides, the shard values must be decodable, and each shard key must be exactly
 /// `make_canister_ranges_key` of a canister ID: that is the key under which routing table updates
 /// rewrite or delete the shard. Since such keys encode the canister ID as fixed-width lowercase
-/// hex, the shards come in increasing order of their canister IDs.
+/// hex, the shards come in increasing order of their starts.
 ///
 /// Returns that routing table, so that other checks that need it (e.g.,
 /// `check_canister_migrations_invariants`) do not have to decode it again.
@@ -44,34 +44,36 @@ pub(crate) fn check_routing_table_invariants(
         .peekable();
 
     let mut entries = Vec::<(CanisterIdRange, SubnetId)>::new();
-    while let Some((shard_key, shard)) = shards.next() {
-        let next_shard_key = shards.peek().map(|(next_shard_key, _)| *next_shard_key);
+    while let Some((shard_start, shard)) = shards.next() {
+        let next_shard_start: Option<CanisterId> =
+            shards.peek().map(|(next_shard_start, _)| *next_shard_start);
 
         let routing_table = RoutingTable::try_from(shard).map_err(|err| InvariantCheckError {
-            msg: format!("Invalid routing table shard at key {shard_key}: {err}"),
+            msg: format!("Invalid routing table shard starting at {shard_start}: {err}"),
             source: None,
         })?;
 
         if let Some((first_range, _)) = routing_table.iter().next()
-            && first_range.start < shard_key
+            && first_range.start < shard_start
         {
             return Err(InvariantCheckError {
                 msg: format!(
-                    "Routing table shard at key {shard_key} contains an entry starting at {}",
+                    "Routing table shard starting at {shard_start} contains an entry starting \
+                     at {}",
                     first_range.start
                 ),
                 source: None,
             });
         }
 
-        if let (Some((last_range, _)), Some(next_shard_key)) =
-            (routing_table.iter().last(), next_shard_key)
-            && last_range.end >= next_shard_key
+        if let (Some((last_range, _)), Some(next_shard_start)) =
+            (routing_table.iter().last(), next_shard_start)
+            && last_range.end >= next_shard_start
         {
             return Err(InvariantCheckError {
                 msg: format!(
-                    "Routing table shard at key {shard_key} contains an entry ending at {}, \
-                     which overlaps the next shard key {next_shard_key}",
+                    "Routing table shard starting at {shard_start} contains an entry ending at \
+                     {}, which reaches the start of the next shard {next_shard_start}",
                     last_range.end
                 ),
                 source: None,
@@ -98,8 +100,8 @@ pub(crate) fn check_routing_table_invariants(
     })
 }
 
-/// Returns the routing table shards in `snapshot`, keyed by the canister ID in the shard's key,
-/// in increasing order of the shard's key.
+/// Returns the routing table shards in `snapshot`, each with its start (the canister ID encoded in
+/// the shard's key), in increasing order of the shard's key.
 fn try_decode_routing_table_shards(
     snapshot: &RegistrySnapshot,
 ) -> Result<Vec<(CanisterId, pbRoutingTable)>, InvariantCheckError> {
@@ -108,7 +110,7 @@ fn try_decode_routing_table_shards(
 
     let mut shards = vec![];
     for (key, value) in snapshot.range(start..=end) {
-        let Some(shard_key) = key
+        let Some(shard_start) = key
             .strip_prefix(CANISTER_RANGES_PREFIX.as_bytes())
             .and_then(|key| hex::decode(key).ok())
             .and_then(|key| PrincipalId::try_from(key).ok())
@@ -127,7 +129,7 @@ fn try_decode_routing_table_shards(
 
         // Rejects, e.g., uppercase hex: routing table updates would look for the shard under the
         // canonical key, and thus fail to rewrite or delete it.
-        let canonical_key = make_canister_ranges_key(shard_key);
+        let canonical_key = make_canister_ranges_key(shard_start);
         if key.as_slice() != canonical_key.as_bytes() {
             return Err(InvariantCheckError {
                 msg: format!(
@@ -146,7 +148,7 @@ fn try_decode_routing_table_shards(
                 ),
                 source: Some(Box::new(err)),
             })?;
-        shards.push((shard_key, shard));
+        shards.push((shard_start, shard));
     }
 
     Ok(shards)
@@ -338,7 +340,10 @@ mod tests {
         );
 
         let err = check_routing_table_invariants(&snapshot).unwrap_err();
-        assert!(err.msg.contains("overlaps the next shard key"), "{err}");
+        assert!(
+            err.msg.contains("reaches the start of the next shard"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -530,9 +535,9 @@ mod tests {
     fn test_overlapping_routing_table_shards_fail_invariants_check() {
         // Step 1: Prepare the world: two shards whose ranges overlap. The first shard's range,
         // 0x000..=0x1ff, also does not lie within the first shard's bounds: it reaches past the
-        // next shard key 0x100.
+        // next shard's start 0x100.
         let mut snapshot = RegistrySnapshot::new();
-        for (shard_key, start, end, subnet_id) in [
+        for (shard_start, start, end, subnet_id) in [
             (0x000, 0x000, 0x1ff, subnet_test_id(1)),
             (0x100, 0x100, 0x2ff, subnet_test_id(2)),
         ] {
@@ -542,7 +547,7 @@ mod tests {
             };
             let shard = RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap();
             snapshot.insert(
-                make_canister_ranges_key(CanisterId::from(shard_key)).into_bytes(),
+                make_canister_ranges_key(CanisterId::from(shard_start)).into_bytes(),
                 PbRoutingTable::from(shard).encode_to_vec(),
             );
         }
@@ -551,10 +556,10 @@ mod tests {
         let result = check_routing_table_invariants(&snapshot);
 
         // Step 3: Verify result: an error, not a panic. The overlap is detected because the first
-        // shard's range reaches the next shard key.
+        // shard's range reaches the next shard's start.
         let error = result.unwrap_err();
         assert!(
-            error.msg.contains("overlaps the next shard key"),
+            error.msg.contains("reaches the start of the next shard"),
             "{}",
             error.msg
         );
@@ -732,8 +737,8 @@ mod tests {
 
     #[test]
     fn test_routing_table_beyond_canister_id_allocation_in_earlier_shard_fails_invariants_check() {
-        // Step 1: Prepare the world. The last shard (key 0x300) is empty, so the highest range,
-        // 0x100..=0x2ff, is in an earlier shard (key 0x100). This layout satisfies the routing
+        // Step 1: Prepare the world. The last shard (starting at 0x300) is empty, so the highest
+        // range, 0x100..=0x2ff, is in an earlier shard (starting at 0x100). This layout satisfies the routing
         // table invariants.
         let mut snapshot = RegistrySnapshot::new();
         let shards = [
@@ -741,7 +746,7 @@ mod tests {
             (0x100, Some((0x100, 0x2ff, subnet_test_id(1)))),
             (0x300, None),
         ];
-        for (shard_key, entry) in shards {
+        for (shard_start, entry) in shards {
             let shard = match entry {
                 Some((start, end, subnet_id)) => {
                     let range = CanisterIdRange {
@@ -755,7 +760,7 @@ mod tests {
                 None => PbRoutingTable { entries: vec![] },
             };
             snapshot.insert(
-                make_canister_ranges_key(CanisterId::from(shard_key)).into_bytes(),
+                make_canister_ranges_key(CanisterId::from(shard_start)).into_bytes(),
                 shard.encode_to_vec(),
             );
         }
