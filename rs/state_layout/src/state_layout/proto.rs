@@ -124,6 +124,8 @@ impl TryFrom<pb_canister_state_bits::CanisterStateBits> for CanisterStateBits {
             value.log_memory_store_header,
             value.log_memory_store_first_timestamp,
         ) {
+            // There is no ring buffer, or the checkpoint was written by a replica
+            // that doesn't persist the metadata.
             (None, None) => None,
             (None, Some(_)) => {
                 return Err(ProxyDecodeError::MissingField(

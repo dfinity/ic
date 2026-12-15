@@ -46,7 +46,7 @@ impl CheckpointLoadingMetrics for CheckpointMetrics {
             CRITICAL_ERROR_CHECKPOINT_SOFT_INVARIANT_BROKEN,
             msg
         );
-        debug_assert!(false);
+        debug_assert!(false, "Checkpoint invariant broken: {msg}");
     }
 }
 
@@ -526,7 +526,9 @@ impl CheckpointLoader {
 
             // Fill the log store's caches in parallel: `ReplicatedState::new_from_checkpoint`
             // sequentially reads every cold canister's header (for its memory usage), and the
-            // retention metric requires every store's first timestamp.
+            // retention metric requires every store's first timestamp. The caches are
+            // still empty only if the checkpoint has no log memory store metadata:
+            // checking the metadata in `load_canister_state` fills them.
             canister_state.system_state.log_memory_store.fill_caches();
             Ok::<_, CheckpointError>((canister_state, durations))
         });

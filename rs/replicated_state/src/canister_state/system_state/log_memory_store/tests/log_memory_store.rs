@@ -997,9 +997,13 @@ fn test_checkpoint_metadata_fills_empty_caches() {
     assert_eq!(loaded.first_timestamp_cache.get(), None);
 
     // The same metadata as for the store before it was loaded.
+    let original = store_with_one_record(1_000_000_000);
+    assert_eq!(loaded.checkpoint_metadata(), original.checkpoint_metadata());
+
+    assert_eq!(loaded.header_cache.get(), Some(&original.get_header()));
     assert_eq!(
-        loaded.checkpoint_metadata(),
-        store_with_one_record(1_000_000_000).checkpoint_metadata()
+        loaded.first_timestamp_cache.get(),
+        Some(&Some(1_000_000_000))
     );
 }
 
