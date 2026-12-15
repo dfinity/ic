@@ -29,6 +29,7 @@ use ic_types_cycles::{Cycles, CyclesUseCase, NominalCycles};
 use ic_utils::thread::maybe_parallel_map;
 use ic_wasm_types::{CanisterModule, MemoryMappableWasmFile, WasmHash};
 use prometheus::{Histogram, IntCounterVec, IntGauge};
+use prost::bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::{From, TryFrom, identity};
 use std::ffi::OsStr;
@@ -2810,32 +2811,34 @@ where
     T: prost::Message,
     P: WritePolicy,
 {
+    /// Writes the encoding of `value` to the file, replacing any existing one; or
+    /// writes no file if the encoding is empty. Encodes straight to the file,
+    /// through a buffer of at most `PROTO_FILE_WRITE_BUFFER_SIZE` bytes, so
+    /// writing a large message takes little memory beyond the message itself.
+    ///
+    /// Returns an error for any I/O error, which may leave a partially written
+    /// file behind.
     pub fn serialize(&self, value: T) -> Result<(), LayoutError> {
         // There should be no existing file, due to how we initialize the tip.
         // We delete just in case.
         self.try_remove_file()?;
 
-        let serialized = value.encode_to_vec();
-
-        if serialized.is_empty() {
+        let len = value.encoded_len();
+        if len == 0 {
             return Ok(());
         }
 
         let file = create_for_write(&self.path)?;
-        let mut writer = std::io::BufWriter::new(file);
-        writer
-            .write_all(&serialized)
+        let mut writer = ProtoFileWriter::new(file, len.min(PROTO_FILE_WRITE_BUFFER_SIZE));
+        value
+            .encode(&mut writer)
+            .map_err(std::io::Error::other)
+            .and_then(|()| writer.finish())
             .map_err(|io_err| LayoutError::IoError {
                 path: self.path.clone(),
                 message: "failed to write serialized protobuf to disk".to_string(),
                 io_err,
             })?;
-
-        writer.into_inner().map_err(|err| LayoutError::IoError {
-            path: self.path.clone(),
-            message: "failed to flush buffers to file".to_string(),
-            io_err: std::io::Error::new(err.error().kind(), err.to_string()),
-        })?;
 
         mark_readonly_if_file(&self.path).map_err(|err| LayoutError::IoError {
             path: self.path.clone(),
@@ -2846,6 +2849,118 @@ where
     }
 }
 
+/// The size of the buffer through which `ProtoFileWith::serialize()` writes.
+const PROTO_FILE_WRITE_BUFFER_SIZE: usize = 64 << 10;
+
+/// A `BufMut` writing to a file through a buffer of at most `capacity` bytes,
+/// so that `prost` can encode a message straight to the file. Slices at least
+/// as large as the buffer (e.g. ingress history replies) are written without
+/// copying.
+///
+/// `BufMut`'s methods cannot fail, so the first I/O error is kept, everything
+/// after it is discarded, and `finish()` returns it.
+struct ProtoFileWriter {
+    sink: ProtoFileSink,
+    buf: Vec<u8>,
+    capacity: usize,
+}
+
+/// The file a `ProtoFileWriter` writes to, and the first error writing to it.
+///
+/// Bundled, to placate the borrow checker in `ProtoFileWriter::flush_buf()`.
+struct ProtoFileSink {
+    file: std::fs::File,
+    error: Option<std::io::Error>,
+}
+
+impl ProtoFileSink {
+    /// Writes `bytes` to the file, unless an earlier write failed.
+    fn write(&mut self, bytes: &[u8]) {
+        if self.error.is_none()
+            && let Err(err) = self.file.write_all(bytes)
+        {
+            self.error = Some(err);
+        }
+    }
+}
+
+impl ProtoFileWriter {
+    fn new(file: std::fs::File, capacity: usize) -> Self {
+        Self {
+            sink: ProtoFileSink { file, error: None },
+            buf: Vec::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    /// Writes out the buffer and empties it.
+    fn flush_buf(&mut self) {
+        self.sink.write(&self.buf);
+        self.buf.clear();
+    }
+
+    /// Writes out what is left in the buffer. Returns the first I/O error, if any.
+    fn finish(mut self) -> std::io::Result<()> {
+        self.flush_buf();
+        match self.sink.error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+}
+
+// SAFETY: `chunk_mut()` and `advance_mut()` delegate to `Vec<u8>`'s implementation.
+// `buf` is only ever emptied in `chunk_mut()` before it hands out a chunk, or in
+// `put_slice()`, so never between a `chunk_mut()` and the `advance_mut()` that
+// accounts for the bytes written to its chunk.
+unsafe impl bytes::BufMut for ProtoFileWriter {
+    fn remaining_mut(&self) -> usize {
+        // The file is the limit, not the buffer.
+        usize::MAX
+    }
+
+    unsafe fn advance_mut(&mut self, cnt: usize) {
+        // SAFETY: the caller initialized `cnt` bytes of the chunk last returned by
+        // `chunk_mut()`, which is `buf`'s spare capacity.
+        unsafe { self.buf.advance_mut(cnt) }
+    }
+
+    fn chunk_mut(&mut self) -> &mut bytes::buf::UninitSlice {
+        if self.buf.len() >= self.capacity {
+            self.flush_buf();
+        }
+        self.buf.chunk_mut()
+    }
+
+    fn put_slice(&mut self, src: &[u8]) {
+        if self.buf.len() + src.len() > self.capacity {
+            self.flush_buf();
+        }
+        if src.len() >= self.capacity {
+            self.sink.write(src);
+        } else {
+            self.buf.extend_from_slice(src);
+        }
+    }
+
+    fn put<B: bytes::Buf>(&mut self, mut src: B)
+    where
+        Self: Sized,
+    {
+        // Slice by slice, rather than copied through `chunk_mut()`.
+        while src.has_remaining() {
+            let chunk = src.chunk();
+            self.put_slice(chunk);
+            src.advance(chunk.len());
+        }
+    }
+}
+
+/// Files at least this large are mapped rather than read (see
+/// `ProtoFileWith::deserialize()`): copying them would take more time than
+/// unmapping them, and memory besides.
+const MIN_MAPPED_PROTO_FILE_SIZE: u64 = 1 << 20;
+
 impl<T, P> ProtoFileWith<T, P>
 where
     T: prost::Message + std::default::Default,
@@ -2853,34 +2968,53 @@ where
 {
     /// Deserializes the value from the underlying file.
     /// If the file does not exist, deserialize as an empty buffer.
-    /// Returns an error for all other I/O errors.
+    /// Returns an error for all other I/O errors, except those reading a mapped
+    /// file (see below), which raise `SIGBUS`.
+    ///
+    /// A file of at least `MIN_MAPPED_PROTO_FILE_SIZE` bytes is decoded from a
+    /// mapping, so its content takes no memory beyond the page cache; and `bytes`
+    /// fields of type `Bytes` (e.g. ingress history replies) point into the
+    /// mapping, which they keep alive. So such a file must not be modified while
+    /// it is decoded, nor while such fields are alive (checkpoint files are
+    /// read-only).
     pub fn deserialize(&self) -> Result<T, LayoutError> {
         match open_for_read(&self.path) {
             Ok(f) => self.deserialize_file(f),
             Err(LayoutError::IoError { io_err, .. })
                 if io_err.kind() == std::io::ErrorKind::NotFound =>
             {
-                self.deserialize_buffer(&[])
+                self.deserialize_buffer(bytes::Bytes::new())
             }
             Err(err) => Err(err),
         }
     }
 
     fn deserialize_file(&self, mut f: std::fs::File) -> Result<T, LayoutError> {
+        let io_error = |message: &str, io_err| LayoutError::IoError {
+            path: self.path.clone(),
+            message: message.to_string(),
+            io_err,
+        };
+        let len = f
+            .metadata()
+            .map_err(|io_err| io_error("failed to get the size of a file", io_err))?
+            .len();
+        if len >= MIN_MAPPED_PROTO_FILE_SIZE {
+            let mmap = ic_sys::mmap::ScopedMmap::mmap_file_readonly(f)
+                .map_err(|io_err| io_error("failed to map a file", io_err))?;
+            return self.deserialize_buffer(bytes::Bytes::from_owner(mmap));
+        }
+
         // Read rather than map: unmapping flushes the mapping from the TLB of every
         // CPU the replica's threads run on, which costs far more than copying a small
         // file, and a checkpoint has several protobufs per canister.
         let mut buf = Vec::new();
         f.read_to_end(&mut buf)
-            .map_err(|io_err| LayoutError::IoError {
-                path: self.path.clone(),
-                message: "failed to read a file".to_string(),
-                io_err,
-            })?;
-        self.deserialize_buffer(&buf)
+            .map_err(|io_err| io_error("failed to read a file", io_err))?;
+        self.deserialize_buffer(buf.as_slice())
     }
 
-    fn deserialize_buffer(&self, buf: &[u8]) -> Result<T, LayoutError> {
+    fn deserialize_buffer(&self, buf: impl bytes::Buf) -> Result<T, LayoutError> {
         T::decode(buf).map_err(|err| LayoutError::CorruptedLayout {
             path: self.path.clone(),
             message: format!(

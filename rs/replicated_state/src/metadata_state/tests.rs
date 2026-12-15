@@ -25,6 +25,7 @@ use ic_management_canister_types_private::{
 };
 use ic_metrics::MetricsRegistry;
 use ic_protobuf::proxy::ProxyDecodeError;
+use ic_protobuf::state::ingress::v1 as pb_ingress;
 use ic_protobuf::state::queues::v1 as pb_queues;
 use ic_protobuf::state::system_metadata::v1 as pb_metadata;
 use ic_registry_routing_table::CanisterIdRange;
@@ -3797,4 +3798,142 @@ fn upgrade_state_proto_rejects_missing_node() {
         rebooting_nodes: vec![],
     };
     assert!(UpgradeState::try_from(proto).is_err());
+}
+
+/// An ingress history with statuses in every state, pruning times and a nonzero
+/// `next_terminal_time`.
+fn ingress_history_with_every_field() -> IngressHistoryState {
+    let mut ingress_history = IngressHistoryState::new();
+    // Room for two terminal statuses with payloads: inserting more forgets the
+    // oldest ones, moving `next_terminal_time` forward.
+    let capacity = NumBytes::from(2 * test_status_terminal(0).payload_bytes() as u64);
+    let mut insert = |i, status| {
+        ingress_history.insert(
+            message_test_id(i),
+            status,
+            Time::from_nanos_since_unix_epoch(i),
+            capacity,
+            |_| {},
+        );
+    };
+    for i in 1..=6 {
+        insert(i, test_status_terminal(i));
+    }
+    insert(7, test_status_done(7));
+    for (i, state) in [(8, IngressState::Received), (9, IngressState::Processing)] {
+        insert(
+            i,
+            IngressStatus::Known {
+                receiver: canister_test_id(i).get(),
+                user_id: user_test_id(i),
+                time: Time::from_nanos_since_unix_epoch(i),
+                state,
+            },
+        );
+    }
+    assert_ne!(ingress_history.next_terminal_time, UNIX_EPOCH);
+    ingress_history
+}
+
+#[test]
+fn ingress_history_proto_shares_replies() {
+    let ingress_history = ingress_history_with_every_field();
+    let proto = pb_ingress::IngressHistoryState::from(&ingress_history);
+
+    let mut replies = 0;
+    for ((_, status), entry) in ingress_history.statuses().zip(&proto.statuses) {
+        if let IngressStatus::Known {
+            state: IngressState::Completed(WasmResult::Reply(reply)),
+            ..
+        } = status
+        {
+            let Some(pb_ingress::ingress_status::Status::Completed(completed)) =
+                &entry.status.as_ref().unwrap().status
+            else {
+                panic!("not completed: {entry:?}");
+            };
+            let Some(pb_ingress::ingress_status_completed::WasmResult::Reply(proto_reply)) =
+                &completed.wasm_result
+            else {
+                panic!("not a reply: {completed:?}");
+            };
+            assert_eq!(proto_reply.as_ptr(), reply.as_ptr());
+            assert_eq!(proto_reply.len(), reply.len());
+            replies += 1;
+        }
+    }
+    assert!(replies > 0);
+
+    assert_eq!(
+        IngressHistoryState::try_from(proto).unwrap(),
+        ingress_history
+    );
+}
+
+#[test]
+fn ingress_history_validate_eq_proto() {
+    let ingress_history = ingress_history_with_every_field();
+    let proto = |ingress_history: &IngressHistoryState| {
+        pb_ingress::IngressHistoryState::from(ingress_history)
+    };
+    assert_eq!(
+        ingress_history.validate_eq_proto(proto(&ingress_history)),
+        Ok(())
+    );
+
+    // A status that differs.
+    let mut changed = proto(&ingress_history);
+    for entry in changed.statuses.iter_mut() {
+        if entry.message_id == message_test_id(9).as_bytes() {
+            entry.status = Some((&test_status_done(9)).into());
+        }
+    }
+    assert_matches!(
+        ingress_history.validate_eq_proto(changed),
+        Err(err) if err.contains("differs")
+    );
+
+    // A status missing, or one too many.
+    let mut more = ingress_history.clone();
+    more.insert(
+        message_test_id(10),
+        test_status_done(10),
+        Time::from_nanos_since_unix_epoch(10),
+        NumBytes::from(u64::MAX),
+        |_| {},
+    );
+    assert_matches!(more.validate_eq_proto(proto(&ingress_history)), Err(_));
+    assert_matches!(ingress_history.validate_eq_proto(proto(&more)), Err(_));
+
+    // Statuses in another order.
+    let mut reordered = proto(&ingress_history);
+    reordered.statuses.reverse();
+    assert_eq!(ingress_history.validate_eq_proto(reordered), Ok(()));
+
+    // Duplicate status.
+    let mut duplicated = proto(&ingress_history);
+    duplicated.statuses.push(duplicated.statuses[0].clone());
+    assert_matches!(
+        ingress_history.validate_eq_proto(duplicated),
+        Err(err) if err.contains("more than one")
+    );
+
+    // Pruning times or `next_terminal_time` that differ.
+    let mut without_pruning_times = proto(&ingress_history);
+    without_pruning_times.pruning_times.clear();
+    assert_matches!(
+        ingress_history.validate_eq_proto(without_pruning_times),
+        Err(err) if err.contains("pruning times")
+    );
+    let mut without_next_terminal_time = proto(&ingress_history);
+    without_next_terminal_time.next_terminal_time = 0;
+    assert_matches!(
+        ingress_history.validate_eq_proto(without_next_terminal_time),
+        Err(err) if err.contains("next_terminal_time")
+    );
+
+    // A status that does not convert.
+    let mut invalid = proto(&ingress_history);
+    invalid.statuses[0].message_id = vec![1, 2, 3];
+    assert_matches!(ingress_history.validate_eq_proto(invalid), Err(_));
 }

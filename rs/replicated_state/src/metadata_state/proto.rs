@@ -726,12 +726,15 @@ impl TryFrom<pb_queues::Stream> for Stream {
 }
 
 impl From<&IngressHistoryState> for pb_ingress::IngressHistoryState {
+    /// Shares the replies with `item` rather than copying them (see
+    /// `IngressStatus::to_protobuf_sharing_reply()`), so that converting even
+    /// gigabytes of replies takes little memory.
     fn from(item: &IngressHistoryState) -> Self {
         let statuses = item
-            .statuses()
+            .statuses_arc()
             .map(|(message_id, status)| pb_ingress::IngressStatusEntry {
                 message_id: message_id.as_bytes().to_vec(),
-                status: Some(status.into()),
+                status: Some(status.to_protobuf_sharing_reply()),
             })
             .collect();
         let pruning_times = item
@@ -762,10 +765,8 @@ impl TryFrom<pb_ingress::IngressHistoryState> for IngressHistoryState {
         let mut pruning_times = BTreeMap::<Time, BTreeSet<MessageId>>::new();
 
         for entry in item.statuses {
-            let msg_id = entry.message_id.as_slice().try_into()?;
-            let ingres_status = try_from_option_field(entry.status, "IngressStatusEntry::status")?;
-
-            statuses.insert(msg_id, Arc::new(ingres_status));
+            let (msg_id, ingress_status) = ingress_status_entry_try_from_protobuf(entry)?;
+            statuses.insert(msg_id, Arc::new(ingress_status));
         }
 
         for entry in item.pruning_times {
@@ -787,6 +788,94 @@ impl TryFrom<pb_ingress::IngressHistoryState> for IngressHistoryState {
             next_terminal_time: Time::from_nanos_since_unix_epoch(item.next_terminal_time),
             stats,
         })
+    }
+}
+
+/// Converts a protobuf ingress history entry into its message ID and status.
+///
+/// Returns an error if the message ID is invalid, or the status missing or
+/// invalid.
+fn ingress_status_entry_try_from_protobuf(
+    entry: pb_ingress::IngressStatusEntry,
+) -> Result<(MessageId, IngressStatus), ProxyDecodeError> {
+    let message_id = entry.message_id.as_slice().try_into()?;
+    let status = try_from_option_field(entry.status, "IngressStatusEntry::status")?;
+    Ok((message_id, status))
+}
+
+impl IngressHistoryState {
+    /// Checks that `proto` (e.g. the ingress history read back from a checkpoint)
+    /// converts into an `IngressHistoryState` equal to `self`, converting one
+    /// status at a time: decoded from a mapped file, the replies in `proto` take no
+    /// memory of their own, but converted they would. Unlike `TryFrom`, rejects a
+    /// message ID with more than one status.
+    ///
+    /// Returns an `Err` describing the first difference found.
+    pub fn validate_eq_proto(&self, proto: pb_ingress::IngressHistoryState) -> Result<(), String> {
+        let pb_ingress::IngressHistoryState {
+            statuses,
+            pruning_times,
+            next_terminal_time,
+        } = proto;
+
+        // The message IDs seen thus far, so that each status is compared exactly once.
+        let mut seen = BTreeSet::new();
+        let mut stats = IngressHistoryStats::default();
+        for entry in statuses {
+            let (message_id, status) = ingress_status_entry_try_from_protobuf(entry)
+                .map_err(|err| format!("Ingress history: {err}"))?;
+            let Some(expected_status) = self.statuses.get(&message_id) else {
+                return Err(format!(
+                    "Ingress history: unexpected status for {message_id}"
+                ));
+            };
+            if **expected_status != status {
+                return Err(format!(
+                    "Ingress history: the status of {message_id} differs"
+                ));
+            }
+            if !seen.insert(message_id.clone()) {
+                return Err(format!(
+                    "Ingress history: more than one status for {message_id}"
+                ));
+            }
+            stats.on_insert(&status);
+        }
+        if seen.len() < self.statuses.len() {
+            for message_id in self.statuses.keys() {
+                if !seen.contains(message_id) {
+                    return Err(format!(
+                        "Ingress history: missing the status of {message_id}"
+                    ));
+                }
+            }
+        }
+
+        // Everything but the statuses, which is small enough to convert whole.
+        let rest = IngressHistoryState::try_from(pb_ingress::IngressHistoryState {
+            statuses: Vec::new(),
+            pruning_times,
+            next_terminal_time,
+        })
+        .map_err(|err| format!("Ingress history: {err}"))?;
+        if rest.pruning_times != self.pruning_times {
+            return Err("Ingress history: the pruning times differ".to_string());
+        }
+        if rest.next_terminal_time != self.next_terminal_time {
+            return Err(format!(
+                "Ingress history: next_terminal_time is {:?}, expected {:?}",
+                rest.next_terminal_time, self.next_terminal_time
+            ));
+        }
+
+        if stats != self.stats {
+            return Err(format!(
+                "Ingress history: stats {:?} differ from those recomputed, {stats:?}",
+                self.stats
+            ));
+        }
+
+        Ok(())
     }
 }
 
