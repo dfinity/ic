@@ -117,6 +117,8 @@ safe." or so, not repeat the answer.
 
 forest > tree
 
+We want a map of the forest, not a list of tree coordinates.
+
 In other words, do not give a literal Rust to English translation. Rather, give
 the reader a MACRO view of the implementation.
 
