@@ -27,7 +27,7 @@ use ic_types::messages::{
     CallbackId, Ingress, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload, RejectContext, Request,
     RequestOrResponse, Response,
 };
-use ic_types::{CanisterId, CountBytes, Time};
+use ic_types::{CanisterId, CountBytes, SubnetId, Time};
 use ic_types_cycles::Cycles;
 use ic_validate_eq::ValidateEq;
 use ic_validate_eq_derive::ValidateEq;
@@ -855,6 +855,7 @@ impl CanisterQueues {
         callback_id: CallbackId,
         respondent: &CanisterId,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
     ) -> Result<bool, String> {
         // For a not yet executed callback, there must be a queue with either a reserved
@@ -892,7 +893,7 @@ impl CanisterQueues {
         // already scheduled.
         if input_queue.len() == 1 {
             let input_queue_type =
-                input_queue_type_fn(own_canister_id, local_canisters)(respondent);
+                input_queue_type_fn(own_canister_id, own_subnet_id, local_canisters)(respondent);
             self.input_schedule.schedule(*respondent, input_queue_type);
         }
 
@@ -1452,19 +1453,22 @@ impl CanisterQueues {
     /// and for which no reject response refunding the cycles was enqueued.
     ///
     /// Updating the correct input queues schedule after enqueueing a reject response
-    /// into a previously empty input queue also requires the set of local canisters
-    /// to decide whether the destination canister was local or remote.
+    /// into a previously empty input queue also requires the own subnet ID and the
+    /// set of local canisters, to decide whether the destination was local or
+    /// remote.
     pub fn time_out_messages(
         &mut self,
         current_time: Time,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
         refunds: &mut RefundPool,
         metrics: &impl DroppedMessageMetrics,
     ) {
         let expired_messages = self.store.pool.expire_messages(current_time);
 
-        let input_queue_type_fn = input_queue_type_fn(own_canister_id, local_canisters);
+        let input_queue_type_fn =
+            input_queue_type_fn(own_canister_id, own_subnet_id, local_canisters);
         for (reference, msg) in expired_messages.into_iter() {
             metrics.observe_timed_out_message(
                 reference.kind().to_label_value(),
@@ -1485,19 +1489,22 @@ impl CanisterQueues {
     /// reject response refunding the cycles was enqueued.
     ///
     /// Updates the stats for the dropped message and (where applicable) the
-    /// generated response. `own_canister_id` and `local_canisters` are required
-    /// to determine the correct input queue schedule to update (if applicable).
+    /// generated response. `own_canister_id`, `own_subnet_id` and `local_canisters`
+    /// are required to determine the correct input queue schedule to update (if
+    /// applicable).
     ///
     /// Time complexity: `O(log(n))`.
     pub fn shed_largest_message(
         &mut self,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
         refunds: &mut RefundPool,
         metrics: &impl DroppedMessageMetrics,
     ) -> bool {
         if let Some((reference, msg)) = self.store.pool.shed_largest_message() {
-            let input_queue_type_fn = input_queue_type_fn(own_canister_id, local_canisters);
+            let input_queue_type_fn =
+                input_queue_type_fn(own_canister_id, own_subnet_id, local_canisters);
             metrics.observe_shed_message(
                 reference.kind().to_label_value(),
                 reference.context().to_label_value(),
@@ -1815,15 +1822,21 @@ fn generate_timeout_response(request: &Request) -> Response {
 }
 
 /// Returns a function that determines the input queue type (local or remote)
-/// of a given sender, based on the set of all local canisters, plus
-/// `own_canister_id` (since Rust's ownership rules would prevent us from
-/// mutating a canister's queues if they were still under `local_canisters`).
+/// of a given sender. As in `ReplicatedState::push_input()`, the subnet itself
+/// and all hosted canisters are local senders: that is `own_subnet_id`, the set
+/// of all local canisters, plus `own_canister_id` (since Rust's ownership rules
+/// would prevent us from mutating a canister's queues if they were still under
+/// `local_canisters`).
 fn input_queue_type_fn<'a>(
     own_canister_id: &'a CanisterId,
+    own_subnet_id: SubnetId,
     local_canisters: &'a CanisterStates,
 ) -> impl Fn(&CanisterId) -> InputQueueType + 'a {
     move |sender| {
-        if sender == own_canister_id || local_canisters.contains_key(sender) {
+        if sender == own_canister_id
+            || sender.get_ref() == own_subnet_id.get_ref()
+            || local_canisters.contains_key(sender)
+        {
             InputQueueType::LocalSubnet
         } else {
             InputQueueType::RemoteSubnet

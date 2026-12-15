@@ -43,7 +43,7 @@ use ic_types::methods::{Callback, WasmClosure};
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::{
     CanisterId, CanisterTimer, ComputeAllocation, CountBytes, MemoryAllocation, NumBytes,
-    NumInstructions, PrincipalId, Time,
+    NumInstructions, PrincipalId, SubnetId, Time,
 };
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, CyclesUseCaseKind,
@@ -1930,6 +1930,7 @@ impl SystemState {
         &mut self,
         current_time: Time,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
         refunds: &mut RefundPool,
         metrics: &impl DroppedMessageMetrics,
@@ -1940,6 +1941,7 @@ impl SystemState {
         self.queues.time_out_messages(
             current_time,
             own_canister_id,
+            own_subnet_id,
             local_canisters,
             refunds,
             metrics,
@@ -1980,6 +1982,7 @@ impl SystemState {
         &mut self,
         current_time: CoarseTime,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
     ) -> (usize, Vec<StateError>) {
         if self.status == CanisterStatus::Stopped {
@@ -2004,6 +2007,7 @@ impl SystemState {
                     callback_id,
                     &callback.respondent,
                     own_canister_id,
+                    own_subnet_id,
                     local_canisters,
                 )
                 .map(|pushed| {
@@ -2036,6 +2040,7 @@ impl SystemState {
     pub fn shed_largest_message(
         &mut self,
         own_canister_id: &CanisterId,
+        own_subnet_id: SubnetId,
         local_canisters: &CanisterStates,
         refunds: &mut RefundPool,
         metrics: &impl DroppedMessageMetrics,
@@ -2043,9 +2048,13 @@ impl SystemState {
         #[cfg(debug_assertions)]
         let balance_before = self.balance_with_messages(Some(refunds), None);
 
-        let message_shed =
-            self.queues
-                .shed_largest_message(own_canister_id, local_canisters, refunds, metrics);
+        let message_shed = self.queues.shed_largest_message(
+            own_canister_id,
+            own_subnet_id,
+            local_canisters,
+            refunds,
+            metrics,
+        );
 
         #[cfg(debug_assertions)]
         self.assert_balance_with_messages(balance_before, Some(refunds), None);

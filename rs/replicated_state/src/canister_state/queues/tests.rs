@@ -95,6 +95,7 @@ impl CanisterQueuesFixture {
             CallbackId::from(self.last_callback_id),
             &self.other,
             &self.this,
+            OWN_SUBNET_ID,
             &CanisterStates::default(),
         )
     }
@@ -148,6 +149,7 @@ impl CanisterQueuesFixture {
         self.queues.time_out_messages(
             Time::from_nanos_since_unix_epoch(u64::MAX),
             &self.this,
+            OWN_SUBNET_ID,
             &CanisterStates::default(),
             &mut refunds,
             &FakeDropMessageMetrics::default(),
@@ -221,6 +223,9 @@ const fn coarse_time(seconds_since_unix_epoch: u32) -> CoarseTime {
 /// A non-zero deadline, for use when a single deadline is needed.
 const SOME_DEADLINE: CoarseTime = coarse_time(1);
 
+/// The subnet hosting the canister whose queues are under test.
+const OWN_SUBNET_ID: SubnetId = SubnetId::new(PrincipalId::new(29, [0xfc; 29]));
+
 /// Generates an `input_queue_type_fn` that returns `LocalSubnet` for
 /// `local_canisters` and `RemoteSubnet` otherwise.
 pub fn input_queue_type_from_local_canisters(
@@ -246,6 +251,7 @@ fn time_out_messages(
     queues.time_out_messages(
         current_time,
         own_canister_id,
+        OWN_SUBNET_ID,
         local_canisters,
         &mut refunds,
         &metrics,
@@ -261,8 +267,13 @@ fn shed_largest_message(
 ) -> (bool, RefundPool) {
     let mut refunds = RefundPool::default();
     let metrics = FakeDropMessageMetrics::default();
-    let message_shed =
-        queues.shed_largest_message(own_canister_id, local_canisters, &mut refunds, &metrics);
+    let message_shed = queues.shed_largest_message(
+        own_canister_id,
+        OWN_SUBNET_ID,
+        local_canisters,
+        &mut refunds,
+        &metrics,
+    );
 
     let shed_messages: usize = metrics.shed_messages.borrow().values().sum();
     assert_eq!(message_shed as usize, shed_messages);
@@ -647,6 +658,7 @@ fn test_try_push_deadline_expired_input_with_same_callback_id() {
             callback_id,
             &fixture.other,
             &fixture.this,
+            OWN_SUBNET_ID,
             &CanisterStates::default(),
         )
     );
@@ -1458,6 +1470,7 @@ fn new_queues_with_stale_references() -> (CanisterQueues, Vec<Request>) {
     queues.time_out_messages(
         coarse_time(1003).into(),
         &own_canister_id,
+        OWN_SUBNET_ID,
         &local_canisters,
         &mut refunds,
         &metrics,
@@ -2182,6 +2195,7 @@ fn canister_queues_proto_with_inbound_responses() -> pb_queues::CanisterQueues {
             4.into(),
             &canister_id,
             &canister_id,
+            OWN_SUBNET_ID,
             &CanisterStates::default()
         )
     );
@@ -2531,6 +2545,7 @@ fn test_stats_best_effort() {
     queues.time_out_messages(
         t20.into(),
         &request4.sender,
+        OWN_SUBNET_ID,
         &CanisterStates::default(),
         &mut refunds,
         &metrics,
@@ -2712,6 +2727,7 @@ fn test_stats_guaranteed_response() {
     queues.time_out_messages(
         coarse_time(u32::MAX).into(),
         &request4.sender,
+        OWN_SUBNET_ID,
         &CanisterStates::default(),
         &mut refunds,
         &metrics,
@@ -2855,6 +2871,7 @@ fn test_stats_oversized_requests() {
     queues.time_out_messages(
         coarse_time(u32::MAX).into(),
         &best_effort.sender,
+        OWN_SUBNET_ID,
         &CanisterStates::default(),
         &mut refunds,
         &metrics,
@@ -3745,6 +3762,7 @@ fn time_out_messages_produces_refunds() {
     canister_queues.time_out_messages(
         current_time,
         &own_canister_id,
+        OWN_SUBNET_ID,
         &CanisterStates::default(),
         &mut refunds,
         &metrics,
