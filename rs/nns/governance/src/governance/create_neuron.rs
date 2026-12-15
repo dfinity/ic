@@ -1,12 +1,15 @@
 use crate::{
     governance::{
         Governance, INITIAL_NEURON_DISSOLVE_DELAY, LOG_PREFIX, max_dissolve_delay_seconds,
+        modify_followees,
     },
     neuron::{DissolveStateAndAge, NeuronBuilder},
     pb::v1::{
-        Account as GovernanceAccount, CreateNeuron as CreateNeuronCommand, GovernanceError,
-        Subaccount as GovernanceSubaccount, governance::neuron_in_flight_command::Command,
-        governance_error::ErrorType, manage_neuron::SetFollowing,
+        Account as GovernanceAccount, CreateNeuron as CreateNeuronCommand, Followees,
+        GovernanceError, Subaccount as GovernanceSubaccount,
+        governance::neuron_in_flight_command::Command,
+        governance_error::ErrorType,
+        manage_neuron::{SetFollowing, set_following::FolloweesForTopic},
     },
 };
 
@@ -15,7 +18,7 @@ use ic_nns_constants::GOVERNANCE_CANISTER_ID;
 use ic_nns_governance_api::{CreateNeuronRequest, CreatedNeuron};
 use ic_types::PrincipalId;
 use icrc_ledger_types::icrc1::account::Account as Icrc1Account;
-use std::{cell::RefCell, thread::LocalKey};
+use std::{cell::RefCell, collections::HashMap, thread::LocalKey};
 
 const NEURON_RATE_LIMITER_KEY: &str = "ADD_NEURON";
 
@@ -55,10 +58,26 @@ impl Governance {
             )
         })?;
 
+        let controller = controller.unwrap_or(caller);
+
         // Validate followees if present.
         if let Some(ref followees) = followees {
             let set_following = SetFollowing::from(followees.clone());
             set_following.validate_intrinsically()?;
+            governance.with_borrow(|governance| {
+                set_following.topic_following.into_iter().try_fold(
+                    HashMap::new(),
+                    |topic_to_followees, FolloweesForTopic { topic, followees }| {
+                        modify_followees(
+                            &governance.neuron_store,
+                            controller,
+                            &topic_to_followees,
+                            topic.unwrap_or_default(),
+                            Followees { followees },
+                        )
+                    },
+                )
+            })?;
         }
 
         let dissolve_delay_seconds =
@@ -140,7 +159,6 @@ impl Governance {
                 aging_since_timestamp_seconds: now_seconds,
             }
         };
-        let controller = controller.unwrap_or(caller);
         if amount_e8s < neuron_minimum_stake_e8s {
             return Err(GovernanceError::new_with_message(
                 ErrorType::InsufficientFunds,

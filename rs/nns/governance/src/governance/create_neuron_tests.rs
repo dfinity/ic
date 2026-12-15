@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::{
+    neuron::Visibility,
     pb::v1::{Followees, NeuronState, Topic, governance_error::ErrorType},
     test_utils::{MockEnvironment, MockRandomness},
 };
@@ -72,6 +73,43 @@ fn neuron_count() -> usize {
     TEST_GOVERNANCE.with_borrow(|governance| governance.neuron_store.len())
 }
 
+/// Adds a neuron that a new neuron can name as a followee. Its controller is
+/// not `CALLER`.
+fn add_followee_neuron(id: u64, visibility: Visibility, hot_keys: Vec<PrincipalId>) {
+    let neuron = NeuronBuilder::new_for_test(
+        id,
+        DissolveStateAndAge::NotDissolving {
+            dissolve_delay_seconds: ONE_YEAR_SECONDS,
+            aging_since_timestamp_seconds: NOW_SECONDS,
+        },
+    )
+    .with_visibility(visibility)
+    .with_hot_keys(hot_keys)
+    .build();
+    TEST_GOVERNANCE
+        .with_borrow_mut(|governance| governance.add_neuron(id, neuron))
+        .unwrap();
+}
+
+/// Returns a request by `CALLER` for a neuron that follows `followee` on the
+/// Governance topic.
+fn request_following(followee: u64) -> CreateNeuronRequest {
+    CreateNeuronRequest {
+        source_subaccount: None,
+        amount_e8s: Some(10 * E8),
+        controller: None,
+        followees: Some(SetFollowing {
+            topic_following: Some(vec![FolloweesForTopic {
+                topic: Some(Topic::Governance as i32),
+                followees: Some(vec![NeuronId { id: followee }]),
+            }]),
+        }),
+        dissolve_delay_seconds: None,
+        dissolving: None,
+        auto_stake_maturity: None,
+    }
+}
+
 #[tokio::test]
 async fn test_create_neuron_with_defaults() {
     // Use exactly the minimum stake (1 ICP) to verify the boundary is accepted.
@@ -120,6 +158,9 @@ async fn test_create_neuron_with_custom_values() {
     let dissolve_delay_seconds = ONE_YEAR_SECONDS * 2;
 
     set_governance_for_test(mock_ledger_for_success(amount_e8s, 10_000));
+    for followee in [100, 101, 200] {
+        add_followee_neuron(followee, Visibility::Public, vec![]);
+    }
 
     let request = CreateNeuronRequest {
         source_subaccount,
@@ -347,5 +388,100 @@ async fn test_create_neuron_dissolve_delay_less_than_minimum() {
             .contains("dissolve delay"),
         "Error message should mention 'dissolve delay': {}",
         error.error_message
+    );
+}
+
+#[tokio::test]
+async fn test_create_neuron_cannot_follow_private_neuron() {
+    set_governance_for_test(mock_ledger_for_no_transfer());
+    add_followee_neuron(100, Visibility::Private, vec![]);
+    let neuron_count_before = neuron_count();
+
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100)).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
+    assert!(
+        error.error_message.contains("private"),
+        "Error message should mention 'private': {}",
+        error.error_message
+    );
+    assert_eq!(
+        neuron_count(),
+        neuron_count_before,
+        "No new neurons should be created on error"
+    );
+}
+
+#[tokio::test]
+async fn test_create_neuron_can_follow_private_neuron_with_controller_as_hot_key() {
+    set_governance_for_test(mock_ledger_for_success(10 * E8, 10_000));
+    add_followee_neuron(100, Visibility::Private, vec![CALLER]);
+
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100))
+        .await
+        .unwrap();
+
+    let neuron_id = result.neuron_id.unwrap();
+    let followees = TEST_GOVERNANCE.with_borrow(|governance| {
+        governance
+            .neuron_store
+            .with_neuron(&neuron_id, |neuron| neuron.followees.clone())
+            .unwrap()
+    });
+    assert_eq!(
+        followees,
+        hashmap! {
+            (Topic::Governance as i32) => Followees {
+                followees: vec![NeuronId { id: 100 }],
+            },
+        }
+    );
+}
+
+#[tokio::test]
+async fn test_create_neuron_checks_followees_against_controller_not_caller() {
+    set_governance_for_test(mock_ledger_for_no_transfer());
+    add_followee_neuron(100, Visibility::Private, vec![CALLER]);
+    let neuron_count_before = neuron_count();
+
+    let request = CreateNeuronRequest {
+        controller: Some(PrincipalId::new_user_test_id(42)),
+        ..request_following(100)
+    };
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
+    assert!(
+        error.error_message.contains("private"),
+        "Error message should mention 'private': {}",
+        error.error_message
+    );
+    assert_eq!(
+        neuron_count(),
+        neuron_count_before,
+        "No new neurons should be created on error"
+    );
+}
+
+#[tokio::test]
+async fn test_create_neuron_cannot_follow_nonexistent_neuron() {
+    set_governance_for_test(mock_ledger_for_no_transfer());
+    let neuron_count_before = neuron_count();
+
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100)).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
+    assert!(
+        error.error_message.contains("does not exist"),
+        "Error message should mention 'does not exist': {}",
+        error.error_message
+    );
+    assert_eq!(
+        neuron_count(),
+        neuron_count_before,
+        "No new neurons should be created on error"
     );
 }
