@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "fa85185b68c729b5d33bff96b5662145542907340e9967de3acc3a9c332cad72",
+  "checksum": "0783388e9123e835aeaba0de73b3179a504d80eeb5fcca7be6671340d41a24d8",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -64222,6 +64222,7 @@
           "eddsa",
           "hkdf",
           "mac",
+          "mldsa_verify",
           "rsa_sig"
         ],
         "deps": [
