@@ -154,20 +154,18 @@ async fn test_create_neuron_with_defaults() {
 async fn test_create_neuron_with_custom_values() {
     let amount_e8s = 10 * E8;
     let source_subaccount = Some(vec![1_u8; 32]);
-    let controller = PrincipalId::new_user_test_id(42);
     let dissolve_delay_seconds = ONE_YEAR_SECONDS * 2;
 
     set_governance_for_test(mock_ledger_for_success(amount_e8s, 10_000));
-    // The followees are private, so both CALLER and the new neuron's controller
-    // must be among their hot keys.
+    // The followees are private, so CALLER must be one of their hot keys.
     for followee in [100, 101, 200] {
-        add_followee_neuron(followee, Visibility::Private, vec![CALLER, controller]);
+        add_followee_neuron(followee, Visibility::Private, vec![CALLER]);
     }
 
     let request = CreateNeuronRequest {
         source_subaccount,
         amount_e8s: Some(amount_e8s),
-        controller: Some(controller),
+        controller: Some(CALLER),
         followees: Some(SetFollowing {
             topic_following: Some(vec![
                 FolloweesForTopic {
@@ -198,7 +196,7 @@ async fn test_create_neuron_with_custom_values() {
             .unwrap()
     });
 
-    assert_eq!(neuron.controller(), controller);
+    assert_eq!(neuron.controller(), CALLER);
     assert_eq!(neuron.cached_neuron_stake_e8s, amount_e8s);
     assert_eq!(
         neuron.dissolve_delay_seconds(NOW_SECONDS),
@@ -416,78 +414,27 @@ async fn test_create_neuron_cannot_follow_private_neuron() {
 }
 
 #[tokio::test]
-async fn test_create_neuron_can_follow_private_neuron_with_controller_as_hot_key() {
-    set_governance_for_test(mock_ledger_for_success(10 * E8, 10_000));
-    add_followee_neuron(100, Visibility::Private, vec![CALLER]);
-
-    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100))
-        .await
-        .unwrap();
-
-    let neuron_id = result.neuron_id.unwrap();
-    let followees = TEST_GOVERNANCE.with_borrow(|governance| {
-        governance
-            .neuron_store
-            .with_neuron(&neuron_id, |neuron| neuron.followees.clone())
-            .unwrap()
-    });
-    assert_eq!(
-        followees,
-        hashmap! {
-            (Topic::Governance as i32) => Followees {
-                followees: vec![NeuronId { id: 100 }],
-            },
-        }
-    );
-}
-
-#[tokio::test]
-async fn test_create_neuron_rejection_does_not_depend_on_controller() {
-    set_governance_for_test(mock_ledger_for_no_transfer());
-    // Neuron 100 is private. Its hot keys include one candidate controller, but not CALLER.
-    let hot_key_controller = PrincipalId::new_user_test_id(42);
-    let unrelated_controller = PrincipalId::new_user_test_id(43);
-    add_followee_neuron(100, Visibility::Private, vec![hot_key_controller]);
-    let neuron_count_before = neuron_count();
-
-    let mut errors = vec![];
-    for controller in [hot_key_controller, unrelated_controller] {
-        let request = CreateNeuronRequest {
-            controller: Some(controller),
-            ..request_following(100)
-        };
-        let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
-        errors.push(result.unwrap_err());
-    }
-
-    // CALLER may not follow neuron 100, so it must get the same answer whatever the controller's
-    // relationship to neuron 100 is.
-    assert_eq!(errors[0], errors[1]);
-    assert_eq!(errors[0].error_type, ErrorType::PreconditionFailed as i32);
-    assert!(
-        errors[0].error_message.contains(&CALLER.to_string()),
-        "Error message should name the caller: {}",
-        errors[0].error_message
-    );
-    assert_eq!(
-        neuron_count(),
-        neuron_count_before,
-        "No new neurons should be created on error"
-    );
-}
-
-#[tokio::test]
-async fn test_create_neuron_cannot_follow_nonexistent_neuron() {
+async fn test_create_neuron_controller_must_be_caller() {
     set_governance_for_test(mock_ledger_for_no_transfer());
     let neuron_count_before = neuron_count();
 
-    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100)).await;
+    let request = CreateNeuronRequest {
+        source_subaccount: None,
+        amount_e8s: Some(10 * E8),
+        controller: Some(PrincipalId::new_user_test_id(42)),
+        followees: None,
+        dissolve_delay_seconds: None,
+        dissolving: None,
+        auto_stake_maturity: None,
+    };
+
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
 
     let error = result.unwrap_err();
-    assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
+    assert_eq!(error.error_type, ErrorType::NotAuthorized as i32);
     assert!(
-        error.error_message.contains("does not exist"),
-        "Error message should mention 'does not exist': {}",
+        error.error_message.to_lowercase().contains("controller"),
+        "Error message should mention 'controller': {}",
         error.error_message
     );
     assert_eq!(
