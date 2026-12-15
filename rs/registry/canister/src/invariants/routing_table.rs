@@ -29,10 +29,9 @@ use prost::Message;
 /// Together, these imply that all shards concatenated form a valid routing table: the shards'
 /// bounds do not overlap, so neither do the ranges of different shards.
 ///
-/// Besides, the shard values must be decodable, and each shard key must be exactly
-/// `make_canister_ranges_key` of a canister ID: that is the key under which routing table updates
-/// rewrite or delete the shard. Since such keys encode the canister ID as fixed-width lowercase
-/// hex, the shards come in increasing order of their starts.
+/// Besides, the shard values must be decodable, each shard key must be exactly
+/// `make_canister_ranges_key` of a canister ID (that is the key under which routing table updates
+/// rewrite or delete the shard), and the shards' starts must be strictly increasing.
 ///
 /// Returns that routing table, so that other checks that need it (e.g.,
 /// `check_canister_migrations_invariants`) do not have to decode it again.
@@ -47,6 +46,21 @@ pub(crate) fn check_routing_table_invariants(
     while let Some((shard_start, shard)) = shards.next() {
         let next_shard_start: Option<CanisterId> =
             shards.peek().map(|(next_shard_start, _)| *next_shard_start);
+
+        // The shards come in the order of their keys. Since each key is exactly
+        // `make_canister_ranges_key(shard_start)` (checked when decoding the shards), this can only
+        // fail if `make_canister_ranges_key` does not preserve the order of canister IDs.
+        if let Some(next_shard_start) = next_shard_start
+            && next_shard_start <= shard_start
+        {
+            return Err(InvariantCheckError {
+                msg: format!(
+                    "Routing table shard starting at {shard_start} is followed by a shard \
+                     starting at {next_shard_start}, which is not larger"
+                ),
+                source: None,
+            });
+        }
 
         let routing_table = RoutingTable::try_from(shard).map_err(|err| InvariantCheckError {
             msg: format!("Invalid routing table shard starting at {shard_start}: {err}"),
