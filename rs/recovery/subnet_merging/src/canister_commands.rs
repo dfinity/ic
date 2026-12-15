@@ -461,7 +461,7 @@ fn read_artifact(artifact: Artifact, file: &Path) -> Result<Vec<u8>, String> {
             // changed.
             validate_manifest(
                 &manifest,
-                &CryptoHashOfState::from(CryptoHash::from(root_hash.to_vec())),
+                &CryptoHashOfState::from(CryptoHash::from(root_hash)),
             )
             .map_err(|err| format!("the manifest {} is invalid: {err}", file.display()))?;
             Ok(encode_manifest(&manifest))
