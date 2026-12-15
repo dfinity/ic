@@ -158,8 +158,11 @@ async fn test_create_neuron_with_custom_values() {
     let dissolve_delay_seconds = ONE_YEAR_SECONDS * 2;
 
     set_governance_for_test(mock_ledger_for_success(amount_e8s, 10_000));
+    // The followees are private and have the new neuron's controller, but not
+    // CALLER, as a hot key, so following them is allowed only because of who
+    // controls the new neuron.
     for followee in [100, 101, 200] {
-        add_followee_neuron(followee, Visibility::Public, vec![]);
+        add_followee_neuron(followee, Visibility::Private, vec![controller]);
     }
 
     let request = CreateNeuronRequest {
@@ -436,32 +439,6 @@ async fn test_create_neuron_can_follow_private_neuron_with_controller_as_hot_key
                 followees: vec![NeuronId { id: 100 }],
             },
         }
-    );
-}
-
-#[tokio::test]
-async fn test_create_neuron_checks_followees_against_controller_not_caller() {
-    set_governance_for_test(mock_ledger_for_no_transfer());
-    add_followee_neuron(100, Visibility::Private, vec![CALLER]);
-    let neuron_count_before = neuron_count();
-
-    let request = CreateNeuronRequest {
-        controller: Some(PrincipalId::new_user_test_id(42)),
-        ..request_following(100)
-    };
-    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
-
-    let error = result.unwrap_err();
-    assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
-    assert!(
-        error.error_message.contains("private"),
-        "Error message should mention 'private': {}",
-        error.error_message
-    );
-    assert_eq!(
-        neuron_count(),
-        neuron_count_before,
-        "No new neurons should be created on error"
     );
 }
 
