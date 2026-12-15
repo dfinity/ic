@@ -11,6 +11,13 @@ on the process that this file is part of, see
 
 ## Changed
 
+* The `canister_status` method now calls the management canister using
+  best-effort (bounded-wait) calls, so that such calls can no longer prevent
+  Root from stopping (and thus, from being upgraded). If the call's deadline
+  passes before a response arrives, `canister_status` fails with an error
+  containing `SYS_UNKNOWN` (reject code 6); since `canister_status` is
+  read-only, callers can simply retry.
+
 ## Deprecated
 
 ## Removed
