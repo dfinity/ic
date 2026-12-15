@@ -158,11 +158,10 @@ async fn test_create_neuron_with_custom_values() {
     let dissolve_delay_seconds = ONE_YEAR_SECONDS * 2;
 
     set_governance_for_test(mock_ledger_for_success(amount_e8s, 10_000));
-    // The followees are private and have the new neuron's controller, but not
-    // CALLER, as a hot key, so following them is allowed only because of who
-    // controls the new neuron.
+    // The followees are private, so both CALLER and the new neuron's controller
+    // must be among their hot keys.
     for followee in [100, 101, 200] {
-        add_followee_neuron(followee, Visibility::Private, vec![controller]);
+        add_followee_neuron(followee, Visibility::Private, vec![CALLER, controller]);
     }
 
     let request = CreateNeuronRequest {
@@ -439,6 +438,41 @@ async fn test_create_neuron_can_follow_private_neuron_with_controller_as_hot_key
                 followees: vec![NeuronId { id: 100 }],
             },
         }
+    );
+}
+
+#[tokio::test]
+async fn test_create_neuron_rejection_does_not_depend_on_controller() {
+    set_governance_for_test(mock_ledger_for_no_transfer());
+    // Neuron 100 is private. Its hot keys include one candidate controller, but not CALLER.
+    let hot_key_controller = PrincipalId::new_user_test_id(42);
+    let unrelated_controller = PrincipalId::new_user_test_id(43);
+    add_followee_neuron(100, Visibility::Private, vec![hot_key_controller]);
+    let neuron_count_before = neuron_count();
+
+    let mut errors = vec![];
+    for controller in [hot_key_controller, unrelated_controller] {
+        let request = CreateNeuronRequest {
+            controller: Some(controller),
+            ..request_following(100)
+        };
+        let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
+        errors.push(result.unwrap_err());
+    }
+
+    // CALLER may not follow neuron 100, so it must get the same answer whatever the controller's
+    // relationship to neuron 100 is.
+    assert_eq!(errors[0], errors[1]);
+    assert_eq!(errors[0].error_type, ErrorType::PreconditionFailed as i32);
+    assert!(
+        errors[0].error_message.contains(&CALLER.to_string()),
+        "Error message should name the caller: {}",
+        errors[0].error_message
+    );
+    assert_eq!(
+        neuron_count(),
+        neuron_count_before,
+        "No new neurons should be created on error"
     );
 }
 

@@ -65,18 +65,31 @@ impl Governance {
             let set_following = SetFollowing::from(followees.clone());
             set_following.validate_intrinsically()?;
             governance.with_borrow(|governance| {
-                set_following.topic_following.into_iter().try_fold(
-                    HashMap::new(),
-                    |topic_to_followees, FolloweesForTopic { topic, followees }| {
-                        modify_followees(
-                            &governance.neuron_store,
-                            controller,
-                            &topic_to_followees,
-                            topic.unwrap_or_default(),
-                            Followees { followees },
-                        )
-                    },
-                )
+                let check_followees = |follower_controller: PrincipalId| {
+                    set_following.topic_following.iter().try_fold(
+                        HashMap::new(),
+                        |topic_to_followees, FolloweesForTopic { topic, followees }| {
+                            modify_followees(
+                                &governance.neuron_store,
+                                follower_controller,
+                                &topic_to_followees,
+                                topic.unwrap_or_default(),
+                                Followees {
+                                    followees: followees.clone(),
+                                },
+                            )
+                        },
+                    )
+                };
+                // Both the caller and the new neuron's controller must be allowed to
+                // follow each followee. The caller is checked first, so that a caller
+                // who may not follow a private neuron learns nothing about whether
+                // the controller may.
+                check_followees(caller)?;
+                if controller != caller {
+                    check_followees(controller)?;
+                }
+                Ok::<_, GovernanceError>(())
             })?;
         }
 
