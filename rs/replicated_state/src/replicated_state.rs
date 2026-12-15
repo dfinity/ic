@@ -1632,10 +1632,11 @@ impl ReplicatedState {
     ///    execution is paused or aborted.
     ///
     /// Canisters hosted by the other merged subnets used to be remote and are now
-    /// local, so their input queues may sit in the wrong input schedule. As with a
-    /// subnet split, the schedules are explicitly re-partitioned, because a queue
-    /// in the wrong schedule is only corrected once it becomes empty (which is not
-    /// guaranteed to ever happen).
+    /// local, so they may sit in the wrong input schedule. As with a subnet split,
+    /// the schedules are explicitly re-partitioned, because a sender in the wrong
+    /// schedule is only corrected once it is removed from that schedule, i.e. once
+    /// it is at the front of the schedule and its input queue is empty (which is
+    /// not guaranteed to ever happen).
     ///
     /// The subnet schedule of the merged subnet only covers the canisters of one of
     /// the merged subnets. The canisters of the others that must be in the schedule
