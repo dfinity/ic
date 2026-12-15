@@ -8544,7 +8544,9 @@ impl TimeWarp {
 
 /// Returns `topic_to_followees` with the followees for `topic` replaced by
 /// `new_followees`. Fails if a neuron controlled by `controller` is not allowed
-/// to follow one of the newly added followees.
+/// to follow one of the newly added followees. A neuron may follow a private
+/// neuron only if `controller` is that neuron's controller or one of its hot
+/// keys, because following would otherwise reveal the private neuron's ballots.
 fn modify_followees(
     neuron_store: &NeuronStore,
     controller: PrincipalId,
