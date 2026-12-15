@@ -970,8 +970,8 @@ mod test {
         let mut payload = get_default_recover_subnet_payload(subnet_id);
         payload.height = 400;
 
-        registry.validate_recover_subnet_payload(&payload);
         // This should not panic
+        registry.validate_recover_subnet_payload(&payload);
     }
 
     #[test]
