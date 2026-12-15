@@ -143,7 +143,12 @@ thread_local! {
 }
 
 async fn get_current_governance_canister_wasm() -> Vec<u8> {
-    let status = Call::bounded_wait(CanisterId::ic_00().get().0, "canister_status")
+    // This must not be a best-effort call. When a root proposal is accepted,
+    // the proposal is removed before this is called. If the call were rejected
+    // with SYS_UNKNOWN (e.g. because its deadline passed), the unwrap below
+    // would trap after that removal had been committed, so the accepted
+    // proposal would be lost without governance getting upgraded.
+    let status = Call::unbounded_wait(CanisterId::ic_00().get().0, "canister_status")
         .with_arg(CanisterIdRecord::from(GOVERNANCE_CANISTER_ID))
         .await
         .unwrap()

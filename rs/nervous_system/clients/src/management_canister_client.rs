@@ -124,10 +124,10 @@ impl<Rt: Runtime + Sync> ManagementCanisterClient for ManagementCanisterClientIm
         });
 
         if self.is_canister_status_best_effort {
-            return best_effort_canister_status::<Rt>(canister_id_record).await;
+            best_effort_canister_status::<Rt>(canister_id_record).await
+        } else {
+            canister_status::<Rt>(canister_id_record).await
         }
-
-        canister_status::<Rt>(canister_id_record).await
     }
 
     async fn update_settings(&self, settings: UpdateSettings) -> Result<(), (i32, String)> {
