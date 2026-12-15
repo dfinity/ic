@@ -465,10 +465,9 @@ impl CkErc20Setup {
         self.call_minter_deposit_eth_with(
             from,
             DepositEthArg {
-                mode: DepositMode::Unsponsored {
-                    owner: None,
-                    subaccount,
-                },
+                owner: None,
+                subaccount,
+                mode: DepositMode::Unsponsored {},
             },
         )
     }
@@ -501,10 +500,9 @@ impl CkErc20Setup {
     ) -> DepositErc20Flow {
         let arg = DepositErc20Arg {
             erc20_contract_address,
-            mode: DepositMode::Unsponsored {
-                owner: None,
-                subaccount,
-            },
+            owner: None,
+            subaccount,
+            mode: DepositMode::Unsponsored {},
         };
         self.call_minter_deposit_erc20_with(from, arg)
     }

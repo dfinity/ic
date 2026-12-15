@@ -147,9 +147,12 @@ fn should_mint_with_ckerc20_setup() {
 
 mod deposit_eth {
     use assert_matches::assert_matches;
-    use candid::{Nat, Principal};
+    use candid::{Decode, Encode, Nat, Principal};
     use ic_cketh_minter::endpoints::events::{Asset as EventAsset, EventPayload};
-    use ic_cketh_minter::endpoints::{DepositEthArg, DepositEthStatus, DepositMode, DepositStatus};
+    use ic_cketh_minter::endpoints::{
+        DepositEthArg, DepositEthError, DepositEthResponse, DepositEthStatus, DepositMode,
+        DepositStatus,
+    };
     use ic_cketh_minter::state::automatic_deposits::DEPOSIT_ADDRESS_SCAN_WINDOW;
     use ic_cketh_test_utils::ckerc20::{CkErc20Setup, ckwbtc};
     use ic_cketh_test_utils::{DEFAULT_USER_SUBACCOUNT, format_ethereum_address_to_eip_55};
@@ -417,10 +420,9 @@ mod deposit_eth {
             .call_minter_deposit_eth_with(
                 sponsor,
                 DepositEthArg {
-                    mode: DepositMode::Unsponsored {
-                        owner: Some(owner),
-                        subaccount: Some(DEFAULT_USER_SUBACCOUNT),
-                    },
+                    owner: Some(owner),
+                    subaccount: Some(DEFAULT_USER_SUBACCOUNT),
+                    mode: DepositMode::Unsponsored {},
                 },
             )
             .expect_deposit_response();
@@ -451,6 +453,41 @@ mod deposit_eth {
     }
 
     #[test]
+    fn should_accept_the_argument_of_clients_predating_the_owner() {
+        #[derive(candid::CandidType)]
+        struct LegacyDepositEthArg {
+            mode: LegacyDepositMode,
+        }
+        #[derive(candid::CandidType)]
+        enum LegacyDepositMode {
+            Unsponsored { subaccount: Option<[u8; 32]> },
+        }
+
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+        let reply = ckerc20
+            .env
+            .update_call(
+                ckerc20.cketh.minter_id,
+                caller,
+                "deposit_eth",
+                Encode!(&LegacyDepositEthArg {
+                    mode: LegacyDepositMode::Unsponsored { subaccount: None },
+                })
+                .unwrap(),
+            )
+            .expect("BUG: deposit_eth rejected the legacy argument");
+        let legacy = Decode!(&reply, Result<DepositEthResponse, DepositEthError>)
+            .unwrap()
+            .expect("BUG: deposit_eth failed for the legacy argument");
+
+        let (_ckerc20, current) = ckerc20
+            .call_minter_deposit_eth(caller, None)
+            .expect_deposit_response();
+        assert_eq!(legacy, current);
+    }
+
+    #[test]
     fn should_trap_when_owner_anonymous() {
         let ckerc20 = CkErc20Setup::default();
         let caller = ckerc20.caller();
@@ -458,10 +495,9 @@ mod deposit_eth {
             .call_minter_deposit_eth_with(
                 caller,
                 DepositEthArg {
-                    mode: DepositMode::Unsponsored {
-                        owner: Some(Principal::anonymous()),
-                        subaccount: None,
-                    },
+                    owner: Some(Principal::anonymous()),
+                    subaccount: None,
+                    mode: DepositMode::Unsponsored {},
                 },
             )
             .expect_trap("anonymous owner");

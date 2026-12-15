@@ -422,6 +422,12 @@ type Asset = variant {
 
 // Argument for the deposit_eth endpoint.
 type DepositEthArg = record {
+    // Owner of the account whose deposit address is registered and to which the deposit
+    // is minted. Defaults to the caller, so a canister can register a deposit address on
+    // behalf of a user. Neither the caller nor the owner may be anonymous.
+    owner : opt principal;
+    // Subaccount of that account.
+    subaccount : opt blob;
     mode : DepositMode;
 };
 
@@ -441,17 +447,19 @@ type DepositErc20Arg = record {
     // Traps if it cannot be parsed as an Ethereum address. Must be a ckERC20
     // token supported by the minter.
     erc20_contract_address : text;
+    // Owner of the account whose deposit address is registered and to which the deposit
+    // is minted. Defaults to the caller, so a canister can register a deposit address on
+    // behalf of a user. Neither the caller nor the owner may be anonymous.
+    owner : opt principal;
+    // Subaccount of that account.
+    subaccount : opt blob;
     mode : DepositMode;
 };
 
 // How the fee for a deposit address registration is settled.
 type DepositMode = variant {
-    // The registration fee is deducted from the deposited amount. The deposit
-    // address is derived from `owner` and the given subaccount, and the deposit is
-    // minted to that account. `owner` defaults to the caller, so a canister can
-    // register a deposit address on behalf of a user. Neither the caller nor the
-    // owner may be anonymous.
-    Unsponsored : record { owner : opt principal; subaccount : opt blob };
+    // The registration fee is deducted from the deposited amount.
+    Unsponsored : record {};
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored : record { from_subaccount : opt blob; max_fee : nat };
@@ -1073,15 +1081,15 @@ service : (MinterArg) -> {
     // Withdraw the specified amount of ERC-20 tokens to the given Ethereum address.
     withdraw_erc20 : (WithdrawErc20Arg) -> (variant { Ok : RetrieveErc20Request; Err : WithdrawErc20Error });
 
-    // Derive and register the ckERC20 deposit address of an account: the owner in the argument,
-    // or the caller if it is not given, with the subaccount in the argument.
+    // Derive and register the ckERC20 deposit address of the account given by `owner` (the
+    // caller if not given) and `subaccount`.
     // Returns the EIP-55 checksummed deposit address together with `valid_until`, the timestamp
     // (nanoseconds since the Unix epoch) until which a deposit to it is guaranteed to be noticed,
     // and the minimum balance of the requested token the address must hold to be noticed.
     deposit_erc20 : (DepositErc20Arg) -> (variant { Ok : DepositErc20Response; Err : DepositErc20Error });
 
-    // Derive and register the ETH deposit address of an account: the owner in the argument,
-    // or the caller if it is not given, with the subaccount in the argument.
+    // Derive and register the ETH deposit address of the account given by `owner` (the caller
+    // if not given) and `subaccount`.
     // Returns the EIP-55 checksummed deposit address, which is the same address as the one
     // derived by deposit_erc20 for the same account, whatever the ERC-20 token, together with
     // `valid_until`, the timestamp (nanoseconds since the Unix epoch) until which a deposit to

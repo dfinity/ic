@@ -228,20 +228,20 @@ pub struct DepositErc20Arg {
     /// The Ethereum ERC-20 contract address of the token to deposit (e.g. USDC). Traps if it
     /// cannot be parsed as an Ethereum address. Must be a ckERC20 token supported by the minter.
     pub erc20_contract_address: String,
+    /// Owner of the account whose deposit address is registered and to which the deposit is
+    /// minted. Defaults to the caller, so a canister can register a deposit address on behalf
+    /// of a user. Neither the caller nor the owner may be anonymous.
+    pub owner: Option<Principal>,
+    /// Subaccount of that account.
+    pub subaccount: Option<[u8; 32]>,
     pub mode: DepositMode,
 }
 
 /// How the fee for a deposit address registration is settled.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositMode {
-    /// The registration fee is deducted from the deposited amount. The deposit
-    /// address is derived from `owner` and the given subaccount, and the deposit is
-    /// minted to that account. `owner` defaults to the caller, so a canister can
-    /// register a deposit address on behalf of a user.
-    Unsponsored {
-        owner: Option<Principal>,
-        subaccount: Option<[u8; 32]>,
-    },
+    /// The registration fee is deducted from the deposited amount.
+    Unsponsored {},
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored {
@@ -342,6 +342,12 @@ pub struct DetectedDeposit {
 /// Argument for the `deposit_eth` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositEthArg {
+    /// Owner of the account whose deposit address is registered and to which the deposit is
+    /// minted. Defaults to the caller, so a canister can register a deposit address on behalf
+    /// of a user. Neither the caller nor the owner may be anonymous.
+    pub owner: Option<Principal>,
+    /// Subaccount of that account.
+    pub subaccount: Option<[u8; 32]>,
     pub mode: DepositMode,
 }
 
