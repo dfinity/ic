@@ -970,6 +970,82 @@ mod tests {
     }
 
     #[test]
+    fn canister_http_response_with_consensus_with_hash_of_wrong_length_is_rejected() {
+        let id = CanisterHttpRequestId::new(1);
+        let response = CanisterHttpResponseWithConsensus {
+            content: CanisterHttpResponse {
+                id,
+                content: CanisterHttpResponseContent::Success(vec![1, 2, 3]),
+            },
+            proof: CanisterHttpResponseProof {
+                metadata: CanisterHttpResponseMetadata {
+                    id,
+                    content_hash: CryptoHashOf::new(CryptoHash::for_test()),
+                    content_size: 3,
+                    is_reject: false,
+                    replica_version: ReplicaVersion::try_from("test_replica_version").unwrap(),
+                },
+                signatures: BTreeMap::new(),
+            },
+            initial_spent: Cycles::new(42),
+        };
+        let proto = pb::CanisterHttpResponseWithConsensus::from(response.clone());
+        assert_eq!(
+            CanisterHttpResponseWithConsensus::try_from(proto.clone()).unwrap(),
+            response
+        );
+
+        for len in [0, CryptoHash::LEN - 1, CryptoHash::LEN + 1] {
+            let mut proto = proto.clone();
+            proto.hash = vec![7; len];
+
+            assert_matches::assert_matches!(
+                CanisterHttpResponseWithConsensus::try_from(proto),
+                Err(ProxyDecodeError::InvalidDigestLength { expected, actual })
+                    if expected == CryptoHash::LEN && actual == len
+            );
+        }
+    }
+
+    #[test]
+    fn canister_http_share_with_content_hash_of_wrong_length_is_rejected() {
+        let share = Signed {
+            content: CanisterHttpResponseReceipt {
+                metadata: CanisterHttpResponseMetadata {
+                    id: CanisterHttpRequestId::new(1),
+                    content_hash: CryptoHashOf::new(CryptoHash::for_test()),
+                    content_size: 3,
+                    is_reject: false,
+                    replica_version: ReplicaVersion::try_from("test_replica_version").unwrap(),
+                },
+                payment_receipt: CanisterHttpPaymentReceipt {
+                    spent: Cycles::new(42),
+                },
+            },
+            signature: BasicSignature {
+                signer: NodeId::from(PrincipalId::new_node_test_id(1)),
+                signature: BasicSigOf::new(BasicSig(vec![1; 64])),
+            },
+        };
+        let proto = pb::CanisterHttpShare::from(share.clone());
+        assert_eq!(
+            CanisterHttpResponseShare::try_from(proto.clone()).unwrap(),
+            share
+        );
+
+        for len in [0, CryptoHash::LEN - 1, CryptoHash::LEN + 1] {
+            let mut proto = proto.clone();
+            proto.metadata.as_mut().unwrap().content_hash = vec![7; len];
+
+            assert_matches::assert_matches!(
+                CanisterHttpResponseShare::try_from(proto),
+                Err(ProxyDecodeError::InvalidDigestLength { expected, actual })
+                    if expected == CryptoHash::LEN && actual == len
+            );
+        }
+    }
+
+    #[test]
     fn canister_http_payload_exhaustive_conversion() {
         let rng = &mut ReproducibleRng::new();
 
