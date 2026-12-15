@@ -66,6 +66,12 @@ impl From<CanisterStateBits> for pb_canister_state_bits::CanisterStateBits {
             .into(),
             log_memory_limit: item.log_memory_limit.get(),
             log_memory_store_persistent_next_idx: item.log_memory_store_persistent_next_idx,
+            log_memory_store_header: item
+                .log_memory_store_metadata
+                .map(|metadata| metadata.encoded_header()),
+            log_memory_store_first_timestamp: item
+                .log_memory_store_metadata
+                .and_then(|metadata| metadata.first_timestamp()),
             wasm_memory_limit: item.wasm_memory_limit.map(|v| v.get()),
             next_snapshot_id: item.next_snapshot_id,
             tasks: Some((&item.task_queue).into()),
@@ -113,6 +119,28 @@ impl TryFrom<pb_canister_state_bits::CanisterStateBits> for CanisterStateBits {
             "CanisterStateBits::consumed_cycles_monotonic",
         )
         .unwrap_or_default();
+
+        let log_memory_store_metadata = match (
+            value.log_memory_store_header,
+            value.log_memory_store_first_timestamp,
+        ) {
+            // There is no ring buffer, or the checkpoint was written by a replica
+            // that doesn't persist the metadata.
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(ProxyDecodeError::MissingField(
+                    "CanisterStateBits::log_memory_store_header",
+                ));
+            }
+            (Some(header), first_timestamp) => Some(
+                LogMemoryStoreMetadata::decode(&header, first_timestamp).map_err(|err| {
+                    ProxyDecodeError::ValueOutOfRange {
+                        typ: "CanisterStateBits::log_memory_store_header",
+                        err,
+                    }
+                })?,
+            ),
+        };
 
         let mut controllers = BTreeSet::new();
         for controller in value.controllers.into_iter() {
@@ -231,6 +259,7 @@ impl TryFrom<pb_canister_state_bits::CanisterStateBits> for CanisterStateBits {
             .unwrap_or_default(),
             log_memory_limit: NumBytes::from(value.log_memory_limit),
             log_memory_store_persistent_next_idx: value.log_memory_store_persistent_next_idx,
+            log_memory_store_metadata,
             wasm_memory_limit: value.wasm_memory_limit.map(NumBytes::from),
             next_snapshot_id: value.next_snapshot_id,
             task_queue,
