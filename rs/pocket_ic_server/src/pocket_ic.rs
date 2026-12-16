@@ -89,7 +89,7 @@ use ic_nns_constants::{
     LIFELINE_CANISTER_ID, MIGRATION_CANISTER_ID, NNS_UI_CANISTER_ID, REGISTRY_CANISTER_ID,
     ROOT_CANISTER_ID, SNS_AGGREGATOR_CANISTER_ID, SNS_WASM_CANISTER_ID,
 };
-use ic_nns_delegation_manager::{NNSDelegationBuilder, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesFilter, NNSDelegationBuilder, NNSDelegationReader};
 use ic_nns_governance_api::{NetworkEconomics, Neuron, neuron::DissolveState};
 use ic_nns_governance_init::GovernanceCanisterInitPayloadBuilder;
 use ic_nns_handler_root::init::RootCanisterInitPayloadBuilder;
@@ -4985,7 +4985,9 @@ impl Operation for Query {
                     self.0.canister_id,
                     self.0.method.clone(),
                     self.0.payload.clone(),
-                    delegation_reader.snapshot(),
+                    // Only verify that the subnet public key matches the delegation, and serve the
+                    // latter with the flat canister ranges.
+                    delegation_reader.snapshot(CanisterRangesFilter::SubnetFlat),
                     self.0.sender_info.clone(),
                 ) {
                     Ok(result) => {
