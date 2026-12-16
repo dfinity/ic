@@ -146,17 +146,10 @@ async fn fetch_node_metrics(ip: &IpAddr) -> Result<String, String> {
 
 /// Picks the series of the requested metrics out of a Prometheus text
 /// exposition. Histograms and summaries are skipped, as are NaN values.
-///
-/// A replica exports several megabytes of metrics, of which only a few lines
-/// are requested, so the lines of other metrics are dropped before parsing.
 fn parse_metrics(body: &str, metrics: &[&str]) -> Vec<((String, Labels), f64)> {
     // `Scrape::parse` only fails if reading a line fails, which it cannot here.
-    let scrape = Scrape::parse(
-        body.lines()
-            .filter(|line| is_line_of(line, metrics))
-            .map(|line| Ok(line.to_string())),
-    )
-    .expect("parsing a string should not fail");
+    let scrape = Scrape::parse(body.lines().map(|line| Ok(line.to_string())))
+        .expect("parsing a string should not fail");
     scrape
         .samples
         .into_iter()
@@ -174,31 +167,6 @@ fn parse_metrics(body: &str, metrics: &[&str]) -> Vec<((String, Labels), f64)> {
             (!value.is_nan()).then_some(((sample.metric, labels), value))
         })
         .collect()
-}
-
-/// Whether a line of a Prometheus text exposition is a sample of, or a `# TYPE`
-/// or `# HELP` comment on, one of `metrics`. The samples of a histogram or a
-/// summary are named after it with a suffix (e.g. `_bucket`), so they do not
-/// count, but these are skipped anyway.
-fn is_line_of(line: &str, metrics: &[&str]) -> bool {
-    let line = line.trim_start();
-    let rest = match line.strip_prefix('#') {
-        Some(comment) => {
-            let comment = comment.trim_start();
-            match comment
-                .strip_prefix("TYPE ")
-                .or_else(|| comment.strip_prefix("HELP "))
-            {
-                Some(rest) => rest.trim_start(),
-                None => return false,
-            }
-        }
-        None => line,
-    };
-    let name_end = rest
-        .find(|c: char| c == '{' || c.is_whitespace())
-        .unwrap_or(rest.len());
-    metrics.contains(&&rest[..name_end])
 }
 
 /// The values a node reports for the series of `metric` whose labels match
@@ -265,28 +233,6 @@ some_other_metric 12
              of, must not be picked up; a trailing timestamp must not be read as the value; a \
              label value may contain a space; and histograms must be skipped",
         );
-    }
-
-    #[test]
-    fn is_line_of_test() {
-        let metrics = ["mr_stream_messages", "replicated_state_pending_refunds"];
-        for line in [
-            "# HELP mr_stream_messages Messages in streams.",
-            "# TYPE mr_stream_messages gauge",
-            "mr_stream_messages{remote=\"subnet_1\"} 3",
-            "replicated_state_pending_refunds 0 1700000000000",
-        ] {
-            assert!(is_line_of(line, &metrics), "{line}");
-        }
-        for line in [
-            "mr_stream_messages_total 7",
-            "# TYPE mr_stream_messages_total counter",
-            "# mr_stream_messages is mentioned in a comment",
-            "some_other_metric{remote=\"mr_stream_messages\"} 12",
-            "",
-        ] {
-            assert!(!is_line_of(line, &metrics), "{line}");
-        }
     }
 
     #[test]
