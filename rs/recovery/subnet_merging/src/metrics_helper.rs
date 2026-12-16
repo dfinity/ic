@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -80,14 +81,28 @@ pub async fn fetch_available_metrics_by_group<'a, K: Copy + Ord>(
     let mut scrapes = Vec::new();
     for (key, node_ips, metrics) in groups {
         results.entry(key).or_default();
-        scrapes.extend(node_ips.iter().map(move |ip| (key, *ip, metrics)));
+        let metrics: Arc<[String]> = metrics.iter().map(|metric| metric.to_string()).collect();
+        scrapes.extend(
+            node_ips
+                .iter()
+                .map(move |ip| (key, *ip, Arc::clone(&metrics))),
+        );
     }
 
     let responses: Vec<_> = stream::iter(scrapes)
         .map(|(key, ip, metrics)| async move {
-            let response = fetch_node_metrics(&ip)
-                .await
-                .map(|body| parse_metrics(&body, metrics).into_iter().collect());
+            // Each scrape runs in a task of its own, so that its response is
+            // read while other scrapes are parsed. Were the scrapes polled by a
+            // single task, every response would wait for the parsing of all
+            // others, and a round of several hundred scrapes would exceed
+            // `REQUEST_TIMEOUT` for most of them.
+            let response = tokio::spawn(async move {
+                let body = fetch_node_metrics(&ip).await?;
+                let metrics: Vec<&str> = metrics.iter().map(String::as_str).collect();
+                Ok(parse_metrics(&body, &metrics).into_iter().collect())
+            })
+            .await
+            .unwrap_or_else(|err| Err(format!("scrape failed: {err}")));
             (key, ip, response)
         })
         .buffer_unordered(MAX_CONCURRENT_SCRAPES)
@@ -131,10 +146,17 @@ async fn fetch_node_metrics(ip: &IpAddr) -> Result<String, String> {
 
 /// Picks the series of the requested metrics out of a Prometheus text
 /// exposition. Histograms and summaries are skipped, as are NaN values.
+///
+/// A replica exports several megabytes of metrics, of which only a few lines
+/// are requested, so the lines of other metrics are dropped before parsing.
 fn parse_metrics(body: &str, metrics: &[&str]) -> Vec<((String, Labels), f64)> {
     // `Scrape::parse` only fails if reading a line fails, which it cannot here.
-    let scrape = Scrape::parse(body.lines().map(|line| Ok(line.to_string())))
-        .expect("parsing a string should not fail");
+    let scrape = Scrape::parse(
+        body.lines()
+            .filter(|line| is_line_of(line, metrics))
+            .map(|line| Ok(line.to_string())),
+    )
+    .expect("parsing a string should not fail");
     scrape
         .samples
         .into_iter()
@@ -152,6 +174,31 @@ fn parse_metrics(body: &str, metrics: &[&str]) -> Vec<((String, Labels), f64)> {
             (!value.is_nan()).then_some(((sample.metric, labels), value))
         })
         .collect()
+}
+
+/// Whether a line of a Prometheus text exposition is a sample of, or a `# TYPE`
+/// or `# HELP` comment on, one of `metrics`. The samples of a histogram or a
+/// summary are named after it with a suffix (e.g. `_bucket`), so they do not
+/// count, but these are skipped anyway.
+fn is_line_of(line: &str, metrics: &[&str]) -> bool {
+    let line = line.trim_start();
+    let rest = match line.strip_prefix('#') {
+        Some(comment) => {
+            let comment = comment.trim_start();
+            match comment
+                .strip_prefix("TYPE ")
+                .or_else(|| comment.strip_prefix("HELP "))
+            {
+                Some(rest) => rest.trim_start(),
+                None => return false,
+            }
+        }
+        None => line,
+    };
+    let name_end = rest
+        .find(|c: char| c == '{' || c.is_whitespace())
+        .unwrap_or(rest.len());
+    metrics.contains(&&rest[..name_end])
 }
 
 /// The values a node reports for the series of `metric` whose labels match
@@ -218,6 +265,28 @@ some_other_metric 12
              of, must not be picked up; a trailing timestamp must not be read as the value; a \
              label value may contain a space; and histograms must be skipped",
         );
+    }
+
+    #[test]
+    fn is_line_of_test() {
+        let metrics = ["mr_stream_messages", "replicated_state_pending_refunds"];
+        for line in [
+            "# HELP mr_stream_messages Messages in streams.",
+            "# TYPE mr_stream_messages gauge",
+            "mr_stream_messages{remote=\"subnet_1\"} 3",
+            "replicated_state_pending_refunds 0 1700000000000",
+        ] {
+            assert!(is_line_of(line, &metrics), "{line}");
+        }
+        for line in [
+            "mr_stream_messages_total 7",
+            "# TYPE mr_stream_messages_total counter",
+            "# mr_stream_messages is mentioned in a comment",
+            "some_other_metric{remote=\"mr_stream_messages\"} 12",
+            "",
+        ] {
+            assert!(!is_line_of(line, &metrics), "{line}");
+        }
     }
 
     #[test]
