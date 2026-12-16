@@ -962,7 +962,7 @@ mod test {
     fn do_recover_subnet_should_panic_if_state_hash_is_too_short() {
         let (mut registry, subnet_id) = setup_registry_with_subnet(None);
         let mut payload = get_default_recover_subnet_payload(subnet_id);
-        payload.state_hash = vec![7; CryptoHash::LEN - 1];
+        payload.state_hash = vec![42; CryptoHash::LEN - 1];
 
         futures::executor::block_on(registry.do_recover_subnet(payload));
     }
@@ -972,7 +972,7 @@ mod test {
     fn do_recover_subnet_should_panic_if_state_hash_is_too_long() {
         let (mut registry, subnet_id) = setup_registry_with_subnet(None);
         let mut payload = get_default_recover_subnet_payload(subnet_id);
-        payload.state_hash = vec![7; CryptoHash::LEN + 1];
+        payload.state_hash = vec![42; CryptoHash::LEN + 1];
 
         futures::executor::block_on(registry.do_recover_subnet(payload));
     }
