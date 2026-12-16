@@ -1829,6 +1829,7 @@ fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<Chu
     }
 
     let mut file_chunks = Vec::with_capacity(fetch_chunks.len());
+    // Collects all file group chunks, to be sorted after the regular file chunks.
     let mut other_chunk_ids = Vec::new();
     for &id in fetch_chunks {
         let id = id as u32;
