@@ -467,7 +467,7 @@ impl CkErc20Setup {
             DepositEthArg {
                 owner: None,
                 subaccount,
-                mode: DepositMode::Unsponsored {},
+                mode: DepositMode::Unsponsored { subaccount: None },
             },
         )
     }
@@ -502,7 +502,7 @@ impl CkErc20Setup {
             erc20_contract_address,
             owner: None,
             subaccount,
-            mode: DepositMode::Unsponsored {},
+            mode: DepositMode::Unsponsored { subaccount: None },
         };
         self.call_minter_deposit_erc20_with(from, arg)
     }

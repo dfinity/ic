@@ -16,9 +16,9 @@ use ic_cketh_minter::endpoints::events::{
 use ic_cketh_minter::endpoints::{
     AddCkErc20Token, DecodeLedgerMemoArgs, DecodeLedgerMemoResult, DepositErc20Arg,
     DepositErc20Error, DepositErc20Response, DepositEthArg, DepositEthError, DepositEthResponse,
-    Eip1559TransactionPrice, Eip1559TransactionPriceArg, Erc20Balance, Erc20MinimumDeposit,
-    GasFeeEstimate, MinterInfo, RetrieveEthRequest, RetrieveEthStatus, WithdrawalArg,
-    WithdrawalDetail, WithdrawalError, WithdrawalSearchParameter,
+    DepositMode, Eip1559TransactionPrice, Eip1559TransactionPriceArg, Erc20Balance,
+    Erc20MinimumDeposit, GasFeeEstimate, MinterInfo, RetrieveEthRequest, RetrieveEthStatus,
+    WithdrawalArg, WithdrawalDetail, WithdrawalError, WithdrawalSearchParameter,
 };
 use ic_cketh_minter::erc20::CkTokenSymbol;
 use ic_cketh_minter::eth_logs::{
@@ -215,7 +215,7 @@ async fn minter_address() -> String {
 
 #[update]
 async fn deposit_eth(arg: DepositEthArg) -> Result<DepositEthResponse, DepositEthError> {
-    let account = deposit_account(arg.owner, arg.subaccount);
+    let account = deposit_account(arg.owner, arg.subaccount, &arg.mode);
     // Held for the whole call, including across the ECDSA public key fetch in `arm_deposit`, so
     // that the status check and the registration that follows it cannot be interleaved with
     // another deposit registration for an account of the same owner.
@@ -234,7 +234,7 @@ async fn deposit_eth(arg: DepositEthArg) -> Result<DepositEthResponse, DepositEt
 #[update]
 async fn deposit_erc20(arg: DepositErc20Arg) -> Result<DepositErc20Response, DepositErc20Error> {
     validate_ckerc20_active();
-    let account = deposit_account(arg.owner, arg.subaccount);
+    let account = deposit_account(arg.owner, arg.subaccount, &arg.mode);
     // Held for the whole call, including across the ECDSA public key fetch in `arm_deposit`, so
     // that the status check and the registration that follows it cannot be interleaved with
     // another deposit registration for an account of the same owner.
@@ -265,9 +265,22 @@ async fn deposit_erc20(arg: DepositErc20Arg) -> Result<DepositErc20Response, Dep
 
 /// The account whose deposit address a `deposit_eth` or `deposit_erc20` call arms: `owner`, or the
 /// caller if it is not given, with the given subaccount. Traps if the caller or the owner is
-/// anonymous, since anyone could spend from an anonymous account.
-fn deposit_account(owner: Option<candid::Principal>, subaccount: Option<[u8; 32]>) -> Account {
+/// anonymous, since anyone could spend from an anonymous account, and if `mode` still carries a
+/// subaccount, since it would be ambiguous which of the two subaccounts is meant.
+fn deposit_account(
+    owner: Option<candid::Principal>,
+    subaccount: Option<[u8; 32]>,
+    mode: &DepositMode,
+) -> Account {
     let caller = validate_caller_not_anonymous();
+    let DepositMode::Unsponsored {
+        subaccount: mode_subaccount,
+    } = mode;
+    if mode_subaccount.is_some() {
+        ic_cdk::trap(
+            "the subaccount of the deposit mode is no longer supported, set the subaccount of the argument instead",
+        );
+    }
     let owner = owner.unwrap_or(caller);
     if owner == candid::Principal::anonymous() {
         ic_cdk::trap("anonymous owner is not allowed");

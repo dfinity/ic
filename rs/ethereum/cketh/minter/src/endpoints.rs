@@ -241,7 +241,11 @@ pub struct DepositErc20Arg {
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositMode {
     /// The registration fee is deducted from the deposited amount.
-    Unsponsored {},
+    Unsponsored {
+        /// Deprecated, must be `None`: the call traps otherwise. The subaccount of the account is
+        /// given by the `subaccount` field of the argument.
+        subaccount: Option<[u8; 32]>,
+    },
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored {

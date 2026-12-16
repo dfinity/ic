@@ -459,7 +459,11 @@ type DepositErc20Arg = record {
 // How the fee for a deposit address registration is settled.
 type DepositMode = variant {
     // The registration fee is deducted from the deposited amount.
-    Unsponsored : record {};
+    Unsponsored : record {
+        // Deprecated, must be null: the call traps otherwise. The subaccount of the
+        // account is given by the subaccount field of the argument.
+        subaccount : opt blob;
+    };
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored : record { from_subaccount : opt blob; max_fee : nat };

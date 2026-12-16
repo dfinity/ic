@@ -422,7 +422,7 @@ mod deposit_eth {
                 DepositEthArg {
                     owner: Some(owner),
                     subaccount: Some(DEFAULT_USER_SUBACCOUNT),
-                    mode: DepositMode::Unsponsored {},
+                    mode: DepositMode::Unsponsored { subaccount: None },
                 },
             )
             .expect_deposit_response();
@@ -488,6 +488,26 @@ mod deposit_eth {
     }
 
     #[test]
+    fn should_trap_when_mode_has_subaccount() {
+        let mut ckerc20 = CkErc20Setup::default();
+        let caller = ckerc20.caller();
+        for subaccount in [None, Some(DEFAULT_USER_SUBACCOUNT)] {
+            ckerc20 = ckerc20
+                .call_minter_deposit_eth_with(
+                    caller,
+                    DepositEthArg {
+                        owner: None,
+                        subaccount,
+                        mode: DepositMode::Unsponsored {
+                            subaccount: Some(DEFAULT_USER_SUBACCOUNT),
+                        },
+                    },
+                )
+                .expect_trap("subaccount of the deposit mode");
+        }
+    }
+
+    #[test]
     fn should_trap_when_owner_anonymous() {
         let ckerc20 = CkErc20Setup::default();
         let caller = ckerc20.caller();
@@ -497,7 +517,7 @@ mod deposit_eth {
                 DepositEthArg {
                     owner: Some(Principal::anonymous()),
                     subaccount: None,
-                    mode: DepositMode::Unsponsored {},
+                    mode: DepositMode::Unsponsored { subaccount: None },
                 },
             )
             .expect_trap("anonymous owner");
