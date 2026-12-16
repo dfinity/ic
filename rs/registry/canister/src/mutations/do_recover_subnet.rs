@@ -226,7 +226,6 @@ impl Registry {
     /// Ensures that a subnet_id is specified for ChainKeyRequests.
     /// Ensures that the requested key exists outside of the subnet being recovered.
     /// Ensures that the requested key exists on the specified subnet.
-    /// Ensures that the height is a multiple of the subnet's DKG interval length plus one.
     /// Ensures that the state hash is exactly `CryptoHash::LEN` bytes long.
     /// This is similar to validation in do_create_subnet except for constraints to avoid requesting
     /// keys from the subnet.
@@ -272,18 +271,6 @@ impl Registry {
                         LOG_PREFIX, payload.subnet_id, err
                     );
                 });
-        }
-
-        // The recovery CUP should start at the beginning of a DKG interval
-        let subnet_id = SubnetId::from(payload.subnet_id);
-        let dkg_interval_length = self.get_subnet_or_panic(subnet_id).dkg_interval_length;
-        if !payload.height.is_multiple_of(dkg_interval_length + 1) {
-            panic!(
-                "{LOG_PREFIX}Invalid RecoverSubnetPayload.height: it must be a multiple of {}, \
-                but it is {}.",
-                dkg_interval_length + 1,
-                payload.height,
-            );
         }
 
         let state_hash_len = payload.state_hash.len();
@@ -570,10 +557,7 @@ mod test {
         }
     }
 
-    fn setup_registry_with_subnet(
-        key_id: Option<&EcdsaKeyId>,
-        dkg_interval_length: u64,
-    ) -> (Registry, SubnetId) {
+    fn setup_registry_with_subnet(key_id: Option<&EcdsaKeyId>) -> (Registry, SubnetId) {
         let subnet_id = subnet_test_id(1001);
         let mut registry = invariant_compliant_registry(0);
 
@@ -585,7 +569,6 @@ mod test {
 
         let mut subnet_record: SubnetRecord =
             get_invariant_compliant_subnet_record(node_ids_and_dkg_pks.keys().copied().collect());
-        subnet_record.dkg_interval_length = dkg_interval_length;
 
         if let Some(key_id) = key_id {
             let chain_key_config = ChainKeyConfig {
@@ -736,7 +719,7 @@ mod test {
         };
         let subnet_id_to_recover = subnet_test_id(1000);
         let subnet_id_to_request_key_from = subnet_test_id(1003);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id));
 
         assert_ne!(subnet_id_holding_key, subnet_id_to_request_key_from);
 
@@ -773,7 +756,7 @@ mod test {
         };
         let subnet_id_to_recover = subnet_test_id(1000);
         let subnet_id_to_request_key_from = subnet_test_id(1003);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id));
 
         assert_ne!(subnet_id_holding_key, subnet_id_to_request_key_from);
 
@@ -809,7 +792,7 @@ mod test {
             name: "test_key_id".to_string(),
         };
 
-        let (mut registry, subnet_id) = setup_registry_with_subnet(Some(&key_id), 99);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(Some(&key_id));
 
         // We attempt to get the key from the subnet requesting it
         let mut payload = get_default_recover_subnet_payload(subnet_id);
@@ -844,7 +827,7 @@ mod test {
             name: "test_key_id".to_string(),
         };
         let subnet_id_to_recover = subnet_test_id(1000);
-        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id), 99);
+        let (mut registry, subnet_id_holding_key) = setup_registry_with_subnet(Some(&key_id));
 
         // Step 2: try to recover a subnet with the key, but the key appears twice, which should cause a panic.
         let mut payload = get_default_recover_subnet_payload(subnet_id_to_recover);
@@ -965,43 +948,9 @@ mod test {
     }
 
     #[test]
-    fn validate_recover_subnet_payload_accepts_height_at_start_of_dkg_interval() {
-        let (registry, subnet_id) = setup_registry_with_subnet(None, 99);
-        let mut payload = get_default_recover_subnet_payload(subnet_id);
-        payload.height = 400;
-
-        // This should not panic
-        registry.validate_recover_subnet_payload(&payload);
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "Invalid RecoverSubnetPayload.height: it must be a multiple of 100, but it is 99."
-    )]
-    fn do_recover_subnet_should_panic_if_height_is_a_multiple_of_dkg_interval_length() {
-        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
-        let mut payload = get_default_recover_subnet_payload(subnet_id);
-        payload.height = 99;
-
-        futures::executor::block_on(registry.do_recover_subnet(payload));
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "Invalid RecoverSubnetPayload.height: it must be a multiple of 100, but it is 301."
-    )]
-    fn do_recover_subnet_should_panic_if_height_is_one_past_start_of_dkg_interval() {
-        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
-        let mut payload = get_default_recover_subnet_payload(subnet_id);
-        payload.height = 301;
-
-        futures::executor::block_on(registry.do_recover_subnet(payload));
-    }
-
-    #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_empty() {
-        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None);
         let mut payload = get_default_recover_subnet_payload(subnet_id);
         payload.state_hash = vec![];
 
@@ -1011,7 +960,7 @@ mod test {
     #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_too_short() {
-        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None);
         let mut payload = get_default_recover_subnet_payload(subnet_id);
         payload.state_hash = vec![7; CryptoHash::LEN - 1];
 
@@ -1021,7 +970,7 @@ mod test {
     #[test]
     #[should_panic(expected = "Invalid RecoverSubnetPayload.state_hash: it must be 32 bytes long")]
     fn do_recover_subnet_should_panic_if_state_hash_is_too_long() {
-        let (mut registry, subnet_id) = setup_registry_with_subnet(None, 99);
+        let (mut registry, subnet_id) = setup_registry_with_subnet(None);
         let mut payload = get_default_recover_subnet_payload(subnet_id);
         payload.state_hash = vec![7; CryptoHash::LEN + 1];
 
