@@ -55,6 +55,7 @@ use tower::{Service, util::BoxCloneService};
 
 pub(crate) use self::query_scheduler::QueryScheduler;
 
+#[derive(Debug)]
 pub struct DataCertificateWithDelegationMetadata {
     pub data_certificate: Vec<u8>,
     pub certificate_delegation_metadata: Option<CertificateDelegationMetadata>,
@@ -68,6 +69,7 @@ fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
     ser.into_inner()
 }
 
+#[derive(Debug)]
 struct CertifiedStateWithDataCertificate {
     state: Labeled<Arc<ReplicatedState>>,
     data_certificate_with_delegation_metadata: DataCertificateWithDelegationMetadata,

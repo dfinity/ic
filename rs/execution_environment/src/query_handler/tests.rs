@@ -2162,7 +2162,7 @@ fn data_certificate_is_not_built_with_an_nns_delegation_inconsistent_with_the_ce
         );
 
         assert_matches!(
-            result.map(|_| ()),
+            result,
             Err(QueryExecutionError::DelegationInconsistentWithState(
                 DelegationVerificationError::Inconsistent
             )),
