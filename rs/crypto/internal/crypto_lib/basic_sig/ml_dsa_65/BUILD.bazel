@@ -30,5 +30,6 @@ rust_test_suite(
         "//rs/crypto/test_utils/reproducible_rng",
         "@crate_index//:assert_matches",
         "@crate_index//:rand",
+        "@crate_index//:wycheproof",
     ],
 )
