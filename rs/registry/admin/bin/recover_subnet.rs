@@ -433,7 +433,9 @@ mod tests {
     fn should_panic_when_state_hash_is_not_32_bytes_long() {
         let subnet_id = SubnetId::from(PrincipalId::new_user_test_id(1));
         let state_hash = "5d".repeat(31);
-        let cmd = empty_propose_to_recover_subnet_cmd(subnet_id, 1, 2, state_hash);
+        let cmd = empty_propose_to_recover_subnet_cmd(
+            subnet_id, /*height=*/ 1, /*time_ns=*/ 2, state_hash,
+        );
 
         let _ = cmd.new_payload_for_subnet(subnet_id);
     }
