@@ -273,6 +273,7 @@ impl Registry {
                 });
         }
 
+        // `state_hash` should be exactly the size of a [`CryptoHash`], which replicas decode to.
         let state_hash_len = payload.state_hash.len();
         if state_hash_len != CryptoHash::LEN {
             panic!(
