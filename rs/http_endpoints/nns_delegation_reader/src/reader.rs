@@ -856,8 +856,12 @@ mod tests {
         #[case] expected_format: CertificateDelegationFormat,
     ) {
         let (builder, public_key) = create_consistency_check_fixture();
-        let snapshot = NNSDelegationSnapshot(Some((Arc::new(builder), canister_ranges_filter)));
+        let builder = Arc::new(builder);
+        let snapshot = NNSDelegationSnapshot(Some((builder.clone(), canister_ranges_filter)));
         let state = state_with(RANGES, Some(&public_key));
+        let expected_delegation = builder
+            .build_verified(canister_ranges_filter, &state)
+            .expect("the delegation should be consistent with the state view");
 
         let (delegation, metadata) = snapshot
             .get_delegation_with_metadata(&state)
@@ -865,8 +869,12 @@ mod tests {
             .expect("the snapshot holds a delegation");
 
         assert_eq!(
-            Some(delegation),
+            delegation, expected_delegation,
+            "The snapshot should serve the delegation built with its canister ranges filter"
+        );
+        assert_eq!(
             snapshot.get_delegation(&state).unwrap(),
+            Some(expected_delegation),
             "The snapshot should serve the same verified delegation with or without metadata"
         );
         assert_eq!(

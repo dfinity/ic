@@ -2094,7 +2094,7 @@ fn embedded_delegation(data_certificate: &[u8]) -> Option<CertificateDelegation>
 }
 
 #[test]
-fn data_certificate_embeds_the_nns_delegation_verified_against_the_certified_state() {
+fn data_certificate_embeds_the_nns_delegation_and_its_metadata() {
     let subnet_id = subnet_test_id(1);
     let canister_id = canister_test_id(0);
     let (nns_delegation_reader, certified_public_key) = fake_nns_delegation(
