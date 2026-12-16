@@ -18,7 +18,7 @@ use ic_management_canister_types_private::{
     CanisterStatusResultV2, CanisterStatusType, FetchCanisterLogsRequest,
     FetchCanisterLogsResponse, ListCanistersResponse, LogVisibilityV2, Payload,
 };
-use ic_nns_delegation_reader::{CanisterRangesCheck, NNSDelegationBuilder, NNSDelegationReader};
+use ic_nns_delegation_reader::{CanisterRangesFilter, NNSDelegationBuilder, NNSDelegationReader};
 use ic_nns_delegation_reader_test_utils::create_fake_certificate_delegation;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_replicated_state::ReplicatedState;
@@ -2109,7 +2109,7 @@ fn data_certificate_embeds_the_nns_delegation_verified_against_the_certified_sta
         .with_subnet_public_key(certified_public_key)
         .build();
     let nns_delegation =
-        nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id));
+        nns_delegation_reader.snapshot(CanisterRangesFilter::CanisterTree(canister_id));
     let expected_delegation = nns_delegation
         .get_delegation(&state)
         .expect("The delegation is consistent with the certified state")
@@ -2157,7 +2157,7 @@ fn data_certificate_is_not_built_with_an_nns_delegation_inconsistent_with_the_ce
 
         let result = get_latest_certified_state_and_data_certificate(
             certified_state_reader(state),
-            nns_delegation_reader.snapshot(CanisterRangesCheck::CanisterInTree(canister_id)),
+            nns_delegation_reader.snapshot(CanisterRangesFilter::CanisterTree(canister_id)),
             canister_id,
         );
 

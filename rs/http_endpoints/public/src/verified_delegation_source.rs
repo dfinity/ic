@@ -4,7 +4,7 @@ use crate::{HttpError, common::LOG_EVERY_N_SECONDS, metrics::HttpHandlerMetrics}
 use hyper::StatusCode;
 use ic_logger::{ReplicaLogger, warn};
 use ic_nns_delegation_manager::{
-    CanisterRangesCheck, DelegationVerificationError, NNSDelegationReader,
+    CanisterRangesFilter, DelegationVerificationError, NNSDelegationReader,
 };
 use ic_replicated_state::ReplicatedState;
 use ic_types::messages::CertificateDelegation;
@@ -39,11 +39,11 @@ impl VerifiedDelegationSource {
     /// verification failures.
     pub(crate) fn get_delegation(
         &self,
-        canister_ranges_check: CanisterRangesCheck,
+        canister_ranges_filter: CanisterRangesFilter,
         certified_state: &ReplicatedState,
     ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
         self.nns_delegation_reader
-            .snapshot(canister_ranges_check)
+            .snapshot(canister_ranges_filter)
             .get_delegation(certified_state)
             .inspect_err(|err| {
                 log_and_record_delegation_verification_failure(

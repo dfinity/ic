@@ -30,7 +30,7 @@ use ic_interfaces::{
 };
 use ic_interfaces_registry::RegistryClient;
 use ic_logger::{ReplicaLogger, error};
-use ic_nns_delegation_manager::{CanisterRangesCheck, CanisterRangesFilter, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesFilter, NNSDelegationReader};
 use ic_registry_client_helpers::crypto::root_of_trust::RegistryRootOfTrustProvider;
 use ic_types::{
     CanisterId, NodeId, PrincipalId, SubnetId,
@@ -308,18 +308,14 @@ pub(crate) async fn query(
 
     let query_execution_service = query_execution_service.lock().unwrap().clone();
 
-    let canister_ranges_check = match version {
-        Version::V2 => {
-            CanisterRangesCheck::CanisterInFlat(CanisterId::unchecked_from_principal(id))
-        }
-        Version::V3 => {
-            CanisterRangesCheck::CanisterInTree(CanisterId::unchecked_from_principal(id))
-        }
-        Version::SubnetV3 => CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
+    let canister_ranges_filter = match version {
+        Version::V2 => CanisterRangesFilter::CanisterFlat(CanisterId::unchecked_from_principal(id)),
+        Version::V3 => CanisterRangesFilter::CanisterTree(CanisterId::unchecked_from_principal(id)),
+        Version::SubnetV3 => CanisterRangesFilter::SubnetPruned,
     };
     let query_execution_input = QueryExecutionInput {
         query: user_query.clone(),
-        nns_delegation: nns_delegation_reader.snapshot(canister_ranges_check),
+        nns_delegation: nns_delegation_reader.snapshot(canister_ranges_filter),
     };
     let query_execution_response = query_execution_service
         .oneshot(query_execution_input)
