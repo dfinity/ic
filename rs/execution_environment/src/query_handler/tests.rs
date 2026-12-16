@@ -2061,7 +2061,7 @@ fn fake_nns_delegation(
     let (delegation, _nns_root_public_key) =
         create_fake_certificate_delegation(canister_id_ranges, subnet_id);
 
-    let certificate: Certificate = serde_cbor::from_slice(&delegation.certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(&delegation.certificate).unwrap();
     let tree = LabeledTree::try_from(certificate.tree).unwrap();
     let certified_public_key =
         match lookup_path(&tree, &[b"subnet", subnet_id.get().as_ref(), b"public_key"]) {
@@ -2089,7 +2089,7 @@ fn certified_state_reader(state: ReplicatedState) -> Arc<dyn StateReader<State =
 
 /// The NNS delegation embedded into the given CBOR-encoded data certificate, if any.
 fn embedded_delegation(data_certificate: &[u8]) -> Option<CertificateDelegation> {
-    let certificate: Certificate = serde_cbor::from_slice(data_certificate).unwrap();
+    let certificate: Certificate = serde_cbor_2::from_slice(data_certificate).unwrap();
     certificate.delegation
 }
 
