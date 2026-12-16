@@ -35,7 +35,7 @@ use ic_nns_governance_api::{
     ListKnownNeuronsResponse, ListNeuronVotesRequest, ListNeuronVotesResponse, ListNeurons,
     ListNeuronsResponse, ListNodeProviderRewardsRequest, ListNodeProviderRewardsResponse,
     ListNodeProvidersResponse, ListProposalInfoRequest, ListProposalInfoResponse,
-    ManageNeuronCommandRequest, ManageNeuronRequest, ManageNeuronResponse,
+    ManageNeuronCommandRequest, ManageNeuronRequest, ManageNeuronResponse, RegisterVoteRequest,
     MonthlyNodeProviderRewards, NetworkEconomics, Neuron, NeuronIndexData, NeuronInfo,
     NodeProvider, Proposal, ProposalInfo, RestoreAgingSummary, RewardEvent,
     SettleCommunityFundParticipation, SettleNeuronsFundParticipationRequest,
@@ -283,6 +283,68 @@ async fn manage_neuron(_manage_neuron: ManageNeuronRequest) -> ManageNeuronRespo
     governance_mut()
         .manage_neuron(&caller(), &(gov_pb::ManageNeuron::from(_manage_neuron)))
         .await
+}
+
+/// Casts the vote of a neuron on a proposal.
+///
+/// This is equivalent to calling `manage_neuron` with a `RegisterVote` command:
+/// the request is translated to that form and handled by `manage_neuron`, so
+/// authorization, validation, and error reporting are identical. The only
+/// difference is the shape of the reply.
+#[update]
+async fn register_vote(
+    request: RegisterVoteRequest,
+) -> Result<manage_neuron_response::RegisterVoteResponse, GovernanceError> {
+    debug_log("register_vote");
+    let manage_neuron_request = convert_register_vote_request_to_manage_neuron_request(request);
+    let manage_neuron_response = manage_neuron(manage_neuron_request).await;
+    convert_manage_neuron_response_to_register_vote_result(manage_neuron_response)
+}
+
+/// Translates the argument of `register_vote` into the equivalent argument of
+/// `manage_neuron`.
+fn convert_register_vote_request_to_manage_neuron_request(
+    request: RegisterVoteRequest,
+) -> ManageNeuronRequest {
+    let RegisterVoteRequest {
+        neuron_id,
+        proposal_id,
+        vote,
+    } = request;
+
+    // A missing vote becomes Unspecified, which manage_neuron rejects with
+    // "Invalid vote specified".
+    let vote = vote.unwrap_or(Vote::Unspecified) as i32;
+    let command = ManageNeuronCommandRequest::RegisterVote(RegisterVote {
+        proposal: proposal_id,
+        vote,
+    });
+
+    ManageNeuronRequest {
+        id: neuron_id,
+        command: Some(command),
+        neuron_id_or_subaccount: None,
+    }
+}
+
+/// Translates the reply of `manage_neuron` to a `RegisterVote` command into the
+/// reply of `register_vote`.
+fn convert_manage_neuron_response_to_register_vote_result(
+    response: ManageNeuronResponse,
+) -> Result<manage_neuron_response::RegisterVoteResponse, GovernanceError> {
+    match response.command {
+        Some(manage_neuron_response::Command::RegisterVote(register_vote_response)) => {
+            Ok(register_vote_response)
+        }
+        Some(manage_neuron_response::Command::Error(error)) => Err(error),
+        unexpected_command => Err(GovernanceError {
+            error_type: ErrorType::Unspecified as i32,
+            error_message: format!(
+                "Bug: manage_neuron replied to a RegisterVote command with an \
+                 unexpected response: {unexpected_command:?}",
+            ),
+        }),
+    }
 }
 
 #[cfg(feature = "test")]

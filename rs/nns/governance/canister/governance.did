@@ -1623,6 +1623,23 @@ type CreateNeuronResponse = variant {
   Err : GovernanceError;
 };
 
+// Request to cast the vote of a neuron on a proposal. Equivalent to calling
+// manage_neuron with a RegisterVote command.
+type RegisterVoteRequest = record {
+  // Required. The neuron that votes. The caller must be its controller or one
+  // of its hot keys.
+  neuron_id : opt NeuronId;
+  // Required. The proposal being voted on.
+  proposal_id : opt ProposalId;
+  // Required. Must be Yes or No.
+  vote : opt Vote;
+};
+
+type RegisterVoteResult = variant {
+  Ok : record {};
+  Err : GovernanceError;
+};
+
 service : (Governance) -> {
   claim_gtc_neurons : (principal, vec NeuronId) -> (Result);
   claim_or_refresh_neuron_from_account : (ClaimOrRefreshNeuronFromAccount) -> (
@@ -1665,6 +1682,7 @@ service : (Governance) -> {
   list_proposals : (ListProposalInfoRequest) -> (ListProposalInfoResponse) query;
   list_neuron_votes : (ListNeuronVotesRequest) -> (ListNeuronVotesResponse) query;
   manage_neuron : (ManageNeuronRequest) -> (ManageNeuronResponse);
+  register_vote : (RegisterVoteRequest) -> (RegisterVoteResult);
   create_neuron : (CreateNeuronRequest) -> (CreateNeuronResponse);
   settle_community_fund_participation : (SettleCommunityFundParticipation) -> (
       Result,
