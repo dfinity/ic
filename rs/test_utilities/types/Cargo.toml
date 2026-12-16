@@ -16,4 +16,4 @@ rand = { workspace = true, features = ["thread_rng"] }
 
 [dev-dependencies]
 bincode = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }

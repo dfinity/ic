@@ -1693,8 +1693,8 @@ fn stable_memory_ops_wat(wasm64: bool, api64: bool) -> String {
         (func (export "canister_update write_from_pages_0_1")
             (call $grow)
             (call $stable_write ({s}.const 0) ({s}.const 0) ({s}.const 131072)))
-        ;; The write marks stable page 0 as accessed, so the read takes the
-        ;; `memory.copy` branch instead of the first-access host call.
+        ;; The read copies from stable page 0, which the write has already
+        ;; accessed.
         (func (export "canister_update write_page_0_then_read_into_page_2")
             (call $grow)
             (call $stable_write ({s}.const 0) ({s}.const 0) ({s}.const 4))
@@ -1741,8 +1741,8 @@ fn assert_stable_memory_ops_respect_heap_page_limit(wat: &str) {
         ("read_pages_0_1_2", 2, ExceedsLimit, 0),
         ("write_from_pages_0_1", 2, Succeeds, 2),
         ("write_from_pages_0_1", 1, ExceedsLimit, 0),
-        // Both branches of `stable_read` are covered: the first-access host
-        // call (above) and the `memory.copy` of already accessed stable pages.
+        // The reads above copy from unaccessed stable pages, this one from an
+        // already accessed stable page.
         ("write_page_0_then_read_into_page_2", 2, Succeeds, 2),
         ("write_page_0_then_read_into_page_2", 1, ExceedsLimit, 1),
         // Accessed heap pages do not count.
@@ -2591,13 +2591,13 @@ fn wasm_heap_oob_access() {
     let err = instance
         .run(FuncRef::Method(WasmMethod::Update("test".to_string())))
         .unwrap_err();
-    // The function index accounts for the six functions imported by the
+    // The function index accounts for the five functions imported by the
     // instrumentation (the heap page limit is enabled by default).
     assert_eq!(
         err,
         HypervisorError::Trapped {
             trap_code: TrapCode::HeapOutOfBounds,
-            backtrace: Some(CanisterBacktrace(vec![(6, Some("foo".to_string()))]))
+            backtrace: Some(CanisterBacktrace(vec![(5, Some("foo".to_string()))]))
         }
     );
 }

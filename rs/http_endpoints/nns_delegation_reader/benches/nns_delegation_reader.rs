@@ -78,7 +78,7 @@ fn build_delegation_bench(
             .collect();
         let (delegation, _root_public_key) =
             create_fake_certificate_delegation(&canister_id_ranges, SUBNET_0);
-        let certificate: Certificate = serde_cbor::from_slice(&delegation.certificate).unwrap();
+        let certificate: Certificate = serde_cbor_2::from_slice(&delegation.certificate).unwrap();
         let labeled_tree = LabeledTree::try_from(certificate.tree.clone()).unwrap();
         let state = MockState {
             routing_table: canister_id_ranges

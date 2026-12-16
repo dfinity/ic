@@ -7,7 +7,6 @@ use salt_sharing_canister_integration_tests::pocket_ic_helpers::{
 };
 use std::time::SystemTime;
 
-use chrono::{TimeZone, Utc};
 use std::str::FromStr;
 
 // Make IC progress by this (ad-hoc) number of blocks to observe the effect of the inter-canister calls and timers
@@ -20,7 +19,7 @@ const UPGRADE_METRIC: &str = "last_successful_canister_upgrade";
 async fn main() {
     let pocket_ic = setup_subnets_and_registry_canister().await;
     // Set system time on the IC.
-    let time = SystemTime::from(Utc.with_ymd_and_hms(2024, 2, 25, 0, 0, 0).unwrap());
+    let time = utc_midnight(2024, 2, 25);
     pocket_ic.set_time(time.into()).await;
     // Install salt canister
     let init_payload = InitArg {
@@ -77,7 +76,7 @@ async fn main() {
         .unwrap();
     assert!(salt_id > 0);
     // Till the very last day of the month salt should not be regenerated (note leap year)
-    let time = SystemTime::from(Utc.with_ymd_and_hms(2024, 2, 29, 0, 0, 0).unwrap());
+    let time = utc_midnight(2024, 2, 29);
     pocket_ic.set_time(time.into()).await;
     tick_n_times(&pocket_ic, TICKS).await;
     let salt_id_0 = metrics_extractor
@@ -86,7 +85,7 @@ async fn main() {
         .unwrap();
     assert_eq!(salt_id_0, salt_id);
     // But on the first calendar day of next month salt should be regenerated
-    let time = SystemTime::from(Utc.with_ymd_and_hms(2024, 3, 1, 0, 0, 0).unwrap());
+    let time = utc_midnight(2024, 3, 1);
     pocket_ic.set_time(time.into()).await;
     tick_n_times(&pocket_ic, TICKS).await;
     let salt_id_1 = metrics_extractor
@@ -191,6 +190,13 @@ impl MetricsExtractor<'_> {
             .and_then(|metric| metric.split_whitespace().nth(1)?.parse().ok())
             .ok_or_else(|| "metric not found".to_string())
     }
+}
+
+/// The start of the given day in UTC.
+fn utc_midnight(year: i32, month: u8, day: u8) -> SystemTime {
+    let date =
+        time::Date::from_calendar_date(year, time::Month::try_from(month).unwrap(), day).unwrap();
+    SystemTime::from(date.midnight().assume_utc())
 }
 
 async fn tick_n_times(pocket_ic: &PocketIc, n: u32) {

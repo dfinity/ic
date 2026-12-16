@@ -62,7 +62,7 @@ pub enum DelegationValidationError {
     /// An expected path was missing from the certificate or had an unexpected shape.
     UnexpectedTreeShape(String),
     /// A certified canister-ranges leaf could not be CBOR-decoded.
-    MalformedCanisterRanges(serde_cbor::Error),
+    MalformedCanisterRanges(serde_cbor_2::Error),
     /// The state has no topology for the delegated subnet.
     UnknownSubnet(SubnetId),
 }
@@ -308,7 +308,7 @@ fn do_ranges_cover_canister(ranges: &[(CanisterId, CanisterId)], canister_id: Ca
 /// of `(start, end)` principal pairs (see the canonical state's
 /// `encode_subnet_canister_ranges`) representing a `[start, end]` closed interval.
 fn decode_ranges(bytes: &[u8]) -> Result<Vec<(CanisterId, CanisterId)>, DelegationValidationError> {
-    serde_cbor::from_slice::<Vec<(CanisterId, CanisterId)>>(bytes)
+    serde_cbor_2::from_slice::<Vec<(CanisterId, CanisterId)>>(bytes)
         .map_err(DelegationValidationError::MalformedCanisterRanges)
 }
 

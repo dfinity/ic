@@ -5363,6 +5363,59 @@ fn test_refresh_neuron_by_subaccount_by_proxy() {
     refresh_neuron_by_id_or_subaccount(owner, caller, RefreshBy::Subaccount);
 }
 
+/// Someone other than the controller cannot refresh a neuron to add an
+/// increase below the minimum stake, but the controller can.
+#[test]
+#[cfg_attr(feature = "tla", with_tla_trace_check)]
+fn test_refresh_neuron_with_increase_below_minimum_stake() {
+    // Step 1: Prepare the world.
+    let owner = *TEST_NEURON_1_OWNER_PRINCIPAL;
+    let stake_e8s = 10 * E8;
+    let (mut driver, mut gov, nid, subaccount) = governance_with_staked_neuron(
+        INITIAL_NEURON_DISSOLVE_DELAY,
+        stake_e8s,
+        0,
+        owner,
+        /* nonce = */ 1234,
+    );
+    let increase_e8s = E8 / 2;
+    driver.add_funds_to_account(
+        AccountIdentifier::new(GOVERNANCE_CANISTER_ID.get(), Some(subaccount)),
+        increase_e8s,
+    );
+    let refresh = ManageNeuron {
+        neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(nid)),
+        command: Some(Command::ClaimOrRefresh(ClaimOrRefresh {
+            by: Some(By::NeuronIdOrSubaccount(Empty {})),
+        })),
+        id: None,
+    };
+    let get_stake_e8s = |gov: &Governance| {
+        gov.neuron_store
+            .with_neuron(&nid, |n| n.cached_neuron_stake_e8s)
+            .unwrap()
+    };
+
+    // Step 2 and 3: Run the code under test, and verify results.
+
+    // Someone else refreshes: this fails, and the stake does not change.
+    let response = gov
+        .manage_neuron(&TEST_NEURON_2_OWNER_PRINCIPAL, &refresh)
+        .now_or_never()
+        .unwrap();
+    assert_matches!(
+        response.command,
+        Some(CommandResponse::Error(error))
+            if error.error_type == ErrorType::PreconditionFailed as i32
+    );
+    assert_eq!(get_stake_e8s(&gov), stake_e8s);
+
+    // The controller refreshes: the increase is added.
+    let response = gov.manage_neuron(&owner, &refresh).now_or_never().unwrap();
+    assert_matches!(response.command, Some(CommandResponse::ClaimOrRefresh(_)));
+    assert_eq!(get_stake_e8s(&gov), stake_e8s + increase_e8s);
+}
+
 #[test]
 #[cfg_attr(feature = "tla", with_tla_trace_check)]
 fn test_claim_or_refresh_neuron_does_not_overflow() {

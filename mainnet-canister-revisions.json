@@ -76,12 +76,12 @@
     "sha256": "7a628302f262b2453c11abcbb58ee7d5bcb7c424dc3f3635eef32588720a66ff"
   },
   "governance": {
-    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
-    "sha256": "3fd454dc4eba21ddc656fb71a110c68f45fed8e16e23d7bef6a5d4a1d3209c8e"
+    "rev": "ab4e805f3c9c43d2ac93f9a0fe142ab42db1d2b6",
+    "sha256": "a26f426ca75ca443c8636cff1386a2a09bee2ef7f5b8b96350719bf2a1c6343f"
   },
   "governance-canister_test": {
-    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
-    "sha256": "3281051ecac96017f82dd39680a875a80886f49ea334157a943cd96d5d006bd9"
+    "rev": "ab4e805f3c9c43d2ac93f9a0fe142ab42db1d2b6",
+    "sha256": "3c44aed6d884526b990174be154a29616f317ec8696ce4a582a6197021aa565f"
   },
   "index": {
     "rev": "3ae3649a2366aaca83404b692fc58e4c6e604a25",
@@ -92,8 +92,8 @@
     "tag": "release-2026-12-04"
   },
   "internet_identity_frontend": {
-    "sha256": "ef3be60b5a46ec2d17bdb289a7a3271c2fb9d68439a19ec2b3dc63567da6fea4",
-    "tag": "release-2026-12-04"
+    "sha256": "546cec2135d8780f3a716e1cbca605bb28010749faae912901422d958938cc65",
+    "tag": "release-2026-12-10"
   },
   "ledger": {
     "rev": "69b755062f5ef0a7d6efc9a127172b46121420c8",
@@ -108,16 +108,16 @@
     "sha256": "401704fe01c885c1b5ea28f5b205fdc7a465a27e0197b0920f02d504950843ba"
   },
   "nns_dapp_test": {
-    "sha256": "d97c60ec551c07a20d818910091e6f2f1bd9d182989a6007727297026225afc9",
-    "tag": "proposal-144872"
+    "sha256": "e9cf4b3a60ec9acb7ea31e4b0acccd59019566c39cce53233d1b721705bb16d4",
+    "tag": "proposal-145678"
   },
   "node-rewards": {
     "rev": "87617d5fda3b2c8ec0919293a5f1e3a068b07f43",
     "sha256": "ec0fb1a27a198b16e397c50ca1f10b21632b01fe02d610bcb87c3a75487bd7c4"
   },
   "registry": {
-    "rev": "f4249c419d711ec454e02f28b6935bbe8b68d89d",
-    "sha256": "3a4d53da3db88b9f75f9b93c536e0972a1dca9ef88d903485fc0cb71b75e279c"
+    "rev": "ab4e805f3c9c43d2ac93f9a0fe142ab42db1d2b6",
+    "sha256": "1c9f491633173996ae83bb00582e28169a42e027627750d277add44dfe15a403"
   },
   "root": {
     "rev": "3ec5d044f5dc45a93943ec14258891a1c3c272be",

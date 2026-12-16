@@ -8,7 +8,7 @@ candid = { workspace = true }
 clap = { workspace = true }
 ic-agent = { workspace = true }
 ic-certification = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 

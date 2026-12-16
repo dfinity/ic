@@ -17,5 +17,5 @@ flate2 = { workspace = true }
 ic-cdk = { workspace = true }
 ic-certified-map = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 sha2 = { workspace = true }

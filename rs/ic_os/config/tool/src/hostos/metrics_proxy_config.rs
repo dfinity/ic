@@ -212,7 +212,7 @@ mod tests {
     fn rendered_config_parses_as_yaml() {
         for reward_type in [None, Some("type4.4"), Some("type4.2")] {
             let (targets, rendered) = render_for(reward_type);
-            let config: ProxyConfig = serde_yaml::from_str(&rendered)
+            let config: ProxyConfig = serde_saphyr::from_str(&rendered)
                 .unwrap_or_else(|e| panic!("{reward_type:?} did not parse: {e}"));
 
             // One HostOS proxy, then a replica and a node_exporter proxy per guest.
@@ -234,7 +234,7 @@ mod tests {
     fn listen_urls_are_unique_and_carry_the_slot() {
         for reward_type in [None, Some("type4.4"), Some("type4.2")] {
             let (targets, rendered) = render_for(reward_type);
-            let config: ProxyConfig = serde_yaml::from_str(&rendered).unwrap();
+            let config: ProxyConfig = serde_saphyr::from_str(&rendered).unwrap();
 
             let mut listen: Vec<_> = config.proxies.iter().map(|p| &p.listen_on.url).collect();
             let total = listen.len();
@@ -261,7 +261,7 @@ mod tests {
     fn connect_urls_target_each_guest_address() {
         for reward_type in [None, Some("type4.4"), Some("type4.2")] {
             let (targets, rendered) = render_for(reward_type);
-            let config: ProxyConfig = serde_yaml::from_str(&rendered).unwrap();
+            let config: ProxyConfig = serde_saphyr::from_str(&rendered).unwrap();
 
             for target in &targets {
                 for metric in ["guestos_replica", "guestos_node_exporter"] {

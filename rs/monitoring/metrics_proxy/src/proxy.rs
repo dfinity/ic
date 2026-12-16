@@ -497,7 +497,7 @@ node_softnet_times_squeezed_total{cpu="9"} 0
     #[test]
     fn test_proxy_one_label_filtering() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_softnet_times_squeezed_total
   actions: [drop]
@@ -545,7 +545,7 @@ node_softnet_times_squeezed_total{cpu="1"} 0
     #[test]
     fn test_caching() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_frobnicated
   actions:
@@ -607,7 +607,7 @@ node_frobnicated{cpu="0"} 25.1
     #[test]
     fn test_random() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_frobnicated
   actions:

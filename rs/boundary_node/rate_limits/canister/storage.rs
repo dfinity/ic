@@ -6,7 +6,7 @@ use ic_stable_structures::{
 };
 use rate_limits_api::SchemaVersion;
 use serde::{Deserialize, Serialize};
-use serde_cbor::{from_slice, to_vec};
+use serde_cbor_2::{from_slice, to_vec};
 use std::{borrow::Cow, cell::RefCell, collections::HashSet, thread::LocalKey};
 use uuid::Uuid;
 
@@ -336,5 +336,84 @@ mod tests {
         let authorized_principal: BTreeMap0_6<(), Principal, _> =
             BTreeMap0_6::init(mm.get(MemoryId0_6::new(3)));
         assert_eq!(authorized_principal.get(&()), Some(next_principal));
+    }
+
+    /// Hex encoding of `bytes`.
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    // The values in stable memory keep their CBOR encoding.
+    #[test]
+    fn storables_keep_their_encoding() {
+        let rule_id = RuleId(Uuid::from_u128(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff));
+        let incident_id = IncidentId(Uuid::from_u128(0xffee_ddcc_bbaa_9988_7766_5544_3322_1100));
+
+        let storable_rule_id = StorableRuleId(rule_id.0);
+        assert_eq!(
+            hex(&storable_rule_id.to_bytes()),
+            "5000112233445566778899aabbccddeeff"
+        );
+        assert_eq!(
+            StorableRuleId::from_bytes(storable_rule_id.to_bytes()),
+            storable_rule_id
+        );
+
+        let storable_incident_id = StorableIncidentId(incident_id.0);
+        assert_eq!(
+            hex(&storable_incident_id.to_bytes()),
+            "50ffeeddccbbaa99887766554433221100"
+        );
+        assert_eq!(
+            StorableIncidentId::from_bytes(storable_incident_id.to_bytes()),
+            storable_incident_id
+        );
+
+        let rule = StorableRule {
+            incident_id,
+            rule_raw: vec![1, 2, 255],
+            description: "rule".to_string(),
+            disclosed_at: Some(1_700_000_000_000_000_000),
+            added_in_version: 2,
+            removed_in_version: None,
+        };
+        assert_eq!(
+            hex(&rule.to_bytes()),
+            "a66b696e636964656e745f696450ffeeddccbbaa998877665544332211006872756c655f72617783010218ff6b6465736372697074696f6e6472756c656c646973636c6f7365645f61741b17979cfe362a00007061646465645f696e5f76657273696f6e027272656d6f7665645f696e5f76657273696f6ef6"
+        );
+        assert_eq!(StorableRule::from_bytes(rule.to_bytes()), rule);
+
+        let config = StorableConfig {
+            schema_version: 1,
+            active_since: 1_700_000_000_000_000_000,
+            rule_ids: vec![rule_id],
+        };
+        assert_eq!(
+            hex(&config.to_bytes()),
+            "a36e736368656d615f76657273696f6e016c6163746976655f73696e63651b17979cfe362a00006872756c655f696473815000112233445566778899aabbccddeeff"
+        );
+        let decoded = StorableConfig::from_bytes(config.to_bytes());
+        assert_eq!(
+            (
+                decoded.schema_version,
+                decoded.active_since,
+                decoded.rule_ids
+            ),
+            (config.schema_version, config.active_since, config.rule_ids)
+        );
+
+        let incident = StorableIncident {
+            is_disclosed: true,
+            rule_ids: HashSet::from([rule_id]),
+        };
+        assert_eq!(
+            hex(&incident.to_bytes()),
+            "a26c69735f646973636c6f736564f56872756c655f696473815000112233445566778899aabbccddeeff"
+        );
+        let decoded = StorableIncident::from_bytes(incident.to_bytes());
+        assert_eq!(
+            (decoded.is_disclosed, decoded.rule_ids),
+            (incident.is_disclosed, incident.rule_ids)
+        );
     }
 }

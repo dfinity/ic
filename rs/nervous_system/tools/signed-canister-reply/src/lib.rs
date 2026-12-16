@@ -105,7 +105,7 @@ impl CallCanister {
             download_signed_canister_reply(&agent, callee, &method, arg).await;
 
         // Re-encode signed reply in preparation for output.
-        let signed_canister_reply = serde_cbor::to_vec(&SignedCanisterReply {
+        let signed_canister_reply = serde_cbor_2::to_vec(&SignedCanisterReply {
             callee_principal_id: callee,
             certificate: signed_canister_reply,
         })
@@ -144,7 +144,7 @@ impl LoadFromFile {
         let SignedCanisterReply {
             callee_principal_id,
             certificate,
-        } = serde_cbor::from_slice(&content).unwrap();
+        } = serde_cbor_2::from_slice(&content).unwrap();
 
         // Verify signature.
         let reply = verify_signed_canister_reply(&agent, certificate, callee_principal_id);

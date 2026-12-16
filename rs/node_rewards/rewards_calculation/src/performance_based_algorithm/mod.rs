@@ -7,7 +7,6 @@ use crate::performance_based_algorithm::results::{
     NodeMetricsDaily, NodeTypeRegionBaseRewards, Type3RegionBaseRewards,
 };
 use crate::types::{NodeMetricsDailyRaw, Region, RewardableNode};
-use chrono::NaiveDate;
 use ic_base_types::{NodeId, PrincipalId, SubnetId};
 use ic_protobuf::registry::node::v1::NodeRewardType;
 use ic_protobuf::registry::node_rewards::v2::NodeRewardsTable;
@@ -17,6 +16,7 @@ use rust_decimal::prelude::{FromPrimitive, ToPrimitive, Zero};
 use rust_decimal_macros::dec;
 use std::cmp::max;
 use std::collections::{BTreeMap, HashMap};
+use time::Date;
 
 pub mod results;
 pub mod test_utils;
@@ -76,16 +76,16 @@ struct AdjustedRewardsResults {
 }
 
 pub trait PerformanceBasedAlgorithmInputProvider {
-    fn get_rewards_table(&self, date: &NaiveDate) -> Result<NodeRewardsTable, String>;
+    fn get_rewards_table(&self, date: &Date) -> Result<NodeRewardsTable, String>;
 
     fn get_daily_metrics_by_subnet(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>, String>;
 
     fn get_rewardable_nodes(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<PrincipalId, Vec<RewardableNode>>, String>;
 }
 
@@ -109,7 +109,7 @@ trait PerformanceBasedAlgorithm: AlgorithmVersion {
 
     fn calculate_rewards_for_date(
         data_provider: &impl PerformanceBasedAlgorithmInputProvider,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<DailyResults, String> {
         let rewards_table = data_provider.get_rewards_table(date)?;
         let metrics_by_subnet = data_provider.get_daily_metrics_by_subnet(date)?;
@@ -140,8 +140,8 @@ trait PerformanceBasedAlgorithm: AlgorithmVersion {
 
     #[cfg(test)]
     fn calculate_rewards(
-        from_day: NaiveDate,
-        to_day: NaiveDate,
+        from_day: Date,
+        to_day: Date,
         input_provider: impl PerformanceBasedAlgorithmInputProvider,
     ) -> Result<RewardsCalculatorResults, String> {
         if from_day > to_day {
@@ -151,7 +151,9 @@ trait PerformanceBasedAlgorithm: AlgorithmVersion {
         let mut total_rewards_xdr_permyriad: BTreeMap<PrincipalId, u64> = BTreeMap::new();
         let mut daily_results = BTreeMap::new();
 
-        for day in from_day.iter_days().take_while(|d| *d <= to_day) {
+        for day in
+            std::iter::successors(Some(from_day), |day| day.next_day()).take_while(|d| *d <= to_day)
+        {
             let result_for_day = Self::calculate_rewards_for_date(&input_provider, &day)?;
 
             for (provider_id, provider_rewards) in &result_for_day.provider_results {

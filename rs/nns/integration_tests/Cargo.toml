@@ -58,7 +58,6 @@ icp-ledger = { path = "../../ledger_suite/icp" }
 icrc-ledger-types = { path = "../../../packages/icrc-ledger-types" }
 lazy_static = { workspace = true }
 lifeline = { path = "../handlers/lifeline/impl" }
-prometheus-parse = { workspace = true }
 prost = { workspace = true }
 strum = { workspace = true }
 
@@ -106,11 +105,12 @@ maplit = { workspace = true }
 on_wire = { path = "../../rust_canisters/on_wire" }
 phantom_newtype = { path = "../../phantom_newtype" }
 pocket-ic = { path = "../../../packages/pocket-ic" }
+prometheus-parse = { workspace = true }
 rand = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 regex = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
@@ -124,4 +124,4 @@ ic-nns-test-utils-golden-nns-state = { path = "../test_utils/golden_nns_state" }
 ic-registry-canister-api = { path = "../../registry/canister/api" }
 pretty_assertions = { workspace = true }
 rewards-calculation = { path = "../../node_rewards/rewards_calculation" }
-chrono = { workspace = true }
+time = { workspace = true }

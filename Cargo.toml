@@ -3,7 +3,6 @@
 members = [
     "packages/canlog",
     "packages/canlog_derive",
-    "packages/ic-dummy-getrandom-for-wasm",
     "packages/ic-ed25519",
     "packages/ic-error-types",
     "packages/ic-ethereum-types",
@@ -82,6 +81,7 @@ members = [
     "rs/crypto/internal/crypto_lib/basic_sig/ecdsa_secp256k1",
     "rs/crypto/internal/crypto_lib/basic_sig/ecdsa_secp256r1",
     "rs/crypto/internal/crypto_lib/basic_sig/ed25519",
+    "rs/crypto/internal/crypto_lib/basic_sig/ml_dsa_65",
     "rs/crypto/internal/crypto_lib/basic_sig/rsa_pkcs1",
     "rs/crypto/internal/crypto_lib/bls12_381/type",
     "rs/crypto/internal/crypto_lib/bls12_381/vetkd",
@@ -630,6 +630,7 @@ assert_cmd = "2.2.2"
 assert_matches = "1.5.0"
 async-stream = "0.3.6"
 async-trait = "0.1.89"
+aws-lc-rs = "1.19.0"
 axum = { version = "0.8.4", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["middleware", "typed-header"] }
 axum-otel-metrics = "0.14.1"
@@ -654,11 +655,6 @@ canbench-rs = "0.7.0"
 candid = { version = "0.10.37" }
 candid_parser = { version = "0.4.2" }
 cargo_metadata = "0.23"
-chrono = { version = "0.4.42", default-features = false, features = [
-    "alloc",
-    "clock",
-    "serde",
-] }
 ciborium = "0.2.2"
 clap = { version = "4.5.20", features = ["derive", "string"] }
 colored = "3.1.1"
@@ -698,7 +694,6 @@ flate2 = "1.1.11"
 fs_extra = "1.2.0"
 futures = "0.3.33"
 futures-util = "0.3.33"
-getrandom = { version = "0.2", features = ["custom"] }
 gpt = "4.1"
 hex = { version = "0.4.3", features = ["serde"] }
 hex-literal = "1.1"
@@ -913,12 +908,12 @@ scopeguard = "1.2.0"
 scraper = { version = "0.29.0", default-features = false }
 semver = { version = "1.0.9", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 serde_bytes = "0.11.15"
-serde_cbor = "0.11.2"
+serde_cbor_2 = "0.13.0"
 serde_json = { version = "^1.0.157" }
 serde_regex = "1.1.0"
 serde_with = "3.21.0"
-serde_yaml = "0.9.33"
 # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
 # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
 sev = { git = "https://github.com/DGonzalezVillal/virtee-sev", rev = "2539202729be739909c80ff807245e2030302557", default-features = false, features = [
@@ -1004,21 +999,21 @@ uuid = { version = "1.29.3", features = ["rng-getrandom", "serde", "v4"] }
 virt = "0.4"
 walkdir = "2.3.3"
 walrus = "0.28.0"
-wasm-encoder = { version = "0.254.0", features = ["wasmparser"] }
-wasm-smith = { version = "0.254.0", default-features = false, features = [
+wasm-encoder = { version = "0.263.0", features = ["wasmparser"] }
+wasm-smith = { version = "0.263.0", default-features = false, features = [
     "wasmparser",
 ] }
-wasmparser = "0.254.0"
-wasmprinter = "0.254.0"
-wasmtime = { version = "48.0.11", default-features = false, features = [
+wasmparser = "0.263.0"
+wasmprinter = "0.263.0"
+wasmtime = { version = "51.0.1", default-features = false, features = [
     "cranelift",
     "gc",
     "gc-null",
     "parallel-compilation",
     "runtime",
 ] }
-wast = "254.0.0"
-wat = "~1.254.0"
+wast = "263.0.0"
+wat = "~1.263.0"
 webpki-roots = "1.0.6"
 wirm = { version = "5.2.0", features = ["parallel"] }
 wycheproof = { version = "0.7", default-features = false }

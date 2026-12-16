@@ -332,8 +332,8 @@ fn should_correctly_serialize_and_deserialize_nidkg_config() {
     assert_eq!(config.clone(), NiDkgConfig::try_from(config_proto).unwrap());
 
     // Serialization/deserialization with serde
-    let config_cbor = serde_cbor::to_vec(&config).unwrap();
-    assert_eq!(config, serde_cbor::from_slice(&config_cbor).unwrap());
+    let config_cbor = serde_cbor_2::to_vec(&config).unwrap();
+    assert_eq!(config, serde_cbor_2::from_slice(&config_cbor).unwrap());
 }
 
 #[test]
@@ -345,9 +345,9 @@ fn should_fail_deserializing_invalid_nidkg_config() {
             Err(ProxyDecodeError::Other(e)) if e.contains("Invariant check failed while constructing NiDkgConfig")
         );
 
-        let invalid_serialization_serde: Vec<u8> = serde_cbor::to_vec(&config).unwrap();
+        let invalid_serialization_serde: Vec<u8> = serde_cbor_2::to_vec(&config).unwrap();
         assert_matches!(
-            serde_cbor::from_slice::<NiDkgConfig>(&invalid_serialization_serde),
+            serde_cbor_2::from_slice::<NiDkgConfig>(&invalid_serialization_serde),
             Err(e) if e.to_string().contains("Invariant check failed while constructing NiDkgConfig")
         );
     }

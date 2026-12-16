@@ -1,7 +1,7 @@
 use crate::canister::{NodeRewardsCanister, current_time};
+use crate::date_utils::date_from_unix_timestamp_nanoseconds;
 use crate::telemetry;
 use async_trait::async_trait;
-use chrono::{DateTime, Days, NaiveDate};
 #[cfg(not(target_arch = "wasm32"))]
 use futures::FutureExt;
 #[cfg(target_arch = "wasm32")]
@@ -16,6 +16,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::thread::LocalKey;
 use std::time::Duration;
+use time::Date;
 
 const SECS_PER_HOUR: u64 = 3600;
 
@@ -229,8 +230,8 @@ impl GetNodeProvidersRewardsInstructionsExporter {
 #[async_trait(?Send)]
 impl RecurringAsyncTaskNonSend for GetNodeProvidersRewardsInstructionsExporter {
     async fn execute(self) -> (Duration, Self) {
-        let to_day = yesterday().pred_opt().unwrap();
-        let from_day = to_day.checked_sub_days(Days::new(35)).unwrap();
+        let to_day = yesterday().previous_day().unwrap();
+        let from_day = to_day.checked_sub(time::Duration::days(35)).unwrap();
 
         let request = GetNodeProvidersRewardsRequest {
             from_day: DateUtc::from(from_day),
@@ -269,10 +270,9 @@ impl RecurringAsyncTaskNonSend for GetNodeProvidersRewardsInstructionsExporter {
     const NAME: &'static str = "get_node_providers_rewards_metrics";
 }
 
-pub fn yesterday() -> NaiveDate {
-    DateTime::from_timestamp_nanos(current_time().as_nanos_since_unix_epoch() as i64)
-        .date_naive()
-        .pred_opt()
+pub fn yesterday() -> Date {
+    date_from_unix_timestamp_nanoseconds(current_time().as_nanos_since_unix_epoch())
+        .previous_day()
         .unwrap()
 }
 

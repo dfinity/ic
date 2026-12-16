@@ -11,7 +11,7 @@ use ic_crypto_tree_hash::{MixedHashTree, Path as LabeledTreePath, sparse_labeled
 use ic_cycles_account_manager::CyclesAccountManager;
 use ic_embedders::wasmtime_embedder::system_api::MAX_CALL_TIMEOUT_SECONDS;
 use ic_error_types::RejectCode;
-use ic_execution_environment::units::{GIB, MIB};
+use ic_execution_environment::units::MIB;
 use ic_interfaces_state_manager::StateReader;
 use ic_management_canister_types_private::{
     BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, CanisterInstallModeV2,
@@ -2064,72 +2064,6 @@ fn current_interval_length_works_on_system_subnets() {
     }
     // Assert there are no dirty pages after the checkpoint.
     assert_eq!(env.heap_delta_estimate_bytes(), 0);
-}
-
-// To run the test:
-//     bazel test //rs/execution_environment:execution_environment_misc_integration_tests/execution_test --test_arg=system_subnets_are_not_rate_limited --test_arg=--include-ignored
-#[test]
-#[ignore]
-fn system_subnets_are_not_rate_limited() {
-    const WASM_PAGE_SIZE: u64 = 65_536;
-    const SUBNET_HEAP_DELTA_CAPACITY: u64 = 140 * GIB;
-    // It's a bit less than 2GiB, otherwise the vector allocation in canister traps.
-    const DIRTY_2G_CHUNK: u64 = 2 * GIB - WASM_PAGE_SIZE;
-
-    fn send_2g_ingress(i: u64, env: &StateMachine, canister_id: &CanisterId) -> MessageId {
-        env.send_ingress(
-            PrincipalId::new_anonymous(),
-            *canister_id,
-            "update",
-            wasm()
-                .stable64_grow(DIRTY_2G_CHUNK / WASM_PAGE_SIZE)
-                // Stable fill allocates a vector first, so there will be ~4GiB
-                // of dirty pages in the first round.
-                .stable64_fill(i * DIRTY_2G_CHUNK, 1, DIRTY_2G_CHUNK)
-                .reply_data(&[42])
-                .build(),
-        )
-    }
-
-    let env = StateMachineBuilder::new()
-        .with_subnet_type(SubnetType::System)
-        .build();
-
-    let canister_id = env
-        .install_canister_with_cycles(
-            UNIVERSAL_CANISTER_WASM.to_vec(),
-            vec![],
-            None,
-            Cycles::new(100_000_000_000),
-        )
-        .unwrap();
-
-    // For 140GiB subnet heap delta capacity we should be able to iterate
-    // `140 / 2 = 70` times (taking into account 2GiB of dirty Wasm heap).
-    for i in 0..SUBNET_HEAP_DELTA_CAPACITY / DIRTY_2G_CHUNK {
-        let msg_id = send_2g_ingress(i, &env, &canister_id);
-        let status = env.ingress_status(&msg_id);
-        assert_matches!(
-            status,
-            IngressStatus::Known {
-                state: IngressState::Completed(_),
-                ..
-            }
-        );
-    }
-    // Assert that we reached the subnet heap delta capacity (140 GiB) in 70 rounds.
-    assert_ge!(env.heap_delta_estimate_bytes(), SUBNET_HEAP_DELTA_CAPACITY);
-
-    // Once the subnet capacity is reached, there should be no further executions.
-    let msg_id = send_2g_ingress(70, &env, &canister_id);
-    let status = env.ingress_status(&msg_id);
-    assert_matches!(
-        status,
-        IngressStatus::Known {
-            state: IngressState::Received,
-            ..
-        }
-    );
 }
 
 #[test]

@@ -132,7 +132,7 @@ impl NNSDelegationBuilder {
         subnet_id: SubnetId,
         logger: ReplicaLogger,
     ) -> Result<Self, String> {
-        let full_certificate: Certificate = serde_cbor::from_slice(&raw_certificate)
+        let full_certificate: Certificate = serde_cbor_2::from_slice(&raw_certificate)
             .map_err(|err| format!("Failed to parse delegation certificate: {err}"))?;
 
         let full_labeled_tree = LabeledTree::try_from(full_certificate.tree.clone())
@@ -404,7 +404,7 @@ impl NNSDelegationBuilderInner {
 }
 
 fn into_cbor(certificate: &Certificate) -> Result<Vec<u8>, String> {
-    let mut serializer = serde_cbor::Serializer::new(Vec::new());
+    let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
     serializer
         .self_describe()
         .map_err(|err| format!("Could not write magic tag: {err}"))?;
@@ -430,7 +430,7 @@ mod tests {
 
     fn path_exists(delegation: &CertificateDelegation, path: &[&[u8]]) -> bool {
         let parsed_delegation: Certificate =
-            serde_cbor::from_slice(&delegation.certificate).unwrap();
+            serde_cbor_2::from_slice(&delegation.certificate).unwrap();
 
         let labeled_tree = LabeledTree::try_from(parsed_delegation.tree.clone()).unwrap();
         lookup_path(&labeled_tree, path).is_some()

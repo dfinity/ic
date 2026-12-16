@@ -34,7 +34,7 @@ pub fn read_and_verify_signed_bless_alternative_guest_os_version_proposal(
     let proposal_bytes = fs::read(proposal_path)
         .with_context(|| format!("Failed to read proposal from {:?}", proposal_path))?;
 
-    let certificate: Certificate = serde_cbor::from_slice(&proposal_bytes)
+    let certificate: Certificate = serde_cbor_2::from_slice(&proposal_bytes)
         .context("Failed to deserialize Certificate from CBOR")?;
 
     let nns_public_key = nns_public_key_override.unwrap_or(NNS_PUBLIC_KEY);

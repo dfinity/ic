@@ -300,7 +300,8 @@ pub fn test(env: TestEnv) {
         let data_certificate = agent.icrc3_get_tip_certificate().await.unwrap();
 
         use LookupStatus::Found;
-        let hash_tree: MixedHashTree = serde_cbor::from_slice(&data_certificate.hash_tree).unwrap();
+        let hash_tree: MixedHashTree =
+            serde_cbor_2::from_slice(&data_certificate.hash_tree).unwrap();
 
         let mut index_bytes = Vec::with_capacity(10);
         leb128::write::unsigned(&mut index_bytes, 1_u64).unwrap();
@@ -318,7 +319,7 @@ pub fn test(env: TestEnv) {
             Found(&mleaf(archived_blocks.blocks[1].hash()))
         );
 
-        let cert = serde_cbor::from_slice(&data_certificate.certificate).unwrap();
+        let cert = serde_cbor_2::from_slice(&data_certificate.certificate).unwrap();
         assert_matches!(
             agent.verify_root_hash(&cert, &hash_tree.digest().0).await,
             Ok(_)

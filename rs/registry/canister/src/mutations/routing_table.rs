@@ -17,7 +17,7 @@ use ic_registry_keys::{
 };
 use ic_registry_routing_table::{
     CanisterIdRange, CanisterIdRanges, CanisterMigrations, RoutingTable,
-    routing_table_insert_subnet, routing_table_insert_subnet_and_reroute_or_panic,
+    routing_table_insert_subnet, routing_table_split_subnet_or_panic,
 };
 use ic_registry_transport::pb::v1::{RegistryMutation, registry_mutation};
 use ic_registry_transport::{delete, upsert};
@@ -73,7 +73,7 @@ const MAX_RANGES_PER_CANISTER_RANGES: u16 = 20;
 /// mutations, while it helps with setting up tests, since a single shard with all the entries can
 /// be inserted with a smallest possible shard key, i.e., `CanisterId::from_u64(0)`.
 ///
-/// Complexity O(n)
+/// Complexity O(n log n)
 fn mutations_for_canister_ranges(
     registry: &Registry,
     new_rt: &RoutingTable,
@@ -113,6 +113,20 @@ fn mutations_for_canister_ranges(
             )
         })
         .unzip();
+
+    // Drop the shard keys that split some canister ID range of the new routing table. This
+    // prevents a range from "bleeding" into the next shard, where `get_subnet_for_canister` would
+    // not look for it. In effect, this merges shards (not canister ID ranges!).
+    new_shards.retain(|shard_key, _| {
+        let Some((range, _)) = new_rt.lookup_entry(*shard_key) else {
+            // The shard key does not fall into any canister ID range, so it does not split any.
+            return true;
+        };
+
+        // The shard key lies in some canister ID range. It splits that range exactly if it is
+        // greater than the start of that range.
+        *shard_key == range.start
+    });
 
     let zero_id = CanisterId::from_u64(0);
     // If we don't have any routing table fragments in the new_shards, we need to create a default one to
@@ -350,22 +364,23 @@ impl Registry {
         mutations
     }
 
-    /// Handle adding a subnet to the routing table, and rerouting `canister_id_ranges` to it.
-    ///
-    /// As in `add_subnet_to_routing_table`, the new subnet is (additionally) assigned canister IDs
-    /// that have never been allocated before.
-    pub fn add_subnet_to_routing_table_and_reroute(
+    /// Makes the registry mutations that split `source_subnet_id` in the routing table: they
+    /// reroute `migrated_canister_id_ranges` to the newly created `destination_subnet_id` and
+    /// assign a fresh canister ID range to each of the two subnets.
+    pub fn split_subnet_in_routing_table(
         &self,
         version: u64,
-        canister_id_ranges: CanisterIdRanges,
-        subnet_id_to_add: SubnetId,
+        source_subnet_id: SubnetId,
+        destination_subnet_id: SubnetId,
+        migrated_canister_id_ranges: CanisterIdRanges,
     ) -> Vec<RegistryMutation> {
         let mut next_unallocated_canister_index = self.get_next_unallocated_canister_index(version);
         let mut mutations = self.modify_routing_table(version, |routing_table| {
-            next_unallocated_canister_index = routing_table_insert_subnet_and_reroute_or_panic(
-                subnet_id_to_add,
+            next_unallocated_canister_index = routing_table_split_subnet_or_panic(
                 routing_table,
-                canister_id_ranges,
+                source_subnet_id,
+                destination_subnet_id,
+                migrated_canister_id_ranges,
                 next_unallocated_canister_index,
             );
         });
@@ -760,6 +775,118 @@ mod tests {
                 }],
             })
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn migrating_canister_back_rekeys_range_merged_across_shard_boundary() {
+        let mut registry = invariant_compliant_registry(0);
+        let subnet_a = test_subnet(1);
+        let subnet_b = test_subnet(2);
+        let subnet_c = test_subnet(3);
+
+        // This is the layout produced after isolated canisters have caused a shard split. Moving
+        // canister 100 back to subnet A makes optimize() merge [0, 99], [100, 100], and [101, 199]
+        // into one range that would span the preserved shard key 100.
+        let shards = shards(vec![
+            (0, vec![((0, 99), subnet_a)]),
+            (
+                100,
+                vec![
+                    ((100, 100), subnet_b),
+                    ((101, 199), subnet_a),
+                    ((200, 299), subnet_c),
+                ],
+            ),
+        ]);
+        apply_shards_to_registry(&mut registry, &shards);
+
+        let mutations = registry.migrate_canisters_to_subnet(
+            registry.latest_version(),
+            vec![CanisterId::from(100)],
+            subnet_a,
+        );
+        registry.maybe_apply_mutation_internal(mutations);
+
+        for canister in 0..=199 {
+            let subnet_a = 1;
+            assert_subnet_for_canister(&registry, canister, subnet_a);
+        }
+        for canister in 200..=299 {
+            let subnet_c = 3;
+            assert_subnet_for_canister(&registry, canister, subnet_c);
+        }
+        assert_no_subnet_for_canister(&registry, 300);
+
+        // Shard key 100 is dropped, since it would split the merged range [0, 199].
+        let shard_keys = get_key_family::<pb::RoutingTable>(&registry, CANISTER_RANGES_PREFIX)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shard_keys,
+            vec![hex::encode(CanisterId::from(0).get_ref().as_slice())]
+        );
+    }
+
+    #[test]
+    fn dropped_shard_key_overflows_previous_shard_and_forces_resplit() {
+        let mut registry = invariant_compliant_registry(0);
+
+        // Shard 0 is full: [0, 9] -> 0, [10, 19] -> 1, ..., [190, 199] -> 19.
+        let full_shard = (0..20)
+            .map(|i| ((10 * i, 10 * i + 9), test_subnet(i)))
+            .collect::<Vec<_>>();
+        assert_eq!(full_shard.len(), MAX_RANGES_PER_CANISTER_RANGES as usize);
+        let shards = shards(vec![
+            (0, full_shard),
+            (
+                200,
+                vec![
+                    ((200, 200), test_subnet(30)),
+                    ((201, 209), test_subnet(19)),
+                    ((210, 219), test_subnet(31)),
+                    ((220, 229), test_subnet(32)),
+                ],
+            ),
+        ]);
+        apply_shards_to_registry(&mut registry, &shards);
+
+        // Moving canister 200 to the subnet with index 19 makes optimize() merge [190, 199],
+        // [200, 200], and [201, 209] into [190, 209], which spans the shard key 200. That shard
+        // key is dropped, so the remaining ranges of its shard overflow the already full shard 0.
+        let mutations = registry.migrate_canisters_to_subnet(
+            registry.latest_version(),
+            vec![CanisterId::from(200)],
+            test_subnet(19),
+        );
+        registry.maybe_apply_mutation_internal(mutations);
+
+        let before_merged_range = (0..19).map(|i| (10 * i..=10 * i + 9, i));
+        let merged_range = [(190..=209, 19)];
+        let after_merged_range = [(210..=219, 31), (220..=229, 32)];
+        for (canisters, subnet) in before_merged_range
+            .chain(merged_range)
+            .chain(after_merged_range)
+        {
+            for canister in canisters {
+                assert_subnet_for_canister(&registry, canister, subnet);
+            }
+        }
+        assert_no_subnet_for_canister(&registry, 230);
+
+        // Shard 0 is split in the middle, i.e., at the start of its 11th range: [100, 109].
+        let shard_keys_and_entry_counts =
+            get_key_family::<pb::RoutingTable>(&registry, CANISTER_RANGES_PREFIX)
+                .into_iter()
+                .map(|(key, shard)| (key, shard.entries.len()))
+                .collect::<Vec<(String, usize)>>();
+        assert_eq!(
+            shard_keys_and_entry_counts,
+            vec![
+                (hex::encode(CanisterId::from(0).get_ref().as_slice()), 10),
+                (hex::encode(CanisterId::from(100).get_ref().as_slice()), 12),
+            ]
         );
     }
 

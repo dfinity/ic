@@ -1138,7 +1138,7 @@ impl TryFrom<pb::IDkgArtifactIdData> for IDkgArtifactIdData {
         Ok(Self {
             height: Height::from(value.height),
             subnet_id: subnet_id_try_from_option(value.subnet_id, "IDkgArtifactIdData::subnet_id")?,
-            hash: CryptoHash::from(value.hash),
+            hash: CryptoHash::try_from(value.hash)?,
         })
     }
 }
@@ -1167,7 +1167,7 @@ impl TryFrom<pb::SigShareIdData> for SigShareIdData {
     fn try_from(value: pb::SigShareIdData) -> Result<Self, Self::Error> {
         Ok(Self {
             height: Height::from(value.height),
-            hash: CryptoHash::from(value.hash),
+            hash: CryptoHash::try_from(value.hash)?,
         })
     }
 }
@@ -1656,13 +1656,13 @@ impl Display for SignedIDkgComplaint {
 
 impl SignedBytesWithoutDomainSeparator for IDkgComplaintContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
 impl SignedBytesWithoutDomainSeparator for SignedIDkgComplaint {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -1733,13 +1733,13 @@ impl Display for SignedIDkgOpening {
 
 impl SignedBytesWithoutDomainSeparator for IDkgOpeningContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
 impl SignedBytesWithoutDomainSeparator for SignedIDkgOpening {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
