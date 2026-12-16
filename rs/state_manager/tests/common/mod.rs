@@ -740,7 +740,9 @@ where
 
         let restart_fn = Box::new(move |state_manager, starting_height| {
             drop(state_manager);
-            std::fs::remove_file(tmp.path().join("states_metadata.pbuf")).unwrap();
+            for file in std::fs::read_dir(tmp.path().join("manifests")).unwrap() {
+                std::fs::remove_file(file.unwrap().path()).unwrap();
+            }
             make_state_manager(starting_height)
         });
 

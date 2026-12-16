@@ -21,7 +21,7 @@ rand = { workspace = true }
 rand_chacha = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 strum_macros = { workspace = true }
 subtle = { workspace = true }
 zeroize = { workspace = true }

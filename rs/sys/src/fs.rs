@@ -623,6 +623,68 @@ fn tmp_name() -> String {
         .collect()
 }
 
+/// Reads exactly `buf.len()` bytes of `file` at `offset`, like
+/// [`std::os::unix::fs::FileExt::read_exact_at`], without keeping the pages it
+/// reads from disk in the page cache (`RWF_DONTCACHE`); pages already cached are
+/// read from the cache and stay there. Reads through the page cache where the
+/// kernel or the file system doesn't support that (before Linux 6.14, or e.g. on
+/// tmpfs).
+///
+/// Meant for bulk reads of data that nothing else on this node is likely to need
+/// soon, which would otherwise evict data that it does need.
+///
+/// Returns an `ErrorKind::UnexpectedEof` error if the file ends before `buf` is
+/// filled; the contents of `buf` are then unspecified.
+#[cfg(target_os = "linux")]
+pub fn read_exact_at_uncached(file: &fs::File, mut buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::{fs::FileExt, io::AsRawFd};
+
+    let mut offset =
+        libc::off_t::try_from(offset).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    while !buf.is_empty() {
+        let iov = libc::iovec {
+            iov_base: buf.as_mut_ptr().cast(),
+            iov_len: buf.len(),
+        };
+        // SAFETY: `iov` describes `buf`, which outlives the call.
+        let read = cvt_r(|| unsafe {
+            libc::preadv2(file.as_raw_fd(), &iov, 1, offset, libc::RWF_DONTCACHE)
+        });
+        match read {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                ));
+            }
+            Ok(read) => {
+                buf = &mut buf[read as usize..];
+                offset += read as libc::off_t;
+            }
+            // `RWF_DONTCACHE` (or `preadv2`) is not supported here.
+            Err(err)
+                if matches!(
+                    err.raw_os_error(),
+                    Some(libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS)
+                ) =>
+            {
+                return file.read_exact_at(buf, offset as u64);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Reads exactly `buf.len()` bytes of `file` at `offset`, through the page cache
+/// (see the Linux version for reads that bypass it).
+#[cfg(all(target_family = "unix", not(target_os = "linux")))]
+pub fn read_exact_at_uncached(file: &fs::File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    file.read_exact_at(buf, offset)
+}
+
 #[cfg(target_os = "linux")]
 #[derive(Clone, Eq, PartialEq, Debug, Error)]
 pub enum CopyFileRangeAllError {
@@ -825,6 +887,28 @@ mod tests {
             }
         });
         assert_eq!((result.unwrap(), calls), (5, 3));
+    }
+
+    #[cfg(target_family = "unix")]
+    #[test]
+    fn read_exact_at_uncached_reads_the_range_or_fails_at_eof() {
+        use super::read_exact_at_uncached;
+
+        let tmp_dir = tempfile::TempDir::new().unwrap();
+        let path = tmp_dir.path().join("data");
+        let data: Vec<u8> = (0..3 * 4096 + 100).map(|i| (i % 251) as u8).collect();
+        fs::write(&path, &data).unwrap();
+        let file = fs::File::open(&path).unwrap();
+
+        // Deliberately unaligned offset and length: unlike `O_DIRECT` reads, these must
+        // succeed for any range.
+        let mut buf = vec![0; 5000];
+        read_exact_at_uncached(&file, &mut buf, 1000).unwrap();
+        assert_eq!(buf, data[1000..6000]);
+
+        let mut buf = vec![0; 200];
+        let err = read_exact_at_uncached(&file, &mut buf, data.len() as u64 - 100).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
     }
 
     #[test]

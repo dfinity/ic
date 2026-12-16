@@ -5,7 +5,7 @@ use crate::{
     checkpoint::validate_and_finalize_checkpoint_and_remove_unverified_marker,
     compute_bundled_manifest,
     manifest::{BaseManifestInfo, RehashManifest},
-    release_lock_and_persist_metadata,
+    release_lock_and_persist_manifest,
     state_sync::types::{
         FILE_GROUP_CHUNK_ID_OFFSET, MANIFEST_CHUNK_ID_OFFSET, MAX_SUPPORTED_STATE_SYNC_VERSION,
     },
@@ -56,6 +56,22 @@ const GIB: u64 = 1024 * 1024 * 1024;
 /// Maximum amount of data we can safely write during merge without expecting blocking of
 /// checkpointing.
 const MERGE_SOFT_BUDGET_BYTES: u64 = 250 * GIB;
+
+/// Fewest threads computing manifests (see `manifest_thread_count`).
+const MIN_MANIFEST_THREADS: usize = 4;
+
+/// The number of threads computing manifests on a node with `cores` cores:
+/// half of them, at least `MIN_MANIFEST_THREADS` and at most
+/// `NUMBER_OF_CHECKPOINT_THREADS`.
+///
+/// A manifest is computed while execution resumes after its checkpoint, so its
+/// reads and hashing compete with execution for the cores and the disk. On a
+/// small node, a full-sized pool stretches the rounds right after each
+/// checkpoint; on a large node, it finishes the manifest sooner without
+/// slowing execution.
+fn manifest_thread_count(cores: usize) -> u32 {
+    (cores / 2).clamp(MIN_MANIFEST_THREADS, NUMBER_OF_CHECKPOINT_THREADS as usize) as u32
+}
 
 #[derive(Clone, Debug, Default)]
 struct CheckpointState {
@@ -227,8 +243,15 @@ pub(crate) fn spawn_tip_thread(
     #[allow(clippy::disallowed_methods)]
     let (manifest_thread_sender, manifest_receiver) = unbounded::<ManifestRequest>();
     {
-        // Own thread pool, to run concurrently with the tip thread's checkpoint work.
-        let mut thread_pool = scoped_threadpool::Pool::new(NUMBER_OF_CHECKPOINT_THREADS);
+        // Own thread pool, to run concurrently with the tip thread's checkpoint
+        // work; the full `NUMBER_OF_CHECKPOINT_THREADS` if the number of cores is
+        // unknown.
+        let threads = std::thread::available_parallelism()
+            .map_or(NUMBER_OF_CHECKPOINT_THREADS, |cores| {
+                manifest_thread_count(cores.get())
+            });
+        info!(log, "Computing manifests on {} threads", threads);
+        let mut thread_pool = scoped_threadpool::Pool::new(threads);
         let metrics = metrics.clone();
         let log = log.clone();
         let malicious_flags = malicious_flags.clone();
@@ -1483,6 +1506,10 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .system_state
                 .log_memory_store
                 .next_idx(),
+            log_memory_store_metadata: canister_state
+                .system_state
+                .log_memory_store
+                .checkpoint_metadata(),
             wasm_memory_limit: canister_state.system_state.wasm_memory_limit,
             next_snapshot_id: canister_state.system_state.next_snapshot_id(),
             environment_variables: canister_state
@@ -1790,7 +1817,7 @@ fn handle_compute_manifest_request(
 }
 
 /// Publishes a `BundledManifest` (computed asynchronously by the manifest thread)
-/// into `states` and persists the metadata. Called from the tip thread's
+/// into `states` and persists it. Called from the tip thread's
 /// `WaitForManifest` handler, i.e. after the checkpoint has been verified, so the
 /// manifest only becomes visible to Consensus once the checkpoint is verified.
 fn publish_bundled_manifest(
@@ -1822,7 +1849,14 @@ fn publish_bundled_manifest(
     if let Some(metadata) = states.states_metadata.get_mut(&height) {
         metadata.bundled_manifest = Some(bundled_manifest);
     }
-    release_lock_and_persist_metadata(log, metrics, state_layout, states, persist_metadata_guard);
+    release_lock_and_persist_manifest(
+        log,
+        metrics,
+        state_layout,
+        states,
+        persist_metadata_guard,
+        height,
+    );
 }
 
 #[cfg(test)]
@@ -1832,6 +1866,15 @@ mod test {
     use ic_metrics::MetricsRegistry;
     use ic_test_utilities_logger::with_test_replica_logger;
     use ic_test_utilities_tmpdir::tmpdir;
+
+    #[test]
+    fn manifest_thread_count_is_half_the_cores_within_bounds() {
+        assert_eq!(manifest_thread_count(1), 4);
+        assert_eq!(manifest_thread_count(8), 4);
+        assert_eq!(manifest_thread_count(10), 5);
+        assert_eq!(manifest_thread_count(32), 16);
+        assert_eq!(manifest_thread_count(64), 16);
+    }
 
     #[test]
     fn dont_crash_or_hang() {

@@ -10,6 +10,7 @@ use ic_rosetta_api::{DEFAULT_BLOCKCHAIN, DEFAULT_TOKEN_SYMBOL, ledger_client};
 use ic_types::crypto::threshold_sig::ThresholdSigPublicKey;
 use ic_types::{CanisterId, PrincipalId};
 use rosetta_core::metrics::RosettaMetrics;
+use rosetta_core::rotating_file::RotatingFile;
 use std::sync::atomic::AtomicBool;
 use std::{path::Path, path::PathBuf, str::FromStr, sync::Arc};
 use tracing::level_filters::LevelFilter;
@@ -256,12 +257,10 @@ fn init_logging(level: Level) -> std::io::Result<WorkerGuard> {
         .with_filter(stdout_filter);
 
     // rolling file
-    let file_appender = rolling_file::RollingFileAppender::new(
-        "log/rosetta-api.log",
-        rolling_file::RollingConditionBasic::new().max_size(100_000_000),
-        usize::MAX,
-    )
-    .map_err(std::io::Error::other)?;
+    let log_file_path = Path::new("log/rosetta-api.log");
+    // Rotates before a write once the file holds 100 MB or more, and keeps the 10 newest rotated
+    // files, `.1` (the newest) to `.10`.
+    let file_appender = RotatingFile::new(log_file_path, 100_000_000, 10)?;
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
     let file_layer = tracing_subscriber::fmt::Layer::default()
         .with_target(false) // instead include file and lines in the next lines

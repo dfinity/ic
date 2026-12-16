@@ -35,7 +35,6 @@ use axum::{
 };
 use axum_extra::headers;
 use axum_extra::headers::HeaderMapExt;
-use backon::{BackoffBuilder, ExponentialBuilder};
 use base64::prelude::*;
 use ic_boundary::{ErrorClientFacing, MAX_REQUEST_BODY_SIZE};
 use ic_http_endpoints_public::{cors_layer, make_plaintext_response, query, read_state};
@@ -64,7 +63,6 @@ use std::{
 };
 use tokio::runtime::Runtime;
 use tower_http::limit::RequestBodyLimitLayer;
-use tracing::trace;
 
 type PocketHttpResponse = (BTreeMap<String, Vec<u8>>, Vec<u8>);
 
@@ -88,7 +86,8 @@ pub(crate) async fn into_api_response(
 /// response on a open http request.
 pub static TIMEOUT_HEADER_NAME: HeaderName = HeaderName::from_static("processing-timeout-ms");
 
-const RETRY_TIMEOUT_S: u64 = 300;
+// The maximum time an operation waits for its turn on a busy instance.
+const MAX_QUEUE_WAIT_TIME: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -325,74 +324,57 @@ async fn run_operation<T: Serialize + FromOpOut>(
     timeout: Option<Duration>,
     op: impl Operation + Send + Sync + 'static,
 ) -> (StatusCode, ApiResponse<T>) {
-    let retry_if_busy = op.retry_if_busy();
     let op = Arc::new(op);
-    let mut retry_policy = ExponentialBuilder::new()
-        .with_min_delay(Duration::from_millis(10))
-        .with_max_delay(Duration::from_secs(1))
-        .with_factor(2.0)
-        .with_jitter()
-        .with_total_delay(Some(Duration::from_secs(RETRY_TIMEOUT_S)))
-        .without_max_times()
-        .build();
-    loop {
+    let update_result = if op.retry_if_busy() {
+        // The operation waits for its turn if the instance is busy.
         match api_state
-            .update_with_timeout(op.clone(), instance_id, timeout)
+            .update_with_timeout_queued(
+                op,
+                instance_id,
+                timeout,
+                tokio::time::sleep(MAX_QUEUE_WAIT_TIME),
+            )
             .await
         {
-            Err(e) => {
-                break (
-                    StatusCode::BAD_REQUEST,
+            Some(update_result) => update_result,
+            None => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
                     ApiResponse::Error {
-                        message: format!("{e:?}"),
+                        message: "Service is overloaded, try again later.".to_string(),
                     },
                 );
             }
-            Ok(update_reply) => {
-                match update_reply {
-                    // If the op_id of the ongoing operation is the requested one, we return code 202.
-                    UpdateReply::Started { state_label, op_id } => {
-                        break (
-                            StatusCode::ACCEPTED,
-                            ApiResponse::Started {
-                                state_label: BASE64_URL_SAFE.encode(state_label.0),
-                                op_id: op_id.0.to_string(),
-                            },
-                        );
-                    }
-                    // Otherwise, the instance is busy with a different computation, so we retry (if appliacable) or return 409.
-                    UpdateReply::Busy { state_label, op_id } => {
-                        if retry_if_busy {
-                            trace!(
-                                "run_operation::retry_busy instance_id={} state_label={:?} op_id={}",
-                                instance_id, state_label, op_id.0
-                            );
-                            match retry_policy.next() {
-                                Some(duration) => tokio::time::sleep(duration).await,
-                                None => {
-                                    break (
-                                        StatusCode::TOO_MANY_REQUESTS,
-                                        ApiResponse::Error {
-                                            message: "Service is overloaded, try again later."
-                                                .to_string(),
-                                        },
-                                    );
-                                }
-                            }
-                        } else {
-                            break (
-                                StatusCode::CONFLICT,
-                                ApiResponse::Busy {
-                                    state_label: BASE64_URL_SAFE.encode(state_label.0),
-                                    op_id: op_id.0.to_string(),
-                                },
-                            );
-                        }
-                    }
-                    UpdateReply::Output(op_out) => break FromOpOut::from(op_out).await,
-                }
-            }
         }
+    } else {
+        api_state
+            .update_with_timeout(op, instance_id, timeout)
+            .await
+    };
+    match update_result {
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            ApiResponse::Error {
+                message: format!("{e:?}"),
+            },
+        ),
+        // If the op_id of the ongoing operation is the requested one, we return code 202.
+        Ok(UpdateReply::Started { state_label, op_id }) => (
+            StatusCode::ACCEPTED,
+            ApiResponse::Started {
+                state_label: BASE64_URL_SAFE.encode(state_label.0),
+                op_id: op_id.0.to_string(),
+            },
+        ),
+        // Otherwise, the instance is busy with a different computation, so we return 409.
+        Ok(UpdateReply::Busy { state_label, op_id }) => (
+            StatusCode::CONFLICT,
+            ApiResponse::Busy {
+                state_label: BASE64_URL_SAFE.encode(state_label.0),
+                op_id: op_id.0.to_string(),
+            },
+        ),
+        Ok(UpdateReply::Output(op_out)) => FromOpOut::from(op_out).await,
     }
 }
 

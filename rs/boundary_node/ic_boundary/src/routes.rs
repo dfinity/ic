@@ -566,7 +566,7 @@ pub(crate) mod test {
             .unwrap()
             .to_vec();
 
-        let health: HttpStatusResponse = serde_cbor::from_slice(&body)?;
+        let health: HttpStatusResponse = serde_cbor_2::from_slice(&body)?;
         assert_eq!(
             health.replica_health_status,
             Some(ReplicaHealthStatus::Healthy)
@@ -609,7 +609,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let request = Request::builder()
             .method("POST")
@@ -664,7 +664,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let request = Request::builder()
             .method("POST")
@@ -705,7 +705,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let request = Request::builder()
             .method("POST")
@@ -743,7 +743,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let request = Request::builder()
             .method("POST")
@@ -789,7 +789,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
         let subnet_id: SubnetId = PrincipalId(subnets[0].id).into();
 
         let request = Request::builder()
@@ -842,7 +842,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
         let subnet_id: SubnetId = PrincipalId(subnets[0].id).into();
 
         let request = Request::builder()
@@ -893,7 +893,7 @@ pub(crate) mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
         let subnet_id: SubnetId = PrincipalId(subnets[0].id).into();
 
         let request = Request::builder()

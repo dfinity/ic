@@ -800,7 +800,7 @@ pub(crate) mod tests {
     use tower::ServiceExt;
 
     fn empty_cbor() -> Bytes {
-        Bytes::from(serde_cbor::to_vec(&()).unwrap())
+        Bytes::from(serde_cbor_2::to_vec(&()).unwrap())
     }
 
     fn dummy_router(config: Config) -> Router {

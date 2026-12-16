@@ -694,6 +694,7 @@ fn prepare_add_node_payload(
         p2p_flow_endpoints: Default::default(),
         prometheus_metrics_endpoint: Default::default(),
         node_reward_type: Some(node_reward_type.to_string()),
+        node_operator_id: None,
     }
 }
 

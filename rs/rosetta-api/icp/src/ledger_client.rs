@@ -632,7 +632,7 @@ impl LedgerClient {
                         // Status code 200 means there is a CBOR encoded RejectResponse encoded in the body.
                         StatusCode::OK => {
                             let reject_response: Result<RejectResponse, _> =
-                                serde_cbor::from_slice(&body);
+                                serde_cbor_2::from_slice(&body);
 
                             let (retriable, error_message) = reject_response
                                 .map(|response| {

@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 rust_binary(
     name = "rate-limiting-canister-client",
@@ -14,7 +14,6 @@ rust_binary(
         "@crate_index//:clap",
         "@crate_index//:ic-agent",
         "@crate_index//:serde",
-        "@crate_index//:serde_yaml",
         "@crate_index//:tokio",
         "@crate_index//:tracing",
         "@crate_index//:tracing-subscriber",
@@ -34,9 +33,15 @@ rust_library(
         "@crate_index//:candid",
         "@crate_index//:ic-agent",
         "@crate_index//:serde",
-        "@crate_index//:serde_yaml",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:tokio",
         "@crate_index//:tracing",
         "@crate_index//:uuid",
     ],
+)
+
+rust_test(
+    name = "rate-limiting-canister-client-lib_test",
+    compile_data = ["ratelimits.yml"],
+    crate = ":rate-limiting-canister-client-lib",
 )

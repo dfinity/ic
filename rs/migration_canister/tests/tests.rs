@@ -680,7 +680,7 @@ async fn call_request(
     };
 
     let mut serialized_bytes = Vec::new();
-    let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+    let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
     serializer.self_describe().unwrap();
     envelope.serialize(&mut serializer).unwrap();
 

@@ -131,6 +131,7 @@ impl TryFrom<InitArg> for State {
             sweeper_contract_address,
             sweeper_funding: Default::default(),
             sweep_observations: Default::default(),
+            deposit_registrations: Default::default(),
         };
         state.validate_config()?;
         Ok(state)

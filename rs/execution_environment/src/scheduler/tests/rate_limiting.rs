@@ -12,7 +12,6 @@ use ic_management_canister_types_private::{CanisterIdRecord, EmptyBlob, Method, 
 use ic_registry_subnet_type::SubnetType;
 use ic_types::NumBytes;
 use ic_types::messages::Payload;
-use more_asserts::assert_ge;
 
 const PAGE_SIZE: NumBytes = NumBytes::new(ic_sys::PAGE_SIZE as u64);
 
@@ -419,59 +418,44 @@ fn smooth_heap_delta_rate_limiting_for_two_canisters() {
 
 #[test]
 #[cfg(not(all(target_arch = "aarch64", target_vendor = "apple")))]
-fn no_heap_delta_rate_limiting_for_system_subnet() {
-    const GIB: usize = 1024 * 1024 * 1024;
-    const PAGE_SIZE: usize = 4_096;
-    const SUBNET_HEAP_DELTA_CAPACITY: usize = 140 * GIB;
-    const DIRTY_2G_CHUNK: usize = 2 * GIB;
+fn system_subnets_are_rate_limited_like_application_subnets() {
+    const GIB: u64 = 1024 * 1024 * 1024;
 
-    let mut test = SchedulerTestBuilder::new()
-        .with_subnet_type(SubnetType::System)
-        .with_round_summary(ExecutionRoundSummary {
-            next_checkpoint_round: 200.into(),
-            current_interval_length: 199.into(),
-        })
-        .build();
-
-    let a_id = test.create_canister();
-    // For 140GiB subnet heap delta capacity we should be able to iterate
-    // `140 / 2 = 70` times.
-    for _ in 0..SUBNET_HEAP_DELTA_CAPACITY / DIRTY_2G_CHUNK {
-        test.send_ingress(a_id, ingress(10).dirty_pages(DIRTY_2G_CHUNK / PAGE_SIZE));
-        test.execute_round(ExecutionRoundType::OrdinaryRound);
-        // Assert the message is executed
-        assert_eq!(test.ingress_queue_size(a_id), 0);
-        // Assert there is no rate limiting.
-        assert_eq!(
+    // Whether each of the first 100 rounds of a 200-round interval is skipped on a
+    // subnet of `subnet_type` while a canister dirties 2 GiB per round.
+    fn skipped_rounds(subnet_type: SubnetType) -> Vec<bool> {
+        let mut test = SchedulerTestBuilder::new()
+            .with_subnet_type(subnet_type)
+            .with_round_summary(ExecutionRoundSummary {
+                next_checkpoint_round: 200.into(),
+                current_interval_length: 199.into(),
+            })
+            .build();
+        let canister_id = test.create_canister();
+        let skipped = |test: &SchedulerTest| {
             test.scheduler()
                 .metrics
                 .round_skipped_due_to_current_heap_delta_above_limit
-                .get(),
-            0
-        );
+                .get()
+        };
+        (0..100)
+            .map(|_| {
+                let skipped_before = skipped(&test);
+                test.send_ingress(
+                    canister_id,
+                    ingress(10).dirty_pages((2 * GIB / PAGE_SIZE.get()) as usize),
+                );
+                test.execute_round(ExecutionRoundType::OrdinaryRound);
+                skipped(&test) > skipped_before
+            })
+            .collect()
     }
-    // Once the subnet capacity is reached, there should be no further executions.
-    test.send_ingress(a_id, ingress(10).dirty_pages(DIRTY_2G_CHUNK / PAGE_SIZE));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    assert_eq!(test.ingress_queue_size(a_id), 1);
-    assert_eq!(
-        test.scheduler()
-            .metrics
-            .round_skipped_due_to_current_heap_delta_above_limit
-            .get(),
-        1
-    );
 
-    // Assert that we reached the subnet heap delta capacity (140 GiB) in 70 rounds.
-    assert_ge!(
-        test.state_metrics().current_heap_delta(),
-        SUBNET_HEAP_DELTA_CAPACITY
-    );
-
-    // After a checkpoint round, the message should be executed.
-    test.execute_round(ExecutionRoundType::CheckpointRound);
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    assert_eq!(test.ingress_queue_size(a_id), 0);
+    let system = skipped_rounds(SubnetType::System);
+    // The initial reserve lets the first rounds run, then the limit catches up.
+    assert!(!system[0]);
+    assert!(system.contains(&true));
+    assert_eq!(system, skipped_rounds(SubnetType::Application));
 }
 
 #[test]

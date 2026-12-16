@@ -260,22 +260,61 @@ pub fn routing_table_insert_subnet(
     Ok(end + 1)
 }
 
-/// Allocates fresh canister IDs to a new subnet as in
-/// [routing_table_insert_subnet] (and returns the new
-/// `next_unallocated_canister_index`), and then additionally makes the new
-/// subnet the host of `migrated_canister_id_ranges`.
-pub fn routing_table_insert_subnet_and_reroute_or_panic(
-    subnet_id: SubnetId,
+/// Updates the routing table to reflect `source_subnet_id` being split into `source_subnet_id` and
+/// the new `destination_subnet_id`:
+///  * the given ranges are rerouted from source to destination
+///  * each of the two subnets is assigned a fresh range to allocate new canister IDs from
+///
+/// As the registry canister, we cannot know what canister IDs the subnet has allocated so far, and
+/// the range that it allocated them from may have been migrated, partially or entirely, to the
+/// destination subnet. The source subnet thus gets a fresh range too to allocate new canisters
+/// from.
+///
+/// Replicas only allocate canister IDs from a fresh range of the fixed size 2^20, so this function
+/// ensures that neither of them merges with the routing table's last range.
+///
+/// Returns the new `next_unallocated_canister_index` according to [`routing_table_insert_subnet`].
+pub fn routing_table_split_subnet_or_panic(
     routing_table: &mut RoutingTable,
+    source_subnet_id: SubnetId,
+    destination_subnet_id: SubnetId,
     migrated_canister_id_ranges: CanisterIdRanges,
-    next_unallocated_canister_index: u64,
+    mut next_unallocated_canister_index: u64,
 ) -> u64 {
-    let next_unallocated_canister_index =
-        routing_table_insert_subnet(routing_table, subnet_id, next_unallocated_canister_index)
-            .expect("Failed to insert a subnet to the routing table");
+    // Crash early in the unexpected case that the source and destination are the same
+    if source_subnet_id == destination_subnet_id {
+        panic!("Cannot split a subnet into itself: {source_subnet_id}");
+    }
+
     routing_table
-        .assign_ranges(migrated_canister_id_ranges, subnet_id)
+        .assign_ranges(migrated_canister_id_ranges, destination_subnet_id)
         .expect("Failed to reroute canisters in the routing table");
+
+    // Decide who should get the next chunk of canister IDs (either source, or destination subnet)
+    // by avoiding the current last canister range from being merged with the first new one.
+    let last_entry_subnet_id = routing_table
+        .iter()
+        .next_back()
+        .map(|(_range, subnet_id)| *subnet_id);
+    let subnet_ids_in_fresh_range_order = if last_entry_subnet_id == Some(destination_subnet_id) {
+        // If the destination now owns the last range, we first allocate for the source
+        [source_subnet_id, destination_subnet_id]
+    } else {
+        // Otherwise, it is safe to allocate for the destination first
+        [destination_subnet_id, source_subnet_id]
+    };
+
+    for subnet_id in subnet_ids_in_fresh_range_order {
+        next_unallocated_canister_index =
+            routing_table_insert_subnet(routing_table, subnet_id, next_unallocated_canister_index)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "Failed to add a new canister range for subnet {subnet_id} into the \
+                        routing table: {err:?}"
+                    )
+                });
+    }
+
     routing_table.optimize();
     next_unallocated_canister_index
 }

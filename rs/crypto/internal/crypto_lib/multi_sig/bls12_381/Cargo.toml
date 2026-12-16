@@ -29,4 +29,4 @@ ic-crypto-test-utils-reproducible-rng = { path = "../../../../test_utils/reprodu
 ic-types = { path = "../../../../../types/types" }
 proptest = { workspace = true }
 rand_chacha = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }

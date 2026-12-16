@@ -293,6 +293,6 @@ pub fn dummy_initial_dkg_transcript(
             .map(|(_, c)| c.get().to_vec())
             .collect(),
         registry_version: 1,
-        internal_csp_transcript: serde_cbor::to_vec(&transcript.internal_csp_transcript).unwrap(),
+        internal_csp_transcript: serde_cbor_2::to_vec(&transcript.internal_csp_transcript).unwrap(),
     }
 }

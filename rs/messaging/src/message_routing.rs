@@ -90,6 +90,7 @@ const STATUS_QUEUE_FULL: &str = "queue_full";
 const STATUS_SUCCESS: &str = "success";
 
 const PHASE_LOAD_STATE: &str = "load_state";
+const PHASE_BLOCKMAKER_METRICS: &str = "blockmaker_metrics";
 const PHASE_GARBAGE_COLLECT: &str = "garbage_collect";
 const PHASE_COMMIT: &str = "commit";
 
@@ -1436,10 +1437,8 @@ impl BatchProcessor for BatchProcessorImpl {
         let load_state_timer = self.metrics.start_phase_timer(PHASE_LOAD_STATE);
 
         // Fetch the mutable tip from StateManager
-        let mut state = match self
-            .state_manager
-            .take_tip_at(batch.batch_number.decrement())
-        {
+        let tip_height = batch.batch_number.decrement();
+        let mut state = match self.state_manager.take_tip_at(tip_height) {
             Ok(state) => state,
             Err(StateManagerError::StateRemoved(_)) => {
                 info!(
@@ -1500,6 +1499,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 "State has resulted from a subnet merge, making post-merge state adjustments"
             );
             state.after_merge(
+                tip_height,
                 batch.time,
                 self.ingress_history_memory_capacity,
                 |message_id, status| {
@@ -1519,6 +1519,7 @@ impl BatchProcessor for BatchProcessorImpl {
             CertificationScope::Metadata
         };
 
+        let blockmaker_metrics_timer = self.metrics.start_phase_timer(PHASE_BLOCKMAKER_METRICS);
         if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
             self.metrics.blocks_proposed_total.inc();
             self.metrics
@@ -1535,6 +1536,7 @@ impl BatchProcessor for BatchProcessorImpl {
                 .blockmaker_metrics_time_series
                 .observe(batch.time, blockmaker_metrics);
         }
+        blockmaker_metrics_timer.observe_duration();
 
         let registry_version = batch.registry_version;
         let batch_summary = batch.batch_summary.clone();

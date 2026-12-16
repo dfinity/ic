@@ -37,3 +37,4 @@ icp-ledger = { path = "../../../ledger_suite/icp" }
 
 [dev-dependencies]
 futures = { workspace = true }
+tempfile = { workspace = true }

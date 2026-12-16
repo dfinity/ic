@@ -1,6 +1,6 @@
 use candid::Principal;
 use clap::{ArgGroup, Args, Parser};
-use humantime::parse_duration;
+use humantime_vendored::parse_duration;
 use ic_bn_lib::{
     http::{
         client::cli::HttpClientCli,
@@ -463,4 +463,87 @@ pub struct Misc {
 
 fn parse_crypto_config(arg: &str) -> Result<CryptoConfig, serde_json::Error> {
     serde_json::from_str(arg)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_duration_defaults() {
+        let cli = Cli::parse_from([
+            "",
+            "--listen-http-port",
+            "111",
+            "--registry-local-store-path",
+            "/tmp",
+        ]);
+
+        assert_eq!(
+            cli.registry.registry_min_version_age,
+            Duration::from_secs(10)
+        );
+        assert_eq!(cli.health.health_check_interval, Duration::from_secs(1));
+        assert_eq!(cli.health.health_update_interval, Duration::from_secs(5));
+        assert_eq!(cli.health.health_check_timeout, Duration::from_secs(4));
+        assert_eq!(
+            cli.health.health_membership_fetch_interval,
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            cli.obs.obs_log_websocket_idle_timeout,
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            cli.obs.obs_log_anonymization_poll_interval,
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            cli.rate_limiting.rate_limit_generic_poll_interval,
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            cli.rate_limiting.rate_limit_generic_tti,
+            Duration::from_secs(3600)
+        );
+        assert_eq!(cli.cache.cache_ttl, Duration::from_secs(1));
+        assert_eq!(
+            cli.subnet_read_state_cache.subnet_read_state_cache_ttl,
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            cli.subnet_read_state_cache
+                .subnet_read_state_cache_body_timeout,
+            Duration::from_secs(10)
+        );
+        assert_eq!(cli.bouncer.bouncer_ban_time, Duration::from_secs(600));
+        assert_eq!(cli.bouncer.bouncer_bucket_ttl, Duration::from_secs(30));
+        assert_eq!(cli.bouncer.bouncer_apply_interval, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_duration_flags_use_humantime_grammar() {
+        // As the duration flags of ic-bn-lib, such as `--http-client-timeout-connect`, do.
+        let cache_ttl = |value| {
+            Cli::try_parse_from([
+                "",
+                "--listen-http-port",
+                "111",
+                "--registry-local-store-path",
+                "/tmp",
+                "--cache-ttl",
+                value,
+            ])
+            .map(|cli| cli.cache.cache_ttl)
+        };
+        for (value, expected) in [
+            ("1h 30m", Duration::from_secs(5400)),
+            ("2days 3h", Duration::from_secs(183_600)),
+            ("1.5d", Duration::from_secs(129_600)),
+            ("1M", Duration::from_secs(2_630_016)),
+        ] {
+            assert_eq!(cache_ttl(value).ok(), Some(expected), "value: {value:?}");
+        }
+        assert!(cache_ttl("1 parsec").is_err());
+    }
 }

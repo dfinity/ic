@@ -28,7 +28,6 @@
 //! (import "__" "try_grow_wasm_memory" (func (;1;) ((param i32 i32) (result i32))))
 //! (import "__" "try_grow_stable_memory" (func (;1;) ((param i64 i64 i32) (result i64))))
 //! (import "__" "internal_trap" (func (;1;) ((param i32))))
-//! (import "__" "stable_read_first_access" (func ((param i64) (param i64) (param i64))))
 //! (import "__" "check_heap_bulk_access" (func ((param i64) (param i64) (param i64) (param i32))))
 //! ```
 //! The last one is the slow path of the heap page limit check that is
@@ -169,7 +168,6 @@ pub(crate) struct InjectedFunctions {
     pub try_grow_wasm_memory: u32,
     pub try_grow_stable_memory: u32,
     pub internal_trap: u32,
-    pub stable_read_first_access: u32,
     /// The slow path of the heap page limit check, `None` if the limit is
     /// disabled and no checks are injected.
     pub check_heap_bulk_access: Option<u32>,
@@ -720,7 +718,6 @@ const OUT_OF_INSTRUCTIONS_FUN_NAME: &str = "out_of_instructions";
 const TRY_GROW_WASM_MEMORY_FUN_NAME: &str = "try_grow_wasm_memory";
 const TRY_GROW_STABLE_MEMORY_FUN_NAME: &str = "try_grow_stable_memory";
 const INTERNAL_TRAP_FUN_NAME: &str = "internal_trap";
-const STABLE_READ_FIRST_ACCESS_NAME: &str = "stable_read_first_access";
 const CHECK_HEAP_BULK_ACCESS_FUN_NAME: &str = "check_heap_bulk_access";
 const TABLE_STR: &str = "table";
 pub(crate) const INSTRUCTIONS_COUNTER_GLOBAL_NAME: &str = "canister counter_instructions";
@@ -788,15 +785,6 @@ fn inject_helper_functions(
         it_type_idx,
     );
 
-    let fr_type_idx = module
-        .types
-        .add_func_type(&[DataType::I64, DataType::I64, DataType::I64], &[]);
-    let (stable_read_first_access_fn_id, _) = module.add_import_func(
-        INSTRUMENTED_FUN_MODULE.to_string(),
-        STABLE_READ_FIRST_ACCESS_NAME.to_string(),
-        fr_type_idx,
-    );
-
     // The heap page limit check is only injected if the feature is enabled.
     let check_heap_bulk_access = (heap_page_limit == FlagStatus::Enabled).then(|| {
         let chba_type_idx = module.types.add_func_type(
@@ -816,7 +804,6 @@ fn inject_helper_functions(
         try_grow_wasm_memory: *try_grow_wasm_memory_fn_id,
         try_grow_stable_memory: *try_grow_stable_memory_fn_id,
         internal_trap: *internal_trap_fn_id,
-        stable_read_first_access: *stable_read_first_access_fn_id,
         check_heap_bulk_access,
     }
 }

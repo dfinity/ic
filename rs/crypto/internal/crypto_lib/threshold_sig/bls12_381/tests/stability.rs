@@ -27,7 +27,7 @@ unintended modification.
 */
 
 fn assert_sha256_cbor_is<T: Serialize>(val: &T, expected_sha256: &str) {
-    let cbor = serde_cbor::to_vec(val).expect("Encoding to CBOR failed");
+    let cbor = serde_cbor_2::to_vec(val).expect("Encoding to CBOR failed");
     let sha256_cbor = hex::encode(Sha256::hash(&cbor));
     assert_eq!(sha256_cbor, expected_sha256);
     //println!("perl -pi -e s/{}/{}/g tests/stability.rs", expected_sha256, sha256_cbor);

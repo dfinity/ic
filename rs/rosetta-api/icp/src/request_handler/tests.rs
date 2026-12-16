@@ -866,6 +866,39 @@ async fn test_ledger_blocks_have_ledger_parents_after_the_first_rosetta_block() 
     );
 }
 
+/// Test that `/call query_block_range` returns only verified blocks, even if the
+/// store holds unverified blocks past the verified tip.
+#[tokio::test]
+async fn test_query_block_range_returns_only_verified_blocks() {
+    let ledger_blocks = make_ledger_blocks(&[1, 2, 3, 4]);
+    let mut blockchain = Blocks::new_in_memory(RosettaDbConfig::default_disabled()).unwrap();
+    sync(&mut blockchain, &ledger_blocks[..3]);
+    blockchain.push(&ledger_blocks[3]).unwrap();
+    assert!(!blockchain.is_verified_by_idx(&3).unwrap());
+    let req_handler = handler(blockchain);
+
+    let indices = |response: QueryBlockRangeResponse| {
+        Vec::from_iter(
+            response
+                .blocks
+                .iter()
+                .map(|block| block.block_identifier.index),
+        )
+    };
+    assert_eq!(
+        indices(query_block_range(&req_handler, 3, 4).await.unwrap()),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        indices(query_block_range(&req_handler, 3, 1).await.unwrap()),
+        Vec::<u64>::new()
+    );
+    assert_eq!(
+        indices(query_block_range(&req_handler, 2, 2).await.unwrap()),
+        vec![1, 2]
+    );
+}
+
 /// Test that `/search/transactions` finds the transactions of the oldest block
 /// of a pruned store, whose parent the store no longer holds.
 #[tokio::test]

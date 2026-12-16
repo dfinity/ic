@@ -565,7 +565,6 @@ fn check_canisters_are_all_protocol_canisters(state_machine: &StateMachine) {
 
 mod sanity_check {
     use super::*;
-    use chrono::{Datelike, NaiveDate};
     use ic_nns_governance::governance::NODE_PROVIDER_REWARD_PERIOD_SECONDS;
     use ic_nns_governance_api::DateUtc;
     use ic_types::Time;
@@ -749,14 +748,19 @@ mod sanity_check {
 
     // E.g. passing 2025-12-31 returns 2026-01-01.
     fn next_date(date: &DateUtc) -> DateUtc {
-        let naive_date = NaiveDate::from_ymd_opt(date.year as i32, date.month, date.day).unwrap();
+        let date = time::Date::from_calendar_date(
+            i32::try_from(date.year).unwrap(),
+            time::Month::try_from(u8::try_from(date.month).unwrap()).unwrap(),
+            u8::try_from(date.day).unwrap(),
+        )
+        .unwrap();
 
-        let result = naive_date.succ_opt().unwrap();
+        let result = date.next_day().unwrap();
 
         DateUtc {
             year: result.year() as u32,
-            month: result.month(),
-            day: result.day(),
+            month: u8::from(result.month()) as u32,
+            day: result.day() as u32,
         }
     }
 

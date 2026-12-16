@@ -142,7 +142,7 @@ pub fn api_status_test(env: TestEnv) {
 
         let Status {
             replica_health_status,
-        } = serde_cbor::from_slice::<Status>(&body)?;
+        } = serde_cbor_2::from_slice::<Status>(&body)?;
 
         if replica_health_status != "healthy" {
             bail!("{name} failed: status check failed: {replica_health_status}")

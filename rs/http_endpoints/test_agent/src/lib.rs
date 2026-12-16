@@ -11,7 +11,7 @@ use ic_types::{
     time::current_time,
 };
 use reqwest::{StatusCode, header::CONTENT_TYPE};
-use serde_cbor::Value as CBOR;
+use serde_cbor_2::Value as CBOR;
 use std::{net::SocketAddr, time::Duration};
 use url::Url;
 
@@ -47,7 +47,7 @@ pub async fn wait_for_status_healthy(addr: &SocketAddr) -> Result<(), &'static s
                 continue;
             };
 
-            let replica_status = serde_cbor::from_slice::<CBOR>(&response)
+            let replica_status = serde_cbor_2::from_slice::<CBOR>(&response)
                 .expect("Status endpoint is a valid CBOR.");
 
             if let CBOR::Map(map) = replica_status
@@ -160,7 +160,7 @@ impl Call {
         ingress_message: IngressMessage,
     ) -> reqwest::Response {
         let envelope = ingress_message.envelope();
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let version = match self {
             Call::V2 => "v2",
@@ -195,7 +195,7 @@ impl CallSubnet {
         ingress_message: IngressMessage,
     ) -> reqwest::Response {
         let CallSubnet::V4(subnet_id) = self;
-        let body = serde_cbor::to_vec(&ingress_message.envelope()).unwrap();
+        let body = serde_cbor_2::to_vec(&ingress_message.envelope()).unwrap();
         let url = format!("http://{addr}/api/v4/subnet/{subnet_id}/call");
         reqwest::Client::new()
             .post(url)
@@ -280,7 +280,7 @@ impl Query {
             sender_delegation: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
         let url = match self.version {
             query::Version::V2 => format!(
                 "http://{addr}/api/v2/canister/{}/query",
@@ -370,7 +370,7 @@ impl ReadState {
             sender_delegation: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         let version_str = match self.version {
             read_state::Version::V2 => "v2",

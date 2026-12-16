@@ -22,7 +22,7 @@ DEPENDENCIES = [
     "@crate_index//:reqwest",
     "@crate_index//:rustls",
     "@crate_index//:serde",
-    "@crate_index//:serde_yaml",
+    "@crate_index//:serde-saphyr",
     "@crate_index//:tokio",
     "@crate_index//:tokio-rustls",
     "@crate_index//:tower",
@@ -62,6 +62,7 @@ rust_binary(
 
 rust_test(
     name = "metrics_proxy_test",
+    compile_data = ["example-config.yaml"],
     crate = ":metrics_proxy",
     deps = [
         # Keep sorted.

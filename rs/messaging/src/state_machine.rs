@@ -20,6 +20,11 @@ use ic_types::{ExecutionRound, RegistryVersion, SubnetId};
 mod tests;
 
 const PHASE_READ_REGISTRY: &str = "read_registry";
+const PHASE_TIME_AND_CANISTER_RANGES: &str = "time_and_canister_ranges";
+const PHASE_ONLINE_SPLIT: &str = "online_split";
+const PHASE_CHECKPOINT_WITHOUT_EXECUTION: &str = "checkpoint_without_execution";
+const PHASE_UPGRADE_STATE: &str = "upgrade_state";
+const PHASE_QUERY_STATS: &str = "query_stats";
 const PHASE_INDUCTION: &str = "induction";
 const PHASE_EXECUTION: &str = "execution";
 const PHASE_MESSAGE_ROUTING: &str = "message_routing";
@@ -105,10 +110,13 @@ impl StateMachine for StateMachineImpl {
         let (network_topology, own_subnet_info, registry_settings) = self
             .registry_reader
             .read_registry(registry_version, state.metadata.own_subnet_id);
+        state.metadata.network_topology = network_topology;
+        state.metadata.own_subnet_info = own_subnet_info;
         read_registry_timer.observe_duration();
 
-        let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
-
+        let time_and_canister_ranges_timer = self
+            .metrics
+            .start_phase_timer(PHASE_TIME_AND_CANISTER_RANGES);
         if batch.time > state.metadata.batch_time {
             state.metadata.batch_time = batch.time;
         } else {
@@ -121,12 +129,11 @@ impl StateMachine for StateMachineImpl {
             )
         }
 
-        state.metadata.network_topology = network_topology;
-        state.metadata.own_subnet_info = own_subnet_info;
         if let Err(message) = state.metadata.init_allocation_ranges_if_empty() {
             self.metrics
                 .observe_no_canister_allocation_range(&self.log, message);
         }
+        time_and_canister_ranges_timer.observe_duration();
 
         let (
             batch_messages,
@@ -155,10 +162,14 @@ impl StateMachine for StateMachineImpl {
                 new_subnet_id,
                 other_subnet_id,
             } => {
+                let online_split_timer = self.metrics.start_phase_timer(PHASE_ONLINE_SPLIT);
                 // Abort all paused executions and wipe `SystemMetadata` caches.
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
-                return self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
+                let state =
+                    self.online_split(state, new_subnet_id, other_subnet_id, registry_version);
+                online_split_timer.observe_duration();
+                return state;
             }
 
             // Consensus is telling us to checkpoint the state as it is, without
@@ -166,20 +177,27 @@ impl StateMachine for StateMachineImpl {
             // `SystemMetadata` caches, so that the checkpoint holds the state
             // produced by the preceding rounds.
             BatchContent::CheckpointingWithoutExecution => {
+                let checkpoint_without_execution_timer = self
+                    .metrics
+                    .start_phase_timer(PHASE_CHECKPOINT_WITHOUT_EXECUTION);
                 self.scheduler
                     .checkpoint_round_with_no_execution(&mut state);
+                checkpoint_without_execution_timer.observe_duration();
                 return state;
             }
         };
 
+        let upgrade_state_timer = self.metrics.start_phase_timer(PHASE_UPGRADE_STATE);
         state.metadata.upgrade_state.apply(
             &batch_messages.upgrade_actions,
             batch.batch_number,
             &self.log,
             &self.metrics,
         );
+        upgrade_state_timer.observe_duration();
 
         // Get query stats from blocks and add them to the state, so that they can be aggregated later.
+        let query_stats_timer = self.metrics.start_phase_timer(PHASE_QUERY_STATS);
         if let Some(query_stats) = &batch_messages.query_stats {
             deliver_query_stats(
                 query_stats,
@@ -188,16 +206,16 @@ impl StateMachine for StateMachineImpl {
                 &self.metrics.query_stats_metrics,
             );
         }
+        query_stats_timer.observe_duration();
 
         // Time out expired messages.
-        //
+        let time_out_messages_timer = self.metrics.start_phase_timer(PHASE_TIME_OUT_MESSAGES);
         // Preservation of cycles is validated (in debug builds) here for timing out and
         // below for routing + shedding. Validation for induction is only done for each
         // inducted message separately, as doing it for induction as a whole would
         // require detailed accounting of GC-ed and rejected messages.
         #[cfg(debug_assertions)]
         let balance_before_time_out = state.balance_with_messages();
-
         state.time_out_messages(&self.metrics);
         time_out_messages_timer.observe_duration();
 

@@ -139,7 +139,7 @@ impl CanisterSigner {
             certificate: ByteBuf::from(certificate_cbor),
             tree: sig_tree,
         };
-        let mut serializer = serde_cbor::Serializer::new(Vec::new());
+        let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
         serializer.self_describe().unwrap();
         canister_sig.serialize(&mut serializer).unwrap();
         serializer.into_inner()

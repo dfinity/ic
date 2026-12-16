@@ -61,7 +61,7 @@ pub struct UpgradeAuthorizationContent {
 
 impl SignedBytesWithoutDomainSeparator for UpgradeAuthorizationContent {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -183,7 +183,7 @@ impl TryFrom<pb::UpgradeAuthorizationShareId> for UpgradeAuthorizationShareId {
 
     fn try_from(id: pb::UpgradeAuthorizationShareId) -> Result<Self, Self::Error> {
         Ok(Self {
-            hash: CryptoHash::from(id.hash).into(),
+            hash: CryptoHash::try_from(id.hash)?.into(),
             height: Height::from(id.height),
         })
     }

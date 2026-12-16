@@ -177,8 +177,6 @@ impl StateSyncMessage {
 
         #[cfg(target_family = "unix")]
         {
-            use std::os::unix::fs::FileExt;
-
             let get_single_chunk = |chunk_index: usize| -> Option<Vec<u8>> {
                 let chunk = self.manifest.chunk_table.get(chunk_index).cloned()?;
                 let path = self
@@ -186,7 +184,9 @@ impl StateSyncMessage {
                     .join(&self.manifest.file_table[chunk.file_index as usize].relative_path);
                 let mut buf = vec![0; chunk.size_bytes as usize];
                 let f = std::fs::File::open(path).ok()?;
-                f.read_exact_at(&mut buf[..], chunk.offset).ok()?;
+                // A peer catching up may fetch most of the checkpoint, which this
+                // node mostly doesn't need: keep it from evicting what it does.
+                ic_sys::fs::read_exact_at_uncached(&f, &mut buf[..], chunk.offset).ok()?;
                 Some(buf)
             };
 

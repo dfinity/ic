@@ -2960,13 +2960,13 @@ impl SetupInitialDKGResponse {
             &self.fresh_subnet_id,
             &self.subnet_threshold_public_key,
         );
-        serde_cbor::to_vec(&transcript_records).unwrap()
+        serde_cbor_2::to_vec(&transcript_records).unwrap()
     }
 
     pub fn decode(blob: &[u8]) -> Result<Self, UserError> {
         let serde_encoded_transcript_records =
             Decode!([decoder_config()]; blob, Vec<u8>).map_err(candid_error_to_user_error)?;
-        match serde_cbor::from_slice::<(
+        match serde_cbor_2::from_slice::<(
             InitialNiDkgTranscriptRecord,
             InitialNiDkgTranscriptRecord,
             SubnetId,
@@ -3676,13 +3676,13 @@ impl ReshareChainKeyResponse {
     }
 
     fn encode_with_serde_cbor(&self) -> Vec<u8> {
-        serde_cbor::to_vec(self).unwrap()
+        serde_cbor_2::to_vec(self).unwrap()
     }
 
     pub fn decode(blob: &[u8]) -> Result<Self, UserError> {
         let serde_encoded_bytes =
             Decode!([decoder_config()]; blob, Vec<u8>).map_err(candid_error_to_user_error)?;
-        serde_cbor::from_slice::<Self>(&serde_encoded_bytes).map_err(|err| {
+        serde_cbor_2::from_slice::<Self>(&serde_encoded_bytes).map_err(|err| {
             UserError::new(
                 ErrorCode::InvalidManagementPayload,
                 format!("Payload deserialization error: '{err}'"),

@@ -380,7 +380,7 @@ async fn try_fetch_delegation_from_nns(
         sender_delegation: None,
     };
 
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
     let registry_version = registry_client.get_latest_version();
 
@@ -452,11 +452,14 @@ async fn try_fetch_delegation_from_nns(
             .into()),
         };
 
-    let response: HttpReadStateResponse = serde_cbor::from_slice(&raw_response).map_err(|err| {
-        format!("Failed to decode the read state response: {err}. Raw response: {raw_response:?}")
-    })?;
+    let response: HttpReadStateResponse =
+        serde_cbor_2::from_slice(&raw_response).map_err(|err| {
+            format!(
+                "Failed to decode the read state response: {err}. Raw response: {raw_response:?}"
+            )
+        })?;
 
-    let parsed_delegation: Certificate = serde_cbor::from_slice(&response.certificate)
+    let parsed_delegation: Certificate = serde_cbor_2::from_slice(&response.certificate)
         .map_err(|e| format!("Failed to parse delegation certificate: {e}"))?;
 
     let labeled_tree = LabeledTree::try_from(parsed_delegation.tree.clone())
@@ -1166,7 +1169,8 @@ mod tests {
                     _ => Blob(create_certificate(*time)),
                 };
 
-                let body = serde_cbor::ser::to_vec(&HttpReadStateResponse { certificate }).unwrap();
+                let body =
+                    serde_cbor_2::ser::to_vec(&HttpReadStateResponse { certificate }).unwrap();
                 (
                     [(
                         hyper::header::CONTENT_TYPE,
@@ -1311,7 +1315,7 @@ mod tests {
                 .get_delegation(&*mutable_state.read().unwrap())
                 .expect("Delegation should be valid")
                 .expect("Should return some delegation on non NNS subnet");
-            let parsed_delegation: Certificate = serde_cbor::from_slice(&delegation.certificate)
+            let parsed_delegation: Certificate = serde_cbor_2::from_slice(&delegation.certificate)
                 .expect("Should return a certificate which can be deserialized");
             let tree = LabeledTree::try_from(parsed_delegation.tree)
                 .expect("Should return a state tree which can be parsed");
@@ -1507,7 +1511,7 @@ mod tests {
             .await;
 
             let builder = builder.expect("Should return Some delegation on non NNS subnet");
-            let parsed_delegation: Certificate = serde_cbor::from_slice(
+            let parsed_delegation: Certificate = serde_cbor_2::from_slice(
                 &builder
                     .build_verified(
                         CanisterRangesFilter::SubnetFlat,
