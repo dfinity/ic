@@ -123,7 +123,7 @@ fn induct_messages_on_same_subnet_moves_management_calls() {
         state
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );

@@ -3,7 +3,7 @@ pub mod proto;
 use ic_btc_replica_types::{GetSuccessorsRequestInitial, SendTransactionRequest};
 use ic_logger::{ReplicaLogger, info};
 use ic_management_canister_types_private::{
-    EcdsaKeyId, MasterPublicKeyId, SchnorrKeyId, VetKdKeyId,
+    EcdsaKeyId, MasterPublicKeyId, Method as Ic00Method, SchnorrKeyId, VetKdKeyId,
 };
 use ic_types::{
     CanisterId, ExecutionRound, Height, NodeId, RegistryVersion, Time,
@@ -232,7 +232,9 @@ pub struct SubnetCallContextManager {
     pub bitcoin_send_transaction_internal_contexts:
         BTreeMap<CallbackId, BitcoinSendTransactionInternalContext>,
     canister_management_calls: CanisterManagementCalls,
-    pub raw_rand_contexts: VecDeque<RawRandContext>,
+    /// Requests that need randomness, postponed to the start of the next round,
+    /// in the order in which they were postponed.
+    pub postponed_requests: VecDeque<PostponedRequest>,
     pub pre_signature_stashes: BTreeMap<IDkgMasterPublicKeyId, PreSignatureStash>,
 }
 
@@ -447,25 +449,38 @@ impl SubnetCallContextManager {
         self.canister_management_calls.stop_canister_calls_len()
     }
 
-    pub fn push_raw_rand_request(
+    pub fn push_postponed_request(
         &mut self,
         request: Request,
         execution_round_id: ExecutionRound,
         time: Time,
     ) {
-        self.raw_rand_contexts.push_back(RawRandContext {
+        self.postponed_requests.push_back(PostponedRequest {
             request,
             execution_round_id,
             time,
         });
     }
 
-    pub fn remove_non_local_raw_rand_calls(
+    /// Returns the number of postponed HTTP outcalls.
+    pub fn postponed_http_request_count(&self) -> usize {
+        let http_request = Ic00Method::HttpRequest.to_string();
+        let flexible_http_request = Ic00Method::FlexibleHttpRequest.to_string();
+        self.postponed_requests
+            .iter()
+            .filter(|postponed| {
+                let method_name = &postponed.request.method_name;
+                *method_name == http_request || *method_name == flexible_http_request
+            })
+            .count()
+    }
+
+    pub fn remove_non_local_postponed_requests(
         &mut self,
         is_local_canister: impl Fn(CanisterId) -> bool,
-    ) -> Vec<RawRandContext> {
+    ) -> Vec<PostponedRequest> {
         let mut removed = Vec::new();
-        self.raw_rand_contexts.retain(|context| {
+        self.postponed_requests.retain(|context| {
             if is_local_canister(context.request.sender()) {
                 true
             } else {
@@ -493,7 +508,7 @@ impl SubnetCallContextManager {
             bitcoin_get_successors_contexts,
             bitcoin_send_transaction_internal_contexts,
             canister_management_calls,
-            raw_rand_contexts,
+            postponed_requests,
             // Not a call context; exported separately, by key ID.
             pre_signature_stashes: _,
         } = self;
@@ -518,7 +533,7 @@ impl SubnetCallContextManager {
                 "bitcoin_send_transaction_internal",
                 bitcoin_send_transaction_internal_contexts.len(),
             ),
-            ("raw_rand", raw_rand_contexts.len()),
+            ("postponed_request", postponed_requests.len()),
             (
                 "install_code",
                 canister_management_calls.install_code_calls_len(),
@@ -804,9 +819,9 @@ pub struct StopCanisterCall {
     pub time: Time,
 }
 
-/// Struct for tracking the required information needed for creating a response.
+/// A request that needs randomness, postponed to the start of the next round.
 #[derive(Clone, Eq, PartialEq, Debug)]
-pub struct RawRandContext {
+pub struct PostponedRequest {
     pub request: Request,
     pub time: Time,
     pub execution_round_id: ExecutionRound,
@@ -849,7 +864,7 @@ mod testing {
             bitcoin_get_successors_contexts: Default::default(),
             bitcoin_send_transaction_internal_contexts: Default::default(),
             canister_management_calls,
-            raw_rand_contexts: Default::default(),
+            postponed_requests: Default::default(),
             pre_signature_stashes: Default::default(),
         };
     }

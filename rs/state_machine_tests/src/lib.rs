@@ -3206,7 +3206,7 @@ impl StateMachine {
             || !state
                 .metadata
                 .subnet_call_context_manager
-                .raw_rand_contexts
+                .postponed_requests
                 .is_empty()
             // Should also look at the rest of the `SubnetCallContextManager`, but that's
             // likely overkill.

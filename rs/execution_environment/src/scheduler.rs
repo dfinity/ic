@@ -41,7 +41,7 @@ use ic_replicated_state::{
 use ic_types::batch::ChainKeyData;
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    Ingress, MessageId, NO_DEADLINE, Request, RequestOrResponse, Response, SubnetMessage,
+    Ingress, MessageId, NO_DEADLINE, RequestOrResponse, Response, SubnetMessage,
 };
 use ic_types::{
     CanisterId, ComputeAllocation, ExecutionRound, MemoryAllocation, NumBytes, NumInstructions,
@@ -246,12 +246,11 @@ impl SchedulerImpl {
 
     /// Drains the subnet queues, executing all messages not blocked by long executions.
     ///
-    /// `raw_rand` requests are not executed but postponed to the start of the next
-    /// round, see `execute_round()`.
+    /// The drain has no random generator: requests that need randomness are
+    /// postponed to the start of the next round, see `execute_round()`.
     fn drain_subnet_queues(
         &self,
         mut state: ReplicatedState,
-        csprng: &mut Csprng,
         current_round: ExecutionRound,
         round_limits: &mut RoundLimits,
         measurement_scope: &MeasurementScope,
@@ -286,25 +285,10 @@ impl SchedulerImpl {
                 break;
             }
             if let Some(msg) = state.pop_subnet_input() {
-                // A valid `raw_rand` request is postponed without its payload; an
-                // invalid one is executed (and rejected) right away.
-                let msg = match msg {
-                    SubnetMessage::Request(request) if is_valid_raw_rand(&request) => {
-                        let mut request = Arc::unwrap_or_clone(request);
-                        request.method_payload = raw_rand_payload();
-                        let time = state.time();
-                        state
-                            .metadata
-                            .subnet_call_context_manager
-                            .push_raw_rand_request(request, current_round, time);
-                        continue;
-                    }
-                    msg => msg,
-                };
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
                     msg,
                     state,
-                    csprng,
+                    None,
                     current_round,
                     round_limits,
                     registry_settings,
@@ -328,11 +312,14 @@ impl SchedulerImpl {
     }
 
     /// Invokes `ExecutionEnvironment` to execute a subnet message.
+    ///
+    /// Without `csprng`, requests that need randomness are postponed to the start
+    /// of the next round.
     fn execute_subnet_message(
         &self,
         msg: SubnetMessage,
         state: ReplicatedState,
-        csprng: &mut Csprng,
+        csprng: Option<&mut Csprng>,
         current_round: ExecutionRound,
         round_limits: &mut RoundLimits,
         registry_settings: &RegistryExecutionSettings,
@@ -347,7 +334,7 @@ impl SchedulerImpl {
             msg,
             state,
             instruction_limits,
-            csprng,
+            csprng.map(|csprng| csprng as &mut dyn rand::Rng),
             chain_key_data,
             replica_version,
             registry_settings,
@@ -435,7 +422,6 @@ impl SchedulerImpl {
         replica_version: &ReplicaVersion,
         chain_key_data: &ChainKeyData,
         round_schedule: &mut RoundSchedule,
-        csprng: &mut Csprng,
         canister_ingress_latencies: &mut CanisterIngressQueueLatencies,
         scheduler_round_limits: &mut SchedulerRoundLimits,
         root_measurement_scope: &MeasurementScope<'a>,
@@ -481,7 +467,6 @@ impl SchedulerImpl {
                 let mut subnet_round_limits = scheduler_round_limits.subnet_round_limits();
                 state = self.drain_subnet_queues(
                     state,
-                    csprng,
                     current_round,
                     &mut subnet_round_limits,
                     &subnet_measurement_scope,
@@ -1314,28 +1299,29 @@ impl Scheduler for SchedulerImpl {
             }
         };
 
-        // Answer the `raw_rand` requests postponed in earlier rounds first, also in
-        // rounds that are skipped below.
+        // Execute the requests postponed in earlier rounds for want of randomness
+        // first, before anything else draws from this round's random generator, also
+        // in rounds that are skipped below.
         {
             let measurement_scope = MeasurementScope::nested(
-                &self.metrics.round_postponed_raw_rand_queue,
+                &self.metrics.round_postponed_requests,
                 &root_measurement_scope,
             );
             let mut subnet_round_limits = scheduler_round_limits.subnet_round_limits();
 
-            // `raw_rand` consumes no instructions, so all postponed requests are
-            // answered.
-            while let Some(raw_rand_context) = state
+            // None of them counts toward the round's instruction limit, so all of
+            // them are executed.
+            while let Some(postponed) = state
                 .metadata
                 .subnet_call_context_manager
-                .raw_rand_contexts
+                .postponed_requests
                 .pop_front()
             {
-                debug_assert_lt!(raw_rand_context.execution_round_id, current_round);
+                debug_assert_lt!(postponed.execution_round_id, current_round);
                 let (new_state, _) = self.execute_subnet_message(
-                    SubnetMessage::Request(raw_rand_context.request.into()),
+                    SubnetMessage::Request(postponed.request.into()),
                     state,
-                    &mut csprng,
+                    Some(&mut csprng),
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1378,7 +1364,7 @@ impl Scheduler for SchedulerImpl {
                         .into(),
                     ),
                     state,
-                    &mut csprng,
+                    None,
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1473,7 +1459,6 @@ impl Scheduler for SchedulerImpl {
             replica_version,
             &chain_key_data,
             &mut round_schedule,
-            &mut csprng,
             &mut canister_ingress_latencies,
             &mut scheduler_round_limits,
             &root_measurement_scope,
@@ -1862,22 +1847,6 @@ fn execute_canisters_on_thread(
         heap_delta: total_heap_delta,
         round_limits,
     }
-}
-
-/// Returns `true` if `request` calls the management canister's `raw_rand` with a
-/// valid argument.
-fn is_valid_raw_rand(request: &Request) -> bool {
-    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
-    matches!(
-        Ic00Method::from_str(&request.method_name),
-        Ok(Ic00Method::RawRand)
-    ) && EmptyBlob::decode(&request.method_payload).is_ok()
-}
-
-/// Returns the canonical encoding of `raw_rand`'s (empty) argument.
-fn raw_rand_payload() -> Vec<u8> {
-    use ic_management_canister_types_private::{EmptyBlob, Payload as _};
-    EmptyBlob.encode()
 }
 
 /// Checks whether a subnet message can be executed.

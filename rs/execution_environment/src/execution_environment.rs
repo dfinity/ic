@@ -68,7 +68,8 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::canister_http::{
-    CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion, RefundStatus,
+    CanisterHttpRequestContext, CanisterHttpRequestContextError, MAX_CANISTER_HTTP_RESPONSE_BYTES,
+    PricingVersion, RefundStatus,
 };
 use ic_types::consensus::idkg::IDkgMasterPublicKeyId;
 use ic_types::crypto::{
@@ -753,6 +754,11 @@ impl ExecutionEnvironment {
 
     /// Executes a replicated message sent to a subnet.
     ///
+    /// Without `rng`, a request that needs randomness is postponed to the start of
+    /// the next round (see `SubnetCallContextManager::postponed_requests`): `raw_rand`,
+    /// non-replicated and flexible HTTP outcalls, `setup_initial_dkg` and
+    /// `reshare_chain_key`.
+    ///
     /// Returns the new replicated state and an optional number of instructions
     /// consumed by the message execution.
     #[allow(clippy::cognitive_complexity)]
@@ -762,7 +768,7 @@ impl ExecutionEnvironment {
         msg: SubnetMessage,
         mut state: ReplicatedState,
         instruction_limits: InstructionLimits,
-        rng: &mut dyn Rng,
+        rng: Option<&mut dyn Rng>,
         chain_key_data: &ChainKeyData,
         replica_version: &ReplicaVersion,
         registry_settings: &RegistryExecutionSettings,
@@ -1284,20 +1290,26 @@ impl ExecutionEnvironment {
 
             Ok(Ic00Method::RawRand) => match &msg {
                 CanisterCall::Ingress(_) => self.reject_unexpected_ingress(Ic00Method::RawRand),
-                CanisterCall::Request(_) => {
-                    let res = match EmptyBlob::decode(payload) {
-                        Err(err) => Err(err),
-                        Ok(EmptyBlob) => {
-                            let mut buffer = vec![0_u8; 32];
-                            rng.fill_bytes(&mut buffer);
-                            Ok(Encode!(&buffer).unwrap())
-                        }
-                    };
-                    ExecuteSubnetMessageResult::Finished {
-                        response: res.map(|res| (res, None)),
+                CanisterCall::Request(request) => match (EmptyBlob::decode(payload), rng) {
+                    (Err(err), _) => ExecuteSubnetMessageResult::Finished {
+                        response: Err(err),
                         refund: msg.take_cycles(),
+                    },
+                    // Postponed with the canonical encoding of its empty argument.
+                    (Ok(EmptyBlob), None) => {
+                        let mut request = request.as_ref().clone();
+                        request.method_payload = EmptyBlob.encode();
+                        self.postpone_request(request, &mut state, current_round)
                     }
-                }
+                    (Ok(EmptyBlob), Some(rng)) => {
+                        let mut buffer = vec![0_u8; 32];
+                        rng.fill_bytes(&mut buffer);
+                        ExecuteSubnetMessageResult::Finished {
+                            response: Ok((Encode!(&buffer).unwrap(), None)),
+                            refund: msg.take_cycles(),
+                        }
+                    }
+                },
             },
 
             Ok(Ic00Method::DepositCycles) => match CanisterIdRecord::decode(payload) {
@@ -1352,8 +1364,15 @@ impl ExecutionEnvironment {
                         )),
                         refund: msg.take_cycles(),
                     },
-                    Some(pricing_version) => match &msg {
-                        CanisterCall::Request(request) => {
+                    Some(pricing_version) => match (&msg, rng) {
+                        // The committee is drawn from `rng`.
+                        (CanisterCall::Request(request), None) => self
+                            .postpone_http_request(request.as_ref(), &mut state, current_round)
+                            .unwrap_or_else(|err| ExecuteSubnetMessageResult::Finished {
+                                response: Err(err),
+                                refund: msg.take_cycles(),
+                            }),
+                        (CanisterCall::Request(request), Some(rng)) => {
                             match FlexibleCanisterHttpRequestArgs::decode(payload) {
                                 Err(err) => ExecuteSubnetMessageResult::Finished {
                                     response: Err(err),
@@ -1391,7 +1410,7 @@ impl ExecutionEnvironment {
                                 }
                             }
                         }
-                        CanisterCall::Ingress(_) => {
+                        (CanisterCall::Ingress(_), _) => {
                             self.reject_unexpected_ingress(Ic00Method::FlexibleHttpRequest)
                         }
                     },
@@ -1427,6 +1446,19 @@ impl ExecutionEnvironment {
                                     rng,
                                     pay_as_you_go_enabled,
                                 ) {
+                                    Err(CanisterHttpRequestContextError::RandomnessRequired) => {
+                                        self.postpone_http_request(
+                                            request.as_ref(),
+                                            &mut state,
+                                            current_round,
+                                        )
+                                        .unwrap_or_else(
+                                            |err| ExecuteSubnetMessageResult::Finished {
+                                                response: Err(err),
+                                                refund: msg.take_cycles(),
+                                            },
+                                        )
+                                    }
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
                                         response: Err(err.into()),
                                         refund: msg.take_cycles(),
@@ -1465,8 +1497,11 @@ impl ExecutionEnvironment {
                 }
             },
 
-            Ok(Ic00Method::SetupInitialDKG) => match &msg {
-                CanisterCall::Request(request) => self
+            Ok(Ic00Method::SetupInitialDKG) => match (&msg, rng) {
+                (CanisterCall::Request(request), None) => {
+                    self.postpone_request(request.as_ref().clone(), &mut state, current_round)
+                }
+                (CanisterCall::Request(request), Some(rng)) => self
                     .setup_initial_dkg(payload, request, &mut state, rng)
                     .map_or_else(
                         |err| ExecuteSubnetMessageResult::Finished {
@@ -1475,7 +1510,7 @@ impl ExecutionEnvironment {
                         },
                         |()| ExecuteSubnetMessageResult::Processing,
                     ),
-                CanisterCall::Ingress(_) => {
+                (CanisterCall::Ingress(_), _) => {
                     self.reject_unexpected_ingress(Ic00Method::SetupInitialDKG)
                 }
             },
@@ -1700,23 +1735,33 @@ impl ExecutionEnvironment {
                     }
                 }
             }
-            Ok(Ic00Method::ReshareChainKey) => {
-                let cycles = msg.take_cycles();
-                match msg {
-                    CanisterCall::Request(ref request) => self
-                        .reshare_chain_key(&mut state, rng, chain_key_data, request)
-                        .map_or_else(
-                            |err| ExecuteSubnetMessageResult::Finished {
-                                response: Err(err),
-                                refund: cycles,
-                            },
-                            |()| ExecuteSubnetMessageResult::Processing,
-                        ),
+            Ok(Ic00Method::ReshareChainKey) => match rng {
+                None => match &msg {
+                    CanisterCall::Request(request) => {
+                        self.postpone_request(request.as_ref().clone(), &mut state, current_round)
+                    }
                     CanisterCall::Ingress(_) => {
                         self.reject_unexpected_ingress(Ic00Method::ReshareChainKey)
                     }
+                },
+                Some(rng) => {
+                    let cycles = msg.take_cycles();
+                    match msg {
+                        CanisterCall::Request(ref request) => self
+                            .reshare_chain_key(&mut state, rng, chain_key_data, request)
+                            .map_or_else(
+                                |err| ExecuteSubnetMessageResult::Finished {
+                                    response: Err(err),
+                                    refund: cycles,
+                                },
+                                |()| ExecuteSubnetMessageResult::Processing,
+                            ),
+                        CanisterCall::Ingress(_) => {
+                            self.reject_unexpected_ingress(Ic00Method::ReshareChainKey)
+                        }
+                    }
                 }
-            }
+            },
             Ok(Ic00Method::VetKdDeriveKey) => match &msg {
                 CanisterCall::Request(request) => {
                     if payload.is_empty() {
@@ -2267,6 +2312,54 @@ impl ExecutionEnvironment {
         }
     }
 
+    /// Fails if no further HTTP outcall may be added: outcalls in flight and
+    /// postponed outcalls together are limited to
+    /// `max_canister_http_requests_in_flight`.
+    fn check_http_requests_in_flight(&self, state: &ReplicatedState) -> Result<(), UserError> {
+        let contexts = &state.metadata.subnet_call_context_manager;
+        if contexts.canister_http_request_contexts.len() + contexts.postponed_http_request_count()
+            >= self.config.max_canister_http_requests_in_flight
+        {
+            return Err(UserError::new(
+                ErrorCode::CanisterRejectedMessage,
+                format!(
+                    "max number ({}) of http requests in-flight reached.",
+                    self.config.max_canister_http_requests_in_flight
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Postpones `request`, an HTTP outcall whose nodes are drawn from the random
+    /// generator, to the start of the next round. Postponed outcalls count toward
+    /// the outcalls in flight.
+    fn postpone_http_request(
+        &self,
+        request: &Request,
+        state: &mut ReplicatedState,
+        current_round: ExecutionRound,
+    ) -> Result<ExecuteSubnetMessageResult, UserError> {
+        self.check_http_requests_in_flight(state)?;
+        Ok(self.postpone_request(request.clone(), state, current_round))
+    }
+
+    /// Postpones `request` to the start of the next round, which executes it with
+    /// that round's random generator.
+    fn postpone_request(
+        &self,
+        request: Request,
+        state: &mut ReplicatedState,
+        current_round: ExecutionRound,
+    ) -> ExecuteSubnetMessageResult {
+        let time = state.time();
+        state
+            .metadata
+            .subnet_call_context_manager
+            .push_postponed_request(request, current_round, time);
+        ExecuteSubnetMessageResult::Processing
+    }
+
     fn try_add_http_context_to_replicated_state(
         &self,
         mut canister_http_request_context: CanisterHttpRequestContext,
@@ -2303,21 +2396,7 @@ impl ExecutionEnvironment {
         // consumes requests from this queue upon the request processing
         // start. This means more elements can be added to the queue, while
         // previous requests are still in-flight.
-        if state
-            .metadata
-            .subnet_call_context_manager
-            .canister_http_request_contexts
-            .len()
-            >= self.config.max_canister_http_requests_in_flight
-        {
-            return Err(UserError::new(
-                ErrorCode::CanisterRejectedMessage,
-                format!(
-                    "max number ({}) of http requests in-flight reached.",
-                    self.config.max_canister_http_requests_in_flight
-                ),
-            ));
-        }
+        self.check_http_requests_in_flight(state)?;
 
         // The cycles charged upfront depend on the pricing version: legacy
         // charges the full request fee, whereas pay-as-you-go charges the base
