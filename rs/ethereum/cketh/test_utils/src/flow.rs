@@ -1092,7 +1092,7 @@ pub fn increment_max_priority_fee_per_gas(fee_history: &mut alloy_rpc_types_eth:
             *reward = reward
                 .checked_add(1)
                 .unwrap()
-                .max(1_500_000_000_u128 + 1_u128);
+                .max(100_000_000_u128 + 1_u128);
         }
     }
 }
