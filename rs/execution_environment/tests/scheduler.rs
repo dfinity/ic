@@ -1,3 +1,4 @@
+use assert_matches::assert_matches;
 use candid::Encode;
 use ic_base_types::{CanisterId, NumSeconds, PrincipalId};
 use ic_config::{
@@ -5,14 +6,16 @@ use ic_config::{
     subnet_config::{SchedulerConfig, SubnetConfig},
 };
 use ic_management_canister_types_private::{
-    CanisterIdRecord, CanisterSettingsArgsBuilder, EmptyBlob, IC_00, Method, Payload,
-    UpdateSettingsArgs,
+    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, CanisterSettingsArgsBuilder,
+    EmptyBlob, FlexibleCanisterHttpRequestArgs, HttpMethod, IC_00, Method, Payload,
+    ReplicationCounts, UpdateSettingsArgs,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::canister_state::system_state::ConnectionMetrics;
 use ic_state_machine_tests::{StateMachine, StateMachineBuilder, StateMachineConfig, WasmResult};
 use ic_test_utilities_metrics::fetch_int_counter_vec;
 use ic_types::NumInstructions;
+use ic_types::canister_http::Replication;
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types_cycles::Cycles;
 use ic_universal_canister::{
@@ -357,7 +360,7 @@ fn raw_rand_completes_in_the_next_round() {
         state
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -369,7 +372,7 @@ fn raw_rand_completes_in_the_next_round() {
         env.get_latest_state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .is_empty()
     );
     assert!(matches!(
@@ -379,4 +382,195 @@ fn raw_rand_completes_in_the_next_round() {
             ..
         } if reply == b"answered"
     ));
+}
+
+fn http_request_args(is_replicated: Option<bool>) -> CanisterHttpRequestArgs {
+    CanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: Some(1_000),
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        is_replicated,
+        pricing_version: None,
+    }
+}
+
+/// The cycles attached to each outcall, more than any of them costs.
+const OUTCALL_CYCLES: u128 = 100_000_000_000;
+
+/// Non-replicated and flexible HTTP outcalls draw their nodes from the random
+/// generator, so they are postponed to the start of the next round, like
+/// `raw_rand`. A fully replicated outcall draws nothing and is handled in the
+/// round in which it is made.
+#[test]
+fn outcalls_that_draw_nodes_are_handled_at_the_start_of_the_next_round() {
+    let env = StateMachineBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    let canister_id = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            None,
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+
+    let flexible_args = FlexibleCanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: Some(1_000),
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        replication: Some(ReplicationCounts {
+            total_requests: 1,
+            min_responses: 1,
+            max_responses: 1,
+        }),
+    };
+    let outcalls = wasm()
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            call_args().other_side(http_request_args(None).encode()),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            call_args().other_side(http_request_args(Some(false)).encode()),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(
+            IC_00,
+            Method::FlexibleHttpRequest,
+            call_args().other_side(flexible_args.encode()),
+            OUTCALL_CYCLES,
+        )
+        .reply()
+        .build();
+    let replications = |env: &StateMachine| -> Vec<Replication> {
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .canister_http_request_contexts
+            .values()
+            .map(|context| context.replication.clone())
+            .collect()
+    };
+
+    // The round that made the calls handled the fully replicated outcall and
+    // postponed the other two.
+    env.execute_ingress(canister_id, "update", outcalls)
+        .unwrap();
+    assert_eq!(replications(&env), vec![Replication::FullyReplicated]);
+    assert_eq!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_http_request_count(),
+        2
+    );
+
+    // The next round draws their nodes.
+    env.tick();
+    assert_matches!(
+        replications(&env)[..],
+        [
+            Replication::FullyReplicated,
+            Replication::NonReplicated(_),
+            Replication::Flexible { ref committee, .. },
+        ] if committee.len() == 1
+    );
+    assert!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .is_empty()
+    );
+}
+
+/// Postponed outcalls count toward the limit on outcalls in flight, so outcalls
+/// are admitted in the order in which they are made.
+#[test]
+fn postponed_outcalls_count_toward_the_outcalls_in_flight() {
+    let subnet_config = SubnetConfig::new(SubnetType::Application);
+    let hypervisor_config = HypervisorConfig {
+        max_canister_http_requests_in_flight: 2,
+        ..HypervisorConfig::default()
+    };
+    let env = StateMachineBuilder::new()
+        .with_config(Some(StateMachineConfig::new(
+            subnet_config,
+            hypervisor_config,
+        )))
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    let canister_id = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            None,
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+
+    // Two non-replicated outcalls, then a fully replicated one. The callbacks
+    // record any reject message.
+    let outcall = |is_replicated| {
+        call_args()
+            .other_side(http_request_args(is_replicated).encode())
+            .on_reject(wasm().reject_message().append_to_global_data())
+    };
+    let outcalls = wasm()
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            outcall(Some(false)),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            outcall(Some(false)),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(IC_00, Method::HttpRequest, outcall(None), OUTCALL_CYCLES)
+        .reply()
+        .build();
+    env.execute_ingress(canister_id, "update", outcalls)
+        .unwrap();
+
+    // The two postponed outcalls took both slots, so the fully replicated one was
+    // rejected although no outcall context exists yet.
+    let state = env.get_latest_state();
+    let contexts = &state.metadata.subnet_call_context_manager;
+    assert!(contexts.canister_http_request_contexts.is_empty());
+    assert_eq!(contexts.postponed_http_request_count(), 2);
+
+    env.tick();
+    env.tick();
+    assert_eq!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .canister_http_request_contexts
+            .len(),
+        2
+    );
+    let reject_messages = env
+        .query(
+            canister_id,
+            "query",
+            wasm().get_global_data().append_and_reply().build(),
+        )
+        .unwrap();
+    assert_eq!(
+        reject_messages,
+        WasmResult::Reply(b"max number (2) of http requests in-flight reached.".to_vec())
+    );
 }

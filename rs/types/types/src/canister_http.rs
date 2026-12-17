@@ -42,7 +42,7 @@
 //! the timestamp of a request plus the timeout interval. This condition is verifiable by the other nodes in the network.
 //! Once a timeout has made it into a finalized block, the request is answered with an error message.
 use crate::{
-    CountBytes, ExecutionRound, NumberOfNodes, RegistryVersion, ReplicaVersion, Time,
+    CountBytes, NumberOfNodes, RegistryVersion, ReplicaVersion, Time,
     artifact::{CanisterHttpResponseId, IdentifiableArtifact, PbArtifact},
     consensus::get_faults_tolerated,
     crypto::{BasicSigOf, CryptoHashOf},
@@ -50,8 +50,7 @@ use crate::{
     node_id_into_protobuf, node_id_try_from_protobuf,
     signature::*,
 };
-use ic_base_types::{CanisterId, NodeId, NumBytes, PrincipalId};
-use ic_crypto_sha2::{DomainSeparationContext, Sha256};
+use ic_base_types::{NodeId, NumBytes, PrincipalId};
 use ic_error_types::{ErrorCode, RejectCode, UserError};
 #[cfg(test)]
 use ic_exhaustive_derive::ExhaustiveSet;
@@ -67,6 +66,7 @@ use ic_protobuf::{
     state::system_metadata::v1 as pb_metadata,
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
+use rand::seq::IteratorRandom;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -697,6 +697,9 @@ impl CanisterHttpRequestContext {
         }
     }
 
+    /// Without `rng`, a valid non-replicated request fails with
+    /// [`CanisterHttpRequestContextError::RandomnessRequired`], since `rng` chooses
+    /// its node.
     pub fn generate_from_args(
         time: Time,
         request: &Request,
@@ -704,7 +707,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        round: ExecutionRound,
+        rng: Option<&mut dyn rand::Rng>,
         pay_as_you_go_enabled: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -735,8 +738,11 @@ impl CanisterHttpRequestContext {
 
         let replication = match args.is_replicated {
             Some(false) => {
-                let delegated_node_id = rank_nodes(node_ids, round, request.sender)
-                    .next()
+                let rng = rng.ok_or(CanisterHttpRequestContextError::RandomnessRequired)?;
+                let delegated_node_id = node_ids
+                    .iter()
+                    .copied()
+                    .choose(rng)
                     .ok_or(CanisterHttpRequestContextError::NoNodesAvailableForDelegation)?;
 
                 Replication::NonReplicated(delegated_node_id)
@@ -782,7 +788,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        round: ExecutionRound,
+        rng: &mut dyn rand::Rng,
         pricing_version: PricingVersion,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -857,8 +863,11 @@ impl CanisterHttpRequestContext {
             return Err(CanisterHttpRequestContextError::DeterministicResponseCountRequired);
         }
 
-        let committee: BTreeSet<_> = rank_nodes(node_ids, round, request.sender)
-            .take(total_requests as usize)
+        let committee: BTreeSet<_> = node_ids
+            .iter()
+            .copied()
+            .sample(rng, total_requests as usize)
+            .into_iter()
             .collect();
 
         Ok(CanisterHttpRequestContext {
@@ -884,39 +893,6 @@ impl CanisterHttpRequestContext {
             cost_schedule,
         })
     }
-}
-
-/// Domain separator for the node ranks of [`rank_nodes`].
-const HTTP_OUTCALL_NODE_RANK_DOMAIN: &str = "ic-http-outcall-node-rank";
-
-/// Returns `node_ids` in the order in which they are delegated a request from
-/// `sender` handled in `round`.
-///
-/// The order depends only on `round`, `sender` and the node IDs, so a block maker
-/// can decide in which round a request is handled, but not which nodes handle it
-/// in that round.
-fn rank_nodes(
-    node_ids: &BTreeSet<NodeId>,
-    round: ExecutionRound,
-    sender: CanisterId,
-) -> impl Iterator<Item = NodeId> {
-    let rank = |node_id: &NodeId| {
-        let mut hash =
-            Sha256::new_with_context(&DomainSeparationContext::new(HTTP_OUTCALL_NODE_RANK_DOMAIN));
-        hash.write(&round.get().to_be_bytes());
-        for principal in [sender.get_ref(), node_id.get_ref()] {
-            let bytes = principal.as_slice();
-            hash.write(&[bytes.len() as u8]);
-            hash.write(bytes);
-        }
-        hash.finish()
-    };
-    let mut ranked: Vec<_> = node_ids
-        .iter()
-        .map(|node_id| (rank(node_id), *node_id))
-        .collect();
-    ranked.sort_unstable();
-    ranked.into_iter().map(|(_, node_id)| node_id)
 }
 
 /// The error that occurs when an end-user specifies an invalid
@@ -951,6 +927,8 @@ pub enum CanisterHttpRequestContextError {
     NoNodesAvailableForDelegation,
     DeterministicResponseCountRequired,
     InvalidReplicationCounts(String),
+    /// The request is valid, but choosing its nodes needs a random generator.
+    RandomnessRequired,
 }
 
 impl From<CanisterHttpRequestContextError> for UserError {
@@ -1018,6 +996,10 @@ impl From<CanisterHttpRequestContextError> for UserError {
             CanisterHttpRequestContextError::InvalidReplicationCounts(msg) => {
                 UserError::new(ErrorCode::CanisterRejectedMessage, msg)
             }
+            CanisterHttpRequestContextError::RandomnessRequired => UserError::new(
+                ErrorCode::CanisterRejectedMessage,
+                "Choosing the nodes of this canister HTTP request needs randomness.".to_string(),
+            ),
         }
     }
 }
@@ -1515,6 +1497,7 @@ mod tests {
 
     use assert_matches::assert_matches;
     use candid::Principal;
+    use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
     use ic_management_canister_types_private::{
         BoundedHttpHeaders, CanisterHttpRequestArgs, FlexibleCanisterHttpRequestArgs,
         HTTP_BODY_MAX_SIZE, HTTP_URL_MAX_SIZE, HttpHeader, HttpMethod, ReplicationCounts,
@@ -1959,6 +1942,27 @@ mod tests {
     }
 
     #[test]
+    fn only_non_replicated_requests_need_randomness() {
+        let node_ids = BTreeSet::from([node_test_id(1), node_test_id(2)]);
+
+        let result = generate_context_with_rng(&node_ids, dummy_args(HttpMethod::GET, None), None);
+        assert_matches!(result, Ok(ctx) => assert_eq!(ctx.replication, Replication::FullyReplicated));
+
+        let result =
+            generate_context_with_rng(&node_ids, dummy_args(HttpMethod::GET, Some(false)), None);
+        assert_matches!(
+            result,
+            Err(CanisterHttpRequestContextError::RandomnessRequired)
+        );
+
+        // An invalid request is rejected before randomness is needed.
+        let mut args = dummy_args(HttpMethod::GET, Some(false));
+        args.url = "a".repeat(MAX_CANISTER_HTTP_URL_SIZE + 1);
+        let result = generate_context_with_rng(&node_ids, args, None);
+        assert_matches!(result, Err(CanisterHttpRequestContextError::UrlTooLong(_)));
+    }
+
+    #[test]
     fn rejects_invalid_transform_principal() {
         let node_ids = BTreeSet::from([node_test_id(1)]);
         let wrong_principal = PrincipalId::new_user_test_id(42);
@@ -2186,91 +2190,6 @@ mod tests {
                 && max_responses == 4
                 && committee.is_subset(&node_ids)
         );
-    }
-
-    /// Returns the node delegated a non-replicated request to `url` from `sender`,
-    /// handled in `round`.
-    fn delegated_node(node_ids: &BTreeSet<NodeId>, round: u64, sender: u64, url: &str) -> NodeId {
-        let request = Request {
-            sender: CanisterId::from_u64(sender),
-            ..dummy_request()
-        };
-        let args = CanisterHttpRequestArgs {
-            url: url.to_string(),
-            ..dummy_args(HttpMethod::GET, Some(false))
-        };
-        let context = CanisterHttpRequestContext::generate_from_args(
-            UNIX_EPOCH,
-            &request,
-            args,
-            node_ids,
-            RegistryVersion::from(1),
-            CanisterCyclesCostSchedule::Normal,
-            ExecutionRound::new(round),
-            /* pay_as_you_go_enabled = */ false,
-        )
-        .unwrap();
-        match context.replication {
-            Replication::NonReplicated(node_id) => node_id,
-            replication => panic!("Unexpected replication: {replication:?}"),
-        }
-    }
-
-    #[test]
-    fn delegated_node_depends_only_on_round_and_sender() {
-        let node_ids: BTreeSet<NodeId> = (1..=13).map(node_test_id).collect();
-        let node = delegated_node(&node_ids, 7, 1, "https://example.com");
-
-        assert_eq!(delegated_node(&node_ids, 7, 1, "https://example.org"), node);
-
-        // Every node is delegated requests, across rounds and across senders.
-        let by_round: BTreeSet<_> = (0..200)
-            .map(|round| delegated_node(&node_ids, round, 1, "https://example.com"))
-            .collect();
-        assert_eq!(by_round, node_ids);
-        let by_sender: BTreeSet<_> = (0..200)
-            .map(|sender| delegated_node(&node_ids, 7, sender, "https://example.com"))
-            .collect();
-        assert_eq!(by_sender, node_ids);
-    }
-
-    #[test]
-    fn flexible_committee_depends_only_on_round_and_sender() {
-        let node_ids: BTreeSet<NodeId> = (1..=13).map(node_test_id).collect();
-        let committee = |round: u64, total_requests: u32| {
-            let request = Request {
-                sender: CanisterId::from_u64(1),
-                ..dummy_request()
-            };
-            let args = dummy_flexible_args(Some(ReplicationCounts {
-                total_requests,
-                min_responses: 1,
-                max_responses: total_requests,
-            }));
-            let context = CanisterHttpRequestContext::generate_from_flexible_args(
-                UNIX_EPOCH,
-                &request,
-                args,
-                &node_ids,
-                RegistryVersion::from(1),
-                CanisterCyclesCostSchedule::Normal,
-                ExecutionRound::new(round),
-                PricingVersion::PayAsYouGo,
-            )
-            .unwrap();
-            match context.replication {
-                Replication::Flexible { committee, .. } => committee,
-                replication => panic!("Unexpected replication: {replication:?}"),
-            }
-        };
-
-        assert!(committee(7, 4).is_subset(&committee(7, 5)));
-        assert_eq!(
-            committee(7, 1),
-            BTreeSet::from([delegated_node(&node_ids, 7, 1, "https://example.com")])
-        );
-        let committees: BTreeSet<_> = (0..20).map(|round| committee(round, 4)).collect();
-        assert!(committees.len() > 1);
     }
 
     #[test]
@@ -2509,10 +2428,19 @@ mod tests {
 
     /// Generates a context from `args` and `node_ids`, filling in dummy values
     /// for the time, request, registry version, cost schedule, and
-    /// round.
+    /// rng.
     fn generate_context(
         node_ids: &BTreeSet<NodeId>,
         args: CanisterHttpRequestArgs,
+    ) -> Result<CanisterHttpRequestContext, CanisterHttpRequestContextError> {
+        generate_context_with_rng(node_ids, args, Some(&mut ReproducibleRng::new()))
+    }
+
+    /// Like `generate_context`, but with the given `rng`.
+    fn generate_context_with_rng(
+        node_ids: &BTreeSet<NodeId>,
+        args: CanisterHttpRequestArgs,
+        rng: Option<&mut dyn rand::Rng>,
     ) -> Result<CanisterHttpRequestContext, CanisterHttpRequestContextError> {
         CanisterHttpRequestContext::generate_from_args(
             UNIX_EPOCH,
@@ -2521,14 +2449,14 @@ mod tests {
             node_ids,
             RegistryVersion::from(1),
             CanisterCyclesCostSchedule::Normal,
-            ExecutionRound::new(1),
+            rng,
             /* pay_as_you_go_enabled = */ false,
         )
     }
 
     /// Generates a context from flexible `args` and `node_ids`, filling in dummy
     /// values for the time, request, registry version, cost
-    /// schedule, and round.
+    /// schedule, and rng.
     fn generate_flexible_context(
         node_ids: &BTreeSet<NodeId>,
         args: FlexibleCanisterHttpRequestArgs,
@@ -2540,7 +2468,7 @@ mod tests {
             node_ids,
             RegistryVersion::from(1),
             CanisterCyclesCostSchedule::Normal,
-            ExecutionRound::new(1),
+            &mut ReproducibleRng::new(),
             PricingVersion::PayAsYouGo,
         )
     }

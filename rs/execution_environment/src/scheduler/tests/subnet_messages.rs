@@ -205,7 +205,7 @@ fn scheduler_executes_postponed_raw_rand_requests() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_raw_rand_request(
+        .push_postponed_request(
             RequestBuilder::new().sender(canister_id).build(),
             last_round,
             UNIX_EPOCH,
@@ -214,7 +214,7 @@ fn scheduler_executes_postponed_raw_rand_requests() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -225,14 +225,14 @@ fn scheduler_executes_postponed_raw_rand_requests() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         0
     );
 
     assert_eq!(
         fetch_histogram_vec_stats(test.metrics_registry(), "execution_round_phase_messages")
-            .get(&labels(&[("phase", "raw_rand")])),
+            .get(&labels(&[("phase", "postponed")])),
         Some(&HistogramStats { sum: 1.0, count: 1 })
     );
 
@@ -241,7 +241,7 @@ fn scheduler_executes_postponed_raw_rand_requests() {
             test.metrics_registry(),
             "execution_round_phase_instructions",
         )
-        .get(&labels(&[("phase", "raw_rand")])),
+        .get(&labels(&[("phase", "postponed")])),
         Some(&HistogramStats { count: 1, sum: 0.0 })
     );
 }
@@ -263,13 +263,13 @@ fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
     );
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
-    let raw_rand_contexts = &test
+    let postponed_requests = &test
         .state()
         .metadata
         .subnet_call_context_manager
-        .raw_rand_contexts;
-    assert_eq!(raw_rand_contexts.len(), 1);
-    assert_eq!(raw_rand_contexts[0].execution_round_id, test.last_round());
+        .postponed_requests;
+    assert_eq!(postponed_requests.len(), 1);
+    assert_eq!(postponed_requests[0].execution_round_id, test.last_round());
     assert!(!test.state().subnet_queues().has_output());
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
@@ -277,7 +277,7 @@ fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .is_empty()
     );
     assert!(test.state().subnet_queues().has_output());
@@ -310,15 +310,15 @@ fn scheduler_postpones_only_valid_raw_rand_requests() {
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
 
-    let raw_rand_contexts = &test
+    let postponed_requests = &test
         .state()
         .metadata
         .subnet_call_context_manager
-        .raw_rand_contexts;
-    assert_eq!(raw_rand_contexts.len(), 1);
-    assert_eq!(raw_rand_contexts[0].request.sender, valid_sender);
+        .postponed_requests;
+    assert_eq!(postponed_requests.len(), 1);
+    assert_eq!(postponed_requests[0].request.sender, valid_sender);
     assert_eq!(
-        raw_rand_contexts[0].request.method_payload,
+        postponed_requests[0].request.method_payload,
         EmptyBlob.encode()
     );
     // The reject for the invalid request.
@@ -352,7 +352,7 @@ fn scheduler_answers_postponed_raw_rand_requests_in_skipped_rounds() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -370,7 +370,7 @@ fn scheduler_answers_postponed_raw_rand_requests_in_skipped_rounds() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .is_empty()
     );
     assert!(test.state().subnet_queues().has_output());

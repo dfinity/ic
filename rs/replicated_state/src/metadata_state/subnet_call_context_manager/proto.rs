@@ -120,7 +120,7 @@ impl From<&SubnetCallContextManager> for pb_metadata::SubnetCallContextManager {
                 .stop_canister_call_manager
                 .next_call_id,
             raw_rand_contexts: item
-                .raw_rand_contexts
+                .postponed_requests
                 .iter()
                 .map(|context| context.into())
                 .collect(),
@@ -271,10 +271,10 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
             next_call_id: item.next_stop_canister_call_id,
             stop_canister_calls,
         };
-        let mut raw_rand_contexts = VecDeque::<RawRandContext>::new();
+        let mut postponed_requests = VecDeque::<PostponedRequest>::new();
         for pb_context in item.raw_rand_contexts {
-            let context = RawRandContext::try_from((time, pb_context))?;
-            raw_rand_contexts.push_back(context);
+            let context = PostponedRequest::try_from((time, pb_context))?;
+            postponed_requests.push_back(context);
         }
 
         Ok(Self {
@@ -289,7 +289,7 @@ impl TryFrom<(Time, pb_metadata::SubnetCallContextManager)> for SubnetCallContex
                 install_code_call_manager,
                 stop_canister_call_manager,
             },
-            raw_rand_contexts,
+            postponed_requests,
             reshare_chain_key_contexts,
             pre_signature_stashes,
         })
@@ -818,8 +818,8 @@ impl TryFrom<(Time, pb_metadata::StopCanisterCall)> for StopCanisterCall {
     }
 }
 
-impl From<&RawRandContext> for pb_metadata::RawRandContext {
-    fn from(context: &RawRandContext) -> Self {
+impl From<&PostponedRequest> for pb_metadata::RawRandContext {
+    fn from(context: &PostponedRequest) -> Self {
         Self {
             request: Some((&context.request).into()),
             execution_round_id: context.execution_round_id.get(),
@@ -830,12 +830,12 @@ impl From<&RawRandContext> for pb_metadata::RawRandContext {
     }
 }
 
-impl TryFrom<(Time, pb_metadata::RawRandContext)> for RawRandContext {
+impl TryFrom<(Time, pb_metadata::RawRandContext)> for PostponedRequest {
     type Error = ProxyDecodeError;
     fn try_from((time, context): (Time, pb_metadata::RawRandContext)) -> Result<Self, Self::Error> {
         let request: Request = try_from_option_field(context.request, "RawRandContext::request")?;
 
-        Ok(RawRandContext {
+        Ok(PostponedRequest {
             request,
             execution_round_id: ExecutionRound::new(context.execution_round_id),
             time: context

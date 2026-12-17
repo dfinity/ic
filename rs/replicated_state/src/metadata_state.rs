@@ -1306,13 +1306,13 @@ impl SystemMetadata {
             );
         }
 
-        // Management `RawRand` requests are rejected if the sender has migrated to another subnet.
-        for raw_rand_context in
-            subnet_call_context_manager.remove_non_local_raw_rand_calls(&is_local_canister)
+        // Postponed requests are rejected if the sender has migrated to another subnet.
+        for postponed in
+            subnet_call_context_manager.remove_non_local_postponed_requests(&is_local_canister)
         {
-            let migrated_canister_id = raw_rand_context.request.sender();
+            let migrated_canister_id = postponed.request.sender();
             Self::reject_management_call_after_split(
-                CanisterCall::Request(Arc::new(raw_rand_context.request)),
+                CanisterCall::Request(Arc::new(postponed.request)),
                 migrated_canister_id,
                 time,
                 subnet_queues,

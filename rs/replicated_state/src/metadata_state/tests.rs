@@ -1,7 +1,7 @@
 use super::subnet_call_context_manager::{
     BitcoinGetSuccessorsContext, BitcoinSendTransactionInternalContext,
     DELIVERED_CANISTER_HTTP_REQUEST_CONTEXT_TIMEOUT, EcdsaArguments, EcdsaMatchedPreSignature,
-    InstallCodeCall, PreSignatureStash, RawRandContext, ReshareChainKeyContext, SchnorrArguments,
+    InstallCodeCall, PostponedRequest, PreSignatureStash, ReshareChainKeyContext, SchnorrArguments,
     SchnorrMatchedPreSignature, SetupInitialDkgContext, SignWithThresholdContext, StopCanisterCall,
     SubnetCallContext, SubnetCallContextManager, ThresholdArguments,
 };
@@ -894,7 +894,7 @@ fn subnet_call_contexts_metric() {
             (&[("type", "reshare_chain_key")], 0),
             (&[("type", "bitcoin_get_successors")], 0),
             (&[("type", "bitcoin_send_transaction_internal")], 0),
-            (&[("type", "raw_rand")], 0),
+            (&[("type", "postponed_request")], 0),
             (&[("type", "install_code")], 0),
             (&[("type", "stop_canister")], 0),
         ]),
@@ -1037,16 +1037,16 @@ fn subnet_call_contexts_metric() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_raw_rand_request(request(), ExecutionRound::from(1), UNIX_EPOCH);
+        .push_postponed_request(request(), ExecutionRound::from(1), UNIX_EPOCH);
     assert_eq!(
-        metric_vec(&[(&[("type", "raw_rand")], 1)]),
+        metric_vec(&[(&[("type", "postponed_request")], 1)]),
         nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
     );
     assert!(
         state
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .pop_front()
             .is_some()
     );
@@ -1180,7 +1180,7 @@ fn subnet_call_contexts_deserialization() {
         .sender(canister_test_id(10))
         .receiver(canister_test_id(20))
         .build();
-    subnet_call_context_manager.push_raw_rand_request(
+    subnet_call_context_manager.push_postponed_request(
         raw_rand_request.clone(),
         ExecutionRound::new(5),
         UNIX_EPOCH,
@@ -1234,10 +1234,11 @@ fn subnet_call_contexts_deserialization() {
     assert_eq!(deserialized_stop_canister_call, stop_canister_call);
 
     // Check raw rand request deserialization.
-    let deserialized_raw_rand_requests = deserialized_subnet_call_context_manager.raw_rand_contexts;
+    let deserialized_raw_rand_requests =
+        deserialized_subnet_call_context_manager.postponed_requests;
     assert_eq!(
         deserialized_raw_rand_requests,
-        vec![RawRandContext {
+        vec![PostponedRequest {
             request: raw_rand_request,
             execution_round_id: ExecutionRound::new(5),
             time: UNIX_EPOCH,
