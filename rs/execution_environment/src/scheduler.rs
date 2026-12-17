@@ -6,8 +6,8 @@ use self::threshold_signatures::*;
 use crate::ExecuteSubnetMessageResultType;
 use crate::canister_manager::uninstall_canister;
 use crate::execution_environment::{
-    ExecuteCanisterResult, ExecutionEnvironment, RoundInstructions, RoundLimits,
-    as_num_instructions, as_round_instructions, execute_canister,
+    ExecuteCanisterResult, ExecutionEnvironment, RandomnessRequests, RoundInstructions,
+    RoundLimits, as_num_instructions, as_round_instructions, execute_canister,
 };
 use crate::ic00_permissions::Ic00MethodPermissions;
 use crate::metrics::MeasurementScope;
@@ -246,11 +246,13 @@ impl SchedulerImpl {
 
     /// Drains the subnet queues, executing all messages not blocked by long executions.
     ///
-    /// The drain has no random generator: requests that need randomness are
-    /// postponed to the start of the next round, see `execute_round()`.
+    /// `raw_rand` and the HTTP outcalls that draw their nodes from the random
+    /// generator are postponed to the start of the next round, see
+    /// `execute_round()`.
     fn drain_subnet_queues(
         &self,
         mut state: ReplicatedState,
+        csprng: &mut Csprng,
         current_round: ExecutionRound,
         round_limits: &mut RoundLimits,
         measurement_scope: &MeasurementScope,
@@ -288,7 +290,8 @@ impl SchedulerImpl {
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
                     msg,
                     state,
-                    None,
+                    csprng,
+                    RandomnessRequests::Postpone,
                     current_round,
                     round_limits,
                     registry_settings,
@@ -312,14 +315,12 @@ impl SchedulerImpl {
     }
 
     /// Invokes `ExecutionEnvironment` to execute a subnet message.
-    ///
-    /// Without `csprng`, requests that need randomness are postponed to the start
-    /// of the next round.
     fn execute_subnet_message(
         &self,
         msg: SubnetMessage,
         state: ReplicatedState,
-        csprng: Option<&mut Csprng>,
+        csprng: &mut Csprng,
+        randomness_requests: RandomnessRequests,
         current_round: ExecutionRound,
         round_limits: &mut RoundLimits,
         registry_settings: &RegistryExecutionSettings,
@@ -334,7 +335,8 @@ impl SchedulerImpl {
             msg,
             state,
             instruction_limits,
-            csprng.map(|csprng| csprng as &mut dyn rand::Rng),
+            csprng,
+            randomness_requests,
             chain_key_data,
             replica_version,
             registry_settings,
@@ -422,6 +424,7 @@ impl SchedulerImpl {
         replica_version: &ReplicaVersion,
         chain_key_data: &ChainKeyData,
         round_schedule: &mut RoundSchedule,
+        csprng: &mut Csprng,
         canister_ingress_latencies: &mut CanisterIngressQueueLatencies,
         scheduler_round_limits: &mut SchedulerRoundLimits,
         root_measurement_scope: &MeasurementScope<'a>,
@@ -467,6 +470,7 @@ impl SchedulerImpl {
                 let mut subnet_round_limits = scheduler_round_limits.subnet_round_limits();
                 state = self.drain_subnet_queues(
                     state,
+                    csprng,
                     current_round,
                     &mut subnet_round_limits,
                     &subnet_measurement_scope,
@@ -1330,7 +1334,8 @@ impl Scheduler for SchedulerImpl {
                 let (new_state, _) = self.execute_subnet_message(
                     SubnetMessage::Request(postponed.request.into()),
                     state,
-                    Some(&mut csprng),
+                    &mut csprng,
+                    RandomnessRequests::Execute,
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1373,7 +1378,8 @@ impl Scheduler for SchedulerImpl {
                         .into(),
                     ),
                     state,
-                    None,
+                    &mut csprng,
+                    RandomnessRequests::Execute,
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1466,6 +1472,7 @@ impl Scheduler for SchedulerImpl {
             replica_version,
             &chain_key_data,
             &mut round_schedule,
+            &mut csprng,
             &mut canister_ingress_latencies,
             &mut scheduler_round_limits,
             &root_measurement_scope,
