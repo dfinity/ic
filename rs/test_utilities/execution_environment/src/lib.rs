@@ -22,8 +22,8 @@ use ic_execution_environment::Ic00MethodPermissions;
 use ic_execution_environment::{
     CompilationCostHandling, DataCertificateWithDelegationMetadata, ExecuteMessageResult,
     ExecuteSubnetMessageResultType, ExecutionEnvironment, ExecutionServicesForTesting, Hypervisor,
-    IngressFilterMetrics, InternalHttpQueryHandler, RoundInstructions, RoundLimits,
-    abort_all_paused_executions, execute_canister,
+    IngressFilterMetrics, InternalHttpQueryHandler, RandomnessRequests, RoundInstructions,
+    RoundLimits, abort_all_paused_executions, execute_canister,
 };
 use ic_interfaces::execution_environment::{
     ChainKeySettings, ExecutionMode, IngressHistoryWriter, RegistryExecutionSettings,
@@ -1811,7 +1811,8 @@ impl ExecutionTest {
             message.clone(),
             state,
             self.install_code_instruction_limits.clone(),
-            Some(&mut mock_random_number_generator()),
+            &mut mock_random_number_generator(),
+            RandomnessRequests::Execute,
             &self.chain_key_data,
             &self.replica_version,
             &self.registry_settings,
@@ -2296,7 +2297,8 @@ impl ExecutionTest {
             ),
             state,
             self.install_code_instruction_limits.clone(),
-            Some(&mut mock_random_number_generator()),
+            &mut mock_random_number_generator(),
+            RandomnessRequests::Execute,
             &self.chain_key_data,
             &self.replica_version,
             &self.registry_settings,

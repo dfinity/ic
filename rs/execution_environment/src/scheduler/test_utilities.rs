@@ -76,6 +76,7 @@ use crate::{ExecutionServicesForTesting, RoundLimits, as_round_instructions};
 
 use super::{SUBNET_MESSAGES_LIMIT_FRACTION, SchedulerImpl};
 use crate::metrics::MeasurementScope;
+use ic_crypto_prng::{Csprng, RandomnessPurpose::ExecutionThread};
 use ic_types::time::UNIX_EPOCH;
 
 /// Valid, but minimal wasm code.
@@ -635,6 +636,10 @@ impl SchedulerTest {
     pub fn drain_subnet_messages(&mut self) -> ReplicatedState {
         let state = self.state.take().unwrap();
         let compute_allocation_used = state.total_compute_allocation();
+        let mut csprng = Csprng::from_randomness_and_purpose(
+            &Randomness::from([0; 32]),
+            &ExecutionThread(self.scheduler.config.scheduler_cores as u32),
+        );
         let mut round_limits = RoundLimits {
             instructions: as_round_instructions(
                 self.scheduler.config.max_instructions_per_round / SUBNET_MESSAGES_LIMIT_FRACTION,
@@ -650,6 +655,7 @@ impl SchedulerTest {
         let measurements = MeasurementScope::root(&self.scheduler.metrics.round_inner_subnet_queue);
         self.scheduler.drain_subnet_queues(
             state,
+            &mut csprng,
             self.round,
             &mut round_limits,
             &measurements,

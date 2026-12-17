@@ -111,6 +111,15 @@ use strum::ParseError;
 #[cfg(test)]
 mod tests;
 
+/// Whether `ExecutionEnvironment::execute_subnet_message()` executes `raw_rand` and
+/// the HTTP outcalls that draw their nodes from the random generator right away,
+/// or postpones them to the start of the next round.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RandomnessRequests {
+    Execute,
+    Postpone,
+}
+
 enum ThresholdSignatureCycles {
     Ecdsa(CompoundCycles<ECDSAOutcalls>),
     Schnorr(CompoundCycles<SchnorrOutcalls>),
@@ -754,10 +763,10 @@ impl ExecutionEnvironment {
 
     /// Executes a replicated message sent to a subnet.
     ///
-    /// Without `rng`, a request that needs randomness is postponed to the start of
-    /// the next round (see `SubnetCallContextManager::postponed_requests`): `raw_rand`,
-    /// non-replicated and flexible HTTP outcalls, `setup_initial_dkg` and
-    /// `reshare_chain_key`.
+    /// With `RandomnessRequests::Postpone`, `raw_rand` and the HTTP outcalls that
+    /// draw their nodes from `rng` (non-replicated and flexible ones) are postponed
+    /// to the start of the next round (see
+    /// `SubnetCallContextManager::postponed_requests`).
     ///
     /// Returns the new replicated state and an optional number of instructions
     /// consumed by the message execution.
@@ -768,7 +777,8 @@ impl ExecutionEnvironment {
         msg: SubnetMessage,
         mut state: ReplicatedState,
         instruction_limits: InstructionLimits,
-        rng: Option<&mut dyn Rng>,
+        rng: &mut dyn Rng,
+        randomness_requests: RandomnessRequests,
         chain_key_data: &ChainKeyData,
         replica_version: &ReplicaVersion,
         registry_settings: &RegistryExecutionSettings,
@@ -1290,26 +1300,28 @@ impl ExecutionEnvironment {
 
             Ok(Ic00Method::RawRand) => match &msg {
                 CanisterCall::Ingress(_) => self.reject_unexpected_ingress(Ic00Method::RawRand),
-                CanisterCall::Request(request) => match (EmptyBlob::decode(payload), rng) {
-                    (Err(err), _) => ExecuteSubnetMessageResult::Finished {
-                        response: Err(err),
-                        refund: msg.take_cycles(),
-                    },
-                    // Postponed with the canonical encoding of its empty argument.
-                    (Ok(EmptyBlob), None) => {
-                        let mut request = request.as_ref().clone();
-                        request.method_payload = EmptyBlob.encode();
-                        self.postpone_request(request, &mut state, current_round)
-                    }
-                    (Ok(EmptyBlob), Some(rng)) => {
-                        let mut buffer = vec![0_u8; 32];
-                        rng.fill_bytes(&mut buffer);
-                        ExecuteSubnetMessageResult::Finished {
-                            response: Ok((Encode!(&buffer).unwrap(), None)),
+                CanisterCall::Request(request) => {
+                    match (EmptyBlob::decode(payload), randomness_requests) {
+                        (Err(err), _) => ExecuteSubnetMessageResult::Finished {
+                            response: Err(err),
                             refund: msg.take_cycles(),
+                        },
+                        // Postponed with the canonical encoding of its empty argument.
+                        (Ok(EmptyBlob), RandomnessRequests::Postpone) => {
+                            let mut request = request.as_ref().clone();
+                            request.method_payload = EmptyBlob.encode();
+                            self.postpone_request(request, &mut state, current_round)
+                        }
+                        (Ok(EmptyBlob), RandomnessRequests::Execute) => {
+                            let mut buffer = vec![0_u8; 32];
+                            rng.fill_bytes(&mut buffer);
+                            ExecuteSubnetMessageResult::Finished {
+                                response: Ok((Encode!(&buffer).unwrap(), None)),
+                                refund: msg.take_cycles(),
+                            }
                         }
                     }
-                },
+                }
             },
 
             Ok(Ic00Method::DepositCycles) => match CanisterIdRecord::decode(payload) {
@@ -1364,15 +1376,15 @@ impl ExecutionEnvironment {
                         )),
                         refund: msg.take_cycles(),
                     },
-                    Some(pricing_version) => match (&msg, rng) {
+                    Some(pricing_version) => match (&msg, randomness_requests) {
                         // The committee is drawn from `rng`.
-                        (CanisterCall::Request(request), None) => self
+                        (CanisterCall::Request(request), RandomnessRequests::Postpone) => self
                             .postpone_http_request(request.as_ref(), &mut state, current_round)
                             .unwrap_or_else(|err| ExecuteSubnetMessageResult::Finished {
                                 response: Err(err),
                                 refund: msg.take_cycles(),
                             }),
-                        (CanisterCall::Request(request), Some(rng)) => {
+                        (CanisterCall::Request(request), RandomnessRequests::Execute) => {
                             match FlexibleCanisterHttpRequestArgs::decode(payload) {
                                 Err(err) => ExecuteSubnetMessageResult::Finished {
                                     response: Err(err),
@@ -1443,7 +1455,10 @@ impl ExecutionEnvironment {
                                     &registry_settings.node_ids,
                                     registry_settings.registry_version,
                                     cost_schedule,
-                                    rng,
+                                    match randomness_requests {
+                                        RandomnessRequests::Execute => Some(rng),
+                                        RandomnessRequests::Postpone => None,
+                                    },
                                     pay_as_you_go_enabled,
                                 ) {
                                     Err(CanisterHttpRequestContextError::RandomnessRequired) => {
@@ -1497,11 +1512,8 @@ impl ExecutionEnvironment {
                 }
             },
 
-            Ok(Ic00Method::SetupInitialDKG) => match (&msg, rng) {
-                (CanisterCall::Request(request), None) => {
-                    self.postpone_request(request.as_ref().clone(), &mut state, current_round)
-                }
-                (CanisterCall::Request(request), Some(rng)) => self
+            Ok(Ic00Method::SetupInitialDKG) => match &msg {
+                CanisterCall::Request(request) => self
                     .setup_initial_dkg(payload, request, &mut state, rng)
                     .map_or_else(
                         |err| ExecuteSubnetMessageResult::Finished {
@@ -1510,7 +1522,7 @@ impl ExecutionEnvironment {
                         },
                         |()| ExecuteSubnetMessageResult::Processing,
                     ),
-                (CanisterCall::Ingress(_), _) => {
+                CanisterCall::Ingress(_) => {
                     self.reject_unexpected_ingress(Ic00Method::SetupInitialDKG)
                 }
             },
@@ -1735,33 +1747,23 @@ impl ExecutionEnvironment {
                     }
                 }
             }
-            Ok(Ic00Method::ReshareChainKey) => match rng {
-                None => match &msg {
-                    CanisterCall::Request(request) => {
-                        self.postpone_request(request.as_ref().clone(), &mut state, current_round)
-                    }
+            Ok(Ic00Method::ReshareChainKey) => {
+                let cycles = msg.take_cycles();
+                match msg {
+                    CanisterCall::Request(ref request) => self
+                        .reshare_chain_key(&mut state, rng, chain_key_data, request)
+                        .map_or_else(
+                            |err| ExecuteSubnetMessageResult::Finished {
+                                response: Err(err),
+                                refund: cycles,
+                            },
+                            |()| ExecuteSubnetMessageResult::Processing,
+                        ),
                     CanisterCall::Ingress(_) => {
                         self.reject_unexpected_ingress(Ic00Method::ReshareChainKey)
                     }
-                },
-                Some(rng) => {
-                    let cycles = msg.take_cycles();
-                    match msg {
-                        CanisterCall::Request(ref request) => self
-                            .reshare_chain_key(&mut state, rng, chain_key_data, request)
-                            .map_or_else(
-                                |err| ExecuteSubnetMessageResult::Finished {
-                                    response: Err(err),
-                                    refund: cycles,
-                                },
-                                |()| ExecuteSubnetMessageResult::Processing,
-                            ),
-                        CanisterCall::Ingress(_) => {
-                            self.reject_unexpected_ingress(Ic00Method::ReshareChainKey)
-                        }
-                    }
                 }
-            },
+            }
             Ok(Ic00Method::VetKdDeriveKey) => match &msg {
                 CanisterCall::Request(request) => {
                     if payload.is_empty() {
