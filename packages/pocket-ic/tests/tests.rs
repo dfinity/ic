@@ -5539,13 +5539,9 @@ fn cloud_engine_with_registry() {
         registry: Some(IcpFeaturesConfig::DefaultConfig),
         ..Default::default()
     };
-    let subnet_spec = SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free);
-    let config = ExtendedSubnetConfigSet {
-        nns: Some(SubnetSpec::default()),
-        cloud_engine: vec![subnet_spec],
-        ..Default::default()
-    };
-    let _pic = PocketIcBuilder::new_with_config(config)
+    let _pic = PocketIcBuilder::new()
+        .with_nns_subnet()
+        .with_cloud_engine_subnet()
         .with_icp_features(icp_features)
         .build();
 }

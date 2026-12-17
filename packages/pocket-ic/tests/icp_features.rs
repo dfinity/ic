@@ -1082,9 +1082,6 @@ async fn with_all_icp_features_and_nns_subnet_state() {
 #[test]
 fn test_get_subnet_cloud_engine() {
     use ic_registry_subnet_type::SubnetType;
-    use pocket_ic::common::rest::{
-        CanisterCyclesCostSchedule, ExtendedSubnetConfigSet, SubnetSpec,
-    };
     use pocket_ic::query_candid;
     use registry_canister::get_subnet::{GetSubnetRequest, SubnetRecord};
 
@@ -1096,13 +1093,9 @@ fn test_get_subnet_cloud_engine() {
         registry: Some(IcpFeaturesConfig::DefaultConfig),
         ..Default::default()
     };
-    let subnet_spec = SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free);
-    let config = ExtendedSubnetConfigSet {
-        nns: Some(SubnetSpec::default()),
-        cloud_engine: vec![subnet_spec],
-        ..Default::default()
-    };
-    let pic = PocketIcBuilder::new_with_config(config)
+    let pic = PocketIcBuilder::new()
+        .with_nns_subnet()
+        .with_cloud_engine_subnet()
         .with_icp_features(icp_features)
         .build();
 

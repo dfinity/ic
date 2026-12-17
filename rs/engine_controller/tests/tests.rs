@@ -29,9 +29,7 @@ use ic_registry_transport::pb::v1::high_capacity_registry_get_value_response::Co
 use ic_registry_transport::{deserialize_get_value_response, serialize_get_value_request};
 use ic_test_utilities_types::ids::test_replica_version;
 use pocket_ic::PocketIcBuilder;
-use pocket_ic::common::rest::{
-    CanisterCyclesCostSchedule, ExtendedSubnetConfigSet, IcpFeatures, IcpFeaturesConfig, SubnetSpec,
-};
+use pocket_ic::common::rest::{IcpFeatures, IcpFeaturesConfig};
 use pocket_ic::nonblocking::PocketIc;
 use prost::Message;
 use registry_canister::init::RegistryCanisterInitPayloadBuilder;
@@ -493,14 +491,9 @@ async fn delete_engine_caller_must_be_authorized() {
 /// canister describing both, and installs the engine controller. Returns the
 /// engine's subnet id and the NNS subnet id.
 async fn setup_with_cloud_engine() -> (PocketIc, Principal, Principal) {
-    let config = ExtendedSubnetConfigSet {
-        nns: Some(SubnetSpec::default()),
-        cloud_engine: vec![
-            SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free),
-        ],
-        ..Default::default()
-    };
-    let pic = PocketIcBuilder::new_with_config(config)
+    let pic = PocketIcBuilder::new()
+        .with_nns_subnet()
+        .with_cloud_engine_subnet()
         .with_icp_features(IcpFeatures {
             registry: Some(IcpFeaturesConfig::DefaultConfig),
             ..Default::default()
