@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "0783388e9123e835aeaba0de73b3179a504d80eeb5fcca7be6671340d41a24d8",
+  "checksum": "c5cd88d0605054ac71644d1879ff06b9842ba8e4696caf94e8107d13aef8c0e3",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -17416,7 +17416,7 @@
             "target": "webpki_roots"
           },
           {
-            "id": "wirm 5.2.0",
+            "id": "wirm 6.0.0",
             "target": "wirm"
           },
           {
@@ -63993,7 +63993,7 @@
       ],
       "version": "1.0.5"
     },
-    "wirm 5.2.0": {
+    "wirm 6.0.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -64035,8 +64035,8 @@
       "package_url": "https://github.com/composablesys/wirm",
       "repository": {
         "Http": {
-          "sha256": "120597258f67c24d250a5124fbfd7955280c35a47c9ea0ba9c3352df84b4e405",
-          "url": "https://static.crates.io/crates/wirm/5.2.0/download"
+          "sha256": "d29f1e90f774573ecbfb997c62859aba899d2ac89f15b082c856f72724d655a7",
+          "url": "https://static.crates.io/crates/wirm/6.0.0/download"
         }
       },
       "targets": [
@@ -64047,7 +64047,7 @@
           }
         }
       ],
-      "version": "5.2.0"
+      "version": "6.0.0"
     },
     "wit-bindgen 0.57.1": {
       "build_script_attrs": {},
@@ -65618,7 +65618,7 @@
     "wast 263.0.0",
     "wat 1.263.0",
     "webpki-roots 1.0.12",
-    "wirm 5.2.0",
+    "wirm 6.0.0",
     "wycheproof 0.7.0",
     "x509-cert 0.3.1",
     "x509-parser 0.18.1",
