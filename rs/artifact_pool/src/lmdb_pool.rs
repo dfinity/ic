@@ -45,7 +45,7 @@ use lmdb::{
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use std::convert::{TryFrom, TryInto};
-use std::fmt::{Debug, Formatter};
+use std::fmt::Debug;
 use std::marker::PhantomData;
 use std::{os::raw::c_uint, path::Path, sync::Arc};
 use strum::{AsRefStr, FromRepr, IntoEnumIterator};
@@ -145,7 +145,7 @@ pub(crate) trait PoolArtifact: Sized {
 }
 
 /// A unique representation for each type of supported message.
-#[derive(Copy, Clone, Eq, PartialEq, Debug, AsRefStr, FromRepr)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, AsRefStr, FromRepr)]
 #[repr(u8)]
 pub(crate) enum TypeKey {
     // Consensus messages
@@ -178,26 +178,6 @@ pub(crate) enum TypeKey {
 impl TypeKey {
     fn name(&self) -> &str {
         self.as_ref()
-    }
-}
-
-impl From<TypeKey> for u8 {
-    fn from(value: TypeKey) -> u8 {
-        value as u8
-    }
-}
-
-impl TryFrom<u8> for TypeKey {
-    type Error = String;
-
-    fn try_from(byte: u8) -> Result<Self, Self::Error> {
-        Self::from_repr(byte).ok_or(format!("Failed to convert byte {byte:#x} to TypeKey"))
-    }
-}
-
-impl AsRef<[u8]> for TypeKey {
-    fn as_ref(&self) -> &[u8] {
-        self.name().as_bytes()
     }
 }
 
@@ -234,62 +214,67 @@ impl From<&CertificationMessageId> for TypeKey {
     }
 }
 
-/// Message id as Key. The first 8 bytes is the big-endian representation
-/// of the height, the next byte is the type key, and the rest is hash.
-#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct IdKey([u8; IdKey::LEN]);
-
-const TYPE_OFFSET: usize = size_of::<Height>();
-const HASH_OFFSET: usize = TYPE_OFFSET + size_of::<TypeKey>();
-
-impl Debug for IdKey {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IdKey")
-            .field("height", &self.height())
-            .field("type_key", &self.type_key())
-            .field("hash", &self.hash())
-            .finish()
-    }
+/// Message ID as key for LMDB. It is stored as [`IdKey::LEN`] bytes:
+///   - the big-endian height,
+///   - the type key,
+///   - then the hash
+/// LMDB orders keys by comparing these bytes, which agrees with the derived [`Ord`] as long as the
+/// fields keep this order.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug)]
+pub(crate) struct IdKey {
+    height: Height,
+    type_key: TypeKey,
+    hash: CryptoHash,
 }
 
 impl IdKey {
+    /// The length of the bytes this key is stored as in LMDB.
+    ///
+    /// Update this constant if the fields of [`IdKey`] change.
+    /// Note: using `size_of::<IdKey>()` directly is not correct because of padding.
     const LEN: usize = size_of::<Height>() + size_of::<TypeKey>() + CryptoHash::LEN;
 
-    fn new(height: Height, type_key: TypeKey, hash: &CryptoHash) -> Self {
+    fn new(height: Height, type_key: TypeKey, hash: CryptoHash) -> Self {
+        Self {
+            height,
+            type_key,
+            hash,
+        }
+    }
+
+    fn height_key(&self) -> HeightKey {
+        HeightKey::from(self.height)
+    }
+
+    fn with_type_key(&self, type_key: TypeKey) -> Self {
+        Self {
+            height: self.height,
+            type_key,
+            hash: self.hash.clone(),
+        }
+    }
+
+    /// The bytes this key is stored as in LMDB.
+    fn to_bytes(&self) -> [u8; Self::LEN] {
+        // IMPORTANT: Serialize in the same order as the fields are declared, so that the derived
+        // [`Ord`] agrees with LMDB's ordering.
+        // Also remember to serialize them such that the ordering of each field is preserved, e.g.
+        // big-endian for integers.
+        let Self {
+            height,
+            type_key,
+            hash,
+        } = self;
+
         let mut bytes = [0; Self::LEN];
-        bytes[..TYPE_OFFSET].copy_from_slice(&u64::to_be_bytes(height.get()));
-        bytes[TYPE_OFFSET] = type_key.into();
-        bytes[HASH_OFFSET..].copy_from_slice(&hash.0);
 
-        Self(bytes)
-    }
+        let (height_bytes, rest) = bytes.split_at_mut(size_of::<u64>());
+        let (type_key_bytes, hash_bytes) = rest.split_at_mut(size_of::<TypeKey>());
+        height_bytes.copy_from_slice(&height.get().to_be_bytes());
+        type_key_bytes.copy_from_slice(&[*type_key as u8]);
+        hash_bytes.copy_from_slice(&hash.0);
 
-    fn height(&self) -> Height {
-        let mut bytes = [0; 8];
-        bytes.copy_from_slice(&self.0[..TYPE_OFFSET]);
-        Height::from(u64::from_be_bytes(bytes))
-    }
-
-    fn type_key(&self) -> Result<TypeKey, String> {
-        TypeKey::try_from(self.0[TYPE_OFFSET])
-    }
-
-    fn hash(&self) -> CryptoHash {
-        let mut bytes = [0; CryptoHash::LEN];
-        bytes.copy_from_slice(&self.0[HASH_OFFSET..]);
-        CryptoHash(bytes)
-    }
-
-    fn with_type_key(mut self, type_key: TypeKey) -> Self {
-        self.0[TYPE_OFFSET] = type_key.into();
-
-        self
-    }
-}
-
-impl AsRef<[u8]> for IdKey {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
+        bytes
     }
 }
 
@@ -297,13 +282,24 @@ impl TryFrom<&[u8]> for IdKey {
     type Error = String;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        bytes.try_into().map(IdKey).map_err(|_| {
+        let invalid_length = || {
             format!(
                 "Invalid IdKey length {}, expected {}",
                 bytes.len(),
                 IdKey::LEN
             )
-        })
+        };
+        let (height, rest) = bytes.split_first_chunk().ok_or_else(invalid_length)?;
+        let ([type_key], hash) = rest.split_first_chunk().ok_or_else(invalid_length)?;
+        let hash = hash.try_into().map_err(|_| invalid_length())?;
+        let type_key = TypeKey::from_repr(*type_key)
+            .ok_or_else(|| format!("Failed to convert byte {type_key:#x} to TypeKey"))?;
+
+        Ok(IdKey::new(
+            Height::from(u64::from_be_bytes(*height)),
+            type_key,
+            CryptoHash(hash),
+        ))
     }
 }
 
@@ -313,7 +309,7 @@ where
     for<'a> &'a T: Into<TypeKey>,
 {
     fn from(id: &T) -> IdKey {
-        IdKey::new(id.height(), id.into(), id.hash())
+        IdKey::new(id.height(), id.into(), id.hash().clone())
     }
 }
 
@@ -361,14 +357,6 @@ macro_rules! log_err {
         $r.map_err(|err| error!($log, "Error in DB operation {}: {:?}", $reason, err))
             .ok()
     };
-}
-
-/// Combination of type/height/id keys.
-#[derive(Debug)]
-struct ArtifactKey {
-    type_key: TypeKey,
-    height_key: HeightKey,
-    id_key: IdKey,
 }
 
 /// Like log_err, but won't log the error if it matches the given error code.
@@ -559,52 +547,50 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
     fn tx_insert<PoolObject>(
         &self,
         tx: &mut RwTransaction,
-        key: &ArtifactKey,
+        key: &IdKey,
         value: PoolObject,
     ) -> lmdb::Result<()>
     where
         Artifact: PoolArtifact<ObjectType = PoolObject>,
     {
         self.tx_insert_prepare(tx, key)?;
-        Artifact::save(&key.id_key, value, self.artifacts, tx, &self.log)
+        Artifact::save(key, value, self.artifacts, tx, &self.log)
     }
 
     /// Prepares pool for artifact insertion, by checking index DB for duplicates and
     /// updating the metadata.
-    fn tx_insert_prepare<PoolObject>(
-        &self,
-        tx: &mut RwTransaction,
-        key: &ArtifactKey,
-    ) -> lmdb::Result<()>
+    fn tx_insert_prepare<PoolObject>(&self, tx: &mut RwTransaction, key: &IdKey) -> lmdb::Result<()>
     where
         Artifact: PoolArtifact<ObjectType = PoolObject>,
     {
+        let height_key = key.height_key();
         // update index db first, because requiring NO_DUP_DATA may lead to
         // error when dup is detected. Insertion can be skipped in this case.
         let index_db = self.get_index_db(&key.type_key);
         tx.put(
             index_db,
-            &key.height_key,
-            &key.id_key,
+            &height_key,
+            &key.to_bytes(),
             WriteFlags::NO_DUP_DATA,
         )?;
         // update meta
         let meta = self
             .get_meta(tx, &key.type_key)
             .map(|meta| Meta {
-                min: meta.min.min(key.height_key),
-                max: meta.max.max(key.height_key),
+                min: meta.min.min(height_key),
+                max: meta.max.max(height_key),
             })
             .unwrap_or(Meta {
-                min: key.height_key,
-                max: key.height_key,
+                min: height_key,
+                max: height_key,
             });
         self.update_meta(tx, &key.type_key, &meta)
     }
 
     /// Remove the pool object of the given type/height/id key.
-    fn tx_remove(&self, tx: &mut RwTransaction, key: &ArtifactKey) -> lmdb::Result<()> {
-        if let Err(err) = tx.del(self.artifacts, &key.id_key, None) {
+    fn tx_remove(&self, tx: &mut RwTransaction, key: &IdKey) -> lmdb::Result<()> {
+        let key_bytes = key.to_bytes();
+        if let Err(err) = tx.del(self.artifacts, &key_bytes, None) {
             // skip the removal if it is not found in artifacts
             return if lmdb::Error::NotFound == err {
                 Ok(())
@@ -614,7 +600,7 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
         }
 
         let index_db = self.get_index_db(&key.type_key);
-        tx.del(index_db, &key.height_key, Some(&key.id_key.0))?;
+        tx.del(index_db, &key.height_key(), Some(&key_bytes))?;
 
         let min_height = tx_get_key(tx, index_db, GetOp::First)?;
         let max_height = tx_get_key(tx, index_db, GetOp::Last)?;
@@ -628,13 +614,13 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
 
     /// Remove all index entries for the given [`TypeKey`] with heights
     /// less than the given [`HeightKey`]. Update the type's meta table
-    /// if necessary. Return the [`ArtifactKey`]s of deleted entries.
+    /// if necessary. Return the [`IdKey`]s of deleted entries.
     fn tx_purge_index_below(
         &self,
         tx: &mut RwTransaction,
         type_key: TypeKey,
         height_key: HeightKey,
-    ) -> lmdb::Result<Vec<ArtifactKey>> {
+    ) -> lmdb::Result<Vec<IdKey>> {
         let mut artifact_ids = Vec::new();
         // only delete if meta exists
         if let Some(meta) = self.get_meta(tx, &type_key) {
@@ -651,17 +637,13 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
                     if HeightKey::from(key) >= height_key {
                         break;
                     }
-                    // A malformed entry is purged too, but left out of the returned keys.
+                    // A malformed entry is purged, but left out of the returned keys.
                     if let Some(id_key) = log_err!(
                         IdKey::try_from(id),
                         self.log,
                         "tx_purge_index_below IdKey::try_from"
                     ) {
-                        artifact_ids.push(ArtifactKey {
-                            type_key,
-                            height_key: HeightKey::from(key),
-                            id_key,
-                        });
+                        artifact_ids.push(id_key);
                     }
                     cursor.del(WriteFlags::empty())?;
                 }
@@ -687,12 +669,12 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
     }
 
     /// Remove all artifacts with heights less than the given [`HeightKey`].
-    /// Return [`ArtifactKey`]s of the removed artifacts.
+    /// Return [`IdKey`]s of the removed artifacts.
     fn tx_purge_below(
         &self,
         tx: &mut RwTransaction,
         height_key: HeightKey,
-    ) -> lmdb::Result<Vec<ArtifactKey>> {
+    ) -> lmdb::Result<Vec<IdKey>> {
         let mut purged = Vec::new();
         // delete from all index tables
         for &type_key in Artifact::TYPE_KEYS {
@@ -701,16 +683,9 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
 
         // delete from artifacts table
         let mut cursor = tx.open_rw_cursor(self.artifacts)?;
-        let height = Height::from(height_key);
 
         while let Some((key, _)) = cursor.iter().next().transpose()? {
-            // A malformed key is purged, whatever its height.
-            let id_key = log_err!(
-                IdKey::try_from(key),
-                self.log,
-                "tx_purge_below IdKey::try_from"
-            );
-            if id_key.is_some_and(|id_key| id_key.height() >= height) {
+            if key >= height_key.as_ref() {
                 break;
             }
             cursor.del(WriteFlags::empty())?;
@@ -720,17 +695,17 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
     }
 
     /// Remove all artifacts of the given [`TypeKey`] with heights less than the
-    /// given [`HeightKey`]. Return [`ArtifactKey`]s of the removed artifacts.
+    /// given [`HeightKey`]. Return [`IdKey`]s of the removed artifacts.
     fn tx_purge_type_below(
         &self,
         tx: &mut RwTransaction,
         type_key: TypeKey,
         height_key: HeightKey,
-    ) -> lmdb::Result<Vec<ArtifactKey>> {
+    ) -> lmdb::Result<Vec<IdKey>> {
         let artifact_keys = self.tx_purge_index_below(tx, type_key, height_key)?;
         // delete the corresponding artifacts, ignoring not found errors
         for key in &artifact_keys {
-            if let Err(err) = tx.del(self.artifacts, &key.id_key, None) {
+            if let Err(err) = tx.del(self.artifacts, &key.to_bytes(), None) {
                 // Ignore not found errors, although they should not appear in practice.
                 if lmdb::Error::NotFound != err {
                     return Err(err);
@@ -778,7 +753,7 @@ impl InitializablePoolSection for PersistentHeightIndexedPool<ConsensusMessage> 
             .db_env
             .begin_rw_txn()
             .expect("Unable to begin transaction to initialize consensus pool");
-        let key = ArtifactKey::from(&cup.get_id());
+        let key = IdKey::from(&cup.get_id());
 
         // convert cup to bytes
         let bytes = &pb::ValidatedConsensusArtifact {
@@ -798,7 +773,7 @@ impl InitializablePoolSection for PersistentHeightIndexedPool<ConsensusMessage> 
         // insert raw bytes
         self.tx_insert_prepare(&mut tx, &key)
             .expect("Insertion of metadata or updating index failed");
-        tx.put(self.artifacts, &key.id_key, bytes, WriteFlags::empty())
+        tx.put(self.artifacts, &key.to_bytes(), bytes, WriteFlags::empty())
             .expect("Insertion of CUP into initial consensus pool failed");
         tx.commit()
             .expect("Transaction inserting initial CUP into pool failed to commit");
@@ -971,20 +946,10 @@ impl HasTypeKey for EquivocationProof {
     }
 }
 
-impl From<&ConsensusMessageId> for ArtifactKey {
-    fn from(msg_id: &ConsensusMessageId) -> Self {
-        Self {
-            type_key: msg_id.into(),
-            height_key: HeightKey::from(msg_id.height),
-            id_key: IdKey::from(msg_id),
-        }
-    }
-}
-
-impl TryFrom<ArtifactKey> for ConsensusMessageId {
+impl TryFrom<IdKey> for ConsensusMessageId {
     type Error = String;
-    fn try_from(key: ArtifactKey) -> Result<Self, Self::Error> {
-        let h = key.id_key.hash();
+    fn try_from(key: IdKey) -> Result<Self, Self::Error> {
+        let h = key.hash;
         let hash = match key.type_key {
             TypeKey::RandomBeacon => ConsensusMessageHash::RandomBeacon(h.into()),
             TypeKey::Finalization => ConsensusMessageHash::Finalization(h.into()),
@@ -1009,7 +974,7 @@ impl TryFrom<ArtifactKey> for ConsensusMessageId {
         };
         Ok(ConsensusMessageId {
             hash,
-            height: key.id_key.height(),
+            height: key.height,
         })
     }
 }
@@ -1045,7 +1010,12 @@ impl PoolArtifact for ConsensusMessage {
                     "ConsensusArtifact::save serialize BlockPayload"
                 )
                 .ok_or(lmdb::Error::Panic)?;
-                tx.put(artifacts, &payload_key, &bytes, WriteFlags::empty())?;
+                tx.put(
+                    artifacts,
+                    &payload_key.to_bytes(),
+                    &bytes,
+                    WriteFlags::empty(),
+                )?;
             }
             // replace block payload with an empty one
             block.payload = Payload::new_with(
@@ -1065,7 +1035,7 @@ impl PoolArtifact for ConsensusMessage {
             value.msg = proposal.into_message();
         }
         let bytes = pb::ValidatedConsensusArtifact::from(&value).encode_to_vec();
-        tx.put(artifacts, &key, &bytes, WriteFlags::empty())
+        tx.put(artifacts, &key.to_bytes(), &bytes, WriteFlags::empty())
     }
 
     fn load_as<T: TryFrom<Self>>(
@@ -1119,7 +1089,7 @@ fn tx_get_validated_consensus_artifact(
     tx: &impl Transaction,
     log: &ReplicaLogger,
 ) -> lmdb::Result<ValidatedConsensusArtifact> {
-    let bytes = tx.get(artifacts, &key)?;
+    let bytes = tx.get(artifacts, &key.to_bytes())?;
     let protobuf = log_err!(
         pb::ValidatedConsensusArtifact::decode(bytes),
         log,
@@ -1142,7 +1112,7 @@ fn load_block_payload(
     log: &ReplicaLogger,
 ) -> lmdb::Result<BlockPayload> {
     let tx = db_env.begin_ro_txn()?;
-    let bytes = tx.get(artifacts, &payload_key)?;
+    let bytes = tx.get(artifacts, &payload_key.to_bytes())?;
     bincode::deserialize::<BlockPayload>(bytes).map_err(|err| {
         error!(log, "Error deserializing block payload: {:?}", err);
         lmdb::Error::Panic
@@ -1171,7 +1141,7 @@ impl PersistentHeightIndexedPool<ConsensusMessage> {
             match op {
                 PoolSectionOp::Insert(artifact) => {
                     let msg_id = artifact.msg.get_id();
-                    let key = ArtifactKey::from(&msg_id);
+                    let key = IdKey::from(&msg_id);
                     // Ignore KeyExist
                     match self.tx_insert(&mut tx, &key, artifact) {
                         Err(lmdb::Error::KeyExist) => Ok(()),
@@ -1179,14 +1149,14 @@ impl PersistentHeightIndexedPool<ConsensusMessage> {
                     }?
                 }
                 PoolSectionOp::Remove(msg_id) => {
-                    let key = ArtifactKey::from(&msg_id);
+                    let key = IdKey::from(&msg_id);
                     self.tx_remove(&mut tx, &key)?;
 
                     // If we are removing a block proposal, remove its block payload as well
                     if key.type_key == TypeKey::BlockProposal {
                         tx.del(
                             self.artifacts,
-                            &key.id_key.with_type_key(TypeKey::BlockPayload),
+                            &key.with_type_key(TypeKey::BlockPayload).to_bytes(),
                             /*data=*/ None,
                         )?;
                     }
@@ -1258,7 +1228,7 @@ impl PoolSection<ValidatedConsensusArtifact> for PersistentHeightIndexedPool<Con
         if let Some(tx) = log_err!(self.db_env.begin_ro_txn(), self.log, "begin_ro_txn") {
             let key = IdKey::from(msg_id);
             log_err_except!(
-                tx.get(self.artifacts, &key),
+                tx.get(self.artifacts, &key.to_bytes()),
                 self.log,
                 lmdb::Error::NotFound,
                 format!("contains {:?}", msg_id)
@@ -1290,7 +1260,7 @@ impl PoolSection<ValidatedConsensusArtifact> for PersistentHeightIndexedPool<Con
         let tx = log_err!(self.db_env.begin_ro_txn(), self.log, "begin_ro_txn")?;
         let key = IdKey::from(msg_id);
         let bytes = log_err_except!(
-            tx.get(self.artifacts, &key),
+            tx.get(self.artifacts, &key.to_bytes()),
             self.log,
             lmdb::Error::NotFound,
             format!("get_timestamp get {:?}", msg_id)
@@ -1418,10 +1388,10 @@ impl HasTypeKey for CertificationShare {
     }
 }
 
-impl TryFrom<ArtifactKey> for CertificationMessageId {
+impl TryFrom<IdKey> for CertificationMessageId {
     type Error = String;
-    fn try_from(key: ArtifactKey) -> Result<Self, Self::Error> {
-        let h = key.id_key.hash();
+    fn try_from(key: IdKey) -> Result<Self, Self::Error> {
+        let h = key.hash;
         let hash = match key.type_key {
             TypeKey::Certification => CertificationMessageHash::Certification(h.into()),
             TypeKey::CertificationShare => CertificationMessageHash::CertificationShare(h.into()),
@@ -1433,7 +1403,7 @@ impl TryFrom<ArtifactKey> for CertificationMessageId {
         };
         Ok(CertificationMessageId {
             hash,
-            height: key.id_key.height(),
+            height: key.height,
         })
     }
 }
@@ -1457,7 +1427,7 @@ impl PoolArtifact for CertificationMessage {
             "CertificationArtifact::save serialize"
         )
         .ok_or(lmdb::Error::Panic)?;
-        tx.put(artifacts, &key, &bytes, WriteFlags::empty())
+        tx.put(artifacts, &key.to_bytes(), &bytes, WriteFlags::empty())
     }
 
     fn load_as<T: TryFrom<Self>>(
@@ -1467,7 +1437,7 @@ impl PoolArtifact for CertificationMessage {
         tx: &RoTransaction,
         log: &ReplicaLogger,
     ) -> lmdb::Result<T> {
-        let bytes = tx.get(artifacts, &key)?;
+        let bytes = tx.get(artifacts, &key.to_bytes())?;
         let msg = log_err!(
             bincode::deserialize::<Self::ObjectType>(bytes),
             log,
@@ -1502,11 +1472,7 @@ impl PersistentHeightIndexedPool<CertificationMessage> {
     ) -> lmdb::Result<()> {
         let message: CertificationMessage = value.into();
         let message_id = CertificationMessageId::from(&message);
-        let key = ArtifactKey {
-            type_key: T::type_key(),
-            id_key: IdKey::new(message_id.height(), T::type_key(), hash.get_ref()),
-            height_key: HeightKey::from(message_id.height()),
-        };
+        let key = IdKey::new(message_id.height(), T::type_key(), hash.get());
         let mut tx = self.db_env.begin_rw_txn()?;
         self.tx_insert(&mut tx, &key, message)?;
         tx.commit()
@@ -2247,17 +2213,53 @@ mod tests {
         let msg = ConsensusMessage::RandomBeacon(beacon);
         let hash = msg.get_cm_hash();
         let height_key = HeightKey::from(height);
-        let id_key = IdKey::new(height, TypeKey::BlockPayload, hash.digest());
         assert_eq!(Height::from(height_key), height, "height does not match");
-        assert_eq!(id_key.height(), height, "Height of IdKey does not match");
+        let id_key = IdKey::new(height, TypeKey::BlockPayload, hash.digest().clone());
         assert_eq!(
-            &id_key.hash(),
-            hash.digest(),
-            "Hash of IdKey does not match"
+            IdKey::try_from(id_key.to_bytes().as_slice()),
+            Ok(id_key),
+            "IdKey does not survive encoding and decoding"
         );
+    }
+
+    #[test]
+    fn test_key_order_matches_byte_order() {
+        // Built in increasing order of height, then type key, then hash.
+        let mut keys = Vec::new();
+        for height in [0, 1, 255, 256, u64::MAX] {
+            for type_key in [
+                TypeKey::RandomBeacon,
+                TypeKey::BlockProposal,
+                TypeKey::IDkgOpening,
+            ] {
+                for hash_byte in [0, 1, u8::MAX] {
+                    keys.push(IdKey::new(
+                        Height::from(height),
+                        type_key,
+                        CryptoHash([hash_byte; CryptoHash::LEN]),
+                    ));
+                }
+            }
+        }
+
+        assert!(keys.is_sorted());
+        assert!(keys.is_sorted_by_key(IdKey::to_bytes));
+    }
+
+    #[test]
+    fn test_decode_key_with_unknown_type_key_fails() {
+        let mut bytes = IdKey::new(
+            Height::from(10),
+            TypeKey::RandomBeacon,
+            CryptoHash::for_test(),
+        )
+        .to_bytes();
+        // The type key byte comes right after the height.
+        bytes[size_of::<u64>()] = u8::MAX;
+
         assert_eq!(
-            id_key.type_key().expect("Should deserialize the key"),
-            TypeKey::BlockPayload
+            IdKey::try_from(bytes.as_slice()),
+            Err("Failed to convert byte 0xff to TypeKey".to_string())
         );
     }
 
@@ -2266,12 +2268,13 @@ mod tests {
         let valid_key = IdKey::new(
             Height::from(10),
             TypeKey::RandomBeacon,
-            &CryptoHash::for_test(),
+            CryptoHash::for_test(),
         );
-        assert_eq!(IdKey::try_from(valid_key.as_ref()), Ok(valid_key));
+        let valid_bytes = valid_key.to_bytes();
+        assert_eq!(IdKey::try_from(valid_bytes.as_slice()), Ok(valid_key));
 
         for len in [0, IdKey::LEN - 1, IdKey::LEN + 1] {
-            let mut bytes = valid_key.as_ref().to_vec();
+            let mut bytes = valid_bytes.to_vec();
             bytes.resize(len, 7);
             assert_eq!(
                 IdKey::try_from(bytes.as_slice()),
@@ -2729,12 +2732,13 @@ mod tests {
 
             // Add a key one byte too short, below the purge height, to both the artifacts
             // database and the random beacon index.
-            let valid_key = IdKey::new(
+            let valid_bytes = IdKey::new(
                 MALFORMED_HEIGHT,
                 TypeKey::RandomBeacon,
-                &CryptoHash::for_test(),
-            );
-            let malformed_key = &valid_key.as_ref()[..IdKey::LEN - 1];
+                CryptoHash::for_test(),
+            )
+            .to_bytes();
+            let malformed_key = &valid_bytes[..IdKey::LEN - 1];
             {
                 let mut tx = pool.db_env.begin_rw_txn().unwrap();
                 tx.put(pool.artifacts, &malformed_key, b"", WriteFlags::empty())
@@ -2760,6 +2764,49 @@ mod tests {
             // Fails if a malformed key is left in either database.
             assert_consistency(&pool);
         });
+    }
+
+    #[test]
+    fn test_purge_below_purges_undecodable_keys_by_height() {
+        run_persistent_pool_test(
+            "test_purge_below_purges_undecodable_keys_by_height",
+            |config, log| {
+                const PURGE_HEIGHT: Height = Height::new(5);
+                let mut pool = PersistentHeightIndexedPool::new_consensus_pool(
+                    config, /*read_only=*/ false, log,
+                );
+                pool.mutate(random_beacon_ops(1..PURGE_HEIGHT.get()));
+
+                // Artifacts of a type this version does not know, below and above the
+                // purge height.
+                let unknown_type_key = |height: Height| {
+                    let mut bytes =
+                        IdKey::new(height, TypeKey::RandomBeacon, CryptoHash::for_test())
+                            .to_bytes();
+                    // The type key byte comes right after the height.
+                    bytes[size_of::<u64>()] = u8::MAX;
+                    bytes
+                };
+                let below = unknown_type_key(Height::new(2));
+                let above = unknown_type_key(Height::new(7));
+                {
+                    let mut tx = pool.db_env.begin_rw_txn().unwrap();
+                    for key in [&below, &above] {
+                        tx.put(pool.artifacts, key, b"", WriteFlags::empty())
+                            .unwrap();
+                    }
+                    tx.commit().unwrap();
+                }
+
+                let mut purge_ops = PoolSectionOps::new();
+                purge_ops.purge_below(PURGE_HEIGHT);
+                pool.mutate(purge_ops);
+
+                let tx = pool.db_env.begin_ro_txn().unwrap();
+                assert_eq!(tx.get(pool.artifacts, &below), Err(lmdb::Error::NotFound));
+                assert_eq!(tx.get(pool.artifacts, &above), Ok(&b""[..]));
+            },
+        );
     }
 
     fn assert_count_consistency_<T>(pool: &dyn HeightIndexedPool<T>) {
