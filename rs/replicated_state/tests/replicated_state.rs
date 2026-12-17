@@ -2394,45 +2394,68 @@ fn peek_next_loop_with_stale_entries_terminates(
     prop_assert_eq!(replicated_state.output_message_count(), 0);
 }
 
+/// Has `CANISTER_ID`, which the routing table assigns to `host_subnet`, call the
+/// management canister of `SUBNET_ID`, and the management canister reply with a
+/// payload of `payload_size` bytes. Returns whether
+/// `induct_subnet_responses_to_local_canisters()` inducts the response.
+fn inducts_management_response(payload_size: usize, host_subnet: SubnetId) -> bool {
+    let subnet = CanisterId::from(SUBNET_ID);
+    let mut fixture = ReplicatedStateFixture::new();
+    let routing_table = RoutingTable::try_from(btreemap! {
+        CanisterIdRange { start: CANISTER_ID, end: CANISTER_ID } => host_subnet,
+    })
+    .unwrap();
+    fixture
+        .state
+        .metadata
+        .modify_network_topology(|network_topology| {
+            network_topology.set_routing_table(routing_table);
+        });
+    // `CANISTER_ID` calls the management canister, which receives the request...
+    let request = OutputRequestBuilder::default()
+        .sender(CANISTER_ID)
+        .receiver(subnet)
+        .build();
+    fixture.push_output_request(request, UNIX_EPOCH).unwrap();
+    let request = fixture.pop_output().unwrap();
+    fixture.push_input(request).unwrap();
+    let Some(SubnetMessage::Request(request)) = fixture.state.pop_subnet_input() else {
+        panic!("Expected a request in the subnet input queues");
+    };
+    // ...and replies.
+    fixture
+        .state
+        .push_subnet_output_response(Arc::new(Response {
+            originator: CANISTER_ID,
+            respondent: subnet,
+            originator_reply_callback: request.sender_reply_callback,
+            refund: Cycles::zero(),
+            response_payload: Payload::Data(vec![0; payload_size]),
+            deadline: request.deadline,
+        }));
+
+    let inducted = fixture.state.induct_subnet_responses_to_local_canisters();
+    assert_eq!(inducted, !fixture.state.subnet_queues().has_output());
+    inducted
+}
+
 /// `induct_subnet_responses_to_local_canisters()` moves a response from the subnet
 /// output queues into the caller's input queue, but leaves a response above the
 /// payload size limit to message routing.
 #[test]
 fn induct_subnet_responses_to_local_canisters_leaves_oversized_responses() {
-    let subnet = CanisterId::from(SUBNET_ID);
-    // Returns whether a response with a payload of `payload_size` bytes is inducted.
-    let inducts = |payload_size: usize| {
-        let mut fixture = ReplicatedStateFixture::new();
-        // `CANISTER_ID` calls the management canister, which receives the request...
-        let request = OutputRequestBuilder::default()
-            .sender(CANISTER_ID)
-            .receiver(subnet)
-            .build();
-        fixture.push_output_request(request, UNIX_EPOCH).unwrap();
-        let request = fixture.pop_output().unwrap();
-        fixture.push_input(request).unwrap();
-        let Some(SubnetMessage::Request(request)) = fixture.state.pop_subnet_input() else {
-            panic!("Expected a request in the subnet input queues");
-        };
-        // ...and replies.
-        fixture
-            .state
-            .push_subnet_output_response(Arc::new(Response {
-                originator: CANISTER_ID,
-                respondent: subnet,
-                originator_reply_callback: request.sender_reply_callback,
-                refund: Cycles::zero(),
-                response_payload: Payload::Data(vec![0; payload_size]),
-                deadline: request.deadline,
-            }));
-
-        let inducted = fixture.state.induct_subnet_responses_to_local_canisters();
-        assert_eq!(inducted, !fixture.state.subnet_queues().has_output());
-        inducted
-    };
-
-    assert!(inducts(1_000));
-    assert!(!inducts(
-        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get() as usize + 1
+    assert!(inducts_management_response(1_000, SUBNET_ID));
+    assert!(!inducts_management_response(
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES.get() as usize + 1,
+        SUBNET_ID
     ));
+}
+
+/// `induct_subnet_responses_to_local_canisters()` leaves a response to a canister
+/// that the routing table assigns to another subnet to message routing, even if a
+/// copy of the canister is still here.
+#[test]
+fn induct_subnet_responses_to_local_canisters_leaves_responses_to_canisters_hosted_elsewhere() {
+    let other_subnet = SubnetId::new(PrincipalId::new(29, [0xfd; 29]));
+    assert!(!inducts_management_response(1_000, other_subnet));
 }
