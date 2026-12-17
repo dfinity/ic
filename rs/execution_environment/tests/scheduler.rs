@@ -471,7 +471,8 @@ fn outcalls_that_draw_nodes_are_handled_at_the_start_of_the_next_round() {
         env.get_latest_state()
             .metadata
             .subnet_call_context_manager
-            .postponed_http_request_count(),
+            .postponed_requests
+            .len(),
         2
     );
 
@@ -491,86 +492,5 @@ fn outcalls_that_draw_nodes_are_handled_at_the_start_of_the_next_round() {
             .subnet_call_context_manager
             .postponed_requests
             .is_empty()
-    );
-}
-
-/// Postponed outcalls count toward the limit on outcalls in flight, so outcalls
-/// are admitted in the order in which they are made.
-#[test]
-fn postponed_outcalls_count_toward_the_outcalls_in_flight() {
-    let subnet_config = SubnetConfig::new(SubnetType::Application);
-    let hypervisor_config = HypervisorConfig {
-        max_canister_http_requests_in_flight: 2,
-        ..HypervisorConfig::default()
-    };
-    let env = StateMachineBuilder::new()
-        .with_config(Some(StateMachineConfig::new(
-            subnet_config,
-            hypervisor_config,
-        )))
-        .with_subnet_type(SubnetType::Application)
-        .build();
-    let canister_id = env
-        .install_canister_with_cycles(
-            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
-            vec![],
-            None,
-            INITIAL_CYCLES_BALANCE,
-        )
-        .unwrap();
-
-    // Two non-replicated outcalls, then a fully replicated one. The callbacks
-    // record any reject message.
-    let outcall = |is_replicated| {
-        call_args()
-            .other_side(http_request_args(is_replicated).encode())
-            .on_reject(wasm().reject_message().append_to_global_data())
-    };
-    let outcalls = wasm()
-        .call_with_cycles(
-            IC_00,
-            Method::HttpRequest,
-            outcall(Some(false)),
-            OUTCALL_CYCLES,
-        )
-        .call_with_cycles(
-            IC_00,
-            Method::HttpRequest,
-            outcall(Some(false)),
-            OUTCALL_CYCLES,
-        )
-        .call_with_cycles(IC_00, Method::HttpRequest, outcall(None), OUTCALL_CYCLES)
-        .reply()
-        .build();
-    env.execute_ingress(canister_id, "update", outcalls)
-        .unwrap();
-
-    // The two postponed outcalls took both slots, so the fully replicated one was
-    // rejected although no outcall context exists yet.
-    let state = env.get_latest_state();
-    let contexts = &state.metadata.subnet_call_context_manager;
-    assert!(contexts.canister_http_request_contexts.is_empty());
-    assert_eq!(contexts.postponed_http_request_count(), 2);
-
-    env.tick();
-    env.tick();
-    assert_eq!(
-        env.get_latest_state()
-            .metadata
-            .subnet_call_context_manager
-            .canister_http_request_contexts
-            .len(),
-        2
-    );
-    let reject_messages = env
-        .query(
-            canister_id,
-            "query",
-            wasm().get_global_data().append_and_reply().build(),
-        )
-        .unwrap();
-    assert_eq!(
-        reject_messages,
-        WasmResult::Reply(b"max number (2) of http requests in-flight reached.".to_vec())
     );
 }

@@ -1379,11 +1379,7 @@ impl ExecutionEnvironment {
                     Some(pricing_version) => match (&msg, randomness_requests) {
                         // The committee is drawn from `rng`.
                         (CanisterCall::Request(request), RandomnessRequests::Postpone) => self
-                            .postpone_http_request(request.as_ref(), &mut state, current_round)
-                            .unwrap_or_else(|err| ExecuteSubnetMessageResult::Finished {
-                                response: Err(err),
-                                refund: msg.take_cycles(),
-                            }),
+                            .postpone_request(request.as_ref().clone(), &mut state, current_round),
                         (CanisterCall::Request(request), RandomnessRequests::Execute) => {
                             match FlexibleCanisterHttpRequestArgs::decode(payload) {
                                 Err(err) => ExecuteSubnetMessageResult::Finished {
@@ -1462,16 +1458,10 @@ impl ExecutionEnvironment {
                                     pay_as_you_go_enabled,
                                 ) {
                                     Err(CanisterHttpRequestContextError::RandomnessRequired) => {
-                                        self.postpone_http_request(
-                                            request.as_ref(),
+                                        self.postpone_request(
+                                            request.as_ref().clone(),
                                             &mut state,
                                             current_round,
-                                        )
-                                        .unwrap_or_else(
-                                            |err| ExecuteSubnetMessageResult::Finished {
-                                                response: Err(err),
-                                                refund: msg.take_cycles(),
-                                            },
                                         )
                                     }
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
@@ -2314,38 +2304,6 @@ impl ExecutionEnvironment {
         }
     }
 
-    /// Fails if no further HTTP outcall may be added: outcalls in flight and
-    /// postponed outcalls together are limited to
-    /// `max_canister_http_requests_in_flight`.
-    fn check_http_requests_in_flight(&self, state: &ReplicatedState) -> Result<(), UserError> {
-        let contexts = &state.metadata.subnet_call_context_manager;
-        if contexts.canister_http_request_contexts.len() + contexts.postponed_http_request_count()
-            >= self.config.max_canister_http_requests_in_flight
-        {
-            return Err(UserError::new(
-                ErrorCode::CanisterRejectedMessage,
-                format!(
-                    "max number ({}) of http requests in-flight reached.",
-                    self.config.max_canister_http_requests_in_flight
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Postpones `request`, an HTTP outcall whose nodes are drawn from the random
-    /// generator, to the start of the next round. Postponed outcalls count toward
-    /// the outcalls in flight.
-    fn postpone_http_request(
-        &self,
-        request: &Request,
-        state: &mut ReplicatedState,
-        current_round: ExecutionRound,
-    ) -> Result<ExecuteSubnetMessageResult, UserError> {
-        self.check_http_requests_in_flight(state)?;
-        Ok(self.postpone_request(request.clone(), state, current_round))
-    }
-
     /// Postpones `request` to the start of the next round, which executes it with
     /// that round's random generator.
     fn postpone_request(
@@ -2398,7 +2356,21 @@ impl ExecutionEnvironment {
         // consumes requests from this queue upon the request processing
         // start. This means more elements can be added to the queue, while
         // previous requests are still in-flight.
-        self.check_http_requests_in_flight(state)?;
+        if state
+            .metadata
+            .subnet_call_context_manager
+            .canister_http_request_contexts
+            .len()
+            >= self.config.max_canister_http_requests_in_flight
+        {
+            return Err(UserError::new(
+                ErrorCode::CanisterRejectedMessage,
+                format!(
+                    "max number ({}) of http requests in-flight reached.",
+                    self.config.max_canister_http_requests_in_flight
+                ),
+            ));
+        }
 
         // The cycles charged upfront depend on the pricing version: legacy
         // charges the full request fee, whereas pay-as-you-go charges the base
