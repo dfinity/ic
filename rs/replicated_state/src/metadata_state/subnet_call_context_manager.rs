@@ -3,7 +3,7 @@ pub mod proto;
 use ic_btc_replica_types::{GetSuccessorsRequestInitial, SendTransactionRequest};
 use ic_logger::{ReplicaLogger, info};
 use ic_management_canister_types_private::{
-    EcdsaKeyId, MasterPublicKeyId, Method as Ic00Method, SchnorrKeyId, VetKdKeyId,
+    EcdsaKeyId, MasterPublicKeyId, SchnorrKeyId, VetKdKeyId,
 };
 use ic_types::{
     CanisterId, ExecutionRound, Height, NodeId, RegistryVersion, Time,
@@ -460,19 +460,6 @@ impl SubnetCallContextManager {
             execution_round_id,
             time,
         });
-    }
-
-    /// Returns the number of postponed HTTP outcalls.
-    pub fn postponed_http_request_count(&self) -> usize {
-        let http_request = Ic00Method::HttpRequest.to_string();
-        let flexible_http_request = Ic00Method::FlexibleHttpRequest.to_string();
-        self.postponed_requests
-            .iter()
-            .filter(|postponed| {
-                let method_name = &postponed.request.method_name;
-                *method_name == http_request || *method_name == flexible_http_request
-            })
-            .count()
     }
 
     pub fn remove_non_local_postponed_requests(
