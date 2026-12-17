@@ -25,39 +25,6 @@ fn manifest(files: &[(&str, u64)]) -> Manifest {
 }
 
 #[test]
-fn file_ranks_count_from_the_bottom_of_each_stack() {
-    let manifest = manifest(&[
-        ("c1/vmemory_0.bin", 1),
-        ("c1/00000000000000c8_0000_vmemory_0.overlay", 1),
-        ("c1/0000000000000064_0000_vmemory_0.overlay", 1),
-        ("c1/0000000000000064_0001_vmemory_0.overlay", 1),
-        ("c1/0000000000000064_0000_stable_memory.overlay", 1),
-        ("c1/00000000000000c8_0000_stable_memory.overlay", 1),
-        ("c1/00000000000000c8_0001_stable_memory.overlay", 1),
-        ("c2/00000000000000c8_0000_vmemory_0.overlay", 1),
-        ("c1/software.wasm", 1),
-        ("c1/canister.pbuf", 1),
-        ("system_metadata.pbuf", 1),
-    ]);
-    assert_eq!(
-        file_ranks(&manifest),
-        vec![
-            0,
-            2,
-            1,
-            1, // The base lies under every shard.
-            0,
-            1,
-            0,
-            0, // Another canister's stack.
-            0,
-            PROTOBUF_RANK,
-            PROTOBUF_RANK,
-        ]
-    );
-}
-
-#[test]
 fn download_order_prefers_low_ranks_then_nearly_complete_files() {
     let manifest = manifest(&[
         // Chunks 0..4.

@@ -16,13 +16,11 @@ use crate::{
 use ic_interfaces::p2p::state_sync::{AddChunkError, Chunk, ChunkId, Chunkable};
 use ic_logger::{ReplicaLogger, debug, error, fatal, info, trace, warn};
 use ic_state_layout::{
-    BIN_FILE, CheckpointLayout, ReadOnly, RwPolicy, StateLayout, error::LayoutError,
-    overlay_filename_parts,
+    CheckpointLayout, ReadOnly, RwPolicy, StateLayout, error::LayoutError, rank_by_longevity,
 };
 use ic_sys::mmap::ScopedMmap;
 use ic_types::{CryptoHashOfState, Height, malicious_flags::MaliciousFlags};
 use ic_utils::thread::parallel_map;
-use std::ffi::OsStr;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1757,72 +1755,23 @@ fn maliciously_alter_chunk_data(
     chunk
 }
 
-/// `file_ranks()` of protobuf files: they change at nearly every checkpoint.
-const PROTOBUF_RANK: u64 = u64::MAX;
-
-/// Each manifest file's rank in the download order: its position from the
-/// bottom of its `PageMap` shard's stack of files for base files and overlays;
-/// `PROTOBUF_RANK` for protobufs; 0 for other files (e.g. Wasm modules, which
-/// rarely change).
-fn file_ranks(manifest: &Manifest) -> Vec<u64> {
-    // A `PageMap` shard in a manifest: its directory, name stem and shard.
-    // Directories as `OsStr`: comparing `Path`s parses them into components.
-    type ShardKey<'a> = (&'a OsStr, &'a str, &'a str);
-
-    let mut ranks = vec![0; manifest.file_table.len()];
-
-    // `PageMap`s with a base file, by directory and name stem.
-    let mut bases = BTreeSet::new();
-    // Each shard's overlays, as (height, file index). Heights are fixed-width
-    // hex, so they sort like numbers.
-    let mut overlays: BTreeMap<ShardKey, Vec<(&str, usize)>> = BTreeMap::new();
-    for (index, file) in manifest.file_table.iter().enumerate() {
-        let path = &file.relative_path;
-        let (Some(dir), Some(name)) = (
-            path.parent().map(Path::as_os_str),
-            path.file_name().and_then(|n| n.to_str()),
-        ) else {
-            continue;
-        };
-
-        if let Some((height, shard, stem)) = overlay_filename_parts(name) {
-            overlays
-                .entry((dir, stem, shard))
-                .or_default()
-                .push((height, index));
-        } else if let Some(stem) = name
-            .strip_suffix(BIN_FILE)
-            .and_then(|n| n.strip_suffix('.'))
-        {
-            bases.insert((dir, stem));
-        } else if name.ends_with(".pbuf") {
-            ranks[index] = PROTOBUF_RANK;
-        }
-    }
-
-    for ((dir, stem, _), mut stack) in overlays {
-        stack.sort_unstable();
-        // A base lies under all of its `PageMap`'s shards.
-        let bottom = u64::from(bases.contains(&(dir, stem)));
-        for (rank, (_, index)) in (bottom..).zip(stack) {
-            ranks[index] = rank;
-        }
-    }
-    ranks
-}
-
 /// The order to fetch the chunks with IDs `fetch_chunks` of `manifest` in: by
-/// `file_ranks()` (merges replace a shard's newest files first, so lower ones
-/// are more likely to be reused once the next checkpoint interrupts the sync);
-/// then from the files with the smallest share of their chunks left (an
-/// interrupted sync hard-links complete files, but copies the chunks of partial
-/// ones one at a time); then by offset. File group chunks come last.
+/// `rank_by_longevity()`, files least likely to change first (to be reused once
+/// the next checkpoint interrupts the sync); then from the files with the
+/// smallest share of their chunks left (an interrupted sync hard-links complete
+/// files, but copies the chunks of partial ones one at a time); then by offset.
+/// File group chunks come last.
 ///
 /// Complexity: `O(|manifest|)`, but `chunks_to_download()` is called once per
 /// sync attempt, and again only for chunks whose downloads were lost (see
 /// `Chunkable::chunks_to_download()`).
 fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<ChunkId> {
-    let file_ranks = file_ranks(manifest);
+    let file_ranks = rank_by_longevity(
+        manifest
+            .file_table
+            .iter()
+            .map(|file| file.relative_path.as_path()),
+    );
     let mut chunks_per_file = vec![0_u64; manifest.file_table.len()];
     for chunk in manifest.chunk_table.iter() {
         chunks_per_file[chunk.file_index as usize] += 1;
