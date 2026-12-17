@@ -108,7 +108,7 @@ fn should_deposit_and_withdraw() {
 
         let time = cketh.setup.env.get_time().as_nanos_since_unix_epoch();
         let max_fee_per_gas = Nat::from(31_603_708_258_u64);
-        let gas_limit = Nat::from(21_000_u32);
+        let gas_limit = Nat::from(210_000_u32);
         let max_priority_fee_per_gas = Nat::from(100_000_000_u32);
 
         let finalized = cketh.wait_and_validate_withdrawal(ProcessWithdrawalParams::default());
@@ -534,7 +534,7 @@ fn should_reimburse() {
         .unwrap()
         .checked_sub(tx.value.to::<u128>())
         .unwrap();
-    assert_eq!(cost_of_failed_transaction, 663_677_873_418_000);
+    assert_eq!(cost_of_failed_transaction, 6_636_778_734_180_000);
 
     let balance_after_withdrawal = cketh.balance_of(caller);
     assert_eq!(
@@ -555,7 +555,7 @@ fn should_reimburse() {
     );
 
     let max_fee_per_gas = Nat::from(31_603_708_258_u64);
-    let gas_limit = Nat::from(21_000_u32);
+    let gas_limit = Nat::from(210_000_u32);
 
     cketh
         .call_ledger_get_transaction(reimbursed_in_block)
@@ -650,14 +650,14 @@ fn should_resubmit_new_transaction_when_price_increased() {
     let withdrawal_amount = Nat::from(CKETH_WITHDRAWAL_AMOUNT);
     let (expected_tx, expected_sig) = default_signed_eip_1559_transaction();
     let first_tx_hash = hash_transaction(expected_tx.clone(), expected_sig);
-    let resubmitted_sent_tx = "0x02f873018084068e778085075c52e7e382520894221e931fbfcb9bd54ddd26ce6f5e29e98add01c0880160e9aaecac0ade80c080a0391aacbe788aa849cfe34b53b5b8cf1b029ba7b3e0c0aed6d4f6f4ffaf907847a0300bfab22e7eb8a710d58b3f06a1882f3fe228b8c851bb7d4730e248df75cca9";
+    let resubmitted_sent_tx = "0x02f874018084068e778085075c52e7e38303345094221e931fbfcb9bd54ddd26ce6f5e29e98add01c088014baf71f4de6d0680c080a0ecd8f6b1fb925d904a2e388cdfbde7266a827e6b2c5063a27f4aaba65398a3d1a0476521272949433b51a28a9aa48de840fae11489d22e20a845cdcd17af6614ba";
     let resubmitted = decode_transaction(resubmitted_sent_tx);
     let (resubmitted_tx, resubmitted_tx_sig) = (resubmitted.tx().clone(), *resubmitted.signature());
     let resubmitted_tx_hash = *resubmitted.hash();
     assert_eq!(
         resubmitted_tx,
         TxEip1559 {
-            value: U256::from(99_336_112_126_560_990_u64),
+            value: U256::from(93_361_121_265_609_990_u64),
             max_priority_fee_per_gas: 110_000_000,
             max_fee_per_gas: 31_613_708_259,
             ..expected_tx.clone()
@@ -695,7 +695,7 @@ fn should_resubmit_new_transaction_when_price_increased() {
                     nonce: Nat::from(0_u8),
                     max_priority_fee_per_gas: Nat::from(resubmitted_tx.max_priority_fee_per_gas),
                     max_fee_per_gas: Nat::from(resubmitted_tx.max_fee_per_gas),
-                    gas_limit: Nat::from(21_000_u32),
+                    gas_limit: Nat::from(210_000_u32),
                     destination: DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
                     value: Nat::from(resubmitted_tx.value.to::<u128>()),
                     data: Default::default(),

@@ -26,7 +26,7 @@ const DEFAULT_CREATED_AT: u64 = 1699527697000000000;
 
 const DEFAULT_MAX_TRANSACTION_FEE: u128 = 30_000_000_000_000_000;
 const DEFAULT_CKERC20_MAX_FEE_PER_GAS: WeiPerGas =
-    WeiPerGas::new(DEFAULT_MAX_TRANSACTION_FEE / 65_000_u128);
+    WeiPerGas::new(DEFAULT_MAX_TRANSACTION_FEE / 160_000_u128);
 const DEFAULT_ERC20_CONTRACT_ADDRESS: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const DEFAULT_CKERC20_LEDGER_ID: &str = "sa4so-piaaa-aaaar-qacnq-cai";
 
@@ -815,7 +815,7 @@ mod withdrawal_transactions {
                     resubmitted_tx_max_fee_per_gas: WeiPerGas::from(24_u8), // (2 * 10 + 1) + 3
                     resubmitted_tx_max_priority_fee_per_gas: WeiPerGas::from(3_u8), //10% increase of 2 rounded up
                     resubmitted_cketh_tx_amount_deduction: Wei::from(
-                        (24 - max_fee_per_gas_at_tx_creation) * 21_000_u32,
+                        (24 - max_fee_per_gas_at_tx_creation) * 210_000_u32,
                     ),
                 },
                 // max_priority_fee_per_gas and base_fee_per_gas_next_block increased
@@ -835,7 +835,7 @@ mod withdrawal_transactions {
                     resubmitted_tx_max_fee_per_gas: WeiPerGas::from(25_u8), //(2 * 10 + 1) + 4
                     resubmitted_tx_max_priority_fee_per_gas: WeiPerGas::from(4_u8), //max_priority_fee_per_gas at tx_resubmission because higher than 10% bump of max_priority_fee_per_gas at tx_creation
                     resubmitted_cketh_tx_amount_deduction: Wei::from(
-                        (25 - max_fee_per_gas_at_tx_creation) * 21_000_u32,
+                        (25 - max_fee_per_gas_at_tx_creation) * 210_000_u32,
                     ),
                 },
             ];
@@ -924,7 +924,7 @@ mod withdrawal_transactions {
                 let initial_transaction = first_sent_transaction(&transactions, &withdrawal_id);
                 let expected_amount = initial_transaction
                     .amount
-                    .checked_sub(Wei::from(2 * 21_000_u32))
+                    .checked_sub(Wei::from(2 * 210_000_u32))
                     .unwrap();
                 assert_eq!(
                     resubmitted_tx,
@@ -1010,7 +1010,7 @@ mod withdrawal_transactions {
                     id: 93_u64.into(),
                     transaction_nonce: 30_u8.into(),
                     allowed_max_transaction_fee: DEFAULT_MAX_TRANSACTION_FEE.into(),
-                    max_transaction_fee: 30_000_000_000_165_000_u128.into(),
+                    max_transaction_fee: 30_000_000_000_480_000_u128.into(),
                 })]
             );
         }
@@ -1598,7 +1598,7 @@ mod withdrawal_transactions {
             let cketh_ledger_burn_index = LedgerBurnIndex::new(7);
             let ckerc20_ledger_burn_index = LedgerBurnIndex::new(7);
             let withdrawal_request = Erc20WithdrawalRequest {
-                max_transaction_fee: Wei::from(32_500_000_000_000_000_u128),
+                max_transaction_fee: Wei::from(80_000_000_000_000_000_u128),
                 ..ckerc20_withdrawal_request_with_index(
                     cketh_ledger_burn_index,
                     ckerc20_ledger_burn_index,
@@ -1615,7 +1615,7 @@ mod withdrawal_transactions {
             );
             let signed_tx = create_and_record_signed_transaction(&mut transactions, created_tx);
             let receipt = TransactionReceipt {
-                gas_used: GasAmount::from(65_000_u32),
+                gas_used: GasAmount::from(160_000_u32),
                 effective_gas_price: WeiPerGas::from(500_000_000_000_u128),
                 ..transaction_receipt(&signed_tx, TransactionStatus::Success)
             };
@@ -2682,7 +2682,7 @@ mod create_transaction {
 
     proptest! {
         #[test]
-        fn should_create_transaction(withdrawal_amount in 31_500_001_050_000_u64..=u64::MAX) {
+        fn should_create_transaction(withdrawal_amount in 315_000_010_500_000_u64..=u64::MAX) {
             let gas_fee = gas_fee_estimate();
             let gas_limit = CKETH_WITHDRAWAL_TRANSACTION_GAS_LIMIT;
             let transaction_price = gas_fee.clone().to_price(gas_limit);
@@ -2695,7 +2695,7 @@ mod create_transaction {
             };
             prop_assert_eq!(
                 max_transaction_fee,
-                Wei::from(31_500_001_050_000_u64)
+                Wei::from(315_000_010_500_000_u64)
             );
 
             let pipeline_request: WithdrawalRequest = withdrawal_request.clone().into();
