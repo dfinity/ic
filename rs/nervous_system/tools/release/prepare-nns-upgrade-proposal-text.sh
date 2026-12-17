@@ -34,20 +34,22 @@ OUTPUT_FILE=${4:-}
 
 IC_ROOT=$(repo_root)
 
-current_branch_has_commit() {
-    git branch $(git symbolic-ref --short HEAD) --contains $1 >/dev/null
-}
-
-current_branch_has_commit $LAST || (
-    echo "Current branch did not contain last deployed version: $LAST. Aborting"
+# Check that we actually have the new commit (i.e. the one that we want to
+# upgrade to).
+if ! git rev-parse --verify "${NEXT}^{commit}" >/dev/null 2>&1; then
+    echo "We do not have the new commit (${NEXT}). Try \`git fetch origin\`? Aborting." >&2
     exit 1
-)
+fi
 
-current_branch_has_commit $NEXT || (
-    echo "Current branch does not contain target version: $NEXT.  Aborting."
+# Check that the previous commit (generally, the one currently in production) is
+# an ancestor of the new one.
+if ! git merge-base --is-ancestor "${LAST}" "${NEXT}" 2>/dev/null; then
+    echo "The previous commit (${LAST}) is NOT an ancestor of the commit we are trying " >&2
+    echo "to upgrade to (${NEXT}). Maybe, try setting PREVIOUS_COMMIT? Aborting." >&2
     exit 1
-)
+fi
 
+# Require args in the case of cycles-minting.
 if [ "$CANISTER_NAME" == "cycles-minting" -a -z "$CANDID_ARGS" ]; then
     echo "cycles-minting requires upgrade arguments. We recommend setting them to '()', i.e.:"
     echo "$0 $CANISTER_NAME $NEXT '()'"

@@ -779,6 +779,7 @@ impl Step for CheckMergedStateInvariantsStep {
         raise_checkpoint_open_file_limit(&self.logger)?;
         state_tool_helper::check_state_invariants(
             &checkpoint,
+            height,
             &merged_from,
             &subnet_record,
             &self.logger,
