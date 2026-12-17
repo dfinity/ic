@@ -319,7 +319,6 @@ async fn arm_deposit(
         match &registration {
             Ok(_) => "armed",
             Err(RegisterDepositError::TooManyActiveDeposits) => "watchlist_full",
-            Err(RegisterDepositError::TooManyAssetsForAccount) => "account_asset_limit",
             Err(RegisterDepositError::KeyNotInitialized) => "key_not_initialized",
         },
     );
@@ -333,13 +332,8 @@ async fn arm_deposit(
 /// The asset kinds and outcomes [`record_registration`] counts under. The metric exports every
 /// combination from zero, so the first request of each kind shows up as an increase.
 const REGISTRATION_ASSETS: [&str; 2] = ["eth", "erc20"];
-const REGISTRATION_OUTCOMES: [&str; 5] = [
-    "armed",
-    "existing",
-    "watchlist_full",
-    "account_asset_limit",
-    "key_not_initialized",
-];
+const REGISTRATION_OUTCOMES: [&str; 4] =
+    ["armed", "existing", "watchlist_full", "key_not_initialized"];
 
 /// Counts one deposit-address registration request for the
 /// `cketh_minter_deposit_registrations_total` metric.

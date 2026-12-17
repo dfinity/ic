@@ -432,8 +432,6 @@ type DepositEthArg = record {
 };
 
 type DepositEthError = variant {
-    // The account already has the maximum number of assets armed.
-    TooManyTokensForAccount;
     // The maximum number of concurrently armed deposits ((account, asset) pairs) has been
     // reached.
     TooManyActiveDeposits;
@@ -555,8 +553,6 @@ type DetectedDeposit = record {
 type DepositErc20Error = variant {
     // The erc20_contract_address is not a ckERC20 token supported by the minter.
     TokenNotSupported : record {supported_tokens : vec CkErc20Token};
-    // The account already has the maximum number of ERC-20 tokens armed.
-    TooManyTokensForAccount;
     // The maximum number of concurrently armed deposits (account, token pairs) has been reached.
     TooManyActiveDeposits;
     // The minter is temporarily unavailable, retry the request.

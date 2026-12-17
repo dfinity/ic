@@ -357,8 +357,6 @@ pub struct DepositEthArg {
 
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositEthError {
-    /// The account already has the maximum number of assets armed.
-    TooManyTokensForAccount,
     /// The maximum number of concurrently armed deposits (`(account, asset)` pairs) has been
     /// reached.
     TooManyActiveDeposits,
@@ -434,7 +432,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositEth
     fn from(error: crate::state::automatic_deposits::RegisterDepositError) -> Self {
         use crate::state::automatic_deposits::RegisterDepositError;
         match error {
-            RegisterDepositError::TooManyAssetsForAccount => Self::TooManyTokensForAccount,
             RegisterDepositError::TooManyActiveDeposits => Self::TooManyActiveDeposits,
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
@@ -447,7 +444,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositErc
     fn from(error: crate::state::automatic_deposits::RegisterDepositError) -> Self {
         use crate::state::automatic_deposits::RegisterDepositError;
         match error {
-            RegisterDepositError::TooManyAssetsForAccount => Self::TooManyTokensForAccount,
             RegisterDepositError::TooManyActiveDeposits => Self::TooManyActiveDeposits,
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
@@ -460,8 +456,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositErc
 pub enum DepositErc20Error {
     /// The `erc20_contract_address` is not a ckERC20 token supported by the minter.
     TokenNotSupported { supported_tokens: Vec<CkErc20Token> },
-    /// The account already has the maximum number of ERC-20 tokens armed.
-    TooManyTokensForAccount,
     /// The maximum number of concurrently armed deposits (`(account, token)` pairs) has been
     /// reached.
     TooManyActiveDeposits,
