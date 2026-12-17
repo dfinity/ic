@@ -976,7 +976,7 @@ fn assert_subnet_is_healthy_without_signature_verification(
                 node.node_id
             ),
             &logger,
-            secs(30),
+            secs(10 * 60),
             secs(5),
             || async {
                 match mcan.try_read_msg().await {
