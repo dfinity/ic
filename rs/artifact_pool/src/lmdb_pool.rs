@@ -181,6 +181,12 @@ impl TypeKey {
     }
 }
 
+impl AsRef<[u8]> for TypeKey {
+    fn as_ref(&self) -> &[u8] {
+        self.name().as_bytes()
+    }
+}
+
 /// Each support message gives a TypeKey.
 trait HasTypeKey {
     fn type_key() -> TypeKey;
