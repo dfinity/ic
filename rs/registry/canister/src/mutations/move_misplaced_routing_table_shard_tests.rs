@@ -197,7 +197,7 @@ fn test_no_mutations_when_corrected_shard_key_already_exists() {
             btreemap! { new_canister_id_range(0x40_0000, 0x40_0000) => *NEIGHBOUR_SUBNET_ID },
         ),
         // This blocks the previous shard from being re-keyed, because it would
-        // land exacty on this key.
+        // land exactly on this key.
         (
             0x40_0000,
             btreemap! { new_canister_id_range(0x48_0000, 0x4f_ffff) => *NEIGHBOUR_SUBNET_ID },
