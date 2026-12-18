@@ -1190,10 +1190,14 @@ control, which is the recovery story of step 1.
   the deposit address' derivation path; `chain_id` is set explicitly (never 0) to
   prevent cross-chain replay; recovery-id determination reuses the existing
   `Eip1559Signature` machinery.
-* Deposit-EOA nonces: fetched via `eth_getTransactionCount` (finalized) with the usual
-  consensus strategy at authorization-signing time; an applied authorization increments
-  the EOA nonce, tracked in state to avoid re-fetching. Deposit EOAs never send
-  transactions themselves (Phase 1), so races are limited to re-delegation.
+* Deposit-EOA nonces: read via `eth_getTransactionCount` with the usual consensus
+  strategy, at the block the delegations are read at, for each address a sweep must
+  authorize. They are not tracked in state: an authorization applies only if its
+  transaction gets past the processing of its authorization list (with Glamsterdam,
+  running out of gas there reverts every authorization, EIP-2780), so only the chain
+  knows whether a nonce was spent. The nonce used is recorded in the event log with the
+  signed authorization. Deposit EOAs never send transactions themselves (Phase 1), so
+  races are limited to re-delegation.
 * Resubmission with fee bumping mirrors the existing `Resubmittable` logic.
 
 ### Address derivation tree, signing, and nonces
@@ -1245,9 +1249,9 @@ the on-chain account, not to key derivation, so each sibling has its own lane:
   transfers never touch it (an ERC-20 transfer moves only the token contract's
   storage, a plain ETH send only the balance); it advances
   by 1 only when one of *its own* authorizations is applied, since EIP-7702 bumps the
-  authority's nonce. That nonce is fetched via `eth_getTransactionCount` and tracked in
-  state; because the delegation designator persists, later sweeps of the same address
-  need no new authorization and consume no further nonce.
+  authority's nonce. That nonce is read via `eth_getTransactionCount` whenever a sweep
+  must authorize the address; because the delegation designator persists, later sweeps
+  of the same address need no new authorization and consume no further nonce.
 
 ### Sweeper delegate contract
 
