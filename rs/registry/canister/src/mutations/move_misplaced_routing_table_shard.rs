@@ -214,3 +214,7 @@ fn try_decode_shard_start(encoded_shard_start: &str) -> Result<CanisterId, Strin
             format!("unable to decode the routing table shard key suffix {encoded_shard_start}.")
         })
 }
+
+#[cfg(test)]
+#[path = "move_misplaced_routing_table_shard_tests.rs"]
+mod tests;

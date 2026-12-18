@@ -396,7 +396,12 @@ mod test {
     use ic_registry_keys::{make_subnet_list_record_key, make_subnet_record_key};
     use ic_registry_transport::{insert, upsert};
     use ic_test_utilities_types::ids::{node_test_id, subnet_test_id};
+    use ic_protobuf::registry::routing_table::v1::RoutingTable as PbRoutingTable;
+    use ic_registry_keys::make_canister_ranges_key;
+    use ic_registry_routing_table::{CanisterIdRange, RoutingTable};
+    use ic_types::{CanisterId, SubnetId};
     use maplit::btreemap;
+    use prost::Message;
     use std::str::FromStr;
 
     fn stable_storage_from_registry(
@@ -411,6 +416,114 @@ mod test {
         ss.encode(&mut serialized)
             .expect("Error serializing to stable.");
         serialized
+    }
+
+    #[test]
+    fn post_upgrade_moves_mainnet_misplaced_routing_table_shard() {
+        // Step 1: Prepare the world: the mainnet routing table shards, where
+        // the canister range [0x30_0000, 0x3f_ffff] is in the first shard while
+        // the second shard begins at 0x30_399c.
+        let mother_subnet_id = SubnetId::from(
+            PrincipalId::from_str(
+                "pae4o-o6dxf-xki7q-ezclx-znyd6-fnk6w-vkv5z-5lfwh-xym2i-otrrw-fqe",
+            )
+            .unwrap(),
+        );
+        let infringed_subnet_id = subnet_test_id(2);
+
+        let mut original_registry = invariant_compliant_registry(0);
+
+        // Insert defective routing table.
+        let make_shard_mutation = |shard_start: u64, start: u64, end: u64, subnet_id| {
+            let range = CanisterIdRange {
+                start: CanisterId::from_u64(start),
+                end: CanisterId::from_u64(end),
+            };
+            let shard = RoutingTable::try_from(btreemap! { range => subnet_id }).unwrap();
+            insert(
+                make_canister_ranges_key(CanisterId::from_u64(shard_start)),
+                PbRoutingTable::from(shard).encode_to_vec(),
+            )
+        };
+        original_registry.apply_mutations_for_test(vec![
+            make_shard_mutation(0, 0x30_0000, 0x3f_ffff, mother_subnet_id),
+            make_shard_mutation(0x30_399c, 0x40_0000, 0x4f_ffff, infringed_subnet_id),
+        ]);
+
+        let subnet_of_canister = |registry: &Registry, canister_index: u64| {
+            registry
+                .get_subnet_for_canister(&CanisterId::from_u64(canister_index).get())
+                .ok()
+                .and_then(|response| response.subnet_id)
+        };
+
+        // As a result of the defect, we cannot find where these canisters are
+        // hosted, which subnet it lives in.
+        for canister_index in [
+            0x30_399c, 0x30_399d, 0x30_399e, 0x30_399f, 0x30_4000, 0x3f_ffff,
+        ] {
+            assert_eq!(subnet_of_canister(&original_registry, canister_index), None,);
+        }
+
+        // Step 2: Call the code under test. This happens indirectly: here we go
+        // through steps similar to a canister upgrade. During a canister
+        // upgrade, fixing the broken routing table shard key is supposed to
+        // happen. Also, registry invariants are checked, as well as the number
+        // of new versions matches the number of migrations.
+        let frozen_registry = stable_storage_from_registry(&original_registry, None);
+        let registry_storage = RegistryCanisterStableStorage::decode(frozen_registry.as_slice())
+            .expect("Error decoding from stable.");
+        let mut new_registry = Registry::new();
+        canister_post_upgrade(&mut new_registry, registry_storage);
+
+        // Step 3: Verify results.
+
+        // Step 3.1: Look up canisters that belong to the mother subnet.
+        for canister_index in [
+            0x30_399b, 0x30_399c, 0x30_399d, 0x30_399e, 0x30_399f, 0x30_4000, 0x3f_ffff,
+        ] {
+            assert_eq!(
+                subnet_of_canister(&new_registry, canister_index),
+                // Huzzah! This used to not work (returned None, asserted
+                // above), but after the repair, it does!
+                Some(mother_subnet_id.get()),
+            );
+        }
+
+        // Step 3.2: This used to work too. Just making sure we didn't screw
+        // something ELSE up.
+        assert_eq!(
+            subnet_of_canister(&new_registry, 0x40_0000),
+            Some(infringed_subnet_id.get())
+        );
+
+        // Step 3.3: The old key has been replaced with the new one.
+        let latest_version = new_registry.latest_version();
+        assert!(
+            new_registry
+                .get(
+                    make_canister_ranges_key(CanisterId::from_u64(0x30_399c)).as_bytes(),
+                    latest_version
+                )
+                .is_none()
+        );
+        // The value under the new key is exactly what used to be under the old key.
+        let original_shard: Vec<u8> = original_registry
+            .get(
+                make_canister_ranges_key(CanisterId::from_u64(0x30_399c)).as_bytes(),
+                original_registry.latest_version(),
+            )
+            .unwrap()
+            .value;
+        assert_eq!(
+            new_registry
+                .get(
+                    make_canister_ranges_key(CanisterId::from_u64(0x40_0000)).as_bytes(),
+                    latest_version
+                )
+                .map(|registry_value| registry_value.value),
+            Some(original_shard),
+        );
     }
 
     #[test]
