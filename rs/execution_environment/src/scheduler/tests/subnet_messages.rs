@@ -8,7 +8,8 @@ use super::zero_instruction_overhead_config;
 use candid::Encode;
 use ic_config::subnet_config::SchedulerConfig;
 use ic_management_canister_types_private::{
-    CanisterIdRecord, EmptyBlob, FetchCanisterLogsRequest, Method, Payload as _,
+    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, EmptyBlob,
+    FetchCanisterLogsRequest, HttpMethod, Method, Payload as _,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::testing::{CanisterQueuesTesting, ReplicatedStateTesting};
@@ -326,6 +327,49 @@ fn scheduler_postpones_only_valid_raw_rand_requests() {
         test.state().subnet_queues().output_queues_message_count(),
         1
     );
+}
+
+/// `request_to_postpone()` picks the requests that draw randomness for their
+/// caller: `raw_rand` with a valid argument, which it re-encodes canonically, and
+/// non-replicated and flexible HTTP outcalls.
+#[test]
+fn request_to_postpone_picks_requests_that_draw_randomness() {
+    let request = |method: Method, payload: Vec<u8>| {
+        SubnetMessage::Request(Arc::new(
+            RequestBuilder::new()
+                .method_name(method)
+                .method_payload(payload)
+                .build(),
+        ))
+    };
+    let outcall = |is_replicated: Option<bool>| {
+        let args = CanisterHttpRequestArgs {
+            url: "https://example.com".to_string(),
+            max_response_bytes: None,
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: None,
+            method: HttpMethod::GET,
+            transform: None,
+            is_replicated,
+            pricing_version: None,
+        };
+        request(Method::HttpRequest, args.encode())
+    };
+
+    // Decoding an empty blob skips extra arguments, so this payload is valid.
+    let raw_rand = request(Method::RawRand, Encode!(&vec![7_u8; 100]).unwrap());
+    let postponed = request_to_postpone(&raw_rand).unwrap();
+    assert_eq!(postponed.method_payload, EmptyBlob.encode());
+    assert!(request_to_postpone(&request(Method::RawRand, vec![7; 100])).is_none());
+
+    assert!(request_to_postpone(&outcall(Some(false))).is_some());
+    assert!(request_to_postpone(&outcall(None)).is_none());
+    assert!(request_to_postpone(&outcall(Some(true))).is_none());
+    assert!(request_to_postpone(&request(Method::HttpRequest, vec![7; 100])).is_none());
+
+    assert!(request_to_postpone(&request(Method::FlexibleHttpRequest, vec![])).is_some());
+    let canister_status = CanisterIdRecord::from(canister_test_id(1)).encode();
+    assert!(request_to_postpone(&request(Method::CanisterStatus, canister_status)).is_none());
 }
 
 /// Postponed `raw_rand` requests are answered in a round that is skipped because

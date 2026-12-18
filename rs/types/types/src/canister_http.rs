@@ -697,9 +697,6 @@ impl CanisterHttpRequestContext {
         }
     }
 
-    /// Without `rng`, a valid non-replicated request fails with
-    /// [`CanisterHttpRequestContextError::RandomnessRequired`], since `rng` chooses
-    /// its node.
     pub fn generate_from_args(
         time: Time,
         request: &Request,
@@ -707,7 +704,7 @@ impl CanisterHttpRequestContext {
         node_ids: &BTreeSet<NodeId>,
         registry_version: RegistryVersion,
         cost_schedule: CanisterCyclesCostSchedule,
-        rng: Option<&mut dyn rand::Rng>,
+        rng: &mut dyn rand::Rng,
         pay_as_you_go_enabled: bool,
     ) -> Result<Self, CanisterHttpRequestContextError> {
         validate_transform_principal(&args.transform, request.sender.get())?;
@@ -738,7 +735,6 @@ impl CanisterHttpRequestContext {
 
         let replication = match args.is_replicated {
             Some(false) => {
-                let rng = rng.ok_or(CanisterHttpRequestContextError::RandomnessRequired)?;
                 let delegated_node_id = node_ids
                     .iter()
                     .copied()
@@ -927,8 +923,6 @@ pub enum CanisterHttpRequestContextError {
     NoNodesAvailableForDelegation,
     DeterministicResponseCountRequired,
     InvalidReplicationCounts(String),
-    /// The request is valid, but choosing its nodes needs a random generator.
-    RandomnessRequired,
 }
 
 impl From<CanisterHttpRequestContextError> for UserError {
@@ -996,10 +990,6 @@ impl From<CanisterHttpRequestContextError> for UserError {
             CanisterHttpRequestContextError::InvalidReplicationCounts(msg) => {
                 UserError::new(ErrorCode::CanisterRejectedMessage, msg)
             }
-            CanisterHttpRequestContextError::RandomnessRequired => UserError::new(
-                ErrorCode::CanisterRejectedMessage,
-                "Choosing the nodes of this canister HTTP request needs randomness.".to_string(),
-            ),
         }
     }
 }
@@ -1942,27 +1932,6 @@ mod tests {
     }
 
     #[test]
-    fn only_non_replicated_requests_need_randomness() {
-        let node_ids = BTreeSet::from([node_test_id(1), node_test_id(2)]);
-
-        let result = generate_context_with_rng(&node_ids, dummy_args(HttpMethod::GET, None), None);
-        assert_matches!(result, Ok(ctx) => assert_eq!(ctx.replication, Replication::FullyReplicated));
-
-        let result =
-            generate_context_with_rng(&node_ids, dummy_args(HttpMethod::GET, Some(false)), None);
-        assert_matches!(
-            result,
-            Err(CanisterHttpRequestContextError::RandomnessRequired)
-        );
-
-        // An invalid request is rejected before randomness is needed.
-        let mut args = dummy_args(HttpMethod::GET, Some(false));
-        args.url = "a".repeat(MAX_CANISTER_HTTP_URL_SIZE + 1);
-        let result = generate_context_with_rng(&node_ids, args, None);
-        assert_matches!(result, Err(CanisterHttpRequestContextError::UrlTooLong(_)));
-    }
-
-    #[test]
     fn rejects_invalid_transform_principal() {
         let node_ids = BTreeSet::from([node_test_id(1)]);
         let wrong_principal = PrincipalId::new_user_test_id(42);
@@ -2433,15 +2402,6 @@ mod tests {
         node_ids: &BTreeSet<NodeId>,
         args: CanisterHttpRequestArgs,
     ) -> Result<CanisterHttpRequestContext, CanisterHttpRequestContextError> {
-        generate_context_with_rng(node_ids, args, Some(&mut ReproducibleRng::new()))
-    }
-
-    /// Like `generate_context`, but with the given `rng`.
-    fn generate_context_with_rng(
-        node_ids: &BTreeSet<NodeId>,
-        args: CanisterHttpRequestArgs,
-        rng: Option<&mut dyn rand::Rng>,
-    ) -> Result<CanisterHttpRequestContext, CanisterHttpRequestContextError> {
         CanisterHttpRequestContext::generate_from_args(
             UNIX_EPOCH,
             &dummy_request(),
@@ -2449,7 +2409,7 @@ mod tests {
             node_ids,
             RegistryVersion::from(1),
             CanisterCyclesCostSchedule::Normal,
-            rng,
+            &mut ReproducibleRng::new(),
             /* pay_as_you_go_enabled = */ false,
         )
     }
