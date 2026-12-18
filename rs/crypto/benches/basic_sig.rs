@@ -91,6 +91,18 @@ fn crypto_basicsig_secp256k1(criterion: &mut Criterion) {
     }
 }
 
+fn crypto_basicsig_ml_dsa_65(criterion: &mut Criterion) {
+    let algorithm_id = AlgorithmId::MlDsa65;
+    let rng = &mut reproducible_rng();
+    let vault_type = VaultType::default();
+
+    for msg_size in MSG_SIZES {
+        let group = &mut criterion.benchmark_group(group_name(algorithm_id, msg_size, vault_type));
+        group.warm_up_time(WARMUP_TIME);
+        crypto_basicsig_verifybypubkey(group, algorithm_id, msg_size, rng, vault_type);
+    }
+}
+
 fn crypto_basicsig_rsasha256(criterion: &mut Criterion) {
     let algorithm_id = AlgorithmId::RsaSha256;
     let rng = &mut reproducible_rng();
@@ -243,7 +255,7 @@ fn crypto_ed25519_basicsig_batch_verify<M: Measurement, R: Rng + CryptoRng>(
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20).warm_up_time(WARMUP_TIME);
-    targets = crypto_basicsig_ed25519, crypto_basicsig_p256, crypto_basicsig_secp256k1, crypto_basicsig_rsasha256, crypto_basicsig_ed25519_batch_verify
+    targets = crypto_basicsig_ed25519, crypto_basicsig_p256, crypto_basicsig_secp256k1, crypto_basicsig_rsasha256, crypto_basicsig_ml_dsa_65, crypto_basicsig_ed25519_batch_verify
 }
 
 criterion_main!(benches);
@@ -325,6 +337,7 @@ fn signature_from_random_keypair<R: Rng + CryptoRng>(
             ecdsa_secp256k1_signature_and_public_key(&bytes_to_sign, rng)
         }
         AlgorithmId::RsaSha256 => generate_rsa_key_and_sig(rng, &bytes_to_sign),
+        AlgorithmId::MlDsa65 => ml_dsa_65_signature_and_public_key(&bytes_to_sign, rng),
         _ => panic!("Unexpected signature algorithm"),
     };
 
@@ -355,6 +368,23 @@ fn ecdsa_secp256k1_signature_and_public_key<R: Rng + CryptoRng>(
     let signature = sk.sign_message_with_ecdsa(bytes_to_sign).to_vec();
     let public_key = sk.public_key().serialize_sec1(false);
     (signature, public_key)
+}
+
+fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
+    bytes_to_sign: &[u8],
+    rng: &mut R,
+) -> (Vec<u8>, Vec<u8>) {
+    use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
+    use ic_crypto_internal_basic_sig_ml_dsa_65::SIGNATURE_BYTES;
+
+    let key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &rng.random::<[u8; 32]>())
+        .expect("valid seed length");
+    let mut signature = vec![0; SIGNATURE_BYTES];
+    let len = key_pair
+        .sign(bytes_to_sign, &mut signature)
+        .expect("signing succeeds");
+    assert_eq!(len, SIGNATURE_BYTES);
+    (signature, key_pair.public_key().as_ref().to_vec())
 }
 
 fn generate_rsa_key_and_sig<R: Rng + CryptoRng>(

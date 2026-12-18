@@ -15,7 +15,7 @@ use ic_registry_proto_data_provider::ProtoRegistryDataProvider;
 use ic_types::crypto::{AlgorithmId, BasicSig, BasicSigOf, CryptoError, UserPublicKey};
 use ic_types::crypto::{DOMAIN_IC_REQUEST, SignableMock};
 use ic_types::messages::MessageId;
-use rand::{CryptoRng, Rng};
+use rand::{CryptoRng, Rng, RngExt};
 use std::sync::Arc;
 
 use ic_crypto_sha2::Sha256;
@@ -182,6 +182,25 @@ fn should_verify_request_id_ecdsa_signature() {
         assert_eq!(
             crypto.verify_basic_sig_by_public_key(&signature, &request_id, &public_key),
             Ok(())
+        );
+    });
+}
+
+#[test]
+fn should_verify_request_id_ml_dsa_65_signature() {
+    let rng = &mut reproducible_rng();
+    let request_id = MessageId::from([42; 32]);
+    let (signature, public_key) = ml_dsa_65_signature_and_public_key(&request_id, rng);
+    CryptoConfig::run_with_temp_config(|config| {
+        let crypto = crypto_component(&config);
+        assert_eq!(
+            crypto.verify_basic_sig_by_public_key(&signature, &request_id, &public_key),
+            Ok(())
+        );
+        let wrong_request_id = MessageId::from([43; 32]);
+        assert_matches!(
+            crypto.verify_basic_sig_by_public_key(&signature, &wrong_request_id, &public_key),
+            Err(CryptoError::SignatureVerification { .. })
         );
     });
 }
@@ -427,6 +446,36 @@ fn ecdsa_secp256k1_signature_and_public_key<R: Rng + CryptoRng>(
 
     let pk_der = sk.public_key().serialize_der();
     let (public_key, _) = user_public_key_from_bytes(&pk_der).unwrap();
+
+    (signature, public_key)
+}
+
+fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
+    request_id: &MessageId,
+    rng: &mut R,
+) -> (BasicSigOf<MessageId>, UserPublicKey) {
+    use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
+    use ic_crypto_internal_basic_sig_ml_dsa_65::SIGNATURE_BYTES;
+
+    let key_pair = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &rng.random::<[u8; 32]>())
+        .expect("valid seed length");
+
+    let signature: BasicSigOf<MessageId> = {
+        let mut bytes_to_sign = vec![];
+        bytes_to_sign.extend_from_slice(DOMAIN_IC_REQUEST);
+        bytes_to_sign.extend_from_slice(request_id.as_bytes());
+        let mut signature_bytes = vec![0; SIGNATURE_BYTES];
+        let len = key_pair
+            .sign(&bytes_to_sign, &mut signature_bytes)
+            .expect("signing succeeds");
+        assert_eq!(len, SIGNATURE_BYTES);
+        BasicSigOf::new(BasicSig(signature_bytes))
+    };
+
+    let public_key = UserPublicKey {
+        key: key_pair.public_key().as_ref().to_vec(),
+        algorithm_id: AlgorithmId::MlDsa65,
+    };
 
     (signature, public_key)
 }

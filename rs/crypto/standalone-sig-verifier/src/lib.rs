@@ -106,6 +106,11 @@ pub fn verify_basic_sig_by_public_key(
             // RSA hashes the message using SHA-256
             public_key.verify_pkcs1_sha256(msg, &signature_bytes)
         }
+        AlgorithmId::MlDsa65 => {
+            use ic_crypto_internal_basic_sig_ml_dsa_65 as ml_dsa_65;
+
+            ml_dsa_65::PublicKey::from_raw(pk_bytes)?.verify(msg, sig)
+        }
         algorithm => Err(CryptoError::AlgorithmNotSupported {
             algorithm,
             reason: "Not supported for basic signature verification".to_string(),
