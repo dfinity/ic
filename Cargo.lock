@@ -5376,6 +5376,7 @@ dependencies = [
  "clap",
  "ic-sys",
  "regex",
+ "rouille",
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.21",
@@ -6517,6 +6518,7 @@ dependencies = [
  "phantom_newtype",
  "proptest",
  "prost",
+ "rouille",
  "serde",
  "serde_bytes",
  "serde_cbor_2",
@@ -10264,6 +10266,7 @@ dependencies = [
  "num-bigint 0.4.8",
  "num-traits",
  "proptest",
+ "rouille",
  "serde",
  "serde_bytes",
  "test-strategy",
@@ -11968,6 +11971,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "registry-canister",
+ "rouille",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
@@ -12429,6 +12433,7 @@ dependencies = [
  "pretty_assertions",
  "prost",
  "rewards-calculation",
+ "rouille",
  "rust_decimal",
  "serde_json",
  "time",
@@ -14800,6 +14805,7 @@ dependencies = [
  "regex",
  "registry-canister",
  "reqwest",
+ "rouille",
  "rsa",
  "serde",
  "serde-saphyr",
@@ -15388,6 +15394,7 @@ dependencies = [
  "prost",
  "rand 0.10.4",
  "rand_chacha 0.10.0",
+ "rouille",
  "rstest",
  "serde",
  "serde_bytes",
@@ -21532,6 +21539,19 @@ dependencies = [
  "tokio",
  "url",
 ]
+
+[[package]]
+name = "rouille"
+version = "0.1.0"
+source = "git+https://github.com/bnjbvr/rouille?rev=d2e12b5cad11592655faf3f16205177fe515c8a3#d2e12b5cad11592655faf3f16205177fe515c8a3"
+dependencies = [
+ "rouille_compilogenese",
+]
+
+[[package]]
+name = "rouille_compilogenese"
+version = "0.1.0"
+source = "git+https://github.com/bnjbvr/rouille?rev=d2e12b5cad11592655faf3f16205177fe515c8a3#d2e12b5cad11592655faf3f16205177fe515c8a3"
 
 [[package]]
 name = "rsa"

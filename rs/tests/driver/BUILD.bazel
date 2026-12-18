@@ -21,6 +21,7 @@ rust_library(
     proc_macro_deps = [
         # Keep sorted.
         "@crate_index//:async-trait",
+        "@crate_index//:rouille",
     ],
     target_compatible_with = ["@platforms//os:linux"],  # requires libssh that does not build on Mac OS
     visibility = [

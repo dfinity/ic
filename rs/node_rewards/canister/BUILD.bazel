@@ -16,6 +16,7 @@ rust_library(
     proc_macro_deps = [
         # Keep sorted.
         "@crate_index//:async-trait",
+        "@crate_index//:rouille",
     ],
     version = "0.9.0",
     deps = [
@@ -63,6 +64,7 @@ rust_library(
     proc_macro_deps = [
         # Keep sorted.
         "@crate_index//:async-trait",
+        "@crate_index//:rouille",
     ],
     version = "0.9.0",
     deps = [

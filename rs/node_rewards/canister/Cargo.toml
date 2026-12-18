@@ -39,6 +39,7 @@ ic-protobuf = { path = "../../protobuf" }
 mockall = { workspace = true }
 prost = { workspace = true }
 rewards-calculation = { path = "../rewards_calculation" }
+rouille = { workspace = true }
 itertools = { workspace = true }
 rust_decimal = { workspace = true }
 time = { workspace = true }

@@ -6,6 +6,10 @@ rust_library(
     name = "grub",
     srcs = glob(["src/**/*.rs"]),
     crate_name = "grub",
+    proc_macro_deps = [
+        # Keep sorted.
+        "@crate_index//:rouille",
+    ],
     deps = [
         # Keep sorted.
         "//rs/sys",

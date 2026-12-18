@@ -31,6 +31,7 @@ more-asserts = { workspace = true }
 phantom_newtype = { path = "../../phantom_newtype" }
 prost = { workspace = true }
 rand = { workspace = true }
+rouille = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
 serde_cbor_2 = { workspace = true }
