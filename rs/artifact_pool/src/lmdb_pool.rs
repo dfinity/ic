@@ -224,6 +224,7 @@ impl From<&CertificationMessageId> for TypeKey {
 ///   - the big-endian height,
 ///   - the type key,
 ///   - then the hash
+///
 /// LMDB orders keys by comparing these bytes, which agrees with the derived [`Ord`] as long as the
 /// fields keep this order.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug)]
