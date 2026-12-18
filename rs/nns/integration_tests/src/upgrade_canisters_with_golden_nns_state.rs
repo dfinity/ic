@@ -1,4 +1,4 @@
-use candid::{CandidType, Encode, Principal};
+use candid::{CandidType, Decode, Encode, Principal};
 use cycles_minting_canister::CyclesCanisterInitPayload;
 use ic_base_types::{CanisterId, PrincipalId};
 use ic_crypto_sha2::Sha256;
@@ -31,8 +31,10 @@ use ic_protobuf::registry::routing_table::v1::CanisterIdAllocation;
 use ic_registry_keys::make_canister_id_allocation_key;
 use ic_registry_transport::pb::v1::high_capacity_registry_get_value_response;
 use ic_state_machine_tests::StateMachine;
+use ic_types::ingress::WasmResult;
 use icp_ledger::Tokens;
 use prost::Message;
+use registry_canister::pb::v1::{GetSubnetForCanisterRequest, SubnetForCanister};
 use serde::Deserialize;
 use std::{
     env,
@@ -453,6 +455,47 @@ fn test_upgrade_canisters_with_golden_nns_state() {
         .any(|nns_canister_upgrade| nns_canister_upgrade.canister_id == REGISTRY_CANISTER_ID);
     if is_registry_upgraded {
         check_canister_id_allocation_covers_mainnet_history(&state_machine);
+        check_get_subnet_for_canister_after_moving_misplaced_shard(&state_machine);
+    }
+}
+
+/// pae4o-o6dxf-xki7q-ezclx-znyd6-fnk6w-vkv5z-5lfwh-xym2i-otrrw-fqe, the subnet that is assigned
+/// the canister IDs [0x300000, 0x3fffff] on mainnet.
+const MAINNET_SUBNET_OF_CANISTER_INDEX_0X300000: &str =
+    "pae4o-o6dxf-xki7q-ezclx-znyd6-fnk6w-vkv5z-5lfwh-xym2i-otrrw-fqe";
+
+// The registry canister moves a mainnet routing table shard to the key that matches its entries
+// when it is upgraded (see `move_mainnet_misplaced_routing_table_shard`). While that shard is under
+// the wrong key, `get_subnet_for_canister` reports that no subnet is assigned to the canister IDs
+// in [0x30399c, 0x3fffff].
+fn check_get_subnet_for_canister_after_moving_misplaced_shard(state_machine: &StateMachine) {
+    let expected_subnet_id =
+        PrincipalId::from_str(MAINNET_SUBNET_OF_CANISTER_INDEX_0X300000).unwrap();
+
+    for canister_index in [0x300000, 0x30399b, 0x30399c, 0x3fffff] {
+        let canister_id = CanisterId::from_u64(canister_index);
+        let request = GetSubnetForCanisterRequest {
+            principal: Some(canister_id.get()),
+        };
+        let result = state_machine
+            .query(
+                REGISTRY_CANISTER_ID,
+                "get_subnet_for_canister",
+                Encode!(&request).unwrap(),
+            )
+            .unwrap();
+        let WasmResult::Reply(reply) = result else {
+            panic!("get_subnet_for_canister({canister_id}) was rejected: {result:?}");
+        };
+        let response = Decode!(&reply, Result<SubnetForCanister, String>).unwrap();
+
+        assert_eq!(
+            response,
+            Ok(SubnetForCanister {
+                subnet_id: Some(expected_subnet_id),
+            }),
+            "get_subnet_for_canister({canister_id}) (canister index {canister_index:#x})",
+        );
     }
 }
 
