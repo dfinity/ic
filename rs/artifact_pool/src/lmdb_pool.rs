@@ -2254,23 +2254,6 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_key_with_unknown_type_key_fails() {
-        let mut bytes = IdKey::new(
-            Height::from(10),
-            TypeKey::RandomBeacon,
-            CryptoHash::for_test(),
-        )
-        .to_bytes();
-        // The type key byte comes right after the height.
-        bytes[size_of::<u64>()] = u8::MAX;
-
-        assert_eq!(
-            IdKey::try_from(bytes.as_slice()),
-            Err("Failed to convert byte 0xff to TypeKey".to_string())
-        );
-    }
-
-    #[test]
     fn test_decode_key_of_wrong_length_fails() {
         let valid_key = IdKey::new(
             Height::from(10),
@@ -2729,29 +2712,30 @@ mod tests {
     #[test]
     fn test_purge_below_removes_malformed_keys() {
         run_persistent_pool_test("test_purge_below_removes_malformed_keys", |config, log| {
-            const MALFORMED_HEIGHT: Height = Height::new(2);
-            const PURGE_HEIGHT: Height = Height::new(5);
-            const MAX_HEIGHT: Height = Height::new(10);
+            const MALFORMED_HEIGHT: Height = Height::new(5);
+            const PURGE_HEIGHT: Height = Height::new(8);
             let mut pool = PersistentHeightIndexedPool::new_consensus_pool(
                 config, /*read_only=*/ false, log,
             );
-            pool.mutate(random_beacon_ops(1..=MAX_HEIGHT.get()));
+            // Notarization shares at heights 4 to 15.
+            pool.mutate(notarization_share_ops());
 
             // Add a key one byte too short, below the purge height, to both the artifacts
-            // database and the random beacon index.
+            // database and the notarization share index.
             let valid_bytes = IdKey::new(
                 MALFORMED_HEIGHT,
-                TypeKey::RandomBeacon,
+                TypeKey::NotarizationShare,
                 CryptoHash::for_test(),
             )
             .to_bytes();
             let malformed_key = &valid_bytes[..IdKey::LEN - 1];
+            let index_db = pool.get_index_db(&TypeKey::NotarizationShare);
             {
                 let mut tx = pool.db_env.begin_rw_txn().unwrap();
                 tx.put(pool.artifacts, &malformed_key, b"", WriteFlags::empty())
                     .unwrap();
                 tx.put(
-                    pool.get_index_db(&TypeKey::RandomBeacon),
+                    index_db,
                     &HeightKey::from(MALFORMED_HEIGHT),
                     &malformed_key,
                     WriteFlags::NO_DUP_DATA,
@@ -2761,13 +2745,33 @@ mod tests {
             }
 
             let mut purge_ops = PoolSectionOps::new();
+            purge_ops.purge_type_below(PurgeableArtifactType::NotarizationShare, PURGE_HEIGHT);
+            pool.mutate(purge_ops);
+
+            // The malformed index entry is purged, but as it cannot be decoded, it does not
+            // tell which artifact it refers to, so the artifact is left behind.
+            {
+                let tx = pool.db_env.begin_ro_txn().unwrap();
+                assert_eq!(
+                    tx.get(index_db, &HeightKey::from(MALFORMED_HEIGHT)),
+                    Err(lmdb::Error::NotFound)
+                );
+                assert_eq!(tx.get(pool.artifacts, &malformed_key), Ok(&b""[..]));
+            }
+
+            // `purge_below` removes the orphaned artifact, because it purges the artifacts
+            // database by the height that every key starts with, without decoding the key.
+            let mut purge_ops = PoolSectionOps::new();
             purge_ops.purge_below(PURGE_HEIGHT);
             pool.mutate(purge_ops);
 
-            assert_eq!(
-                pool.random_beacon().height_range(),
-                Some(HeightRange::new(PURGE_HEIGHT, MAX_HEIGHT))
-            );
+            {
+                let tx = pool.db_env.begin_ro_txn().unwrap();
+                assert_eq!(
+                    tx.get(pool.artifacts, &malformed_key),
+                    Err(lmdb::Error::NotFound)
+                );
+            }
             // Fails if a malformed key is left in either database.
             assert_consistency(&pool);
         });
@@ -2792,6 +2796,10 @@ mod tests {
                             .to_bytes();
                     // The type key byte comes right after the height.
                     bytes[size_of::<u64>()] = u8::MAX;
+                    assert_eq!(
+                        IdKey::try_from(bytes.as_slice()),
+                        Err("Failed to convert byte 0xff to TypeKey".to_string())
+                    );
                     bytes
                 };
                 let below = unknown_type_key(Height::new(2));
