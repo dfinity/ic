@@ -1037,7 +1037,7 @@ fn subnet_call_contexts_metric() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_postponed_request(request(), ExecutionRound::from(1), UNIX_EPOCH);
+        .push_postponed_request(request().into(), ExecutionRound::from(1), UNIX_EPOCH);
     assert_eq!(
         metric_vec(&[(&[("type", "postponed_request")], 1)]),
         nonzero_values(fetch_int_gauge_vec(&observe(&state), SUBNET_CALL_CONTEXTS))
@@ -1181,7 +1181,7 @@ fn subnet_call_contexts_deserialization() {
         .receiver(canister_test_id(20))
         .build();
     subnet_call_context_manager.push_postponed_request(
-        raw_rand_request.clone(),
+        raw_rand_request.clone().into(),
         ExecutionRound::new(5),
         UNIX_EPOCH,
     );
@@ -1239,7 +1239,7 @@ fn subnet_call_contexts_deserialization() {
     assert_eq!(
         deserialized_raw_rand_requests,
         vec![PostponedRequest {
-            request: raw_rand_request,
+            request: raw_rand_request.into(),
             execution_round_id: ExecutionRound::new(5),
             time: UNIX_EPOCH,
         }]

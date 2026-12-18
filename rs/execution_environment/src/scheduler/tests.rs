@@ -731,7 +731,7 @@ fn subnet_split_cleans_in_progress_raw_rand_requests() {
         .metadata
         .subnet_call_context_manager
         .push_postponed_request(
-            RequestBuilder::new().sender(canister_id).build(),
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );
@@ -814,7 +814,7 @@ fn online_split_cleans_in_progress_raw_rand_requests() {
         .metadata
         .subnet_call_context_manager
         .push_postponed_request(
-            RequestBuilder::new().sender(canister_id).build(),
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );

@@ -821,7 +821,7 @@ impl TryFrom<(Time, pb_metadata::StopCanisterCall)> for StopCanisterCall {
 impl From<&PostponedRequest> for pb_metadata::RawRandContext {
     fn from(context: &PostponedRequest) -> Self {
         Self {
-            request: Some((&context.request).into()),
+            request: Some(context.request.as_ref().into()),
             execution_round_id: context.execution_round_id.get(),
             time: Some(pb_metadata::Time {
                 time_nanos: context.time.as_nanos_since_unix_epoch(),
@@ -836,7 +836,7 @@ impl TryFrom<(Time, pb_metadata::RawRandContext)> for PostponedRequest {
         let request: Request = try_from_option_field(context.request, "RawRandContext::request")?;
 
         Ok(PostponedRequest {
-            request,
+            request: Arc::new(request),
             execution_round_id: ExecutionRound::new(context.execution_round_id),
             time: context
                 .time

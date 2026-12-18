@@ -207,7 +207,7 @@ fn scheduler_executes_postponed_raw_rand_requests() {
         .metadata
         .subnet_call_context_manager
         .push_postponed_request(
-            RequestBuilder::new().sender(canister_id).build(),
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );
@@ -362,7 +362,15 @@ fn request_to_postpone_picks_requests_that_draw_randomness() {
     assert_eq!(postponed.method_payload, EmptyBlob.encode());
     assert!(request_to_postpone(&request(Method::RawRand, vec![7; 100])).is_none());
 
-    assert!(request_to_postpone(&outcall(Some(false))).is_some());
+    // Outcalls are postponed without copying them.
+    let non_replicated = outcall(Some(false));
+    let SubnetMessage::Request(non_replicated_request) = &non_replicated else {
+        unreachable!()
+    };
+    assert!(Arc::ptr_eq(
+        &request_to_postpone(&non_replicated).unwrap(),
+        non_replicated_request
+    ));
     assert!(request_to_postpone(&outcall(None)).is_none());
     assert!(request_to_postpone(&outcall(Some(true))).is_none());
     assert!(request_to_postpone(&request(Method::HttpRequest, vec![7; 100])).is_none());
