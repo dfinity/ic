@@ -3,7 +3,7 @@
 //! the share signer (membership views, share validation) is in the crate
 //! root.
 
-use crate::{fold_upgrade_state, permit_limits, subnet_membership, validate_share};
+use crate::{SubnetMembership, fold_upgrade_state, validate_share};
 use ic_consensus_utils::crypto::ConsensusCrypto;
 use ic_consensus_utils::membership::Membership;
 use ic_interfaces::batch_payload::{BatchPayloadBuilder, PastPayload, ProposalContext};
@@ -11,7 +11,7 @@ use ic_interfaces::consensus::{InvalidPayloadReason, PayloadValidationError};
 use ic_interfaces::upgrade::InvalidUpgradePayloadReason;
 use ic_interfaces::upgrade_permit_auth::UpgradePermitAuthPool;
 use ic_interfaces::validation::ValidationError;
-use ic_interfaces_state_manager::StateReader;
+use ic_interfaces_state_manager::{Labeled, StateReader};
 use ic_logger::ReplicaLogger;
 use ic_replicated_state::ReplicatedState;
 use ic_replicated_state::metadata_state::UpgradeState;
@@ -26,17 +26,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 /// Builds the upgrade section of a data block's `BatchPayload`.
-pub struct UpgradePayloadBuilder {
+pub struct UpgradePayloadBuilderImpl {
     node_id: NodeId,
     membership: Arc<Membership>,
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
     pool: Arc<RwLock<dyn UpgradePermitAuthPool>>,
     crypto: Arc<dyn ConsensusCrypto>,
-    needs_reboot: bool,
+    needs_upgrade: bool,
     logger: ReplicaLogger,
 }
 
-impl UpgradePayloadBuilder {
+impl UpgradePayloadBuilderImpl {
     /// Create a new builder.
     pub fn new(
         node_id: NodeId,
@@ -44,7 +44,7 @@ impl UpgradePayloadBuilder {
         state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
         pool: Arc<RwLock<dyn UpgradePermitAuthPool>>,
         crypto: Arc<dyn ConsensusCrypto>,
-        needs_reboot: bool,
+        needs_upgrade: bool,
         logger: ReplicaLogger,
     ) -> Self {
         Self {
@@ -53,17 +53,20 @@ impl UpgradePayloadBuilder {
             state_reader,
             pool,
             crypto,
-            needs_reboot,
+            needs_upgrade,
             logger,
         }
     }
 
-    /// The upgrade state at `height`: the certified anchor folded with the
-    /// certification-gap payloads.
-    fn upgrade_state_at(&self, past_payloads: &[PastPayload], height: Height) -> UpgradeState {
+    /// The certified anchor folded with the certification-gap payloads.
+    fn upgrade_state(
+        &self,
+        state: &Labeled<Arc<ReplicatedState>>,
+        past_payloads: &[PastPayload],
+    ) -> UpgradeState {
         fold_upgrade_state(
-            self.state_reader.as_ref(),
-            past_payloads.iter().map(|pp| {
+            Some(state),
+            past_payloads.iter().rev().map(|pp| {
                 let bytes = pp.payload;
                 (
                     pp.height,
@@ -72,12 +75,11 @@ impl UpgradePayloadBuilder {
                         .actions,
                 )
             }),
-            height,
         )
     }
 }
 
-impl BatchPayloadBuilder for UpgradePayloadBuilder {
+impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
     fn build_payload(
         &self,
         height: Height,
@@ -85,19 +87,22 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
         past_payloads: &[PastPayload],
         context: &ic_types::batch::ValidationContext,
     ) -> Vec<u8> {
-        let membership = subnet_membership(
+        let membership = SubnetMembership::new(
             &self.membership,
             height,
             context.registry_version,
             &self.logger,
         );
-        let limits = permit_limits(&membership);
-        let needs_reboot = self.needs_reboot;
-        let upgrade_state = self.upgrade_state_at(past_payloads, height);
+        let limits = membership.permit_limits();
+        let needs_upgrade = self.needs_upgrade;
+        let Ok(state) = self.state_reader.get_state_at(context.certified_height) else {
+            return vec![];
+        };
+        let upgrade_state = self.upgrade_state(&state, past_payloads);
 
         let mut actions = vec![];
 
-        if upgrade_state.rebooting_nodes.contains(&self.node_id) && !needs_reboot {
+        if upgrade_state.rebooting_nodes.contains(&self.node_id) && !needs_upgrade {
             actions.push(UpgradePermitAction::ReturnPermit { node: self.node_id });
         }
 
@@ -107,7 +112,11 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
             })],
             height,
         ) <= limits.permits;
-        if needs_reboot && !upgrade_state.rebooting_nodes.contains(&self.node_id) && request_fits {
+        if needs_upgrade
+            && membership.is_staying(&self.node_id)
+            && !upgrade_state.rebooting_nodes.contains(&self.node_id)
+            && request_fits
+        {
             actions.push(UpgradePermitAction::RequestPermit(UpgradePermitRequest {
                 requestor: self.node_id,
             }));
@@ -120,6 +129,14 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
         {
             let pool = self.pool.read().unwrap();
             for share in pool.get_validated_shares() {
+                // Skip any shares from nodes that are leaving, or are authorized to reboot, themselves.
+                let signer = share.signature.signer;
+                if !membership.is_staying(&signer)
+                    || upgrade_state.rebooting_nodes.contains(&signer)
+                {
+                    continue;
+                }
+
                 collected
                     .entry((share.content.requestor, share.content.request_height))
                     .or_default()
@@ -199,9 +216,21 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
             .actions;
         let registry_version = proposal_context.validation_context.registry_version;
         let membership =
-            subnet_membership(&self.membership, height, registry_version, &self.logger);
-        let limits = permit_limits(&membership);
-        let upgrade_state = self.upgrade_state_at(past_payloads, height);
+            SubnetMembership::new(&self.membership, height, registry_version, &self.logger);
+        let limits = membership.permit_limits();
+        let state = match self
+            .state_reader
+            .get_state_at(proposal_context.validation_context.certified_height)
+        {
+            Ok(state) => state,
+            Err(err) => {
+                return Err(invalid_upgrade(
+                    InvalidUpgradePayloadReason::StateUnavailable(err),
+                ));
+            }
+        };
+        let upgrade_state = self.upgrade_state(&state, past_payloads);
+        let slots_in_use = upgrade_state.slots_in_use_after(&actions, height);
 
         for action in &actions {
             match action {
@@ -217,9 +246,14 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
                             },
                         ));
                     }
+                    if !membership.is_staying(node) {
+                        return Err(invalid_upgrade(
+                            InvalidUpgradePayloadReason::AuthorizeLeavingNode { node: *node },
+                        ));
+                    }
+
                     // The permit limit binds at request time;
                     // authorizations are slot-neutral.
-                    let slots_in_use = upgrade_state.slots_in_use_after(&actions, height);
                     if slots_in_use > limits.permits {
                         return Err(invalid_upgrade(
                             InvalidUpgradePayloadReason::SlotsExhausted {
@@ -289,12 +323,12 @@ impl BatchPayloadBuilder for UpgradePayloadBuilder {
                     }
                 }
                 UpgradePermitAction::ExpirePermit { node } => {
-                    if !(upgrade_state
+                    let has_request = upgrade_state
                         .unauthorized_upgrade_requests
                         .contains_key(node)
-                        || upgrade_state.rebooting_nodes.contains(node))
-                        || membership.current_members.contains(node)
-                    {
+                        || upgrade_state.rebooting_nodes.contains(node);
+
+                    if membership.current_members.contains(node) || !has_request {
                         return Err(invalid_upgrade(
                             InvalidUpgradePayloadReason::InvalidExpire { node: *node },
                         ));
@@ -312,22 +346,22 @@ fn invalid_upgrade(reason: InvalidUpgradePayloadReason) -> PayloadValidationErro
 }
 
 /// A stub builder for tests/state-machine-tests that produces empty upgrade sections.
-pub struct UpgradePayloadBuilderStub;
+pub struct FakeUpgradePayloadBuilder;
 
-impl UpgradePayloadBuilderStub {
+impl FakeUpgradePayloadBuilder {
     /// Create a new stub builder.
     pub fn new() -> Self {
         Self
     }
 }
 
-impl Default for UpgradePayloadBuilderStub {
+impl Default for FakeUpgradePayloadBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BatchPayloadBuilder for UpgradePayloadBuilderStub {
+impl BatchPayloadBuilder for FakeUpgradePayloadBuilder {
     fn build_payload(
         &self,
         _height: Height,
@@ -342,18 +376,10 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderStub {
         &self,
         _height: Height,
         _proposal_context: &ProposalContext,
-        payload: &[u8],
+        _payload: &[u8],
         _past_payloads: &[PastPayload],
     ) -> Result<NumBytes, PayloadValidationError> {
-        if payload.is_empty() {
-            Ok(NumBytes::new(0))
-        } else {
-            UpgradePayload::deserialize(payload)
-                .map(|_| NumBytes::new(payload.len() as u64))
-                .map_err(|e| {
-                    invalid_upgrade(InvalidUpgradePayloadReason::DecodeFailed(e.to_string()))
-                })
-        }
+        Err(invalid_upgrade(InvalidUpgradePayloadReason::Unimplemented))
     }
 }
 
@@ -377,21 +403,21 @@ mod tests {
     fn test_build_payload_is_empty() {
         let context = validation_context();
         assert!(
-            UpgradePayloadBuilderStub
+            FakeUpgradePayloadBuilder
                 .build_payload(Height::from(1), NumBytes::new(u64::MAX), &[], &context)
                 .is_empty()
         );
     }
 
     #[test]
-    fn test_validate_payload_rejects_invalid_payload() {
+    fn test_validate_payload_rejects_any_payload() {
         let context = validation_context();
         let proposal_context = ProposalContext {
             proposer: node_test_id(1),
             validation_context: &context,
         };
         assert!(matches!(
-            UpgradePayloadBuilderStub.validate_payload(
+            FakeUpgradePayloadBuilder.validate_payload(
                 Height::from(1),
                 &proposal_context,
                 &[0xFF, 0xFF],
@@ -399,23 +425,31 @@ mod tests {
             ),
             Err(ValidationError::InvalidArtifact(
                 InvalidPayloadReason::InvalidUpgradePayload(
-                    InvalidUpgradePayloadReason::DecodeFailed(_)
+                    InvalidUpgradePayloadReason::Unimplemented
                 )
             ))
         ));
     }
 
     #[test]
-    fn test_validate_payload_accepts_empty_payload() {
+    fn test_validate_payload_rejects_empty_payload() {
         let context = validation_context();
         let proposal_context = ProposalContext {
             proposer: node_test_id(1),
             validation_context: &context,
         };
-        assert!(
-            UpgradePayloadBuilderStub
-                .validate_payload(Height::from(1), &proposal_context, &[], &[])
-                .is_ok()
-        );
+        assert!(matches!(
+            FakeUpgradePayloadBuilder.validate_payload(
+                Height::from(1),
+                &proposal_context,
+                &[],
+                &[]
+            ),
+            Err(ValidationError::InvalidArtifact(
+                InvalidPayloadReason::InvalidUpgradePayload(
+                    InvalidUpgradePayloadReason::Unimplemented
+                )
+            ))
+        ));
     }
 }
