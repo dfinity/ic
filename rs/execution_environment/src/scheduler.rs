@@ -27,7 +27,7 @@ use ic_interfaces::execution_environment::{
 };
 use ic_logger::{ReplicaLogger, debug, error, fatal, info, new_logger, warn};
 use ic_management_canister_types_private::{
-    CanisterHttpRequestArgs, CanisterStatusType, EmptyBlob, Method as Ic00Method,
+    CanisterHttpRequestArgs, CanisterStatusType, Method as Ic00Method,
 };
 use ic_metrics::MetricsRegistry;
 use ic_registry_resource_limits::ResourceLimits;
@@ -1870,17 +1870,16 @@ fn execute_canisters_on_thread(
     }
 }
 
-/// Returns whether `request` draws randomness for its caller, so that it has to be
-/// executed with the next round's random generator: `raw_rand` with a valid
-/// argument, a non-replicated or a flexible HTTP outcall.
+/// Returns whether `request` is a `raw_rand` call or a non-replicated or flexible HTTP
+/// outcall: these draw randomness for their caller, so they are executed with the
+/// next round's random generator.
 fn draws_randomness_for_caller(request: &Request) -> bool {
     use ic_management_canister_types_private::Payload;
 
     match Ic00Method::from_str(&request.method_name) {
-        Ok(Ic00Method::RawRand) => EmptyBlob::decode(request.method_payload()).is_ok(),
+        Ok(Ic00Method::RawRand | Ic00Method::FlexibleHttpRequest) => true,
         Ok(Ic00Method::HttpRequest) => CanisterHttpRequestArgs::decode(request.method_payload())
             .is_ok_and(|args| args.is_replicated == Some(false)),
-        Ok(Ic00Method::FlexibleHttpRequest) => true,
         _ => false,
     }
 }
