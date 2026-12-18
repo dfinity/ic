@@ -284,19 +284,18 @@ fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
     assert!(test.state().subnet_queues().has_output());
 }
 
-/// A `raw_rand` request with a valid payload is postponed as it is; one with an
-/// invalid payload is rejected right away.
+/// `raw_rand` requests are postponed whatever their argument; one with an invalid
+/// argument is rejected when it is executed, at the start of the next round.
 #[test]
-fn scheduler_postpones_only_valid_raw_rand_requests() {
+fn scheduler_postpones_raw_rand_requests_with_any_argument() {
     let valid_sender = canister_test_id(2);
     let invalid_sender = canister_test_id(3);
     let mut test = SchedulerTestBuilder::new()
         .with_subnet_type(SubnetType::Application)
         .build();
-    // Decoding an empty blob skips extra arguments, so this payload is valid.
     test.inject_call_to_ic00(
         Method::RawRand,
-        Encode!(&vec![7_u8; 1_000]).unwrap(),
+        EmptyBlob.encode(),
         Cycles::new(0),
         valid_sender,
         InputQueueType::LocalSubnet,
@@ -310,27 +309,37 @@ fn scheduler_postpones_only_valid_raw_rand_requests() {
     );
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .len(),
+        2
+    );
+    assert!(!test.state().subnet_queues().has_output());
 
-    let postponed_requests = &test
-        .state()
-        .metadata
-        .subnet_call_context_manager
-        .postponed_requests;
-    assert_eq!(postponed_requests.len(), 1);
-    assert_eq!(postponed_requests[0].request.sender, valid_sender);
-    assert_eq!(
-        postponed_requests[0].request.method_payload,
-        Encode!(&vec![7_u8; 1_000]).unwrap()
-    );
-    // The reject for the invalid request.
-    assert_eq!(
-        test.state().subnet_queues().output_queues_message_count(),
-        1
-    );
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    let mut response_payload = |sender| match test
+        .state_mut()
+        .subnet_queues_mut()
+        .pop_canister_output(&sender)
+    {
+        Some(RequestOrResponse::Response(response)) => response.response_payload.clone(),
+        other => panic!("Expected a response, got {other:?}"),
+    };
+    assert!(matches!(
+        response_payload(valid_sender),
+        ic_types::messages::Payload::Data(_)
+    ));
+    assert!(matches!(
+        response_payload(invalid_sender),
+        ic_types::messages::Payload::Reject(_)
+    ));
 }
 
-/// `draws_randomness_for_caller()` holds for `raw_rand` with a valid argument and for
-/// non-replicated and flexible HTTP outcalls, and for nothing else.
+/// `draws_randomness_for_caller()` holds for `raw_rand` and for non-replicated and
+/// flexible HTTP outcalls, and for nothing else.
 #[test]
 fn draws_randomness_for_caller_holds_for_raw_rand_and_randomized_outcalls() {
     let request = |method: Method, payload: Vec<u8>| {
@@ -353,12 +362,9 @@ fn draws_randomness_for_caller_holds_for_raw_rand_and_randomized_outcalls() {
         request(Method::HttpRequest, args.encode())
     };
 
-    // Decoding an empty blob skips extra arguments, so this payload is valid.
-    let raw_rand = request(Method::RawRand, Encode!(&vec![7_u8; 100]).unwrap());
-    assert!(draws_randomness_for_caller(&raw_rand));
-    assert!(!draws_randomness_for_caller(&request(
+    assert!(draws_randomness_for_caller(&request(
         Method::RawRand,
-        vec![7; 100]
+        vec![]
     )));
 
     assert!(draws_randomness_for_caller(&outcall(Some(false))));
