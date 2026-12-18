@@ -317,11 +317,7 @@ where
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
-pub(crate) struct HeightKey([u8; HeightKey::LEN]);
-
-impl HeightKey {
-    const LEN: usize = size_of::<Height>();
-}
+pub(crate) struct HeightKey([u8; size_of:::<Height>()]);
 
 impl AsRef<[u8]> for HeightKey {
     fn as_ref(&self) -> &[u8] {
@@ -331,7 +327,7 @@ impl AsRef<[u8]> for HeightKey {
 
 impl From<&[u8]> for HeightKey {
     fn from(bytes: &[u8]) -> HeightKey {
-        let mut bs = [0; HeightKey::LEN];
+        let mut bs = [0; size_of::<Height>()];
         bs.copy_from_slice(bytes);
         HeightKey(bs)
     }
