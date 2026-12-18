@@ -418,10 +418,14 @@ async fn test_create_neuron_controller_must_be_caller() {
     set_governance_for_test(mock_ledger_for_no_transfer());
     let neuron_count_before = neuron_count();
 
+    let not_caller = PrincipalId::new_user_test_id(42);
+    assert_ne!(not_caller, CALLER);
     let request = CreateNeuronRequest {
-        source_subaccount: None,
+        controller: Some(not_caller), // This is not allowed!
         amount_e8s: Some(10 * E8),
-        controller: Some(PrincipalId::new_user_test_id(42)),
+
+        // No customization.
+        source_subaccount: None,
         followees: None,
         dissolve_delay_seconds: None,
         dissolving: None,
