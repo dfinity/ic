@@ -1312,7 +1312,7 @@ impl SystemMetadata {
         {
             let migrated_canister_id = postponed.request.sender();
             Self::reject_management_call_after_split(
-                CanisterCall::Request(Arc::new(postponed.request)),
+                CanisterCall::Request(postponed.request),
                 migrated_canister_id,
                 time,
                 subnet_queues,

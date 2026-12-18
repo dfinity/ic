@@ -1339,7 +1339,7 @@ impl Scheduler for SchedulerImpl {
             {
                 debug_assert_lt!(postponed.execution_round_id, current_round);
                 let (new_state, _) = self.execute_subnet_message(
-                    SubnetMessage::Request(postponed.request.into()),
+                    SubnetMessage::Request(postponed.request),
                     state,
                     &mut csprng,
                     current_round,
@@ -1871,25 +1871,23 @@ fn execute_canisters_on_thread(
 /// Returns the request to postpone to the start of the next round if `msg` draws
 /// randomness for its caller: a `raw_rand` request with a valid argument (with that
 /// argument's canonical encoding), a non-replicated or a flexible HTTP outcall.
-fn request_to_postpone(msg: &SubnetMessage) -> Option<Request> {
+fn request_to_postpone(msg: &SubnetMessage) -> Option<Arc<Request>> {
     use ic_management_canister_types_private::Payload;
 
     let SubnetMessage::Request(request) = msg else {
         return None;
     };
     match Ic00Method::from_str(&request.method_name) {
-        Ok(Ic00Method::RawRand) => {
-            EmptyBlob::decode(request.method_payload())
-                .ok()
-                .map(|_| Request {
-                    method_payload: EmptyBlob.encode(),
-                    ..request.as_ref().clone()
-                })
-        }
+        Ok(Ic00Method::RawRand) => EmptyBlob::decode(request.method_payload()).ok().map(|_| {
+            Arc::new(Request {
+                method_payload: EmptyBlob.encode(),
+                ..request.as_ref().clone()
+            })
+        }),
         Ok(Ic00Method::HttpRequest) => CanisterHttpRequestArgs::decode(request.method_payload())
             .is_ok_and(|args| args.is_replicated == Some(false))
-            .then(|| request.as_ref().clone()),
-        Ok(Ic00Method::FlexibleHttpRequest) => Some(request.as_ref().clone()),
+            .then(|| Arc::clone(request)),
+        Ok(Ic00Method::FlexibleHttpRequest) => Some(Arc::clone(request)),
         _ => None,
     }
 }

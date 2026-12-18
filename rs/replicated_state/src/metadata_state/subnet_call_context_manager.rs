@@ -451,7 +451,7 @@ impl SubnetCallContextManager {
 
     pub fn push_postponed_request(
         &mut self,
-        request: Request,
+        request: Arc<Request>,
         execution_round_id: ExecutionRound,
         time: Time,
     ) {
@@ -809,7 +809,7 @@ pub struct StopCanisterCall {
 /// A request that needs randomness, postponed to the start of the next round.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct PostponedRequest {
-    pub request: Request,
+    pub request: Arc<Request>,
     pub time: Time,
     pub execution_round_id: ExecutionRound,
 }
