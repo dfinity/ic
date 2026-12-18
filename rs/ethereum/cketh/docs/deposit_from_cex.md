@@ -359,7 +359,8 @@ with an `icrc1_balance_of` of `1_762_128_000_000_000_000` wei ≈ 1.76 ckETH as 
    only over-provision gas, never spend against gas that is not there. If the
    bound is below the **low-water mark**
    (half the target; the target is 10 × the ckETH minimum withdrawal amount,
-   ≈ 0.3 ETH against mainnet's 0.03, provisional until calibrated on Sepolia),
+   0.05 ETH against mainnet's 0.005 as of 2026-12, provisional until calibrated
+   on Sepolia),
    **withdraw ckETH from the fee account to the sweeper address**, topping the
    bound up to the target — an ordinary ckETH withdrawal through the existing
    pipeline (burn from the fee account first, then send the ETH on the main
