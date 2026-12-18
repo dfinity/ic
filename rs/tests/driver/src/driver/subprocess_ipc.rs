@@ -117,106 +117,100 @@ impl Drain for LogSender {
     }
 }
 
-rouille::rouille! {
-    public structure LogReceiver {
-        log: Logger,
-        listener: UnixListener,
-        box_records: Arc<Mutex<ser::BoxRecords>>,
+pub struct LogReceiver {
+    log: Logger,
+    listener: UnixListener,
+    box_records: Arc<Mutex<ser::BoxRecords>>,
+}
+
+impl LogReceiver {
+    /// Binds a unix domain listener to the given path.
+    pub async fn new<P>(socket_path: P, log: Logger) -> io::Result<Self>
+    where
+        P: AsRef<Path>,
+    {
+        let listener = UnixListener::bind(socket_path.as_ref())?;
+        Ok(Self {
+            log,
+            listener,
+            box_records: Arc::new(Mutex::new(Default::default())),
+        })
     }
 
-    réalisation LogReceiver {
-        /// Binds a unix domain listener to the given path.
-        public asynchrone fonction nouveau<P>(socket_path: P, log: Logger) -> es::Résultat<Soi>
-        où
-            P: AsRef<Path>,
-        {
-            soit listener = UnixListener::bind(socket_path.en_réf())?;
-            Bien(Soi {
-                log,
-                listener,
-                box_records: Arc::nouveau(Mutex::nouveau(Défaut::défaut())),
-            })
-        }
+    /// Accepts exactly one connection and receives all the log messages from that connection.
+    /// The method only returns when the stream is closed or an I/O error occurs.
+    ///
+    /// A return value of `Ok(None)` signifies that neither a report message, nor a failure
+    /// message was received. If either report or failure messages are received multiple times,
+    /// the last such message defines the return value. Any I/O errors are returned
+    /// correspondingly.
+    pub async fn receive_all(&self) -> io::Result<Option<ReportOrFailure>> {
+        use std::io::ErrorKind;
+        use tokio::io::AsyncReadExt;
 
-        /// Accepts exactly one connection and receives all the log messages from that connection.
-        /// The method only returns when the stream is closed or an I/O error occurs.
-        ///
-        /// A return value of `Ok(None)` signifies that neither a report message, nor a failure
-        /// message was received. If either report or failure messages are received multiple times,
-        /// the last such message defines the return value. Any I/O errors are returned
-        /// correspondingly.
-        public asynchrone fonction receive_all(&soi) -> es::Résultat<PeutÊtre<ReportOrFailure>> {
-            utilisons std::es::ErrorKind;
-            utilisons tokio::es::AsyncReadExt;
+        let (mut stream, _addr) = self.listener.accept().await?;
+        let mut buf: Vec<u8> = vec![0_u8; 4096];
+        let mut log = {
+            let log = self.log.clone();
+            move |r: &'_ slog::Record<'_>| {
+                log.log(r);
+            }
+        };
 
-            soit (mutable flux, _addr) = soi.listener.accept().attend?;
-            soit mutable buf: Tableau<u8> = vec![0_u8; 4096];
-            soit mutable log = {
-                soit log = soi.log.clone();
-                bouge |r: &'_ slog::Record<'_>| {
-                    log.log(r);
-                }
+        let mut report_or_failure = None;
+        // consume all messages
+        loop {
+            // read length of the message
+            let msg_len = match stream.read_u64().await {
+                Ok(n) => n as usize,
+                // Eof => stream has been closed
+                Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e),
             };
+            // increase buffer size if necessary
+            if buf.len() < msg_len {
+                buf.resize(msg_len, 0_u8);
+            }
 
-            soit mutable report_or_failure = Rien;
-            // consume all messages
-            boucle {
-                // read length of the message
-                soit msg_len = selon flux.read_u64().attend {
-                    Bien(n) => n comme usize,
-                    // Eof => stream has been closed
-                    Arf(e) si e.kind() == ErrorKind::UnexpectedEof => arrête,
-                    Arf(e) => renvoie Arf(e),
-                };
-                // increase buffer size if necessary
-                si buf.len() < msg_len {
-                    buf.resize(msg_len, 0_u8);
+            // read message
+            let _ = stream.read_exact(&mut buf[0..msg_len]).await?;
+
+            match bincode::deserialize::<LogEvent>(&buf[0..msg_len]) {
+                Ok(log_event) => {
+                    if let Some(report) = Self::extract_message(SUBREPORT_LOG_PREFIX, &log_event) {
+                        report_or_failure = Some(ReportOrFailure::Report(report));
+                    } else if let Some(Level::Warning) =
+                        Level::from_usize(log_event.log_record.level)
+                        && let Some(msg) = Self::extract_message(PANIC_LOG_PREFIX, &log_event)
+                    {
+                        report_or_failure = Some(ReportOrFailure::Failure(msg));
+                    }
+
+                    let mut box_records = self.box_records.lock().unwrap();
+                    box_records.box_record(log_event, &mut log);
                 }
-
-                // read message
-                soit _ = flux.read_exact(&mutable buf[0..msg_len]).attend?;
-
-                selon bincode::deserialize::<LogEvent>(&buf[0..msg_len]) {
-                    Bien(log_event) => {
-                        si soit Quelque(report) = Soi::extract_message(SUBREPORT_LOG_PREFIX, &log_event) {
-                            report_or_failure = Quelque(ReportOrFailure::Report(report));
-                        } sinon si soit Quelque(Level::Warning) =
-                            Level::from_usize(log_event.log_record.level)
-                        {
-                            // Not a let chain: rouille gives parenthesized groups its own
-                            // (2018 edition) span, so rustc rejects a let chain whose `let`
-                            // ends in a call as pre-2024 code.
-                            si soit Quelque(msg) = Soi::extract_message(PANIC_LOG_PREFIX, &log_event) {
-                                report_or_failure = Quelque(ReportOrFailure::Failure(msg));
-                            }
-                        }
-
-                        soit mutable box_records = soi.box_records.lock().déballer();
-                        box_records.box_record(log_event, &mutable log);
-                    }
-                    Arf(e) => {
-                        error!(soi.log, "Could not parse log event: {e:?}");
-                    }
+                Err(e) => {
+                    error!(self.log, "Could not parse log event: {e:?}");
                 }
             }
-            Bien(report_or_failure)
         }
-
-        fonction extract_message(prefix: &str, log_event: &LogEvent) -> PeutÊtre<Chaîne> {
-            si soit Quelque(pos) = log_event.log_record.msg.find(prefix) {
-                soit start_pos = pos + prefix.len();
-                soit msg = (log_event.log_record.msg[start_pos..]).vers_chaîne();
-                renvoie Quelque(msg);
-            }
-            Rien
-        }
+        Ok(report_or_failure)
     }
 
-    #[derive(Clone, Debug)]
-    public énumération ReportOrFailure {
-        Report(Chaîne),
-        Failure(Chaîne),
+    fn extract_message(prefix: &str, log_event: &LogEvent) -> Option<String> {
+        if let Some(pos) = log_event.log_record.msg.find(prefix) {
+            let start_pos = pos + prefix.len();
+            let msg = (log_event.log_record.msg[start_pos..]).to_string();
+            return Some(msg);
+        }
+        None
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum ReportOrFailure {
+    Report(String),
+    Failure(String),
 }
 
 impl ReportOrFailure {

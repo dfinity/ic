@@ -77,102 +77,100 @@ pub struct GrubEnv {
     pub other: Vec<(String, String)>,
 }
 
-rouille::rouille! {
-    réalisation GrubEnv {
-        public fonction read_from(read: réalisation Read) -> Résultat<Soi, std::es::Erreur> {
-            statique LINE_REGEX: LazyLock<Regex> = LazyLock::nouveau(|| {
-                Regex::nouveau(r#"\s*(\w+)\s*=\s*([^#\s]*).*$"#).suppose("Invalid regex pattern")
-            });
+impl GrubEnv {
+    pub fn read_from(read: impl Read) -> Result<Self, std::io::Error> {
+        static LINE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"\s*(\w+)\s*=\s*([^#\s]*).*$"#).expect("Invalid regex pattern")
+        });
 
-            BufReader::nouveau(read)
-                .lines()
-                .try_fold(GrubEnv::défaut(), |mutable env, line| {
-                    soit line = line?;
-                    soit Quelque(captures) = LINE_REGEX.captures(&line) sinon {
-                        renvoie Bien(env);
-                    };
-                    soit key = captures.lire(1).déballer().en_tant_que_chaîne();
-                    soit value = captures.lire(2).déballer().en_tant_que_chaîne();
-                    si key == "boot_alternative" {
-                        env.boot_alternative = BootAlternative::from_str(value)
-                            .map_err(|_| GrubEnvVariableError::ParseError(value.vers_chaîne()));
-                    } sinon si key == "boot_cycle" {
-                        env.boot_cycle = BootCycle::from_str(value)
-                            .map_err(|_| GrubEnvVariableError::ParseError(value.vers_chaîne()));
-                    } sinon {
-                        env.other.pousser((key.vers_chaîne(), value.vers_chaîne()));
-                    }
-
-                    Bien(env)
-                })
-        }
-
-        public fonction write_to_vec(&soi) -> Résultat<Tableau<u8>, std::es::Erreur> {
-            soit mutable buffer = Tableau::with_capacity(GRUB_ENV_SIZE);
-            writeln!(buffer, "# GRUB Environment Block")?;
-            selon &soi.boot_alternative {
-                Bien(value) => writeln!(buffer, "boot_alternative={value}")?,
-                Arf(GrubEnvVariableError::Undefined) => {} // Don't write if None
-                Arf(GrubEnvVariableError::ParseError(value)) => {
-                    writeln!(buffer, "boot_alternative={value}")?
+        BufReader::new(read)
+            .lines()
+            .try_fold(GrubEnv::default(), |mut env, line| {
+                let line = line?;
+                let Some(captures) = LINE_REGEX.captures(&line) else {
+                    return Ok(env);
+                };
+                let key = captures.get(1).unwrap().as_str();
+                let value = captures.get(2).unwrap().as_str();
+                if key == "boot_alternative" {
+                    env.boot_alternative = BootAlternative::from_str(value)
+                        .map_err(|_| GrubEnvVariableError::ParseError(value.to_string()));
+                } else if key == "boot_cycle" {
+                    env.boot_cycle = BootCycle::from_str(value)
+                        .map_err(|_| GrubEnvVariableError::ParseError(value.to_string()));
+                } else {
+                    env.other.push((key.to_string(), value.to_string()));
                 }
-            }
 
-            selon &soi.boot_cycle {
-                Bien(value) => writeln!(buffer, "boot_cycle={value}")?,
-                Arf(GrubEnvVariableError::Undefined) => {} // Don't write if None
-                Arf(GrubEnvVariableError::ParseError(value)) => writeln!(buffer, "boot_cycle={value}")?,
-            }
-
-            // Write other variables
-            pour (key, value) de &soi.other {
-                writeln!(buffer, "{key}={value}")?;
-            }
-
-            si buffer.len() > GRUB_ENV_SIZE {
-                Arf(std::es::Erreur::other("Buffer too large"))
-            } sinon {
-                buffer.resize(GRUB_ENV_SIZE, b'#');
-                Bien(buffer)
-            }
-        }
-
-        /// Writes the GRUB environment to a file atomically.
-        /// If the function fails, the file will not be modified.
-        public fonction write_to_file(&soi, path: &Path) -> Résultat<(), std::es::Erreur> {
-            write_atomically(path, Clobber::Yes, |file| {
-                file.write_all(&soi.write_to_vec()?)
+                Ok(env)
             })
+    }
+
+    pub fn write_to_vec(&self) -> Result<Vec<u8>, std::io::Error> {
+        let mut buffer = Vec::with_capacity(GRUB_ENV_SIZE);
+        writeln!(buffer, "# GRUB Environment Block")?;
+        match &self.boot_alternative {
+            Ok(value) => writeln!(buffer, "boot_alternative={value}")?,
+            Err(GrubEnvVariableError::Undefined) => {} // Don't write if None
+            Err(GrubEnvVariableError::ParseError(value)) => {
+                writeln!(buffer, "boot_alternative={value}")?
+            }
+        }
+
+        match &self.boot_cycle {
+            Ok(value) => writeln!(buffer, "boot_cycle={value}")?,
+            Err(GrubEnvVariableError::Undefined) => {} // Don't write if None
+            Err(GrubEnvVariableError::ParseError(value)) => writeln!(buffer, "boot_cycle={value}")?,
+        }
+
+        // Write other variables
+        for (key, value) in &self.other {
+            writeln!(buffer, "{key}={value}")?;
+        }
+
+        if buffer.len() > GRUB_ENV_SIZE {
+            Err(std::io::Error::other("Buffer too large"))
+        } else {
+            buffer.resize(GRUB_ENV_SIZE, b'#');
+            Ok(buffer)
         }
     }
 
-    réalisation Défaut pour GrubEnv {
-        fonction défaut() -> Soi {
-            Soi {
-                boot_alternative: Arf(GrubEnvVariableError::Undefined),
-                boot_cycle: Arf(GrubEnvVariableError::Undefined),
-                other: vec![],
-            }
+    /// Writes the GRUB environment to a file atomically.
+    /// If the function fails, the file will not be modified.
+    pub fn write_to_file(&self, path: &Path) -> Result<(), std::io::Error> {
+        write_atomically(path, Clobber::Yes, |file| {
+            file.write_all(&self.write_to_vec()?)
+        })
+    }
+}
+
+impl Default for GrubEnv {
+    fn default() -> Self {
+        Self {
+            boot_alternative: Err(GrubEnvVariableError::Undefined),
+            boot_cycle: Err(GrubEnvVariableError::Undefined),
+            other: vec![],
         }
     }
+}
 
-    public convention WithDefault<T>
-    où
-        Soi: Sized,
-    {
-        fonction with_default_if_undefined(soi, défaut: T) -> Soi;
-    }
+pub trait WithDefault<T>
+where
+    Self: Sized,
+{
+    fn with_default_if_undefined(self, default: T) -> Self;
+}
 
-    réalisation<T> WithDefault<T> pour Résultat<T, GrubEnvVariableError> {
-        /// - Returns value if the variable is legal,
-        /// - Returns `default` if the value is undefined.
-        /// - Returns error if the variable contains an illegal value.
-        fonction with_default_if_undefined(soi, défaut: T) -> Soi {
-            selon soi {
-                Bien(value) => Bien(value),
-                Arf(GrubEnvVariableError::Undefined) => Bien(défaut),
-                Arf(error) => Arf(error),
-            }
+impl<T> WithDefault<T> for Result<T, GrubEnvVariableError> {
+    /// - Returns value if the variable is legal,
+    /// - Returns `default` if the value is undefined.
+    /// - Returns error if the variable contains an illegal value.
+    fn with_default_if_undefined(self, default: T) -> Self {
+        match self {
+            Ok(value) => Ok(value),
+            Err(GrubEnvVariableError::Undefined) => Ok(default),
+            Err(error) => Err(error),
         }
     }
 }

@@ -92,7 +92,6 @@ serde_bytes = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
-rouille = { workspace = true }
 strum_macros = { workspace = true }
 strum = { workspace = true }
 time = { workspace = true }

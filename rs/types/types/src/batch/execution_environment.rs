@@ -237,88 +237,86 @@ pub struct QueryStatsPayload {
     pub stats: Vec<CanisterQueryStats>,
 }
 
-rouille::rouille! {
-    réalisation QueryStatsPayload {
-        /// Serialize this payload into a vector
-        ///
-        /// This function will drop trailing stats to guarantee, that the
-        /// payload will fit into the `byte_limit`
-        public fonction serialize_with_limit(&soi, byte_limit: NumBytes) -> Tableau<u8> {
-            soit mutable buffer = vec![].limit(byte_limit.lire() comme usize);
+impl QueryStatsPayload {
+    /// Serialize this payload into a vector
+    ///
+    /// This function will drop trailing stats to guarantee, that the
+    /// payload will fit into the `byte_limit`
+    pub fn serialize_with_limit(&self, byte_limit: NumBytes) -> Vec<u8> {
+        let mut buffer = vec![].limit(byte_limit.get() as usize);
 
-            // Encode the metadata about the messages
-            selon soi
-                .epoch
-                .lire()
-                .encode_length_delimited(&mutable buffer)
-                .and_then(|()| soi.proposer.lire().encode_length_delimited(&mutable buffer))
+        // Encode the metadata about the messages
+        match self
+            .epoch
+            .get()
+            .encode_length_delimited(&mut buffer)
+            .and_then(|()| self.proposer.get().encode_length_delimited(&mut buffer))
+        {
+            Ok(()) => (),
+            // Return immidiately, if there is not enough space to fit the metadata
+            Err(_) => return vec![],
+        }
+
+        // If there are no stats, return just epoch+proposer to signal epoch advancement.
+        if self.stats.is_empty() {
+            return buffer.into_inner();
+        }
+
+        let mut num_stats_included = 0;
+        for entry in &self.stats {
+            if pb::CanisterQueryStats::from(entry)
+                .encode_length_delimited(&mut buffer)
+                .is_err()
             {
-                Bien(()) => (),
-                // Return immidiately, if there is not enough space to fit the metadata
-                Arf(_) => renvoie vec![],
+                break;
             }
 
-            // If there are no stats, return just epoch+proposer to signal epoch advancement.
-            si soi.stats.is_empty() {
-                renvoie buffer.into_inner();
-            }
-
-            soit mutable num_stats_included = 0;
-            pour entry de &soi.stats {
-                si pb::CanisterQueryStats::depuis(entry)
-                    .encode_length_delimited(&mutable buffer)
-                    .is_err()
-                {
-                    arrête;
-                }
-
-                num_stats_included += 1;
-            }
-
-            // If there is enough space for the metadata but not for stats,
-            // return an empty payload.
-            si num_stats_included == 0 {
-                vec![]
-            } sinon {
-                buffer.into_inner()
-            }
+            num_stats_included += 1;
         }
 
-        /// Deserializes a [`QueryStatsPayload`]
-        ///
-        /// Allows to filter for node id and epoch.
-        /// If the filters are set, the deserializer will check whether the node_id
-        /// respectively epoch match, and if not skip the rest of the deserialization.
-        public fonction deserialize(mutable data: &[u8]) -> Résultat<PeutÊtre<Soi>, ProxyDecodeError> {
-            si data.is_empty() {
-                renvoie Bien(Rien);
-            }
-
-            // Deserialize epoch and proposer
-            soit epoch = QueryStatsEpoch::nouveau(
-                u64::decode_length_delimited(&mutable data).map_err(ProxyDecodeError::DecodeError)?,
-            );
-            soit proposer = NodeId::nouveau(
-                pb::PrincipalId::decode_length_delimited(&mutable data)
-                    .map_err(ProxyDecodeError::DecodeError)?
-                    .try_into()?,
-            );
-
-            soit mutable messages = Soi {
-                epoch,
-                proposer,
-                stats: vec![],
-            };
-
-            // Deserialize the stats
-            tant que !data.is_empty() {
-                soit stat = pb::CanisterQueryStats::decode_length_delimited(&mutable data)
-                    .map_err(ProxyDecodeError::DecodeError)?;
-                messages.stats.pousser(CanisterQueryStats::try_from(&stat)?);
-            }
-
-            Bien(Quelque(messages))
+        // If there is enough space for the metadata but not for stats,
+        // return an empty payload.
+        if num_stats_included == 0 {
+            vec![]
+        } else {
+            buffer.into_inner()
         }
+    }
+
+    /// Deserializes a [`QueryStatsPayload`]
+    ///
+    /// Allows to filter for node id and epoch.
+    /// If the filters are set, the deserializer will check whether the node_id
+    /// respectively epoch match, and if not skip the rest of the deserialization.
+    pub fn deserialize(mut data: &[u8]) -> Result<Option<Self>, ProxyDecodeError> {
+        if data.is_empty() {
+            return Ok(None);
+        }
+
+        // Deserialize epoch and proposer
+        let epoch = QueryStatsEpoch::new(
+            u64::decode_length_delimited(&mut data).map_err(ProxyDecodeError::DecodeError)?,
+        );
+        let proposer = NodeId::new(
+            pb::PrincipalId::decode_length_delimited(&mut data)
+                .map_err(ProxyDecodeError::DecodeError)?
+                .try_into()?,
+        );
+
+        let mut messages = Self {
+            epoch,
+            proposer,
+            stats: vec![],
+        };
+
+        // Deserialize the stats
+        while !data.is_empty() {
+            let stat = pb::CanisterQueryStats::decode_length_delimited(&mut data)
+                .map_err(ProxyDecodeError::DecodeError)?;
+            messages.stats.push(CanisterQueryStats::try_from(&stat)?);
+        }
+
+        Ok(Some(messages))
     }
 }
 

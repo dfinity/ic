@@ -89,7 +89,6 @@ rcgen = { workspace = true }
 regex = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
-rouille = { workspace = true }
 rsa = { workspace = true }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
