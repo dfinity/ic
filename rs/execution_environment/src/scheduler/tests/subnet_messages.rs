@@ -284,8 +284,8 @@ fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
     assert!(test.state().subnet_queues().has_output());
 }
 
-/// A `raw_rand` request with a valid payload is postponed without its payload; one
-/// with an invalid payload is rejected right away.
+/// A `raw_rand` request with a valid payload is postponed as it is; one with an
+/// invalid payload is rejected right away.
 #[test]
 fn scheduler_postpones_only_valid_raw_rand_requests() {
     let valid_sender = canister_test_id(2);
@@ -320,7 +320,7 @@ fn scheduler_postpones_only_valid_raw_rand_requests() {
     assert_eq!(postponed_requests[0].request.sender, valid_sender);
     assert_eq!(
         postponed_requests[0].request.method_payload,
-        EmptyBlob.encode()
+        Encode!(&vec![7_u8; 1_000]).unwrap()
     );
     // The reject for the invalid request.
     assert_eq!(
@@ -329,18 +329,15 @@ fn scheduler_postpones_only_valid_raw_rand_requests() {
     );
 }
 
-/// `request_to_postpone()` picks the requests that draw randomness for their
-/// caller: `raw_rand` with a valid argument, which it re-encodes canonically, and
-/// non-replicated and flexible HTTP outcalls.
+/// `draws_randomness_for_caller()` holds for `raw_rand` with a valid argument and for
+/// non-replicated and flexible HTTP outcalls, and for nothing else.
 #[test]
-fn request_to_postpone_picks_requests_that_draw_randomness() {
+fn draws_randomness_for_caller_holds_for_raw_rand_and_randomized_outcalls() {
     let request = |method: Method, payload: Vec<u8>| {
-        SubnetMessage::Request(Arc::new(
-            RequestBuilder::new()
-                .method_name(method)
-                .method_payload(payload)
-                .build(),
-        ))
+        RequestBuilder::new()
+            .method_name(method)
+            .method_payload(payload)
+            .build()
     };
     let outcall = |is_replicated: Option<bool>| {
         let args = CanisterHttpRequestArgs {
@@ -358,26 +355,29 @@ fn request_to_postpone_picks_requests_that_draw_randomness() {
 
     // Decoding an empty blob skips extra arguments, so this payload is valid.
     let raw_rand = request(Method::RawRand, Encode!(&vec![7_u8; 100]).unwrap());
-    let postponed = request_to_postpone(&raw_rand).unwrap();
-    assert_eq!(postponed.method_payload, EmptyBlob.encode());
-    assert!(request_to_postpone(&request(Method::RawRand, vec![7; 100])).is_none());
+    assert!(draws_randomness_for_caller(&raw_rand));
+    assert!(!draws_randomness_for_caller(&request(
+        Method::RawRand,
+        vec![7; 100]
+    )));
 
-    // Outcalls are postponed without copying them.
-    let non_replicated = outcall(Some(false));
-    let SubnetMessage::Request(non_replicated_request) = &non_replicated else {
-        unreachable!()
-    };
-    assert!(Arc::ptr_eq(
-        &request_to_postpone(&non_replicated).unwrap(),
-        non_replicated_request
-    ));
-    assert!(request_to_postpone(&outcall(None)).is_none());
-    assert!(request_to_postpone(&outcall(Some(true))).is_none());
-    assert!(request_to_postpone(&request(Method::HttpRequest, vec![7; 100])).is_none());
+    assert!(draws_randomness_for_caller(&outcall(Some(false))));
+    assert!(!draws_randomness_for_caller(&outcall(None)));
+    assert!(!draws_randomness_for_caller(&outcall(Some(true))));
+    assert!(!draws_randomness_for_caller(&request(
+        Method::HttpRequest,
+        vec![7; 100]
+    )));
 
-    assert!(request_to_postpone(&request(Method::FlexibleHttpRequest, vec![])).is_some());
+    assert!(draws_randomness_for_caller(&request(
+        Method::FlexibleHttpRequest,
+        vec![]
+    )));
     let canister_status = CanisterIdRecord::from(canister_test_id(1)).encode();
-    assert!(request_to_postpone(&request(Method::CanisterStatus, canister_status)).is_none());
+    assert!(!draws_randomness_for_caller(&request(
+        Method::CanisterStatus,
+        canister_status
+    )));
 }
 
 /// Postponed `raw_rand` requests are answered in a round that is skipped because

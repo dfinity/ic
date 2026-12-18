@@ -289,12 +289,14 @@ impl SchedulerImpl {
                 break;
             }
             if let Some(msg) = state.pop_subnet_input() {
-                if let Some(request) = request_to_postpone(&msg) {
+                if let SubnetMessage::Request(request) = &msg
+                    && draws_randomness_for_caller(request)
+                {
                     let time = state.time();
                     state
                         .metadata
                         .subnet_call_context_manager
-                        .push_postponed_request(request, current_round, time);
+                        .push_postponed_request(Arc::clone(request), current_round, time);
                     continue;
                 }
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
@@ -1861,27 +1863,18 @@ fn execute_canisters_on_thread(
     }
 }
 
-/// Returns the request to postpone to the start of the next round if `msg` draws
-/// randomness for its caller: a `raw_rand` request with a valid argument (with that
-/// argument's canonical encoding), a non-replicated or a flexible HTTP outcall.
-fn request_to_postpone(msg: &SubnetMessage) -> Option<Arc<Request>> {
+/// Returns whether `request` draws randomness for its caller, so that it has to be
+/// executed with the next round's random generator: `raw_rand` with a valid
+/// argument, a non-replicated or a flexible HTTP outcall.
+fn draws_randomness_for_caller(request: &Request) -> bool {
     use ic_management_canister_types_private::Payload;
 
-    let SubnetMessage::Request(request) = msg else {
-        return None;
-    };
     match Ic00Method::from_str(&request.method_name) {
-        Ok(Ic00Method::RawRand) => EmptyBlob::decode(request.method_payload()).ok().map(|_| {
-            Arc::new(Request {
-                method_payload: EmptyBlob.encode(),
-                ..request.as_ref().clone()
-            })
-        }),
+        Ok(Ic00Method::RawRand) => EmptyBlob::decode(request.method_payload()).is_ok(),
         Ok(Ic00Method::HttpRequest) => CanisterHttpRequestArgs::decode(request.method_payload())
-            .is_ok_and(|args| args.is_replicated == Some(false))
-            .then(|| Arc::clone(request)),
-        Ok(Ic00Method::FlexibleHttpRequest) => Some(Arc::clone(request)),
-        _ => None,
+            .is_ok_and(|args| args.is_replicated == Some(false)),
+        Ok(Ic00Method::FlexibleHttpRequest) => true,
+        _ => false,
     }
 }
 
