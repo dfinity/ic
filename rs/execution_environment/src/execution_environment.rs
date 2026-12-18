@@ -68,8 +68,7 @@ use ic_replicated_state::{
 };
 use ic_types::batch::ChainKeyData;
 use ic_types::canister_http::{
-    CanisterHttpRequestContext, CanisterHttpRequestContextError, MAX_CANISTER_HTTP_RESPONSE_BYTES,
-    PricingVersion, RefundStatus,
+    CanisterHttpRequestContext, MAX_CANISTER_HTTP_RESPONSE_BYTES, PricingVersion, RefundStatus,
 };
 use ic_types::consensus::idkg::IDkgMasterPublicKeyId;
 use ic_types::crypto::{
@@ -110,15 +109,6 @@ use strum::ParseError;
 
 #[cfg(test)]
 mod tests;
-
-/// Whether `ExecutionEnvironment::execute_subnet_message()` executes `raw_rand` and
-/// the HTTP outcalls that draw their nodes from the random generator right away,
-/// or postpones them to the start of the next round.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RandomnessRequests {
-    Execute,
-    Postpone,
-}
 
 enum ThresholdSignatureCycles {
     Ecdsa(CompoundCycles<ECDSAOutcalls>),
@@ -763,11 +753,6 @@ impl ExecutionEnvironment {
 
     /// Executes a replicated message sent to a subnet.
     ///
-    /// With `RandomnessRequests::Postpone`, `raw_rand` and the HTTP outcalls that
-    /// draw their nodes from `rng` (non-replicated and flexible ones) are postponed
-    /// to the start of the next round (see
-    /// `SubnetCallContextManager::postponed_requests`).
-    ///
     /// Returns the new replicated state and an optional number of instructions
     /// consumed by the message execution.
     #[allow(clippy::cognitive_complexity)]
@@ -778,7 +763,6 @@ impl ExecutionEnvironment {
         mut state: ReplicatedState,
         instruction_limits: InstructionLimits,
         rng: &mut dyn Rng,
-        randomness_requests: RandomnessRequests,
         chain_key_data: &ChainKeyData,
         replica_version: &ReplicaVersion,
         registry_settings: &RegistryExecutionSettings,
@@ -1300,26 +1284,18 @@ impl ExecutionEnvironment {
 
             Ok(Ic00Method::RawRand) => match &msg {
                 CanisterCall::Ingress(_) => self.reject_unexpected_ingress(Ic00Method::RawRand),
-                CanisterCall::Request(request) => {
-                    match (EmptyBlob::decode(payload), randomness_requests) {
-                        (Err(err), _) => ExecuteSubnetMessageResult::Finished {
-                            response: Err(err),
-                            refund: msg.take_cycles(),
-                        },
-                        // Postponed with the canonical encoding of its empty argument.
-                        (Ok(EmptyBlob), RandomnessRequests::Postpone) => {
-                            let mut request = request.as_ref().clone();
-                            request.method_payload = EmptyBlob.encode();
-                            self.postpone_request(request, &mut state, current_round)
-                        }
-                        (Ok(EmptyBlob), RandomnessRequests::Execute) => {
+                CanisterCall::Request(_) => {
+                    let res = match EmptyBlob::decode(payload) {
+                        Err(err) => Err(err),
+                        Ok(EmptyBlob) => {
                             let mut buffer = vec![0_u8; 32];
                             rng.fill_bytes(&mut buffer);
-                            ExecuteSubnetMessageResult::Finished {
-                                response: Ok((Encode!(&buffer).unwrap(), None)),
-                                refund: msg.take_cycles(),
-                            }
+                            Ok(Encode!(&buffer).unwrap())
                         }
+                    };
+                    ExecuteSubnetMessageResult::Finished {
+                        response: res.map(|res| (res, None)),
+                        refund: msg.take_cycles(),
                     }
                 }
             },
@@ -1376,11 +1352,8 @@ impl ExecutionEnvironment {
                         )),
                         refund: msg.take_cycles(),
                     },
-                    Some(pricing_version) => match (&msg, randomness_requests) {
-                        // The committee is drawn from `rng`.
-                        (CanisterCall::Request(request), RandomnessRequests::Postpone) => self
-                            .postpone_request(request.as_ref().clone(), &mut state, current_round),
-                        (CanisterCall::Request(request), RandomnessRequests::Execute) => {
+                    Some(pricing_version) => match &msg {
+                        CanisterCall::Request(request) => {
                             match FlexibleCanisterHttpRequestArgs::decode(payload) {
                                 Err(err) => ExecuteSubnetMessageResult::Finished {
                                     response: Err(err),
@@ -1418,7 +1391,7 @@ impl ExecutionEnvironment {
                                 }
                             }
                         }
-                        (CanisterCall::Ingress(_), _) => {
+                        CanisterCall::Ingress(_) => {
                             self.reject_unexpected_ingress(Ic00Method::FlexibleHttpRequest)
                         }
                     },
@@ -1451,19 +1424,9 @@ impl ExecutionEnvironment {
                                     &registry_settings.node_ids,
                                     registry_settings.registry_version,
                                     cost_schedule,
-                                    match randomness_requests {
-                                        RandomnessRequests::Execute => Some(rng),
-                                        RandomnessRequests::Postpone => None,
-                                    },
+                                    rng,
                                     pay_as_you_go_enabled,
                                 ) {
-                                    Err(CanisterHttpRequestContextError::RandomnessRequired) => {
-                                        self.postpone_request(
-                                            request.as_ref().clone(),
-                                            &mut state,
-                                            current_round,
-                                        )
-                                    }
                                     Err(err) => ExecuteSubnetMessageResult::Finished {
                                         response: Err(err.into()),
                                         refund: msg.take_cycles(),
@@ -2302,22 +2265,6 @@ impl ExecutionEnvironment {
                 refund: msg.take_cycles(),
             },
         }
-    }
-
-    /// Postpones `request` to the start of the next round, which executes it with
-    /// that round's random generator.
-    fn postpone_request(
-        &self,
-        request: Request,
-        state: &mut ReplicatedState,
-        current_round: ExecutionRound,
-    ) -> ExecuteSubnetMessageResult {
-        let time = state.time();
-        state
-            .metadata
-            .subnet_call_context_manager
-            .push_postponed_request(request, current_round, time);
-        ExecuteSubnetMessageResult::Processing
     }
 
     fn try_add_http_context_to_replicated_state(

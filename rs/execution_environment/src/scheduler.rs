@@ -6,8 +6,8 @@ use self::threshold_signatures::*;
 use crate::ExecuteSubnetMessageResultType;
 use crate::canister_manager::uninstall_canister;
 use crate::execution_environment::{
-    ExecuteCanisterResult, ExecutionEnvironment, RandomnessRequests, RoundInstructions,
-    RoundLimits, as_num_instructions, as_round_instructions, execute_canister,
+    ExecuteCanisterResult, ExecutionEnvironment, RoundInstructions, RoundLimits,
+    as_num_instructions, as_round_instructions, execute_canister,
 };
 use crate::ic00_permissions::Ic00MethodPermissions;
 use crate::metrics::MeasurementScope;
@@ -26,7 +26,9 @@ use ic_interfaces::execution_environment::{
     IngressHistoryWriter, Scheduler, SubnetAvailableMemory,
 };
 use ic_logger::{ReplicaLogger, debug, error, fatal, info, new_logger, warn};
-use ic_management_canister_types_private::{CanisterStatusType, Method as Ic00Method};
+use ic_management_canister_types_private::{
+    CanisterHttpRequestArgs, CanisterStatusType, EmptyBlob, Method as Ic00Method,
+};
 use ic_metrics::MetricsRegistry;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_registry_subnet_type::SubnetType;
@@ -41,7 +43,7 @@ use ic_replicated_state::{
 use ic_types::batch::ChainKeyData;
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    Ingress, MessageId, NO_DEADLINE, RequestOrResponse, Response, SubnetMessage,
+    Ingress, MessageId, NO_DEADLINE, Request, RequestOrResponse, Response, SubnetMessage,
 };
 use ic_types::{
     CanisterId, ComputeAllocation, ExecutionRound, MemoryAllocation, NumBytes, NumInstructions,
@@ -287,11 +289,18 @@ impl SchedulerImpl {
                 break;
             }
             if let Some(msg) = state.pop_subnet_input() {
+                if let Some(request) = request_to_postpone(&msg) {
+                    let time = state.time();
+                    state
+                        .metadata
+                        .subnet_call_context_manager
+                        .push_postponed_request(request, current_round, time);
+                    continue;
+                }
                 let (new_state, execute_subnet_message_result_type) = self.execute_subnet_message(
                     msg,
                     state,
                     csprng,
-                    RandomnessRequests::Postpone,
                     current_round,
                     round_limits,
                     registry_settings,
@@ -320,7 +329,6 @@ impl SchedulerImpl {
         msg: SubnetMessage,
         state: ReplicatedState,
         csprng: &mut Csprng,
-        randomness_requests: RandomnessRequests,
         current_round: ExecutionRound,
         round_limits: &mut RoundLimits,
         registry_settings: &RegistryExecutionSettings,
@@ -336,7 +344,6 @@ impl SchedulerImpl {
             state,
             instruction_limits,
             csprng,
-            randomness_requests,
             chain_key_data,
             replica_version,
             registry_settings,
@@ -1326,7 +1333,6 @@ impl Scheduler for SchedulerImpl {
                     SubnetMessage::Request(postponed.request.into()),
                     state,
                     &mut csprng,
-                    RandomnessRequests::Execute,
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1370,7 +1376,6 @@ impl Scheduler for SchedulerImpl {
                     ),
                     state,
                     &mut csprng,
-                    RandomnessRequests::Execute,
                     current_round,
                     &mut subnet_round_limits,
                     registry_settings,
@@ -1853,6 +1858,32 @@ fn execute_canisters_on_thread(
         messages_executed: total_messages_executed,
         heap_delta: total_heap_delta,
         round_limits,
+    }
+}
+
+/// Returns the request to postpone to the start of the next round if `msg` draws
+/// randomness for its caller: a `raw_rand` request with a valid argument (with that
+/// argument's canonical encoding), a non-replicated or a flexible HTTP outcall.
+fn request_to_postpone(msg: &SubnetMessage) -> Option<Request> {
+    use ic_management_canister_types_private::Payload;
+
+    let SubnetMessage::Request(request) = msg else {
+        return None;
+    };
+    match Ic00Method::from_str(&request.method_name) {
+        Ok(Ic00Method::RawRand) => {
+            EmptyBlob::decode(request.method_payload())
+                .ok()
+                .map(|_| Request {
+                    method_payload: EmptyBlob.encode(),
+                    ..request.as_ref().clone()
+                })
+        }
+        Ok(Ic00Method::HttpRequest) => CanisterHttpRequestArgs::decode(request.method_payload())
+            .is_ok_and(|args| args.is_replicated == Some(false))
+            .then(|| request.as_ref().clone()),
+        Ok(Ic00Method::FlexibleHttpRequest) => Some(request.as_ref().clone()),
+        _ => None,
     }
 }
 

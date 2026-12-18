@@ -26,8 +26,8 @@ pub use canister_manager::types::WasmSource;
 use canister_manager::{CanisterManager, types::CanisterMgrConfig};
 pub use execution_environment::{
     CompilationCostHandling, ExecuteMessageResult, ExecuteSubnetMessageResultType,
-    ExecutionEnvironment, ExecutionResponse, RandomnessRequests, RoundInstructions, RoundLimits,
-    as_num_instructions, as_round_instructions, execute_canister,
+    ExecutionEnvironment, ExecutionResponse, RoundInstructions, RoundLimits, as_num_instructions,
+    as_round_instructions, execute_canister,
 };
 pub use history::{IngressHistoryReaderImpl, IngressHistoryWriterImpl};
 pub use hypervisor::{
