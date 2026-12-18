@@ -250,7 +250,7 @@ impl Debug for IdKey {
 }
 
 impl IdKey {
-    const LEN: usize = size_of::<Height>() + size_of::<TypeKey>() + CryptoHash::LEN;
+    const LEN: usize = size_of::<Height>() + size_of::<TypeKey>() + size_of::<CryptoHash>();
     const TYPE_OFFSET: usize = size_of::<Height>();
     const HASH_OFFSET: usize = size_of::<Height>() + size_of::<TypeKey>();
 
@@ -264,7 +264,7 @@ impl IdKey {
     }
 
     fn height(&self) -> Height {
-        let mut bytes = [0; Self::TYPE_OFFSET];
+        let mut bytes = [0; size_of::<Height>()];
         bytes.copy_from_slice(&self.0[..Self::TYPE_OFFSET]);
         Height::from(u64::from_be_bytes(bytes))
     }
@@ -274,7 +274,7 @@ impl IdKey {
     }
 
     fn hash(&self) -> CryptoHash {
-        let mut bytes = [0; CryptoHash::LEN];
+        let mut bytes = [0; size_of::<CryptoHash>()];
         bytes.copy_from_slice(&self.0[Self::HASH_OFFSET..]);
         CryptoHash(bytes)
     }
