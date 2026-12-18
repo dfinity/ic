@@ -116,6 +116,17 @@ pub enum WasmValidationError {
         defined: usize,
         allowed: usize,
     },
+    /// Module contains too many types.
+    TooManyTypes {
+        defined: usize,
+        allowed: usize,
+    },
+    /// A function type has too many parameters and results.
+    FunctionTypeTooLarge {
+        index: usize,
+        size: usize,
+        allowed: usize,
+    },
     /// Module contains too many imports.
     TooManyImports {
         allowed: usize,
@@ -249,6 +260,19 @@ impl std::fmt::Display for WasmValidationError {
                 "Wasm module defined {defined} \
                     functions which exceeds the maximum number allowed {allowed}.",
             ),
+            Self::TooManyTypes { defined, allowed } => write!(
+                f,
+                "Wasm module defined {defined} types which exceeds the maximum number allowed {allowed}.",
+            ),
+            Self::FunctionTypeTooLarge {
+                index,
+                size,
+                allowed,
+            } => write!(
+                f,
+                "Wasm module contains a function type at index {index} with {size} parameters \
+                    and results in total, which exceeds the maximum number allowed {allowed}.",
+            ),
             Self::TooManyImports { allowed } => write!(
                 f,
                 "Wasm module has more imports than the maximum number allowed {allowed}.",
@@ -363,6 +387,16 @@ impl AsErrorHelp for WasmValidationError {
             WasmValidationError::TooManyFunctions { .. } => ErrorHelp::UserError {
                 suggestion: "Try spliting this canister into multiple canisters.".to_string(),
                 doc_link: doc_ref("wasm-module-too-many-functions"),
+            },
+            WasmValidationError::TooManyTypes { .. } => ErrorHelp::UserError {
+                suggestion: "Try removing unused function types from the module.".to_string(),
+                doc_link: doc_ref("wasm-module-too-many-types"),
+            },
+            WasmValidationError::FunctionTypeTooLarge { .. } => ErrorHelp::UserError {
+                suggestion: "Try passing the values through memory instead of as individual \
+                parameters or results."
+                    .to_string(),
+                doc_link: doc_ref("wasm-module-function-type-too-large"),
             },
             WasmValidationError::TooManyImports { .. } => ErrorHelp::UserError {
                 suggestion: "Try reducing the number of imported functions.".to_string(),

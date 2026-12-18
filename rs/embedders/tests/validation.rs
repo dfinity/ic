@@ -1654,3 +1654,61 @@ fn wasm_with_many_locals_is_invalid() {
         })
     );
 }
+
+/// Validates a module consisting of the given type definitions.
+fn validate_types(types: &str) -> Result<(), WasmValidationError> {
+    let wasm = wat2wasm(&format!("(module {types})")).unwrap();
+    validate_wasm_binary(&wasm, &EmbeddersConfig::default()).map(|_| ())
+}
+
+#[test]
+fn number_of_types_is_limited() {
+    use ic_embedders::wasm_utils::validation::MAX_NUMBER_TYPES;
+
+    assert_eq!(
+        validate_types(&"(type (func))".repeat(MAX_NUMBER_TYPES)),
+        Ok(())
+    );
+    assert_eq!(
+        validate_types(&"(type (func))".repeat(MAX_NUMBER_TYPES + 1)),
+        Err(WasmValidationError::TooManyTypes {
+            defined: MAX_NUMBER_TYPES + 1,
+            allowed: MAX_NUMBER_TYPES,
+        })
+    );
+}
+
+#[test]
+fn size_of_function_types_is_limited() {
+    use ic_embedders::wasm_utils::validation::MAX_FUNCTION_TYPE_PARAMS_AND_RESULTS as MAX;
+
+    let func_type = |params: usize, results: usize| {
+        format!(
+            "(type (func (param {}) (result {})))",
+            "i32 ".repeat(params),
+            "i64 ".repeat(results)
+        )
+    };
+    let too_large = |index, size| {
+        Err(WasmValidationError::FunctionTypeTooLarge {
+            index,
+            size,
+            allowed: MAX,
+        })
+    };
+
+    for (params, results) in [(MAX, 0), (0, MAX), (MAX / 2, MAX / 2)] {
+        assert_eq!(validate_types(&func_type(params, results)), Ok(()));
+    }
+    for (params, results) in [(MAX + 1, 0), (0, MAX + 1), (MAX / 2, MAX / 2 + 1)] {
+        assert_eq!(
+            validate_types(&func_type(params, results)),
+            too_large(0, MAX + 1)
+        );
+    }
+    // The error names the offending type.
+    assert_eq!(
+        validate_types(&format!("{} {}", func_type(1, 1), func_type(1000, 0))),
+        too_large(1, 1000)
+    );
+}
