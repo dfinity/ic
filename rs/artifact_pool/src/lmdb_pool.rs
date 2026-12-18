@@ -239,9 +239,6 @@ impl From<&CertificationMessageId> for TypeKey {
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct IdKey([u8; IdKey::LEN]);
 
-const TYPE_OFFSET: usize = size_of::<Height>();
-const HASH_OFFSET: usize = TYPE_OFFSET + size_of::<TypeKey>();
-
 impl Debug for IdKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IdKey")
@@ -254,34 +251,36 @@ impl Debug for IdKey {
 
 impl IdKey {
     const LEN: usize = size_of::<Height>() + size_of::<TypeKey>() + CryptoHash::LEN;
+    const TYPE_OFFSET: usize = size_of::<Height>();
+    const HASH_OFFSET: usize = size_of::<Height>() + size_of::<TypeKey>();
 
     fn new(height: Height, type_key: TypeKey, hash: &CryptoHash) -> Self {
         let mut bytes = [0; Self::LEN];
-        bytes[..TYPE_OFFSET].copy_from_slice(&u64::to_be_bytes(height.get()));
-        bytes[TYPE_OFFSET] = type_key.into();
-        bytes[HASH_OFFSET..].copy_from_slice(&hash.0);
+        bytes[..Self::TYPE_OFFSET].copy_from_slice(&u64::to_be_bytes(height.get()));
+        bytes[Self::TYPE_OFFSET] = type_key.into();
+        bytes[Self::HASH_OFFSET..].copy_from_slice(&hash.0);
 
         Self(bytes)
     }
 
     fn height(&self) -> Height {
-        let mut bytes = [0; 8];
-        bytes.copy_from_slice(&self.0[..TYPE_OFFSET]);
+        let mut bytes = [0; Self::TYPE_OFFSET];
+        bytes.copy_from_slice(&self.0[..Self::TYPE_OFFSET]);
         Height::from(u64::from_be_bytes(bytes))
     }
 
     fn type_key(&self) -> Result<TypeKey, String> {
-        TypeKey::try_from(self.0[TYPE_OFFSET])
+        TypeKey::try_from(self.0[Self::TYPE_OFFSET])
     }
 
     fn hash(&self) -> CryptoHash {
         let mut bytes = [0; CryptoHash::LEN];
-        bytes.copy_from_slice(&self.0[HASH_OFFSET..]);
+        bytes.copy_from_slice(&self.0[Self::HASH_OFFSET..]);
         CryptoHash(bytes)
     }
 
     fn with_type_key(mut self, type_key: TypeKey) -> Self {
-        self.0[TYPE_OFFSET] = type_key.into();
+        self.0[Self::TYPE_OFFSET] = type_key.into();
 
         self
     }
@@ -318,7 +317,11 @@ where
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
-pub(crate) struct HeightKey([u8; 8]);
+pub(crate) struct HeightKey([u8; HeightKey::LEN]);
+
+impl HeightKey {
+    const LEN: usize = size_of::<Height>();
+}
 
 impl AsRef<[u8]> for HeightKey {
     fn as_ref(&self) -> &[u8] {
@@ -328,7 +331,7 @@ impl AsRef<[u8]> for HeightKey {
 
 impl From<&[u8]> for HeightKey {
     fn from(bytes: &[u8]) -> HeightKey {
-        let mut bs: [u8; 8] = [0; 8];
+        let mut bs = [0; HeightKey::LEN];
         bs.copy_from_slice(bytes);
         HeightKey(bs)
     }
@@ -701,16 +704,12 @@ impl<Artifact: PoolArtifact> PersistentHeightIndexedPool<Artifact> {
 
         // delete from artifacts table
         let mut cursor = tx.open_rw_cursor(self.artifacts)?;
-        let height = Height::from(height_key);
 
         while let Some((key, _)) = cursor.iter().next().transpose()? {
-            // A malformed key is purged, whatever its height.
-            let id_key = log_err!(
-                IdKey::try_from(key),
-                self.log,
-                "tx_purge_below IdKey::try_from"
-            );
-            if id_key.is_some_and(|id_key| id_key.height() >= height) {
+            // Every key starts with its big-endian height, so comparing raw bytes with `height_key`
+            // compares heights. Keys are not decoded, so that a malformed key is still purged by
+            // its height.
+            if key >= height_key.as_ref() {
                 break;
             }
             cursor.del(WriteFlags::empty())?;
