@@ -705,6 +705,48 @@ mod tests {
     }
 
     #[test]
+    fn test_exceeds_limit_bytes() {
+        with_test_replica_logger(|log| {
+            ic_test_utilities::artifact_pool_config::with_test_pool_config(|mut pool_config| {
+                pool_config.ingress_pool_max_count = usize::MAX;
+                let metrics_registry = MetricsRegistry::new();
+                let mut ingress_pool =
+                    IngressPoolImpl::new(node_test_id(0), pool_config, metrics_registry, log);
+                insert_validated_artifact(&mut ingress_pool, 1);
+                let prior_bytes = ingress_pool
+                    .validated
+                    .peer_counters
+                    .get_counters(&node_test_id(0))
+                    .bytes;
+                let ingress_msg = SignedIngressBuilder::new()
+                    .nonce(2)
+                    .method_payload(vec![0; 1000])
+                    .build();
+                ingress_pool.insert(UnvalidatedArtifact {
+                    message: ingress_msg.clone(),
+                    peer_id: node_test_id(0),
+                    timestamp: UNIX_EPOCH,
+                });
+                let ingress_object = IngressPoolObject::new(node_test_id(0), ingress_msg);
+
+                // `ingress_msg` crosses the limit in all cases.
+                for (max_bytes, exceeds) in [
+                    (prior_bytes + 1, false),
+                    (prior_bytes, false),
+                    (prior_bytes - 1, true),
+                ] {
+                    ingress_pool.ingress_pool_max_bytes = max_bytes;
+                    assert_eq!(
+                        ingress_pool.exceeds_limit(&ingress_object),
+                        exceeds,
+                        "max_bytes: {max_bytes}"
+                    );
+                }
+            })
+        })
+    }
+
+    #[test]
     fn test_throttling_disabled() {
         with_test_replica_logger(|log| {
             ic_test_utilities::artifact_pool_config::with_test_pool_config(|mut pool_config| {
