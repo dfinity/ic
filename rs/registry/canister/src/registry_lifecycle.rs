@@ -1,7 +1,7 @@
 use crate::certification::recertify_registry;
 use crate::mutations::canister_id_allocation::backfill_canister_id_allocation;
-use crate::mutations::node_management::common::find_subnet_for_node;
 use crate::mutations::move_misplaced_routing_table_shard::fix_broken_routing_table_shard_key;
+use crate::mutations::node_management::common::find_subnet_for_node;
 use crate::{pb::v1::RegistryCanisterStableStorage, registry::Registry};
 use ic_base_types::PrincipalId;
 use ic_protobuf::registry::node::v1::{NodeRecord, NodeRewardType};
@@ -393,12 +393,12 @@ mod test {
         registry_lifecycle::Registry,
     };
     use ic_base_types::PrincipalId;
-    use ic_registry_keys::{make_subnet_list_record_key, make_subnet_record_key};
-    use ic_registry_transport::{insert, upsert};
-    use ic_test_utilities_types::ids::{node_test_id, subnet_test_id};
     use ic_protobuf::registry::routing_table::v1::RoutingTable as PbRoutingTable;
     use ic_registry_keys::make_canister_ranges_key;
+    use ic_registry_keys::{make_subnet_list_record_key, make_subnet_record_key};
     use ic_registry_routing_table::{CanisterIdRange, RoutingTable};
+    use ic_registry_transport::{insert, upsert};
+    use ic_test_utilities_types::ids::{node_test_id, subnet_test_id};
     use ic_types::{CanisterId, SubnetId};
     use maplit::btreemap;
     use prost::Message;
