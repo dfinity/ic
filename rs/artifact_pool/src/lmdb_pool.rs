@@ -317,7 +317,7 @@ where
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Deserialize, Serialize)]
-pub(crate) struct HeightKey([u8; size_of:::<Height>()]);
+pub(crate) struct HeightKey([u8; size_of::<Height>()]);
 
 impl AsRef<[u8]> for HeightKey {
     fn as_ref(&self) -> &[u8] {
