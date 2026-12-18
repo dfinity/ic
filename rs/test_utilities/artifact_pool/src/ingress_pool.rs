@@ -2,8 +2,8 @@ use ic_artifact_pool::ingress_pool::IngressPoolImpl;
 use ic_config::artifact_pool::ArtifactPoolConfig;
 use ic_interfaces::{
     ingress_pool::{
-        IngressPool, IngressPoolThrottler, Mutations, PoolSection, UnvalidatedIngressArtifact,
-        ValidatedIngressArtifact,
+        IngressPool, IngressPoolObject, IngressPoolThrottler, Mutations, PoolSection,
+        UnvalidatedIngressArtifact, ValidatedIngressArtifact,
     },
     p2p::consensus::{ArtifactTransmits, MutablePool, UnvalidatedArtifact},
 };
@@ -37,7 +37,7 @@ impl IngressPool for TestIngressPool {
         self.pool.unvalidated()
     }
 
-    fn exceeds_limit(&self, _peer_id: &NodeId) -> bool {
+    fn exceeds_limit(&self, _ingress_object: &IngressPoolObject) -> bool {
         false
     }
 }

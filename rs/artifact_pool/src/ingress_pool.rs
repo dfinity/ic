@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 mod metrics;
 mod peer_counter;
 
-use peer_counter::PeerCounters;
+use peer_counter::{Counter, PeerCounters};
 
 const INGRESS_MESSAGE_ARTIFACT_TYPE: &str = "ingress_message";
 
@@ -210,6 +210,13 @@ impl IngressPoolImpl {
             log,
         }
     }
+
+    fn is_full_for(&self, peer_id: &NodeId, excluded: Counter) -> bool {
+        let usage = self.unvalidated.peer_counters.get_counters(peer_id)
+            + self.validated.peer_counters.get_counters(peer_id);
+        usage.bytes.saturating_sub(excluded.bytes) > self.ingress_pool_max_bytes
+            || usage.messages.saturating_sub(excluded.messages) > self.ingress_pool_max_count
+    }
 }
 
 impl IngressPool for IngressPoolImpl {
@@ -223,12 +230,14 @@ impl IngressPool for IngressPoolImpl {
         &self.unvalidated
     }
 
-    fn exceeds_limit(&self, peer_id: &NodeId) -> bool {
-        let counters = self.unvalidated.peer_counters.get_counters(peer_id)
-            + self.validated.peer_counters.get_counters(peer_id);
-
-        counters.bytes > self.ingress_pool_max_bytes
-            || counters.messages > self.ingress_pool_max_count
+    fn exceeds_limit(&self, ingress_object: &IngressPoolObject) -> bool {
+        self.is_full_for(
+            &ingress_object.originator_id,
+            Counter {
+                bytes: ingress_object.count_bytes(),
+                messages: 1,
+            },
+        )
     }
 }
 
@@ -358,7 +367,7 @@ impl ValidatedPoolReader<SignedIngress> for IngressPoolImpl {
 
 impl IngressPoolThrottler for IngressPoolImpl {
     fn exceeds_threshold(&self) -> bool {
-        if self.exceeds_limit(&self.node_id) {
+        if self.is_full_for(&self.node_id, Counter::default()) {
             self.metrics.ingress_messages_throttled.inc();
 
             true

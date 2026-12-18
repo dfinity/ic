@@ -733,7 +733,7 @@ impl IngressPool for PocketIngressPool {
         unimplemented!("PocketIngressPool has no unvalidated pool")
     }
 
-    fn exceeds_limit(&self, _peer_id: &NodeId) -> bool {
+    fn exceeds_limit(&self, _ingress_object: &IngressPoolObject) -> bool {
         false
     }
 }

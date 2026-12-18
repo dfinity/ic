@@ -145,8 +145,11 @@ pub trait IngressPool: Send + Sync {
     /// Unvalidated Ingress Pool Section
     fn unvalidated(&self) -> &dyn PoolSection<UnvalidatedIngressArtifact>;
 
-    /// Check whether we already have too many messages from the node.
-    fn exceeds_limit(&self, originator_id: &NodeId) -> bool;
+    /// Checks whether the messages from the originator of `ingress_object`, other than
+    /// `ingress_object` itself, exceed the limit. Like
+    /// [`IngressPoolThrottler::exceeds_threshold`], this disregards the message being admitted,
+    /// so that no message the throttler admitted is dropped here.
+    fn exceeds_limit(&self, ingress_object: &IngressPoolObject) -> bool;
 }
 
 /// Interface to throttle user ingress messages
