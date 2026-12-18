@@ -3,11 +3,12 @@ use ic_crypto_standalone_sig_verifier::verify_basic_sig_by_public_key;
 use ic_types::crypto::{AlgorithmId, CryptoError, CryptoResult};
 use strum::IntoEnumIterator;
 
-const SUPPORTED_ALGORITHM_IDS: [AlgorithmId; 4] = [
+const SUPPORTED_ALGORITHM_IDS: [AlgorithmId; 5] = [
     AlgorithmId::Ed25519,
     AlgorithmId::EcdsaP256,
     AlgorithmId::EcdsaSecp256k1,
     AlgorithmId::RsaSha256,
+    AlgorithmId::MlDsa65,
 ];
 
 #[test]
@@ -169,6 +170,93 @@ mod rsa_sha_256 {
         let sig = hex::decode("7416E0A20E46CEF9FC09FA87D4C324502839EB8DEAFEF7CA5ADEC1044523232E66B32F4A497AA84FC4069182AD4A921B43DBCBD3ACCA870F887299692E23555086169F89EA1DD4856DC9FEB4E96B1661F803B784B4BE9A0E36B739A38126996912D92343688DB58F24CF8066250E2B04EE166A1C9C924D1AA9DED87D8A24E07CF35B02CA487B1632BA2508FF2B28F880983926A75D67EB83292BF77EE9B283337D841F04253C846BD66E63E50D8B326DCE1EC67A95A9D31DBDF3DCA5E8C09CA8CCE2026A3A5AE56250EC57CDE67A745FA1B1CC83473BA167AD1F8311A3D071184D03380B80C7921457CE282B9222FE805E506B53C5F798917B1A45044D2E896D").expect("valid hex string");
         let pk = hex::decode("30820122300D06092A864886F70D01010105000382010F003082010A0282010100A7078A1A8FDE64C537AE5CA8D4B3A9139D68050CF76E45E77DBE47CECEB162F7095ADB6260998775203AA42A444F865DEB995C2B70B548ECEE01695DEB069ED18744C12FD24AEACDA4B2B7A5E97E7167CAF7D4B8904CE20CA9A8928978CA957FF2D9FCAE0859618B0AD74C164FAF5AB1DE7D7228A89BD3F8B497CEF9E45E1203CC40EE252140157C331A584F3916E569A8C39573D542A3577FB12332EBD3C9F421C9EF8A23D5ACF6BA439F7C3D6B73BA4E56B9B8EFBC42A2E5E734B99FDF7AB046813E43C65C926793919A7AE54F71AAF57C6876001A0558BC847D7555B1AE71F56A70272D786BE69A23A21A56C426371BD9882D40E7ECA6B7DA5D8169B7030F0203010001").expect("valid hex string");
         (msg, sig, pk)
+    }
+}
+
+mod ml_dsa_65 {
+    use crate::assert_wrong_algorithm_used;
+    use assert_matches::assert_matches;
+    use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
+    use ic_crypto_internal_basic_sig_ml_dsa_65 as ml_dsa_65;
+    use ic_crypto_standalone_sig_verifier::verify_basic_sig_by_public_key;
+    use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
+    use ic_types::crypto::{AlgorithmId, CryptoError};
+    use rand::RngExt;
+    use strum::IntoEnumIterator;
+
+    const MSG: &[u8] = b"message signed with ML-DSA-65";
+
+    #[test]
+    fn should_accept_valid_signature_smoke_test() {
+        let (sig, pk) = signature_and_public_key(MSG);
+        let result = verify_basic_sig_by_public_key(AlgorithmId::MlDsa65, MSG, &sig, &pk);
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn should_reject_invalid_signature_smoke_test() {
+        let (mut sig, pk) = signature_and_public_key(MSG);
+        sig[0] ^= 0x01;
+        let result = verify_basic_sig_by_public_key(AlgorithmId::MlDsa65, MSG, &sig, &pk);
+        assert_matches!(result, Err(CryptoError::SignatureVerification { .. }));
+    }
+
+    #[test]
+    fn should_reject_signature_on_other_message() {
+        let (sig, pk) = signature_and_public_key(MSG);
+        let result =
+            verify_basic_sig_by_public_key(AlgorithmId::MlDsa65, b"other message", &sig, &pk);
+        assert_matches!(result, Err(CryptoError::SignatureVerification { .. }));
+    }
+
+    #[test]
+    fn should_reject_public_key_of_wrong_length() {
+        let (sig, pk) = signature_and_public_key(MSG);
+        for wrong_pk in [&pk[..pk.len() - 1], &[pk.as_slice(), &[0]].concat()] {
+            let result = verify_basic_sig_by_public_key(AlgorithmId::MlDsa65, MSG, &sig, wrong_pk);
+            assert_matches!(
+                result,
+                Err(CryptoError::MalformedPublicKey {
+                    algorithm: AlgorithmId::MlDsa65,
+                    ..
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn should_reject_signature_of_wrong_length() {
+        let (sig, pk) = signature_and_public_key(MSG);
+        for wrong_sig in [&sig[..sig.len() - 1], &[sig.as_slice(), &[0]].concat()] {
+            let result = verify_basic_sig_by_public_key(AlgorithmId::MlDsa65, MSG, wrong_sig, &pk);
+            assert_matches!(
+                result,
+                Err(CryptoError::MalformedSignature {
+                    algorithm: AlgorithmId::MlDsa65,
+                    ..
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn should_error_on_every_other_algorithm_ids() {
+        let (sig, pk) = signature_and_public_key(MSG);
+        for wrong_algorithm_id in AlgorithmId::iter().filter(|id| *id != AlgorithmId::MlDsa65) {
+            let result = verify_basic_sig_by_public_key(wrong_algorithm_id, MSG, &sig, &pk);
+            assert_wrong_algorithm_used(result, wrong_algorithm_id);
+        }
+    }
+
+    /// Returns a signature on `msg` and the raw public key of a random key pair.
+    fn signature_and_public_key(msg: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let seed: [u8; 32] = reproducible_rng().random();
+        let key_pair =
+            PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).expect("valid seed length");
+        let mut sig = vec![0; ml_dsa_65::SIGNATURE_BYTES];
+        let len = key_pair.sign(msg, &mut sig).expect("signing succeeds");
+        assert_eq!(len, ml_dsa_65::SIGNATURE_BYTES);
+        (sig, key_pair.public_key().as_ref().to_vec())
     }
 }
 
