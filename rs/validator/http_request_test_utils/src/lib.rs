@@ -10,6 +10,7 @@ use ic_types::messages::{
     Blob, Delegation, DelegationPermissions, HttpCallContent, HttpCanisterUpdate, HttpQueryContent,
     HttpReadState, HttpReadStateContent, HttpRequest, HttpRequestEnvelope, HttpUserQuery,
     MessageId, Query, RawSignedSenderInfo, ReadState, SignedDelegation, SignedIngressContent,
+    WebAuthnSignature,
 };
 use ic_types::time::GENESIS;
 use ic_types::{CanisterId, PrincipalId, Time};
@@ -429,6 +430,15 @@ impl CanisterSigner {
 pub enum DirectAuthenticationScheme {
     UserKeyPair(Ed25519KeyPair),
     CanisterSignature(CanisterSigner),
+    /// An RSA key that produces plain RSA PKCS#1 v1.5 signatures with SHA-256,
+    /// with the public key encoded as a DER `SubjectPublicKeyInfo`.
+    ///
+    /// The IC accepts RSA only for WebAuthn signatures, so requests and
+    /// delegations signed with this scheme are invalid.
+    PlainRsaKeyPair(Box<rsa::PrivateKey>),
+    /// An RSA key that produces WebAuthn signatures (RSA PKCS#1 v1.5 with
+    /// SHA-256), with the public key encoded as a DER-wrapped COSE key.
+    WebAuthnRsaKeyPair(Box<rsa::PrivateKey>),
 }
 
 pub trait HttpRequestEnvelopeFactory {
@@ -483,6 +493,16 @@ impl DirectAuthenticationScheme {
             DirectAuthenticationScheme::CanisterSignature(signer) => {
                 signer.canister_public_key_raw()
             }
+            DirectAuthenticationScheme::PlainRsaKeyPair(secret_key) => {
+                use rsa::pkcs1::EncodeRsaPublicKey;
+                rsa::PublicKey::from(secret_key.as_ref())
+                    .to_pkcs1_der()
+                    .expect("error encoding RSA public key")
+                    .into_vec()
+            }
+            DirectAuthenticationScheme::WebAuthnRsaKeyPair(secret_key) => {
+                rsa_cose_public_key(&rsa::PublicKey::from(secret_key.as_ref()))
+            }
         }
     }
 
@@ -498,6 +518,17 @@ impl DirectAuthenticationScheme {
                 subject_public_key_info_der(oid_canister_signature(), &self.public_key_raw())
                     .expect("error encoding to DER")
             }
+            DirectAuthenticationScheme::PlainRsaKeyPair(secret_key) => {
+                use rsa::pkcs8::EncodePublicKey;
+                rsa::PublicKey::from(secret_key.as_ref())
+                    .to_public_key_der()
+                    .expect("error encoding RSA public key")
+                    .into_vec()
+            }
+            DirectAuthenticationScheme::WebAuthnRsaKeyPair(_) => {
+                subject_public_key_info_der(oid_der_wrapped_cose(), &self.public_key_raw())
+                    .expect("error encoding to DER")
+            }
         }
     }
 
@@ -507,6 +538,14 @@ impl DirectAuthenticationScheme {
                 keypair.sign(&message.as_signed_bytes()).to_vec()
             }
             DirectAuthenticationScheme::CanisterSignature(signer) => signer.sign(message).0,
+            DirectAuthenticationScheme::PlainRsaKeyPair(secret_key) => {
+                rsa_pkcs1_sha256_sign(secret_key, &message.as_signed_bytes())
+            }
+            DirectAuthenticationScheme::WebAuthnRsaKeyPair(secret_key) => {
+                webauthn_sign(&message.as_signed_bytes(), |bytes| {
+                    rsa_pkcs1_sha256_sign(secret_key, bytes)
+                })
+            }
         }
     }
 
@@ -729,6 +768,15 @@ impl SignedDelegationBuilder {
     }
 }
 
+fn oid_der_wrapped_cose() -> OID {
+    use simple_asn1::oid;
+
+    // OID 1.3.6.1.4.1.56387.1.1
+    // (iso.org.dod.internet.private.enterprise.dfinity.mechanisms.der-wrapped-cose)
+    // See https://internetcomputer.org/docs/current/references/ic-interface-spec#webauthn
+    oid!(1, 3, 6, 1, 4, 1, 56387, 1, 1)
+}
+
 fn oid_canister_signature() -> OID {
     use simple_asn1::oid;
 
@@ -784,6 +832,131 @@ pub fn all_authentication_schemes_except<R: Rng + CryptoRng>(
 
 pub fn random_user_key_pair<R: Rng + CryptoRng>(rng: &mut R) -> DirectAuthenticationScheme {
     UserKeyPair(Ed25519KeyPair::generate(rng))
+}
+
+/// Returns a plain RSA authentication scheme with a fixed 2048-bit key.
+///
+/// The key is fixed because RSA key generation is slow in unoptimized builds.
+pub fn plain_rsa_key_pair() -> DirectAuthenticationScheme {
+    DirectAuthenticationScheme::PlainRsaKeyPair(Box::new(rsa_test_secret_key()))
+}
+
+/// Returns a WebAuthn RSA authentication scheme with a fixed 2048-bit key.
+///
+/// The key is fixed because RSA key generation is slow in unoptimized builds.
+pub fn webauthn_rsa_key_pair() -> DirectAuthenticationScheme {
+    DirectAuthenticationScheme::WebAuthnRsaKeyPair(Box::new(rsa_test_secret_key()))
+}
+
+fn rsa_test_secret_key() -> rsa::PrivateKey {
+    use rsa::pkcs8::DecodePrivateKey;
+
+    // A 2048-bit RSA key in PKCS#8 DER, generated for these tests with
+    // `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -outform DER`.
+    const RSA_TEST_SECRET_KEY_PKCS8_DER_HEX: &str = concat!(
+        "308204be020100300d06092a864886f70d0101010500048204a8308204a40201000282010100bdf5241a28eed1eed3fc",
+        "4363537eec0808135bf0a28df05f34b0c5fe93239f807ba184f8953b80d2be531e8feca02dd501935f571191b21383e2",
+        "cf875b7cab7690ac26204832cc60ed8b1a73c8ff3196ac3a6a4d26ef9fe7fd1f3f3db5c927b6f30036d0fb8445abf6df",
+        "769c862f8380e806fa2c72405424a12fb9afc8f1e362bacb8d04af490ef7420741d6a32baef9f2b8b6cd8b82fc94f070",
+        "db49a3fab0ca70b395c3d9165035f78b3da38f9eef11b483315189b9bfc8cc142c00650240a1c8003da0e1ca92a98a19",
+        "fe295d73f34cdf69f3ae730e886976842712d086a0401017c193a04ea18e4614eb41f657723c01ec8c434150868fa934",
+        "0a3669b0b6ab0203010001028201003c9daa4c92bd4ace6c64f6580ebfd4afe76bce0de6c1666feb0f71ceffc30155ed",
+        "9da821eef512f1acfc37277439d50640bf775000723ea20d96e5e46aa448cec7f1b724dc0521c4d86868238483329ec3",
+        "0cccf91bb0a19554e790b5af79a62bb2356248a3ca1cb5784cecbb9bf2338382071ff3e8ed702c54273798c985aeaa38",
+        "0cd1b4236f226aa2b61fb369381af98bde2da56f6ab2fe5492e47ca6cb48fbf9fabdd71c4e18f3448ff6a3b5821e7e9a",
+        "041d367271ddc9ca46441337cfa1edc3a78b60f4280654084461876ed1cb732b8f35c92478c541592de8f0659a551c1a",
+        "ce22ca13674f2e46bd64dd3a5fe4b9f9d154af77da1a3f26e8fe53a451986102818100f715baf14ec38e04f76b8cf149",
+        "f50677ce1332a8a5298527c0bf067d943ef69efa17738b96381b04cb228292c8f98db76e3f36aff08eb434ee83013d0f",
+        "ab9d17a2a12729e47c66fc81d93147e941122abaa3ffb5fc4ce422261eac873ce186630b844c4f15d304c2656a9d2511",
+        "90a03c828ce08b816e79ec290f6ad0909f6a5b02818100c4cfbcfc1170a8a5bee708ab052be2349299ac33b91ddbf045",
+        "2ffcfa709c6158316d17cde87095b59ac8fb1104db9bd50c1f954ab3c9f51e854b8f3230e2d0dd28996dc98fde8fcee2",
+        "532a22e73d18f7433ca6cf5df814e5643633a719bcfcb3117ff037353b0231fb7a3d23930d8f9757c50bd046391b8556",
+        "1ae35423a675f10281803517643de990b77975b894665c5fdbedee47cdc0d30c62e231d65a0cadc801b21346eabaf9a2",
+        "409bfd1203408b12a452dfcb9172a89be138e66f1bdb04fcf91a55058fa6bec3c455498963bf71ed5b7bf6f2ba455e5b",
+        "1f41ff32e41b83076a9ae9a499c8fc85852648286a6fc6a06eedd19777c042257ce933c16e5036632ab50281810091b2",
+        "47f142e7e7b16bb594d1262eea7288e4827a77dc06e9c40e5674ffd084afc9473d8c0d3aeb595990d76c2df075582e75",
+        "630bbe350fe4dc40a76d3c8b6c9b8c66a8c3c261bc8c2737f1c58cf1c9fda224d0484b045053d0efdf252104aafdd542",
+        "a50df9b60955ff18eb11ded6f729ceabeca6ee95702e31240e8e4725ffc102818100ab1da06e69b2ccc4b32e2c048a0e",
+        "b1de3f39ae0240be34717afbd98319205526a5e5708a53c5caf26bb15a114c76377bc96855e3c7d7d0bdad901ff87518",
+        "a06812b039895429717c91e22cb2bf0707f6136c7e19873be6cdf2c22df2ffffd40c35f8dffa4e24db9897ad28c5af45",
+        "ed3af16c40d2e538bc31b7f8efd388aeec84",
+    );
+    let der = hex::decode(RSA_TEST_SECRET_KEY_PKCS8_DER_HEX).expect("invalid hex");
+    rsa::PrivateKey::from_pkcs8_der(&der).expect("invalid RSA test key")
+}
+
+fn rsa_pkcs1_sha256_sign(secret_key: &rsa::PrivateKey, message: &[u8]) -> Vec<u8> {
+    use rsa::signature::{SignatureEncoding, Signer};
+
+    rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(secret_key.clone())
+        .sign(message)
+        .to_vec()
+}
+
+/// Encodes an RSA public key as a COSE key for the RS256 algorithm.
+///
+/// See RFC 8230 ("Using RSA Algorithms with CBOR Object Signing and Encryption
+/// (COSE) Messages") and RFC 8812 for the labels and values.
+fn rsa_cose_public_key(public_key: &rsa::PublicKey) -> Vec<u8> {
+    use rsa::traits::PublicKeyParts;
+    use serde_cbor::Value;
+
+    const COSE_PARAM_KTY: Value = Value::Integer(1);
+    const COSE_PARAM_KTY_RSA: Value = Value::Integer(3);
+    const COSE_PARAM_ALG: Value = Value::Integer(3);
+    const COSE_PARAM_ALG_RS256: Value = Value::Integer(-257);
+    const COSE_PARAM_RSA_N: Value = Value::Integer(-1);
+    const COSE_PARAM_RSA_E: Value = Value::Integer(-2);
+
+    let cose_key = Value::Map(std::collections::BTreeMap::from([
+        (COSE_PARAM_KTY, COSE_PARAM_KTY_RSA),
+        (COSE_PARAM_ALG, COSE_PARAM_ALG_RS256),
+        (
+            COSE_PARAM_RSA_N,
+            Value::Bytes(public_key.n_bytes().into_vec()),
+        ),
+        (
+            COSE_PARAM_RSA_E,
+            Value::Bytes(public_key.e_bytes().into_vec()),
+        ),
+    ]));
+    serde_cbor::to_vec(&cose_key).expect("error encoding COSE key")
+}
+
+/// Produces a WebAuthn signature on `message`, which is used as the challenge.
+///
+/// `sign` signs the bytes `authenticatorData · SHA-256(clientDataJSON)`, as
+/// specified in the WebAuthn recommendation.
+fn webauthn_sign<F: FnOnce(&[u8]) -> Vec<u8>>(message: &[u8], sign: F) -> Vec<u8> {
+    use base64::prelude::*;
+    use rsa::sha2::{Digest, Sha256};
+    use serde::Serialize;
+
+    let authenticator_data = b"arbitrary authenticator data".to_vec();
+    let client_data_json = format!(
+        r#"{{"type":"webauthn.get","challenge":"{}","origin":"https://example.com"}}"#,
+        BASE64_URL_SAFE_NO_PAD.encode(message)
+    )
+    .into_bytes();
+    let signed_bytes = [
+        authenticator_data.as_slice(),
+        Sha256::digest(&client_data_json).as_slice(),
+    ]
+    .concat();
+    let signature = WebAuthnSignature::new(
+        Blob(authenticator_data),
+        Blob(client_data_json),
+        Blob(sign(&signed_bytes)),
+    );
+
+    let mut serializer = serde_cbor::Serializer::new(Vec::new());
+    serializer
+        .self_describe()
+        .expect("error writing CBOR self-describe tag");
+    signature
+        .serialize(&mut serializer)
+        .expect("error encoding WebAuthn signature");
+    serializer.into_inner()
 }
 
 pub fn canister_signature_with_hard_coded_root_of_trust() -> DirectAuthenticationScheme {
