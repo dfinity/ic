@@ -42,7 +42,7 @@ expression: out
     global.get 0
     i64.const 0
     i64.lt_s
-    if ;; label = @1
+    if $loop
       call 1
     end
     i32.const 1

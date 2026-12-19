@@ -44,12 +44,12 @@ expression: out
     global.get 0
     i64.const 0
     i64.lt_s
-    if ;; label = @1
+    if $end
       call 1
     end
     i64.const 0
     local.set $i
-    block ;; label = @1
+    block $start
       loop ;; label = @2
         global.get 0
         i64.const 5
@@ -64,7 +64,7 @@ expression: out
         local.get $i
         i64.const 10
         i64.eq
-        br_if 1 (;@1;)
+        br_if $start
         global.get 0
         i64.const 12
         i64.sub
@@ -88,7 +88,7 @@ expression: out
     global.get 0
     i64.const 0
     i64.lt_s
-    if ;; label = @1
+    if $counting
       call 1
     end
     i64.const 0
