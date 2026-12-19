@@ -2,6 +2,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 DEPENDENCIES = [
     # Keep sorted.
+    "//rs/certification",
     "//rs/crypto/utils/threshold_sig",
     "//rs/crypto/utils/threshold_sig_der",
     "//rs/protobuf",
@@ -37,6 +38,8 @@ rust_test(
     crate = "subnet_tools",
     deps = DEPENDENCIES + [
         # Keep sorted.
+        "//rs/certification/test-utils",
+        "//rs/crypto/tree_hash",
         "//rs/test_utilities/tmpdir",
     ],
 )
