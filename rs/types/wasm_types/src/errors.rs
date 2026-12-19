@@ -124,6 +124,14 @@ pub enum WasmValidationError {
     TooManyNameSectionEntries {
         allowed: usize,
     },
+    /// Module contains a passive element segment.
+    PassiveElementSegment,
+    /// Module contains too many element segment entries that have to be written
+    /// into a table every time the module is instantiated.
+    TooManyElementEntries {
+        defined: u64,
+        allowed: u64,
+    },
     /// Module contains too many custom sections.
     TooManyCustomSections {
         defined: usize,
@@ -257,6 +265,17 @@ impl std::fmt::Display for WasmValidationError {
                 f,
                 "The name section names more functions than the maximum number allowed {allowed}.",
             ),
+            Self::PassiveElementSegment => write!(
+                f,
+                "Wasm module contains a passive element segment, which is not supported.",
+            ),
+            Self::TooManyElementEntries { defined, allowed } => write!(
+                f,
+                "Wasm module has {defined} entries in active element segments, at least one of \
+                    which is not a list of function indices at a constant offset within the \
+                    initial size of its table. Such a module may have at most {allowed} entries \
+                    in its active element segments.",
+            ),
             Self::TooManyCustomSections { defined, allowed } => write!(
                 f,
                 "Wasm module defined {defined} \
@@ -372,6 +391,17 @@ impl AsErrorHelp for WasmValidationError {
                 suggestion: "Try stripping the name section (debug symbols) from the module."
                     .to_string(),
                 doc_link: doc_ref("wasm-module-name-section-too-many-entries"),
+            },
+            WasmValidationError::PassiveElementSegment => ErrorHelp::UserError {
+                suggestion: "Try turning the passive element segment into an active one."
+                    .to_string(),
+                doc_link: doc_ref("wasm-module-passive-element-segment"),
+            },
+            WasmValidationError::TooManyElementEntries { .. } => ErrorHelp::UserError {
+                suggestion: "Try writing the element segments as lists of function indices \
+                at constant offsets within the initial size of the table."
+                    .to_string(),
+                doc_link: doc_ref("wasm-module-too-many-element-entries"),
             },
             WasmValidationError::TooManyGlobals { .. } => ErrorHelp::UserError {
                 suggestion: "Try collecting multiple globals into a single \
