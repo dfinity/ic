@@ -880,6 +880,9 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 rgb = "^0.8.37"
+# Rust in French (https://github.com/bnjbvr/rouille). Not on crates.io: the
+# `rouille` crate published there is an unrelated web framework.
+rouille = { git = "https://github.com/bnjbvr/rouille", rev = "d2e12b5cad11592655faf3f16205177fe515c8a3" }
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rstest = { version = "0.28.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["fallible_uint"] }

@@ -6517,6 +6517,7 @@ dependencies = [
  "phantom_newtype",
  "proptest",
  "prost",
+ "rouille",
  "serde",
  "serde_bytes",
  "serde_cbor_2",
@@ -21532,6 +21533,19 @@ dependencies = [
  "tokio",
  "url",
 ]
+
+[[package]]
+name = "rouille"
+version = "0.1.0"
+source = "git+https://github.com/bnjbvr/rouille?rev=d2e12b5cad11592655faf3f16205177fe515c8a3#d2e12b5cad11592655faf3f16205177fe515c8a3"
+dependencies = [
+ "rouille_compilogenese",
+]
+
+[[package]]
+name = "rouille_compilogenese"
+version = "0.1.0"
+source = "git+https://github.com/bnjbvr/rouille?rev=d2e12b5cad11592655faf3f16205177fe515c8a3#d2e12b5cad11592655faf3f16205177fe515c8a3"
 
 [[package]]
 name = "rsa"
