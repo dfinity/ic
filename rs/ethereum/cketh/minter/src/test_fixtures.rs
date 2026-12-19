@@ -21,10 +21,10 @@ use crate::tx::{
     GasFeeEstimate, Signed, TransactionSignature,
 };
 use crate::{EVM_RPC_ID_PRODUCTION, EVM_RPC_ID_STAGING};
-use candid::{Nat, Principal};
+use candid::{CandidType, Nat, Principal};
 use ethnum::u256;
 use evm_rpc_client::{CandidResponseConverter, DoubleCycles, EvmRpcClient};
-use evm_rpc_types::{ConsensusStrategy, Hex, MultiRpcResult, RpcServices};
+use evm_rpc_types::{ConsensusStrategy, Hex, MultiRpcResult, Nat256, RpcServices};
 use ic_canister_runtime::{IcError, StubRuntime};
 use ic_ethereum_types::Address;
 use icrc_ledger_types::icrc1::account::Account;
@@ -282,7 +282,12 @@ pub async fn state_with_enqueued_sweep<A: Into<Asset> + Copy>(
     runtime
         .expect_evm_rpc_client()
         .times(1)
-        .return_once(move || stub_rpc_client(vec![delegation_response(&undelegated)]));
+        .return_once(move || {
+            stub_rpc_client_answering((0..addresses).fold(
+                add_stub(StubRuntime::new(), delegation_response(&undelegated)),
+                |runtime, _| add_stub(runtime, nonce_response(0)),
+            ))
+        });
 
     create_pending_sweeper_requests(&runtime).await;
 
@@ -300,13 +305,14 @@ pub fn sweeper_contract() -> Address {
 pub fn stub_rpc_client(
     responses: Vec<Result<MultiRpcResult<Hex>, IcError>>,
 ) -> EvmRpcClient<StubRuntime, CandidResponseConverter, DoubleCycles> {
-    let mut runtime = StubRuntime::new();
-    for response in responses {
-        runtime = match response {
-            Ok(result) => runtime.add_stub_response(result),
-            Err(error) => runtime.add_stub_error(error),
-        };
-    }
+    stub_rpc_client_answering(responses.into_iter().fold(StubRuntime::new(), add_stub))
+}
+
+/// An [`EvmRpcClient`] answering the calls it is given with the responses `runtime` holds, in
+/// order, whatever type each call returns.
+pub fn stub_rpc_client_answering(
+    runtime: StubRuntime,
+) -> EvmRpcClient<StubRuntime, CandidResponseConverter, DoubleCycles> {
     EvmRpcClient::builder(runtime, EVM_RPC_ID_PRODUCTION)
         .with_rpc_sources(RpcServices::EthMainnet(None))
         .with_consensus_strategy(ConsensusStrategy::Threshold {
@@ -315,6 +321,19 @@ pub fn stub_rpc_client(
         })
         .with_retry_strategy(DoubleCycles::with_max_num_retries(10))
         .build()
+}
+
+/// `runtime` answering one more call, after those it already answers, with `response`.
+pub fn add_stub<T: CandidType>(runtime: StubRuntime, response: Result<T, IcError>) -> StubRuntime {
+    match response {
+        Ok(result) => runtime.add_stub_response(result),
+        Err(error) => runtime.add_stub_error(error),
+    }
+}
+
+/// What `eth_getTransactionCount` returns for an address that has reached `nonce`.
+pub fn nonce_response(nonce: u64) -> Result<MultiRpcResult<Nat256>, IcError> {
+    Ok(MultiRpcResult::Consistent(Ok(Nat256::from(nonce))))
 }
 
 /// What the delegation batcher returns for addresses holding `delegations`, in the order the call

@@ -85,19 +85,6 @@ pub struct AutomaticDeposits {
     /// entries naming a retired helper stay behind forever. [`Self::authorizations_len`] is
     /// exported as a metric so that growth is visible before it needs bounding.
     authorizations: BTreeMap<AuthorizationRequest, TransactionSignature>,
-    /// The nonce each deposit address' next authorization must spend, for the addresses a sweep has
-    /// already delegated. Absent means zero: an address no finalized sweep has carried an
-    /// authorization for is still at the nonce it was derived with.
-    ///
-    /// A counter, not a chain read: it advances by one for every finalized sweep that carried an
-    /// authorization at the nonce tracked here, whether the EVM applied or skipped it. The minter
-    /// alone holds the key to a deposit address and only ever signs at the tracked nonce, so the
-    /// counter never runs ahead of the address' nonce on chain. It can run behind it: every signed
-    /// authorization is public through `get_events`, and EIP-7702 lets anyone send one, so an
-    /// authorization a stranger applied moves the address without moving the counter. The next
-    /// sweep carrying an authorization then spends a nonce the chain has passed, is skipped, and
-    /// still advances the counter, so a rotation lands one sweep late rather than never.
-    delegation_nonces: BTreeMap<DepositAddress, TransactionNonce>,
     /// The dedicated sweeper address' transaction pipeline: sweeps sent from the sweeper address on
     /// its own nonce sequence, independent of the main-address withdrawal pipeline.
     sweeper_transactions: SweeperTransactionPipeline,
@@ -228,11 +215,6 @@ impl AutomaticDeposits {
     /// leave the queue on success because the funds moved, and on failure because the minter does
     /// not retry them.
     ///
-    /// Each authorization the sweep carried at the nonce its address had reached applied, so that
-    /// address advances by one — whatever the receipt says, since an authorization applies before
-    /// the call it rides with and survives its revert. An authorization carried at any other nonce
-    /// was skipped and moves nothing, which is what makes re-sending one harmless.
-    ///
     /// # Panics
     ///
     /// If the sweep has no processed request, or a deposit it named is not queued or is held by
@@ -251,30 +233,6 @@ impl AutomaticDeposits {
             .expect("BUG: missing sweep request");
         let asset = request.asset;
         let accounts: Vec<_> = request.items.iter().map(|item| item.item.account).collect();
-        let applied_authorizations: Vec<_> = request
-            .items
-            .iter()
-            .filter_map(|item| {
-                let spent = item.authorization.as_ref()?.nonce;
-                let tracked = self.delegation_nonce(&item.item.deposit);
-                assert!(
-                    spent <= tracked,
-                    "BUG: {id:?} carried an authorization of {} at nonce {spent:?}, ahead of the nonce {tracked:?} the minter tracks for it, which only the authorizations its own finalized sweeps carried move",
-                    item.item.deposit.as_address()
-                );
-                (spent == tracked).then_some((item.item.deposit, spent))
-            })
-            .collect();
-
-        for (address, spent) in applied_authorizations {
-            self.delegation_nonces.insert(
-                address,
-                spent
-                    .checked_increment()
-                    .expect("BUG: a deposit address cannot spend its last nonce"),
-            );
-        }
-
         match receipt.status {
             TransactionStatus::Success => {
                 self.successful_sweeps = self.successful_sweeps.saturating_add(1)
@@ -315,7 +273,6 @@ impl AutomaticDeposits {
             sweep,
             attestations,
             authorizations,
-            delegation_nonces,
             sweeper_transactions,
             balance_scan_candidates,
             successful_sweeps,
@@ -326,7 +283,6 @@ impl AutomaticDeposits {
         ensure_eq!(sweep, &other.sweep);
         ensure_eq!(attestations, &other.attestations);
         ensure_eq!(authorizations, &other.authorizations);
-        ensure_eq!(delegation_nonces, &other.delegation_nonces);
         ensure_eq!(balance_scan_candidates, &other.balance_scan_candidates);
         ensure_eq!(successful_sweeps, &other.successful_sweeps);
         ensure_eq!(failed_sweeps, &other.failed_sweeps);
@@ -364,34 +320,31 @@ impl AutomaticDeposits {
     /// What each of `targets` needs from a sweep calling `delegate` on `chain_id`, decided from the
     /// delegation `delegations` read on chain for its address: no authorization at all once the
     /// address is delegated to that contract, otherwise the authorization naming the chain, the
-    /// contract, and the nonce the authorization must spend. The batch names the contract it
-    /// decided against, so the sweep can refuse to call any other.
+    /// contract, and the address' nonce `nonces` read on chain at the same block. The batch names
+    /// the contract it decided against, so the sweep can refuse to call any other.
     ///
-    /// A target whose address holds contract code, or whose delegation the read did not yield, is
-    /// left out rather than swept: no authorization can be applied to the first, and the second is
-    /// unknown ground. Both stay queued for a later tick.
+    /// A target whose address holds contract code, whose delegation the read did not yield, or
+    /// that needs an authorization whose nonce the read did not yield, is left out rather than
+    /// swept: no authorization can be applied to the first, and the others are unknown ground. They
+    /// stay queued for a later tick.
     ///
-    /// An authorization is signed for the nonce the minter tracks for the address, which is the
-    /// nonce the address has reached on chain: zero until a sweep has delegated it, one more per
-    /// authorization of the minter's that has applied since. That is what rotates an address
-    /// delegated to another contract onto the configured one — the protocol applies an
-    /// authorization only at the authority's current nonce, so a rotation signed for zero would be
-    /// skipped forever. Two sweeps carrying the same authorization stay correct in any order they
-    /// land: the second one is skipped.
+    /// The protocol applies an authorization only at its address' current nonce, and skips it
+    /// otherwise. The nonce read is passed before the sweep lands when an earlier sweep still in
+    /// flight applies an authorization of the same address, as the sweeps of two assets of one
+    /// account in the same tick do: they carry the same authorization. The later sweep's is then
+    /// skipped, but the earlier one has already delegated the address to the same contract, so the
+    /// later sweep goes through. Nothing is tracked between ticks, so the next read starts from the
+    /// chain again, whatever became of the authorizations sent so far.
     pub fn sweep_delegations(
         &self,
         targets: &[SweepTarget],
         delegations: &BTreeMap<DepositAddress, Delegation>,
+        nonces: &BTreeMap<DepositAddress, TransactionNonce>,
         chain_id: u64,
         delegate: Address,
     ) -> DelegatedSweepBatch {
-        let authorize = |target: &SweepTarget, nonce| {
-            Some(AuthorizationRequest::new(
-                target.account(),
-                chain_id,
-                delegate,
-                nonce,
-            ))
+        let authorize = |target: &SweepTarget, nonce: TransactionNonce| {
+            AuthorizationRequest::new(target.account(), chain_id, delegate, nonce)
         };
         let targets = targets
             .iter()
@@ -399,7 +352,17 @@ impl AutomaticDeposits {
                 let authorization = match delegations.get(&target.address()) {
                     Some(Delegation::Delegated(installed)) if *installed == delegate => None,
                     Some(Delegation::NotDelegated) | Some(Delegation::Delegated(_)) => {
-                        authorize(target, self.delegation_nonce(&target.address()))
+                        match nonces.get(&target.address()) {
+                            Some(nonce) => Some(authorize(target, *nonce)),
+                            None => {
+                                log!(
+                                    INFO,
+                                    "[sweep_delegations]: LEAVING OUT {}: its nonce is unknown",
+                                    target.address().as_address()
+                                );
+                                return None;
+                            }
+                        }
                     }
                     Some(Delegation::Other) | None => {
                         log!(
@@ -417,16 +380,6 @@ impl AutomaticDeposits {
             })
             .collect();
         DelegatedSweepBatch { delegate, targets }
-    }
-
-    /// The nonce the next authorization of `address` must be signed for, which is the nonce
-    /// the address has reached on chain: zero until a sweep has delegated it, and one more per
-    /// authorization of the minter's that applied to it since.
-    pub fn delegation_nonce(&self, address: &DepositAddress) -> TransactionNonce {
-        self.delegation_nonces
-            .get(address)
-            .copied()
-            .unwrap_or(TransactionNonce::ZERO)
     }
 
     /// Arm the `(account, asset)` pair, whose deposit `address` is derived for `account`.
@@ -728,10 +681,6 @@ impl AutomaticDeposits {
         self.authorizations.len()
     }
 
-    pub fn delegation_nonces_len(&self) -> usize {
-        self.delegation_nonces.len()
-    }
-
     /// Where `request`'s deposit currently stands, or `None` if the pair is neither armed nor has
     /// funds queued for sweeping (so it must be registered). Reports
     /// [`DepositStage::AwaitingSweep`] once funds have been detected and queued, otherwise
@@ -813,7 +762,6 @@ impl Default for AutomaticDeposits {
             sweep: BTreeMap::new(),
             attestations: BTreeMap::new(),
             authorizations: BTreeMap::new(),
-            delegation_nonces: BTreeMap::new(),
             sweeper_transactions: SweeperTransactionPipeline::new(TransactionNonce::ZERO),
             balance_scan_candidates: 0,
             successful_sweeps: 0,

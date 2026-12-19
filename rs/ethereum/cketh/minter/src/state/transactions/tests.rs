@@ -3086,7 +3086,7 @@ mod sweep_lane {
             destination: Address::new([id as u8; 20]),
             asset: Asset::Erc20(Address::new([0xc0; 20])),
             items: vec![sweep_item(1, None), sweep_item(2, None)],
-            max_transaction_fee: Wei::from(1_000_000_000_000_000_u64),
+            max_transaction_fee: Wei::from(10_000_000_000_000_000_u64),
             created_at: 1_620_328_630_000_000_000,
         }
     }
@@ -3162,8 +3162,13 @@ mod sweep_lane {
 
     #[test]
     fn should_scale_the_sweep_gas_limit_with_the_distinct_addresses_walked() {
-        const MEASURED_TEN_DEPOSIT_ERC20_SWEEP_GAS: u128 = 609_431;
-        const MEASURED_TEN_DEPOSIT_ETH_SWEEP_GAS: u128 = 413_076;
+        // The most gas sweeps with Glamsterdam were measured to need, every address carrying an
+        // authorization: a USDC sweep whose addresses do not exist yet and whose transfers create
+        // the minter's balance slot, and an ETH sweep.
+        const MEASURED_ONE_DEPOSIT_ERC20_SWEEP_GAS: u128 = 309_472 + 232_706;
+        const MEASURED_TEN_DEPOSIT_ERC20_SWEEP_GAS: u128 = 832_809 + 10 * 232_706;
+        const MEASURED_ONE_DEPOSIT_ETH_SWEEP_GAS: u128 = 108_641;
+        const MEASURED_TEN_DEPOSIT_ETH_SWEEP_GAS: u128 = 374_019 + 10 * 49_106;
         let erc20 = Asset::Erc20(Address::new([0xc0; 20]));
 
         let items_for = |addresses: u8| -> Vec<AuthorizedSweepItem> {
@@ -3174,11 +3179,15 @@ mod sweep_lane {
 
         assert_eq!(
             sweep_gas_limit(erc20, &items_for(1)),
-            GasAmount::new(225_000)
+            GasAmount::new(660_000)
+        );
+        assert!(
+            sweep_gas_limit(erc20, &items_for(1))
+                > GasAmount::new(MEASURED_ONE_DEPOSIT_ERC20_SWEEP_GAS)
         );
         assert_eq!(
             sweep_gas_limit(erc20, &items_for(10)),
-            GasAmount::new(1_710_000)
+            GasAmount::new(3_810_000)
         );
         assert!(
             sweep_gas_limit(erc20, &items_for(10))
@@ -3187,11 +3196,15 @@ mod sweep_lane {
 
         assert_eq!(
             sweep_gas_limit(Asset::Eth, &items_for(1)),
-            GasAmount::new(140_000)
+            GasAmount::new(185_000)
+        );
+        assert!(
+            sweep_gas_limit(Asset::Eth, &items_for(1))
+                > GasAmount::new(MEASURED_ONE_DEPOSIT_ETH_SWEEP_GAS)
         );
         assert_eq!(
             sweep_gas_limit(Asset::Eth, &items_for(10)),
-            GasAmount::new(860_000)
+            GasAmount::new(1_310_000)
         );
         assert!(
             sweep_gas_limit(Asset::Eth, &items_for(10))
@@ -3216,20 +3229,21 @@ mod sweep_lane {
 
         assert_eq!(
             sweep_gas_limit(erc20, from_ref(&delegated)),
-            GasAmount::new(185_000),
+            GasAmount::new(400_000),
             "an address swept without an authorization costs its balance check and its transfer only"
         );
         assert_eq!(
             sweep_gas_limit(erc20, &[delegated.clone(), to_delegate.clone()]),
-            GasAmount::new(350_000)
+            GasAmount::new(750_000)
         );
         assert_eq!(
             sweep_gas_limit(Asset::Eth, from_ref(&delegated)),
-            GasAmount::new(100_000)
+            GasAmount::new(110_000)
         );
         assert_eq!(
             sweep_gas_limit(Asset::Eth, &[delegated, to_delegate]),
-            GasAmount::new(180_000)
+            GasAmount::new(235_000),
+            "an ETH sweep's addresses exist, so their authorizations cost less than an ERC-20 sweep's"
         );
     }
 
