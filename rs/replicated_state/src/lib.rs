@@ -119,6 +119,16 @@ pub trait UpgradePermitMetrics {
     fn observe_expired_permit(&self);
 }
 
+/// For use in places where recording metrics is not appropriate, and the mock
+/// test metrics are overkill.
+pub struct NoOpUpgradePermitMetrics;
+
+impl UpgradePermitMetrics for NoOpUpgradePermitMetrics {
+    fn observe_unexpected_permit_return(&self) {}
+
+    fn observe_expired_permit(&self) {}
+}
+
 pub mod testing {
     pub use super::canister_state::system_state::testing::OutputRequestBuilder;
     pub use super::canister_state::system_state::testing::SystemStateTesting;
