@@ -48,11 +48,6 @@ const SECS_PER_BLOCK: u64 = 12;
 // Use 1 transaction per block to a minter-controlled address as a crude upper-bound.
 const MAX_ACTIVE_DEPOSITS: NonZeroUsize = NonZeroUsize::new(7_000).unwrap();
 
-/// Maximum number of assets (ETH and ERC-20 tokens together) a single account may have armed at
-/// once. Bounds an account's share of every scan tick, so a caller cannot arm the whole supported
-/// set.
-const MAX_ASSETS_PER_ACCOUNT: usize = 5;
-
 /// Registry of minter-controlled ckERC20 deposits, each a user account paired with an
 /// ERC-20 token it wants to deposit. Every account's tokens share one deposit address,
 /// derived individually for the account; this in particular enables deposits from
@@ -433,10 +428,9 @@ impl AutomaticDeposits {
     ///
     /// Returns the watched pair together with the timestamp until which a deposit to it is
     /// guaranteed to be noticed. Re-registering a pair that is still armed returns the
-    /// already-stored request and its original validity window without re-arming it, fails with
-    /// [`RegisterDepositError::TooManyAssetsForAccount`] when the account already has
-    /// [`MAX_ASSETS_PER_ACCOUNT`] assets armed, and with
-    /// [`RegisterDepositError::TooManyActiveDeposits`] when the watchlist is full of live entries.
+    /// already-stored request and its original validity window without re-arming it, and fails
+    /// with [`RegisterDepositError::TooManyActiveDeposits`] when the watchlist is full of live
+    /// entries.
     ///
     /// # Panics
     ///
@@ -453,11 +447,6 @@ impl AutomaticDeposits {
             !self.sweep.contains_key(&request),
             "BUG: cannot arm {request:?}, it already has funds queued for sweeping"
         );
-        if self.watchlist.get_entry(now, &request).is_none()
-            && self.armed_asset_count(now, &account) >= MAX_ASSETS_PER_ACCOUNT
-        {
-            return Err(RegisterDepositError::TooManyAssetsForAccount);
-        }
         match self
             .watchlist
             .insert(now, request, ScanProgress::from(address))
@@ -471,13 +460,6 @@ impl AutomaticDeposits {
             }
             Err(InsertError::AtCapacity { .. }) => Err(RegisterDepositError::TooManyActiveDeposits),
         }
-    }
-
-    /// The number of assets `account` currently has armed (live as of `now`).
-    fn armed_asset_count(&self, now: Timestamp, account: &Account) -> usize {
-        self.armed_iter(now)
-            .filter(|(request, _)| &request.account == account)
-            .count()
     }
 
     /// Every `(account, asset)` pair still armed as of `now`, i.e. whose scan window is open.
@@ -872,7 +854,6 @@ pub enum DepositStage {
 /// Why arming a deposit pair was refused.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum RegisterDepositError {
-    TooManyAssetsForAccount,
     TooManyActiveDeposits,
     KeyNotInitialized,
 }
