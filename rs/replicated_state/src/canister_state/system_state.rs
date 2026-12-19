@@ -2054,16 +2054,11 @@ impl SystemState {
     }
 
     /// Re-partitions the local and remote input schedules of `self.queues`
-    /// following a canister migration, based on the updated set of local canisters.
+    /// following a canister migration, based on the updated set of local senders.
     ///
     /// See [`CanisterQueues::split_input_schedules`] for further details.
-    pub(crate) fn split_input_schedules(
-        &mut self,
-        own_canister_id: &CanisterId,
-        local_canisters: &CanisterStates,
-    ) {
-        self.queues
-            .split_input_schedules(own_canister_id, local_canisters);
+    pub(crate) fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>) {
+        self.queues.split_input_schedules(local_senders);
     }
 
     /// Credits the canister with the refund in the inbound `Response`.
@@ -2659,13 +2654,9 @@ pub mod testing {
         /// Testing only: sets the value of 'cycles_balance'.
         fn set_balance(&mut self, balance: Cycles);
 
-        /// Testing only: repartitions the local and remote input schedules after a
-        /// subnet split.
-        fn split_input_schedules(
-            &mut self,
-            own_canister_id: &CanisterId,
-            local_canisters: &CanisterStates,
-        );
+        /// Testing only: repartitions the local and remote input schedules after
+        /// the set of local senders changes (e.g. after a subnet split or merge).
+        fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>);
     }
 
     impl SystemStateTesting for SystemState {
@@ -2746,12 +2737,8 @@ pub mod testing {
             self.cycles_balance = balance;
         }
 
-        fn split_input_schedules(
-            &mut self,
-            own_canister_id: &CanisterId,
-            local_canisters: &CanisterStates,
-        ) {
-            self.split_input_schedules(own_canister_id, local_canisters)
+        fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>) {
+            self.split_input_schedules(local_senders)
         }
     }
 
