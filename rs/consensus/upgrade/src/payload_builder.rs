@@ -423,24 +423,16 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_payload_rejects_empty_payload() {
+    fn test_validate_payload_accepts_empty_payload() {
         let context = validation_context();
         let proposal_context = ProposalContext {
             proposer: node_test_id(1),
             validation_context: &context,
         };
-        assert!(matches!(
-            FakeUpgradePayloadBuilder.validate_payload(
-                Height::from(1),
-                &proposal_context,
-                &[],
-                &[]
-            ),
-            Err(ValidationError::InvalidArtifact(
-                InvalidPayloadReason::InvalidUpgradePayload(
-                    InvalidUpgradePayloadReason::Unimplemented
-                )
-            ))
-        ));
+        assert!(
+            FakeUpgradePayloadBuilder
+                .validate_payload(Height::from(1), &proposal_context, &[], &[])
+                .is_ok()
+        );
     }
 }
