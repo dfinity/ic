@@ -2420,7 +2420,8 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
         self.root.join(format!("{}.{BIN_FILE}", self.name_stem))
     }
 
-    /// Overlay path encoding, consistent with `overlay_height()` and `overlay_shard()`
+    /// Overlay path encoding, consistent with `overlay_filename_parts()`.
+    /// Fixed-width hex, so that overlays sort by height, then shard.
     fn overlay(&self, height: Height, shard: Shard) -> PathBuf {
         self.root.join(format!(
             "{:016x}_{:04x}_{}.{OVERLAY}",
@@ -2438,61 +2439,99 @@ impl<Permissions: AccessPolicy> StorageLayout for PageMapLayout<Permissions> {
 
     /// Get overlay height as encoded in the file name.
     fn overlay_height(&self, overlay: &Path) -> StorageResult<Height> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .next()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16)
-            .map(Height::new)
-            .map_err(|err| {
-                Box::new(LayoutError::CorruptedLayout {
-                    path: overlay.to_path_buf(),
-                    message: format!("failed to get height for overlay {hex}: {err}"),
-                }) as Box<dyn std::error::Error + Send>
-            })
+        overlay_filename_number(overlay, |(height, _, _)| height).map(Height::new)
     }
 
     /// Get overlay shard as encoded in the file name.
     fn overlay_shard(&self, overlay: &Path) -> StorageResult<Shard> {
-        let file_name = overlay
-            .file_name()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "No file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?
-            .to_str()
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot convert file name to string".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        let hex = file_name
-            .split('_')
-            .nth(1)
-            .ok_or(Box::new(LayoutError::CorruptedLayout {
-                path: overlay.to_path_buf(),
-                message: "Cannot parse file name".to_owned(),
-            }) as Box<dyn std::error::Error + Send>)?;
-        u64::from_str_radix(hex, 16).map(Shard::new).map_err(|err| {
+        overlay_filename_number(overlay, |(_, shard, _)| shard).map(Shard::new)
+    }
+}
+
+/// The height, shard and stem parts of a `PageMap` overlay's file name (see
+/// `PageMapLayout::overlay()`), unparsed; `None` for other file names.
+pub fn overlay_filename_parts(file_name: &str) -> Option<(&str, &str, &str)> {
+    let name = file_name.strip_suffix(OVERLAY)?.strip_suffix('.')?;
+    let (height, shard_and_stem) = name.split_once('_')?;
+    let (shard, stem) = shard_and_stem.split_once('_')?;
+    Some((height, shard, stem))
+}
+
+/// The hex number that `part` picks from `overlay`'s name parts.
+fn overlay_filename_number(
+    overlay: &Path,
+    part: for<'a> fn((&'a str, &'a str, &'a str)) -> &'a str,
+) -> StorageResult<u64> {
+    overlay
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(overlay_filename_parts)
+        .and_then(|parts| u64::from_str_radix(part(parts), 16).ok())
+        .ok_or_else(|| {
             Box::new(LayoutError::CorruptedLayout {
                 path: overlay.to_path_buf(),
-                message: format!("failed to get shard for overlay {hex}: {err}"),
+                message: "Cannot parse overlay file name".to_owned(),
             }) as Box<dyn std::error::Error + Send>
         })
+}
+
+/// `rank_by_longevity()` of protobuf files: they change at nearly every
+/// checkpoint.
+pub const PROTOBUF_RANK: u64 = u64::MAX;
+
+/// Ranks a checkpoint's files, given as paths relative to its root, by how
+/// likely each is to survive into later checkpoints: the lower the rank, the
+/// likelier. Returns one rank per path, in order:
+///  * for the base file and overlays of a `PageMap` shard, their position from
+///    the bottom of the shard's stack of files: merges replace a shard's newest
+///    files first, so lower ones last longer (a base lies under all of its
+///    `PageMap`'s shards);
+///  * `PROTOBUF_RANK` for protobufs;
+///  * 0 for other files (e.g. Wasm modules, which rarely change).
+pub fn rank_by_longevity<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u64> {
+    // A `PageMap` shard: its directory, name stem and shard.
+    // Directories as `OsStr`: comparing `Path`s parses them into components.
+    type ShardKey<'a> = (&'a OsStr, &'a str, &'a str);
+
+    let mut ranks = Vec::new();
+    // `PageMap`s with a base file, by directory and name stem.
+    let mut bases = BTreeSet::new();
+    // Each shard's overlays, as (height, index). Heights are fixed-width hex, so
+    // they sort like numbers.
+    let mut overlays: BTreeMap<ShardKey, Vec<(&str, usize)>> = BTreeMap::new();
+    for (index, path) in paths.into_iter().enumerate() {
+        ranks.push(0);
+        let (Some(dir), Some(name)) = (
+            path.parent().map(Path::as_os_str),
+            path.file_name().and_then(OsStr::to_str),
+        ) else {
+            continue;
+        };
+
+        if let Some((height, shard, stem)) = overlay_filename_parts(name) {
+            overlays
+                .entry((dir, stem, shard))
+                .or_default()
+                .push((height, index));
+        } else if let Some(stem) = name
+            .strip_suffix(BIN_FILE)
+            .and_then(|n| n.strip_suffix('.'))
+        {
+            bases.insert((dir, stem));
+        } else if name.ends_with(".pbuf") {
+            ranks[index] = PROTOBUF_RANK;
+        }
     }
+
+    for ((dir, stem, _), mut stack) in overlays {
+        stack.sort_unstable();
+        // A base lies under all of its `PageMap`'s shards.
+        let bottom = u64::from(bases.contains(&(dir, stem)));
+        for (rank, (_, index)) in (bottom..).zip(stack) {
+            ranks[index] = rank;
+        }
+    }
+    ranks
 }
 
 pub struct CanisterLayout<Permissions: AccessPolicy> {
