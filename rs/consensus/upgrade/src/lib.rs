@@ -210,6 +210,7 @@ pub fn validate_shares(
         if upgrade_state
             .unauthorized_upgrade_requests
             .contains_key(signer)
+            || upgrade_state.rebooting_nodes.contains(signer)
         {
             return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer: *signer });
         }

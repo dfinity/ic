@@ -15,7 +15,7 @@ use crate::{
         InvalidSelfValidatingPayloadReason, SelfValidatingPayloadValidationError,
         SelfValidatingPayloadValidationFailure,
     },
-    upgrade::InvalidUpgradePayloadReason,
+    upgrade::{InvalidUpgradePayloadReason, UpgradePayloadValidationFailure},
     validation::{ValidationError, ValidationResult},
 };
 use ic_base_types::{NumBytes, SubnetId};
@@ -92,6 +92,7 @@ pub enum PayloadValidationFailure {
     CanisterHttpPayloadValidationFailed(CanisterHttpPayloadValidationFailure),
     QueryStatsPayloadValidationFailed(QueryStatsPayloadValidationFailure),
     ChainKeyPayloadValidationFailed(ChainKeyPayloadValidationFailure),
+    UpgradePayloadValidationFailed(UpgradePayloadValidationFailure),
     RegistryUnavailable(RegistryClientError),
     SubnetNotFound(SubnetId),
 }

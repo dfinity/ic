@@ -7,8 +7,10 @@ use crate::{SubnetMembership, fold_upgrade_state, validate_shares};
 use ic_consensus_utils::crypto::ConsensusCrypto;
 use ic_consensus_utils::membership::Membership;
 use ic_interfaces::batch_payload::{BatchPayloadBuilder, PastPayload, ProposalContext};
-use ic_interfaces::consensus::{InvalidPayloadReason, PayloadValidationError};
-use ic_interfaces::upgrade::InvalidUpgradePayloadReason;
+use ic_interfaces::consensus::{
+    InvalidPayloadReason, PayloadValidationError, PayloadValidationFailure,
+};
+use ic_interfaces::upgrade::{InvalidUpgradePayloadReason, UpgradePayloadValidationFailure};
 use ic_interfaces::upgrade_permit_auth::UpgradePermitAuthPool;
 use ic_interfaces::validation::ValidationError;
 use ic_interfaces_state_manager::{Labeled, StateReader};
@@ -130,10 +132,14 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
         {
             let pool = self.pool.read().unwrap();
             for share in pool.get_validated_shares() {
-                // Skip any shares from nodes that are leaving, or are authorized to reboot, themselves.
+                // Skip any shares from nodes that are leaving, looking to
+                // reboot, or are authorized to reboot.
                 let signer = share.signature.signer;
                 if !membership.is_staying(&signer)
                     || upgrade_state.rebooting_nodes.contains(&signer)
+                    || upgrade_state
+                        .unauthorized_upgrade_requests
+                        .contains_key(&signer)
                 {
                     continue;
                 }
@@ -207,13 +213,13 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
         {
             Ok(state) => state,
             Err(err) => {
-                return Err(invalid_upgrade(
-                    InvalidUpgradePayloadReason::StateUnavailable(err),
+                return Err(validation_failed(
+                    UpgradePayloadValidationFailure::StateUnavailable(err),
                 ));
             }
         };
         let upgrade_state = self.upgrade_state(&state, past_payloads);
-        let slots_in_use = upgrade_state.slots_in_use_after(&actions, height);
+        let mut slots_in_use = None;
 
         for action in &actions {
             match action {
@@ -237,6 +243,8 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
 
                     // The permit limit binds at request time;
                     // authorizations are slot-neutral.
+                    let slots_in_use = *slots_in_use
+                        .get_or_insert_with(|| upgrade_state.slots_in_use_after(&actions, height));
                     if slots_in_use > limits.permits {
                         return Err(invalid_upgrade(
                             InvalidUpgradePayloadReason::SlotsExhausted {
@@ -314,6 +322,12 @@ fn invalid_upgrade(reason: InvalidUpgradePayloadReason) -> PayloadValidationErro
     ValidationError::InvalidArtifact(InvalidPayloadReason::InvalidUpgradePayload(reason))
 }
 
+fn validation_failed(err: UpgradePayloadValidationFailure) -> PayloadValidationError {
+    ValidationError::ValidationFailed(PayloadValidationFailure::UpgradePayloadValidationFailed(
+        err,
+    ))
+}
+
 /// A stub builder for tests/state-machine-tests that produces empty upgrade sections.
 pub struct FakeUpgradePayloadBuilder;
 
@@ -345,10 +359,18 @@ impl BatchPayloadBuilder for FakeUpgradePayloadBuilder {
         &self,
         _height: Height,
         _proposal_context: &ProposalContext,
-        _payload: &[u8],
+        payload: &[u8],
         _past_payloads: &[PastPayload],
     ) -> Result<NumBytes, PayloadValidationError> {
-        Err(invalid_upgrade(InvalidUpgradePayloadReason::Unimplemented))
+        if payload.is_empty() {
+            Ok(NumBytes::new(0))
+        } else {
+            Err(ValidationError::InvalidArtifact(
+                InvalidPayloadReason::InvalidUpgradePayload(
+                    InvalidUpgradePayloadReason::Unimplemented,
+                ),
+            ))
+        }
     }
 }
 

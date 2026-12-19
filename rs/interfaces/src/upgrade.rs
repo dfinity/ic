@@ -36,3 +36,9 @@ pub enum InvalidUpgradePayloadReason {
     /// yet begun.
     Unimplemented,
 }
+
+#[derive(Debug)]
+pub enum UpgradePayloadValidationFailure {
+    /// The state was not available for a height
+    StateUnavailable(StateManagerError),
+}
