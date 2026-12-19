@@ -17,6 +17,8 @@ pub enum InvalidUpgradePayloadReason {
     StateUnavailable(StateManagerError),
     /// An `Authorize` was issued for a node with no outstanding request.
     AuthorizeNoOutstandingRequest { node: NodeId },
+    /// An `Authorize` contains an invalid signature.
+    AuthorizeInvalidSignature,
     /// An `Authorize` contains an invalid share (content
     /// mismatch, or signer is not a member).
     AuthorizeInvalidShare { signer: NodeId },

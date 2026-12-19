@@ -20,11 +20,12 @@ use ic_replicated_state::metadata_state::UpgradeState;
 use ic_replicated_state::{NoOpUpgradePermitMetrics, ReplicatedState};
 use ic_types::consensus::upgrade::UpgradePermitAction;
 use ic_types::consensus::{
-    Block, BlockPayload, UpgradeAuthorizationContent, UpgradeAuthorizationShare,
+    BatchSignedAuthorizationShares, Block, BlockPayload, UpgradeAuthorizationContent,
+    UpgradeAuthorizationShare,
 };
 use ic_types::crypto::BasicSigOf;
 use ic_types::{Height, NodeId, RegistryVersion, batch::UpgradePayload};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub mod payload_builder;
@@ -164,18 +165,12 @@ pub fn upgrade_state_at_tip(
 /// request, and signature. Returns the signer.
 pub fn validate_share(
     share: &UpgradeAuthorizationShare,
-    requestor: NodeId,
-    request_height: Height,
     membership: &SubnetMembership,
     upgrade_state: &UpgradeState,
     registry_version: RegistryVersion,
     crypto: &dyn ConsensusCrypto,
-) -> Result<(NodeId, BasicSigOf<UpgradeAuthorizationContent>), InvalidUpgradePayloadReason> {
+) -> Result<(), InvalidUpgradePayloadReason> {
     let signer = share.signature.signer;
-    let signature = &share.signature.signature;
-    if share.content.requestor != requestor || share.content.request_height != request_height {
-        return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer });
-    }
     if !membership.is_staying(&signer) {
         return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer });
     }
@@ -187,10 +182,43 @@ pub fn validate_share(
         return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer });
     }
     crypto
-        .verify_basic_sig(signature, &share.content, signer, registry_version)
+        .verify_basic_sig(
+            &share.signature.signature,
+            &share.content,
+            signer,
+            registry_version,
+        )
         .map_err(|_| InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer })?;
 
-    Ok((signer, signature.clone()))
+    Ok(())
+}
+
+/// Check a share's content, staying signers, signers without outstanding
+/// requests, and signatures. Returns the signers.
+pub fn validate_shares(
+    shares: &BatchSignedAuthorizationShares,
+    membership: &SubnetMembership,
+    upgrade_state: &UpgradeState,
+    registry_version: RegistryVersion,
+    crypto: &dyn ConsensusCrypto,
+) -> Result<BTreeMap<NodeId, BasicSigOf<UpgradeAuthorizationContent>>, InvalidUpgradePayloadReason>
+{
+    for signer in shares.signature.signatures_map.keys() {
+        if !membership.is_staying(&signer) {
+            return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer: *signer });
+        }
+        if upgrade_state
+            .unauthorized_upgrade_requests
+            .contains_key(signer)
+        {
+            return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer: *signer });
+        }
+    }
+    crypto
+        .verify_basic_sig_batch(&shares.signature, &shares.content, registry_version)
+        .map_err(|_| InvalidUpgradePayloadReason::AuthorizeInvalidSignature)?;
+
+    Ok(shares.signature.signatures_map.clone())
 }
 
 #[cfg(test)]

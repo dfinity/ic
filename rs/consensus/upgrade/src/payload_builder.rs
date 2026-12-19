@@ -3,7 +3,7 @@
 //! the share signer (membership views, share validation) is in the crate
 //! root.
 
-use crate::{SubnetMembership, fold_upgrade_state, validate_share};
+use crate::{SubnetMembership, fold_upgrade_state, validate_shares};
 use ic_consensus_utils::crypto::ConsensusCrypto;
 use ic_consensus_utils::membership::Membership;
 use ic_interfaces::batch_payload::{BatchPayloadBuilder, PastPayload, ProposalContext};
@@ -17,10 +17,9 @@ use ic_replicated_state::ReplicatedState;
 use ic_replicated_state::metadata_state::UpgradeState;
 use ic_types::batch::UpgradePayload;
 use ic_types::consensus::upgrade::{UpgradePermitAction, UpgradePermitRequest};
-use ic_types::consensus::{
-    BatchSignedAuthorizationShares, UpgradeAuthorizationContent, UpgradeAuthorizationShare,
-};
-use ic_types::signature::{BasicSignature, BasicSignatureBatch};
+use ic_types::consensus::{BatchSignedAuthorizationShares, UpgradeAuthorizationContent};
+use ic_types::crypto::BasicSigOf;
+use ic_types::signature::BasicSignatureBatch;
 use ic_types::{Height, NodeId, NumBytes};
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
@@ -124,8 +123,10 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
 
         // Authorize every request with enough valid shares, expire any
         // requests that are no longer part of the subnet.
-        let mut collected: BTreeMap<(NodeId, Height), Vec<UpgradeAuthorizationShare>> =
-            BTreeMap::new();
+        let mut collected: BTreeMap<
+            (NodeId, Height),
+            BTreeMap<NodeId, BasicSigOf<UpgradeAuthorizationContent>>,
+        > = BTreeMap::new();
         {
             let pool = self.pool.read().unwrap();
             for share in pool.get_validated_shares() {
@@ -140,7 +141,7 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
                 collected
                     .entry((share.content.requestor, share.content.request_height))
                     .or_default()
-                    .push(share.clone());
+                    .insert(share.signature.signer, share.signature.signature.clone());
             }
         }
         for (&req_node, &req_height) in &upgrade_state.unauthorized_upgrade_requests {
@@ -151,27 +152,9 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
             if upgrade_state.rebooting_nodes.contains(&req_node) {
                 continue;
             }
-            let Some(shares) = collected.remove(&(req_node, req_height)) else {
+            let Some(signatures_map) = collected.remove(&(req_node, req_height)) else {
                 continue;
             };
-
-            // Validate signatures individually so invalid signatures don't
-            // tank the whole request.
-            let signatures_map: BTreeMap<_, _> = shares
-                .into_iter()
-                .filter_map(|share| {
-                    validate_share(
-                        &share,
-                        req_node,
-                        req_height,
-                        &membership,
-                        &upgrade_state,
-                        context.registry_version,
-                        self.crypto.as_ref(),
-                    )
-                    .ok()
-                })
-                .collect();
 
             if signatures_map.len() < limits.authorization_threshold {
                 continue;
@@ -284,34 +267,20 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
                             },
                         ));
                     };
+                    if shares.content.request_height != request_height {
+                        return Err(invalid_upgrade(
+                            InvalidUpgradePayloadReason::AuthorizeInvalidSignature,
+                        ));
+                    }
 
-                    // Validate signatures individually so invalid signatures don't
-                    // tank the whole request.
-                    let signatures_map: BTreeMap<_, _> = shares
-                        .signature
-                        .signatures_map
-                        .iter()
-                        .filter_map(|(signer, signature)| {
-                            let share = UpgradeAuthorizationShare {
-                                content: shares.content.clone(),
-                                signature: BasicSignature {
-                                    signature: signature.clone(),
-                                    signer: *signer,
-                                },
-                            };
-
-                            validate_share(
-                                &share,
-                                shares.content.requestor,
-                                request_height,
-                                &membership,
-                                &upgrade_state,
-                                registry_version,
-                                self.crypto.as_ref(),
-                            )
-                            .ok()
-                        })
-                        .collect();
+                    let signatures_map = validate_shares(
+                        &shares,
+                        &membership,
+                        &upgrade_state,
+                        registry_version,
+                        self.crypto.as_ref(),
+                    )
+                    .unwrap_or_default();
 
                     if signatures_map.len() < limits.authorization_threshold {
                         return Err(invalid_upgrade(
