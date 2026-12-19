@@ -1,7 +1,9 @@
 use crate::{
     canister_id_record::CanisterIdRecord,
     canister_metadata::canister_metadata,
-    canister_status::{CanisterStatusResultFromManagementCanister, canister_status},
+    canister_status::{
+        CanisterStatusResultFromManagementCanister, best_effort_canister_status, canister_status,
+    },
     delete_canister::delete_canister,
     load_canister_snapshot::load_canister_snapshot,
     stop_canister::stop_canister,
@@ -74,6 +76,7 @@ pub trait ManagementCanisterClient {
 #[derive(Default)]
 pub struct ManagementCanisterClientImpl<Rt: Runtime> {
     proxied_canister_calls_tracker: Option<&'static LocalKey<RefCell<ProxiedCanisterCallsTracker>>>,
+    is_canister_status_best_effort: bool,
     _phantom: PhantomData<Rt>,
 }
 
@@ -85,7 +88,18 @@ impl<Rt: Runtime> ManagementCanisterClientImpl<Rt> {
     ) -> Self {
         Self {
             proxied_canister_calls_tracker,
+            is_canister_status_best_effort: false,
             _phantom: PhantomData,
+        }
+    }
+
+    /// Makes `canister_status` use best-effort calls (see
+    /// `Runtime::best_effort_call_with_cleanup`) to the management canister.
+    /// Other methods are not affected.
+    pub fn with_best_effort_canister_status(self) -> Self {
+        Self {
+            is_canister_status_best_effort: true,
+            ..self
         }
     }
 }
@@ -109,7 +123,11 @@ impl<Rt: Runtime + Sync> ManagementCanisterClient for ManagementCanisterClientIm
             )
         });
 
-        canister_status::<Rt>(canister_id_record).await
+        if self.is_canister_status_best_effort {
+            best_effort_canister_status::<Rt>(canister_id_record).await
+        } else {
+            canister_status::<Rt>(canister_id_record).await
+        }
     }
 
     async fn update_settings(&self, settings: UpdateSettings) -> Result<(), (i32, String)> {
