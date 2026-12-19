@@ -35,8 +35,9 @@ use ic_types::{
     consensus::idkg::IDkgMasterPublicKeyId,
     ingress::{IngressState, IngressStatus},
     messages::{
-        CallbackId, CanisterMessage, CanisterMessageOrTask, Ingress, MessageId, Refund, Request,
-        RequestOrResponse, Response, SubnetMessage,
+        CallbackId, CanisterMessage, CanisterMessageOrTask, Ingress,
+        MAX_INTER_CANISTER_PAYLOAD_IN_BYTES, MessageId, Refund, Request, RequestOrResponse,
+        Response, SubnetMessage,
     },
     time::CoarseTime,
 };
@@ -1173,6 +1174,51 @@ impl ReplicatedState {
         )
         .map(|_| ())
         .map_err(|(err, _)| err)
+    }
+
+    /// Moves the responses in the subnet output queues into the input queues of the
+    /// canisters they are addressed to, if the routing table assigns these to this
+    /// subnet and they accept them. All other responses are left to message
+    /// routing.
+    ///
+    /// Returns `true` if it took any response out of the subnet output queues.
+    pub fn induct_subnet_responses_to_local_canisters(&mut self) -> bool {
+        let own_subnet_id = self.metadata.own_subnet_id;
+        let own_subnet_type = self.metadata.own_subnet_type;
+        let network_topology = &self.metadata.network_topology;
+        let canister_states = &mut self.canister_states;
+        let mut inducted = false;
+        self.subnet_queues
+            .output_queues_for_each(|canister_id, msg| {
+                // The management canister makes no calls, so it only sends responses.
+                let RequestOrResponse::Response(response) = msg else {
+                    return Err(());
+                };
+                // Leave responses above the payload size limit to message routing, which
+                // replaces them with a reject.
+                if response.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES {
+                    return Err(());
+                }
+                // Leave responses to canisters that the routing table assigns to another
+                // subnet, e.g. a migrated canister whose copy here is not deleted yet, to
+                // message routing.
+                if network_topology.route(canister_id.get()) != Some(own_subnet_id) {
+                    return Err(());
+                }
+                let canister = canister_states.get_mut(canister_id).ok_or(())?;
+                // Pushing a response never requires guaranteed response message memory.
+                let mut unused_memory = 0;
+                Arc::make_mut(canister)
+                    .push_input(
+                        msg.clone(),
+                        &mut unused_memory,
+                        own_subnet_type,
+                        InputQueueType::LocalSubnet,
+                    )
+                    .map(|_| inducted = true)
+                    .map_err(|_| ())
+            });
+        inducted
     }
 
     /// Pushes an ingress message into the induction pool (canister or subnet
