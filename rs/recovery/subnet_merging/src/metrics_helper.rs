@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -80,14 +81,28 @@ pub async fn fetch_available_metrics_by_group<'a, K: Copy + Ord>(
     let mut scrapes = Vec::new();
     for (key, node_ips, metrics) in groups {
         results.entry(key).or_default();
-        scrapes.extend(node_ips.iter().map(move |ip| (key, *ip, metrics)));
+        let metrics: Arc<[String]> = metrics.iter().map(|metric| metric.to_string()).collect();
+        scrapes.extend(
+            node_ips
+                .iter()
+                .map(move |ip| (key, *ip, Arc::clone(&metrics))),
+        );
     }
 
     let responses: Vec<_> = stream::iter(scrapes)
         .map(|(key, ip, metrics)| async move {
-            let response = fetch_node_metrics(&ip)
-                .await
-                .map(|body| parse_metrics(&body, metrics).into_iter().collect());
+            // Each scrape runs in a task of its own, so that its response is
+            // read while other scrapes are parsed. Were the scrapes polled by a
+            // single task, every response would wait for the parsing of all
+            // others, and a round of several hundred scrapes would exceed
+            // `REQUEST_TIMEOUT` for most of them.
+            let response = tokio::spawn(async move {
+                let body = fetch_node_metrics(&ip).await?;
+                let metrics: Vec<&str> = metrics.iter().map(String::as_str).collect();
+                Ok(parse_metrics(&body, &metrics).into_iter().collect())
+            })
+            .await
+            .unwrap_or_else(|err| Err(format!("scrape failed: {err}")));
             (key, ip, response)
         })
         .buffer_unordered(MAX_CONCURRENT_SCRAPES)
