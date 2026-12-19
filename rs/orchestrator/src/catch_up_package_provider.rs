@@ -730,20 +730,40 @@ pub(crate) mod tests {
 
     async fn test_service(
         service: TestService,
+        request: Request<hyper::body::Incoming>,
     ) -> Result<Response<BoxBody<Bytes, Infallible>>, hyper::Error> {
         match service {
             TestService::SendBodyOrStall(send_cup) => slow_body_service(send_cup).await,
             TestService::Unresponsive => unresponsive_service().await,
             TestService::NoContent => no_content_service().await,
             TestService::BadRequest => error_service().await,
-            TestService::SendCup(cup) => cup_service(cup).await,
+            TestService::SendCup(cup) => {
+                let request_body = request.into_body().collect().await?.to_bytes();
+                cup_service(cup, request_body).await
+            }
         }
     }
 
+    /// Serves the given CUP like the replica's CUP endpoint does: if the request carries the
+    /// [`CatchUpPackageParam`] of the requester's CUP, the given CUP is served only if it is newer,
+    /// and no content is returned otherwise.
     async fn cup_service(
         cup: Arc<Mutex<pb::CatchUpPackage>>,
+        request_body: Bytes,
     ) -> Result<Response<BoxBody<Bytes, Infallible>>, hyper::Error> {
-        let bytes = Bytes::from(cup.lock().unwrap().encode_to_vec());
+        let cup_proto = cup.lock().unwrap().clone();
+        if !request_body.is_empty() {
+            let requested_param = serde_cbor::from_slice::<CatchUpPackageParam>(&request_body)
+                .expect("The request body should be a CBOR-encoded CatchUpPackageParam");
+            let served_param = CatchUpPackageParam::try_from(&cup_proto)
+                .expect("The served CUP should have a CatchUpPackageParam");
+            let is_served_cup_newer = served_param > requested_param;
+            if !is_served_cup_newer {
+                return no_content_service().await;
+            }
+        }
+
+        let bytes = Bytes::from(cup_proto.encode_to_vec());
 
         Ok(Response::builder()
             .status(StatusCode::OK)
@@ -995,7 +1015,7 @@ pub(crate) mod tests {
                     let _ = http2::Builder::new(TokioExecutor::new())
                         .serve_connection(
                             TokioIo::new(tls_stream),
-                            service_fn(|_req| test_service(service.clone())),
+                            service_fn(|request| test_service(service.clone(), request)),
                         )
                         .await;
                 });
