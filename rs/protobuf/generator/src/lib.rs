@@ -333,6 +333,10 @@ fn build_state_proto(def: &Path, out: &Path) {
         ".state.queues.v1.Response",
         "#[derive(serde::Serialize, serde::Deserialize)]",
     );
+    // So that ingress history replies are not copied, neither when encoding the
+    // ingress history (see `From<&IngressHistoryState>`) nor when decoding it
+    // from a mapped file (see `ProtoFileWith::deserialize()`).
+    config.bytes([".state.ingress.v1.IngressStatusCompleted.reply"]);
 
     let state_files = [
         def.join("state/ingress/v1/ingress.proto"),

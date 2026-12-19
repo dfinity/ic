@@ -422,13 +422,51 @@ impl CheckpointLoader {
         let ingress_history =
             ic_replicated_state::IngressHistoryState::try_from(ingress_history_proto)
                 .map_err(|err| self.map_to_checkpoint_error("IngressHistoryState".into(), err))?;
+        let mut metadata = self.load_system_metadata_without_ingress_history()?;
+        metadata.ingress_history = ingress_history;
+        Ok(metadata)
+    }
+
+    /// Validates the checkpoint's `SystemMetadata` against `metadata`, comparing
+    /// the ingress history with `IngressHistoryState::validate_eq_proto()` rather
+    /// than loading a copy of it.
+    fn validate_eq_system_metadata(
+        &self,
+        metadata: &ic_replicated_state::SystemMetadata,
+    ) -> Result<(), String> {
+        let _timer = self
+            .metrics
+            .load_checkpoint_step_duration
+            .with_label_values(&["system_metadata"])
+            .start_timer();
+
+        let ingress_history_proto = self
+            .checkpoint_layout
+            .ingress_history()
+            .deserialize()
+            .map_err(|err| format!("Failed to load the ingress history: {err}"))?;
+        metadata
+            .ingress_history
+            .validate_eq_proto(ingress_history_proto)?;
+
+        let mut loaded_metadata = self
+            .load_system_metadata_without_ingress_history()
+            .map_err(|err| format!("Failed to load system metadata: {err}"))?;
+        // Validated above.
+        loaded_metadata.ingress_history = metadata.ingress_history.clone();
+        loaded_metadata.validate_eq(metadata)
+    }
+
+    /// Loads the `SystemMetadata`, with an empty ingress history.
+    fn load_system_metadata_without_ingress_history(
+        &self,
+    ) -> Result<ic_replicated_state::SystemMetadata, CheckpointError> {
         let metadata_proto = self.checkpoint_layout.system_metadata().deserialize()?;
         let mut metadata = ic_replicated_state::SystemMetadata::try_from((
             metadata_proto,
             &self.metrics as &dyn CheckpointLoadingMetrics,
         ))
         .map_err(|err| self.map_to_checkpoint_error("SystemMetadata".into(), err))?;
-        metadata.ingress_history = ingress_history;
         metadata.own_subnet_type = self.own_subnet_type;
 
         if let Some(split_from) = self
@@ -691,10 +729,7 @@ fn validate_eq_checkpoint_internal(
     };
 
     checkpoint_loader.validate_eq_canister_states(thread_pool, canister_states)?;
-    checkpoint_loader
-        .load_system_metadata()
-        .map_err(|err| format!("Failed to load system metadata: {err}"))?
-        .validate_eq(metadata)?;
+    checkpoint_loader.validate_eq_system_metadata(metadata)?;
     if !metadata.unflushed_checkpoint_ops.is_empty() {
         return Err("Metadata has unflushed changes after checkpoint".to_string());
     }
