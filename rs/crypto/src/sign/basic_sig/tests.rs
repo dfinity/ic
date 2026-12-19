@@ -736,7 +736,8 @@ mod verify_basic_sig_by_public_key {
                 (pk.algorithm_id != AlgorithmId::Ed25519) &&
                 (pk.algorithm_id != AlgorithmId::RsaSha256) &&
                 (pk.algorithm_id != AlgorithmId::EcdsaP256) &&
-                (pk.algorithm_id != AlgorithmId::EcdsaSecp256k1))
+                (pk.algorithm_id != AlgorithmId::EcdsaSecp256k1) &&
+                (pk.algorithm_id != AlgorithmId::MlDsa65))
         ) {
             // `verify_basic_sig_by_public_key` does not consume the crypto
             // component's RNG, so we use a fixed-seed RNG here to avoid

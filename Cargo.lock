@@ -8036,6 +8036,7 @@ name = "ic-crypto"
 version = "0.9.0"
 dependencies = [
  "assert_matches",
+ "aws-lc-rs",
  "bincode",
  "clap",
  "criterion",
@@ -8045,6 +8046,7 @@ dependencies = [
  "ic-config",
  "ic-crypto-interfaces-sig-verification",
  "ic-crypto-internal-basic-sig-ed25519",
+ "ic-crypto-internal-basic-sig-ml-dsa-65",
  "ic-crypto-internal-basic-sig-rsa-pkcs1",
  "ic-crypto-internal-bls12-381-type",
  "ic-crypto-internal-bls12-381-vetkd",
@@ -8717,10 +8719,12 @@ name = "ic-crypto-standalone-sig-verifier"
 version = "0.9.0"
 dependencies = [
  "assert_matches",
+ "aws-lc-rs",
  "hex",
  "ic-crypto-iccsa",
  "ic-crypto-internal-basic-sig-cose",
  "ic-crypto-internal-basic-sig-der-utils",
+ "ic-crypto-internal-basic-sig-ml-dsa-65",
  "ic-crypto-internal-basic-sig-rsa-pkcs1",
  "ic-crypto-internal-test-vectors",
  "ic-crypto-test-utils-canister-sigs",
