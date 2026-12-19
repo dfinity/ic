@@ -1488,7 +1488,7 @@ mod withdraw_erc20 {
                 }
             );
 
-            let estimated_max_fee_per_gas = Nat::from(33_003_708_258_u64);
+            let estimated_max_fee_per_gas = Nat::from(31_603_708_258_u64);
             let estimated_gas_limit = Nat::from(65_000_u64);
             let ckerc20 = ckerc20.check_events().assert_has_unique_events_in_order(&[
                 EventPayload::AcceptedErc20WithdrawalRequest {
@@ -1508,7 +1508,7 @@ mod withdraw_erc20 {
                     transaction: UnsignedTransaction {
                         chain_id: Nat::from(1_u8),
                         nonce: Nat::from(0_u8),
-                        max_priority_fee_per_gas: 1_500_000_000_u64.into(),
+                        max_priority_fee_per_gas: 100_000_000_u64.into(),
                         max_fee_per_gas: estimated_max_fee_per_gas.clone(),
                         gas_limit: estimated_gas_limit.clone(),
                         destination: deposit_params.token().erc20_contract_address.clone(),
@@ -1704,7 +1704,7 @@ mod withdraw_erc20 {
                     from_subaccount: None,
                     token_symbol: "ckUSDC".to_string(),
                     withdrawal_amount: Nat::from(2000000_u64),
-                    max_transaction_fee: Some(Nat::from(2145241036770000_u64)),
+                    max_transaction_fee: Some(Nat::from(2054241036770000_u64)),
                     status: WithdrawalStatus::Pending
                 },
                 WithdrawalDetail {
@@ -1714,7 +1714,7 @@ mod withdraw_erc20 {
                     from_subaccount: None,
                     token_symbol: "ckUSDC".to_string(),
                     withdrawal_amount: Nat::from(2000000_u64),
-                    max_transaction_fee: Some(Nat::from(2145241036770000_u64)),
+                    max_transaction_fee: Some(Nat::from(2054241036770000_u64)),
                     status: WithdrawalStatus::TxFinalized(TxFinalizedStatus::Success {
                         transaction_hash: DEFAULT_CKERC20_WITHDRAWAL_TRANSACTION_HASH.to_string(),
                         effective_transaction_fee: Some(Nat::from(89836391190000_u64))
@@ -1814,7 +1814,7 @@ mod withdraw_erc20 {
         let ckerc20_tx_fee = DEFAULT_CKERC20_WITHDRAWAL_TRANSACTION_FEE;
         let (first_tx, first_tx_sig) = default_erc20_signed_eip_1559_transaction();
         let first_tx_hash = hash_transaction(first_tx.clone(), first_tx_sig);
-        let resubmitted_sent_tx = "0x02f8b0018084625900808507af2c9f6282fde894a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4880b844a9059cbb000000000000000000000000221e931fbfcb9bd54ddd26ce6f5e29e98add01c000000000000000000000000000000000000000000000000000000000001e8480c001a06e09ef9986f589954218ef3f4d8959beb931d28e837f7b26845612875bf2b6c0a02595a316273c3ec265988faf4a698f73d86fd8fb7050b1569e453cab743415a2";
+        let resubmitted_sent_tx = "0x02f8b0018084068e778085075bba516282fde894a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4880b844a9059cbb000000000000000000000000221e931fbfcb9bd54ddd26ce6f5e29e98add01c000000000000000000000000000000000000000000000000000000000001e8480c080a03f7d62415604b989cf5a7b5b2ed9791f9f46e60bae6eefd46918c155c9f76a89a03217628ef655311c19cd3f5eab242edd89b98073b544915a63bb543031549362";
         let resubmitted = decode_transaction(resubmitted_sent_tx);
         let (resubmitted_tx, resubmitted_tx_sig) =
             (resubmitted.tx().clone(), *resubmitted.signature());
@@ -1822,7 +1822,7 @@ mod withdraw_erc20 {
         assert_eq!(
             resubmitted_tx,
             TxEip1559 {
-                max_priority_fee_per_gas: 1_650_000_000,
+                max_priority_fee_per_gas: 110_000_000,
                 ..first_tx.clone()
             }
         );
@@ -1867,7 +1867,7 @@ mod withdraw_erc20 {
                     transaction: UnsignedTransaction {
                         chain_id: Nat::from(1_u8),
                         nonce: Nat::from(0_u8),
-                        max_priority_fee_per_gas: Nat::from(1_650_000_000_u64),
+                        max_priority_fee_per_gas: Nat::from(110_000_000_u64),
                         max_fee_per_gas: Nat::from(first_tx.max_fee_per_gas),
                         gas_limit: Nat::from(65_000_u64),
                         destination: ckusdc.erc20_contract_address,
