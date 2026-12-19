@@ -55,6 +55,9 @@ const PROMETHEUS_DATA_DIR_TARBALL: &str = "prometheus-data-dir.tar.zst";
 
 const PROMETHEUS_CONFIG_DIR_NAME: &str = "prometheus";
 
+/// The directory, next to `prometheus.yml`, holding the Prometheus rule files.
+const PROMETHEUS_RULES_DIR_NAME: &str = "rules";
+
 const PROMETHEUS_SCRAPING_TARGETS_DIR: &str = "/etc/prometheus";
 
 const REPLICA_METRICS_PORT: u16 = 9090;
@@ -297,7 +300,15 @@ chown -R {SSH_USERNAME}:users {PROMETHEUS_SCRAPING_TARGETS_DIR}
             }
         }
 
-        write_prometheus_config_dir(config_dir.clone(), self.scrape_interval).unwrap();
+        let rules_dst = config_dir
+            .join(PROMETHEUS_CONFIG_DIR_NAME)
+            .join(PROMETHEUS_RULES_DIR_NAME);
+        let has_rules = write_prometheus_rule_files(&log, &rules_dst).unwrap_or_else(|e| {
+            warn!(log, "Failed to sync k8s Prometheus rules. Error: {e:#}");
+            false
+        });
+
+        write_prometheus_config_dir(config_dir.clone(), self.scrape_interval, has_rules).unwrap();
 
         self.universal_vm
             .clone()
@@ -380,9 +391,8 @@ chown -R {SSH_USERNAME}:users {PROMETHEUS_SCRAPING_TARGETS_DIR}
     }
 }
 
-/// Returns the `commonAnnotations.k8s-sidecar-target-directory` value of a
-/// `kustomization.yaml` file.
-fn kustomization_target_directory(kustomization: &str) -> Result<String> {
+/// Parses a YAML document of the k8s repository.
+fn parse_k8s_yaml(yaml: &str) -> Result<serde_json::Value> {
     let options = serde_saphyr::options! {
         // Read words such as `yes` and `on`, and numbers with leading zeros,
         // underscores or an uppercase radix prefix, such as `0123`, `1_000` and
@@ -395,9 +405,13 @@ fn kustomization_target_directory(kustomization: &str) -> Result<String> {
         null_as_string: true,
         non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
     };
-    let parsed: serde_json::Value = serde_saphyr::from_str_with_options(kustomization, options)?;
+    Ok(serde_saphyr::from_str_with_options(yaml, options)?)
+}
 
-    Ok(parsed
+/// Returns the `commonAnnotations.k8s-sidecar-target-directory` value of a
+/// `kustomization.yaml` file.
+fn kustomization_target_directory(kustomization: &str) -> Result<String> {
+    Ok(parse_k8s_yaml(kustomization)?
         .get("commonAnnotations")
         .ok_or(anyhow::anyhow!(
             "Unexpected yaml schema for kustomization.yaml"
@@ -409,6 +423,69 @@ fn kustomization_target_directory(kustomization: &str) -> Result<String> {
         .as_str()
         .ok_or(anyhow::anyhow!("Expected string for the name of directory"))?
         .to_string())
+}
+
+/// Converts a `PrometheusRule` resource of the Prometheus Operator, such as
+/// the ones in `bases/apps/ic-metrics-configs/rules` of the k8s repository,
+/// into the contents of a Prometheus rule file. Returns `None` for a resource
+/// of another kind.
+fn prometheus_rule_file(resource: &str) -> Result<Option<serde_json::Value>> {
+    let resource = parse_k8s_yaml(resource)?;
+    if resource.get("kind").and_then(|kind| kind.as_str()) != Some("PrometheusRule") {
+        return Ok(None);
+    }
+    let groups = resource
+        .get("spec")
+        .and_then(|spec| spec.get("groups"))
+        .filter(|groups| groups.is_array())
+        .ok_or(anyhow!("PrometheusRule without a `spec.groups` list"))?;
+    Ok(Some(json!({ "groups": groups })))
+}
+
+/// Writes a Prometheus rule file to `destination` for each `PrometheusRule`
+/// resource in the `*.yaml` files of the directory named by the
+/// `IC_PROMETHEUS_RULES_DIR` env variable, if set, so that the recording rules
+/// the k8s dashboards query are available. Skips, with a warning, a file that
+/// cannot be converted. Returns whether it wrote any rule file.
+fn write_prometheus_rule_files(log: &Logger, destination: &Path) -> Result<bool> {
+    let Ok(rules_dir) = std::env::var("IC_PROMETHEUS_RULES_DIR") else {
+        return Ok(false);
+    };
+    let mut files: Vec<PathBuf> = fs::read_dir(&rules_dir)
+        .with_context(|| format!("Failed to read contents of `{rules_dir}`"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<_>>()?;
+    files.sort();
+    let mut has_rules = false;
+    for file in files {
+        let (Some(stem), Some("yaml" | "yml")) = (
+            file.file_stem().and_then(|stem| stem.to_str()),
+            file.extension().and_then(|extension| extension.to_str()),
+        ) else {
+            continue;
+        };
+        let rule_file = fs::read_to_string(&file)
+            .map_err(anyhow::Error::from)
+            .and_then(|resource| prometheus_rule_file(&resource));
+        match rule_file {
+            Ok(Some(rule_file)) => {
+                fs::create_dir_all(destination)?;
+                serde_json::to_writer(
+                    File::create(destination.join(format!("{stem}.json")))?,
+                    &rule_file,
+                )?;
+                info!(log, "Copying `{}` Prometheus rules...", file.display());
+                has_rules = true;
+            }
+            Ok(None) => {}
+            Err(e) => warn!(
+                log,
+                "Skipping Prometheus rules `{}`. Error: {e:#}",
+                file.display()
+            ),
+        }
+    }
+    Ok(has_rules)
 }
 
 /// The Prometheus trait allows starting a Prometheus VM,
@@ -591,7 +668,11 @@ struct PrometheusStaticConfig {
     labels: BTreeMap<String, String>,
 }
 
-fn write_prometheus_config_dir(config_dir: PathBuf, scrape_interval: Duration) -> Result<()> {
+fn write_prometheus_config_dir(
+    config_dir: PathBuf,
+    scrape_interval: Duration,
+    has_rules: bool,
+) -> Result<()> {
     let prometheus_config_dir = config_dir.join(PROMETHEUS_CONFIG_DIR_NAME);
     fs::create_dir_all(prometheus_config_dir.clone())?;
 
@@ -626,7 +707,7 @@ fn write_prometheus_config_dir(config_dir: PathBuf, scrape_interval: Duration) -
     let migration_canister_scraping_target_path =
         Path::new(PROMETHEUS_SCRAPING_TARGETS_DIR).join(MIGRATION_CANISTER_PROMETHEUS_TARGET);
     let scrape_interval_str: String = format!("{}s", scrape_interval.as_secs());
-    let prometheus_config = json!({
+    let mut prometheus_config = json!({
         "global": {"scrape_interval": scrape_interval_str},
         "scrape_configs": [
             {
@@ -745,6 +826,10 @@ fn write_prometheus_config_dir(config_dir: PathBuf, scrape_interval: Duration) -
             },
         ],
     });
+    if has_rules {
+        // Prometheus resolves this path relative to the directory of `prometheus.yml`.
+        prometheus_config["rule_files"] = json!([format!("{PROMETHEUS_RULES_DIR_NAME}/*.json")]);
+    }
     let prometheus_config_path = prometheus_config_dir.join("prometheus.yml");
     let prometheus_config_file = File::create(prometheus_config_path)?;
     serde_json::to_writer(prometheus_config_file, &prometheus_config)?;
@@ -1043,6 +1128,76 @@ mod tests {
                 kustomization_target_directory(&kustomization).unwrap(),
                 "IC",
                 "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn converts_prometheus_rules_to_rule_files() {
+        let resource = r#"
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    ic-metrics: "true"
+  name: rules
+spec:
+  groups:
+    - name: example
+      interval: 1h
+      rules:
+        - record: job_ic_icsubnet:up:count
+          expr: count by (job, ic, ic_subnet) (up{ic=~".+"})
+        - alert: ReplicaDown
+          expr: up{job="replica"} == 0
+          for: 5m
+          labels:
+            severity: page
+"#;
+        assert_eq!(
+            prometheus_rule_file(resource).unwrap(),
+            Some(json!({"groups": [{
+                "name": "example",
+                "interval": "1h",
+                "rules": [
+                    {
+                        "record": "job_ic_icsubnet:up:count",
+                        "expr": "count by (job, ic, ic_subnet) (up{ic=~\".+\"})",
+                    },
+                    {
+                        "alert": "ReplicaDown",
+                        "expr": "up{job=\"replica\"} == 0",
+                        "for": "5m",
+                        "labels": {"severity": "page"},
+                    },
+                ],
+            }]})),
+        );
+    }
+
+    #[test]
+    fn skips_resources_that_are_not_prometheus_rules() {
+        for resource in [
+            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n",
+            "[]\n",
+            "",
+        ] {
+            assert_eq!(
+                prometheus_rule_file(resource).unwrap(),
+                None,
+                "{resource:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_prometheus_rules_without_groups() {
+        for spec in ["", "spec: {}\n", "spec:\n  groups: x\n"] {
+            let resource = format!("kind: PrometheusRule\n{spec}");
+            assert_eq!(
+                prometheus_rule_file(&resource).unwrap_err().to_string(),
+                "PrometheusRule without a `spec.groups` list",
+                "{resource:?}"
             );
         }
     }

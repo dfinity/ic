@@ -30,7 +30,13 @@ const EXTRA_TIME_LOG_COLLECTION: Duration = Duration::from_secs(10);
 
 pub const RUNTIME_DEPS_TAR_ZST: &str = "runtime_deps.tar.zst";
 pub const ENV_TAR_ZST: &str = "env.tar.zst";
-const DASHBOARDS_TAR_ZST: &str = "dashboards.tar.zst";
+
+/// Directories of the host that the test driver reads, keyed by the env
+/// variable naming them, and the name under which they are sent to the UVM.
+const FORWARDED_DIRS: [(&str, &str); 2] = [
+    ("IC_DASHBOARDS_DIR", "dashboards"),
+    ("IC_PROMETHEUS_RULES_DIR", "prometheus_rules"),
+];
 
 /// Where the runtime-dep tarball is unpacked inside the UVM container: the host
 /// dir /home/admin/test is bind-mounted at /home/root/test (see the `docker run`
@@ -202,42 +208,27 @@ fn setup(env: TestEnv) {
         }
     };
 
-    // The user specified some dashboards to be used in the uvm
-    let dashboards_uvm_host_path = format!("/home/admin/{DASHBOARDS_TAR_ZST}");
-    let dashboards_path_in_docker = match std::env::var("IC_DASHBOARDS_DIR") {
-        Ok(provided_path) => {
-            info!(
-                log,
-                "Dashboards dir is specified and its contents will be copied over to the UVM"
-            );
-
-            let output = Command::new("tar")
-                .arg("-cf")
-                .arg(DASHBOARDS_TAR_ZST)
-                .arg("-C")
-                .arg(&provided_path)
-                .arg(".")
-                .output()
-                .unwrap_or_else(|e| panic!("Failed to create a tar of dashboards because: {e}"));
-
-            if !output.status.success() {
-                let err = str::from_utf8(&output.stderr).unwrap_or("");
-                panic!("Tarring the dashboards directory failed with error: {err}");
-            }
-
-            scp_send_to(
-                log.clone(),
-                &session,
-                Path::new(&DASHBOARDS_TAR_ZST),
-                Path::new(&dashboards_uvm_host_path),
-                0o644,
-            );
-            provided_path
-        }
-        // Will be an empty dir in a resulting docker image
-        // if the dashboards are not provided
-        _ => "/home/root/dashboards".to_string(),
-    };
+    // Each forwarded directory is mounted in the container at its path on the
+    // host, where the env variable naming it, which is forwarded to the
+    // container as is, still points at it.
+    let forwarded_dirs: Vec<(&str, String)> = FORWARDED_DIRS
+        .into_iter()
+        .filter_map(|(env_var, name)| {
+            let path = env::var(env_var).ok()?;
+            send_dir_to_uvm(&env, &session, &path, name);
+            Some((name, path))
+        })
+        .collect();
+    let unpack_forwarded_dirs = forwarded_dirs
+        .iter()
+        .map(|(name, _)| {
+            format!("tar -xf /home/admin/{name}.tar --one-top-level=/home/admin/{name}\n")
+        })
+        .join("");
+    let mount_forwarded_dirs = forwarded_dirs
+        .iter()
+        .map(|(name, path)| format!("-v '/home/admin/{name}:{path}:ro' \\\n  "))
+        .join("");
 
     info!(log, "Creating final docker image ...");
 
@@ -272,11 +263,7 @@ tar -xf /home/admin/{RUNTIME_DEPS_TAR_ZST} --one-top-level="/home/admin/test/run
 tar -xf /home/admin/{ENV_TAR_ZST} --one-top-level="/home/admin/test/root_env"
 chmod 700 /home/admin/test/root_env/{SSH_AUTHORIZED_PRIV_KEYS_DIR}
 chmod 600 /home/admin/test/root_env/{SSH_AUTHORIZED_PRIV_KEYS_DIR}/*
-if [ -e "/home/admin/{DASHBOARDS_TAR_ZST}" ]; then
-    tar -xf /home/admin/{DASHBOARDS_TAR_ZST} --one-top-level=/home/admin/dashboards
-else
-    mkdir -p /home/admin/dashboards
-fi
+{unpack_forwarded_dirs}
 
 docker load -i /config/ubuntu_test_runtime.tar
 
@@ -295,8 +282,7 @@ docker run \
   --network host \
   --ulimit nofile=65536:65536 \
   -v /home/admin/test:/home/root/test \
-  -v /home/admin/dashboards:{dashboards_path_in_docker}:ro \
-  --workdir /home/root/test \
+  {mount_forwarded_dirs}--workdir /home/root/test \
   --env-file /home/admin/env_vars \
   "${{DOCKER_RUN_ARGS[@]}}" \
   ubuntu_test_runtime:image \
@@ -346,6 +332,34 @@ chmod +x /home/admin/run
 /// the in-container path. Only the directory changes (the symlink basename is identical on both
 /// sides). Operates on raw bytes so a non-UTF-8 entry elsewhere in the dump is preserved verbatim
 /// rather than corrupted.
+/// Sends the contents of the directory `path` to the UVM as the tarball
+/// `/home/admin/{name}.tar`.
+fn send_dir_to_uvm(env: &TestEnv, session: &Session, path: &str, name: &str) {
+    let log = env.logger();
+    info!(log, "Sending the contents of {path} to the UVM ...");
+    let tar_path = env.get_path(format!("{name}.tar"));
+    let output = Command::new("tar")
+        .arg("--create")
+        .arg("--file")
+        .arg(&tar_path)
+        .arg("--directory")
+        .arg(path)
+        .arg(".")
+        .output()
+        .unwrap_or_else(|e| panic!("Failed to tar {path} because: {e}"));
+    if !output.status.success() {
+        let err = str::from_utf8(&output.stderr).unwrap_or("");
+        panic!("Tarring {path} failed with error: {err}");
+    }
+    scp_send_to(
+        log,
+        session,
+        &tar_path,
+        &Path::new("/home/admin").join(format!("{name}.tar")),
+        0o644,
+    );
+}
+
 fn rewrite_fat_tool_paths_for_container(env_dump: &[u8]) -> Vec<u8> {
     const PREFIXES: [&[u8]; 2] = [b"MKFS_FAT=", b"MCOPY="];
     let mut out = Vec::with_capacity(env_dump.len());
