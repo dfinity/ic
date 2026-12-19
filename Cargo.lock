@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "accept_memory"
+version = "0.9.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "nix 0.32.0",
+]
+
+[[package]]
 name = "actix-codec"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
