@@ -14,10 +14,7 @@ use ic_universal_canister::{CallArgs, UNIVERSAL_CANISTER_WASM, wasm};
 use itertools::Itertools;
 use pocket_ic::{
     CreateCanisterParams, CreateCanisterPlacement, ErrorCode, PocketIcBuilder, Time,
-    common::rest::{
-        CanisterCyclesCostSchedule, ExtendedSubnetConfigSet, IcpFeatures, IcpFeaturesConfig,
-        SubnetSpec,
-    },
+    common::rest::{IcpFeatures, IcpFeaturesConfig},
     nonblocking::PocketIc,
 };
 use prometheus_parse::Scrape;
@@ -2589,20 +2586,17 @@ async fn migrate_with_cloud_engine_subnet(
     migrated_on_cloud_engine: bool,
     replaced_on_cloud_engine: bool,
 ) -> Result<(), ValidationError> {
-    let pic = PocketIcBuilder::new_with_config(ExtendedSubnetConfigSet {
-        application: vec![SubnetSpec::default(), SubnetSpec::default()],
-        cloud_engine: vec![
-            SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free),
-            SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free),
-        ],
-        ..Default::default()
-    })
-    .with_icp_features(IcpFeatures {
-        registry: Some(IcpFeaturesConfig::DefaultConfig),
-        ..Default::default()
-    })
-    .build_async()
-    .await;
+    let pic = PocketIcBuilder::new()
+        .with_application_subnet()
+        .with_application_subnet()
+        .with_cloud_engine_subnet()
+        .with_cloud_engine_subnet()
+        .with_icp_features(IcpFeatures {
+            registry: Some(IcpFeaturesConfig::DefaultConfig),
+            ..Default::default()
+        })
+        .build_async()
+        .await;
 
     let system_controller = Principal::anonymous();
     let c1 = Principal::self_authenticating(vec![1]);
