@@ -523,13 +523,6 @@ impl CheckpointLoader {
                 Arc::clone(&self.fd_factory),
                 &self.metrics,
             )?;
-
-            // Fill the log store's caches in parallel: `ReplicatedState::new_from_checkpoint`
-            // sequentially reads every cold canister's header (for its memory usage), and the
-            // retention metric requires every store's first timestamp. The caches are
-            // still empty only if the checkpoint has no log memory store metadata:
-            // checking the metadata in `load_canister_state` fills them.
-            canister_state.system_state.log_memory_store.fill_caches();
             Ok::<_, CheckpointError>((canister_state, durations))
         });
 
@@ -846,18 +839,33 @@ pub fn load_canister_state(
         PageMap::open(Box::new(wasm_chunk_store_layout), Arc::clone(&fd_factory))?;
     durations.insert("wasm_chunk_store", starting_time.elapsed());
 
-    // PageMap is a lazy pointer that doesn't verify file existence on creation.
-    // To avoid redundant disk I/O during restoration, we only initialize page_map
-    // if the log memory limit is non-zero.
-    let log_memory_store_data = if canister_state_bits.log_memory_limit.get() > 0 {
-        let starting_time = Instant::now();
-        let log_memory_store_layout = canister_layout.log_memory_store();
-        let log_memory_store_data =
-            PageMap::open(Box::new(log_memory_store_layout), Arc::clone(&fd_factory))?;
-        durations.insert("log_memory_store", starting_time.elapsed());
-        Some(log_memory_store_data)
-    } else {
-        None
+    // There is a ring buffer exactly when its metadata was persisted, and the
+    // persisted log memory limit is its capacity. A checkpoint written by a
+    // replica that doesn't persist the metadata has a non-zero limit but none.
+    let log_memory_store_metadata = canister_state_bits.log_memory_store_metadata;
+    let log_memory_store_capacity = log_memory_store_metadata.map_or(0, |m| m.byte_capacity());
+    if log_memory_store_capacity != canister_state_bits.log_memory_limit.get() {
+        return Err(CheckpointError::CorruptedLayout {
+            path: canister_layout.raw_path(),
+            message: format!(
+                "canister_states[{canister_id}]: log memory limit {} does not match \
+                 the log memory store metadata {log_memory_store_metadata:?}",
+                canister_state_bits.log_memory_limit
+            ),
+        });
+    }
+    // PageMap is a lazy pointer that doesn't verify file existence on creation,
+    // and the metadata describes the ring buffer, so nothing is read from it.
+    let log_memory_store_data = match log_memory_store_metadata {
+        Some(metadata) => {
+            let starting_time = Instant::now();
+            let log_memory_store_layout = canister_layout.log_memory_store();
+            let page_map =
+                PageMap::open(Box::new(log_memory_store_layout), Arc::clone(&fd_factory))?;
+            durations.insert("log_memory_store", starting_time.elapsed());
+            Some((page_map, metadata))
+        }
+        None => None,
     };
 
     let system_state = SystemState::new_from_checkpoint(
@@ -897,19 +905,6 @@ pub fn load_canister_state(
         canister_state_bits.environment_variables,
         metrics,
     );
-
-    // The persisted log memory store metadata must describe the ring buffer it
-    // was taken from. Checking it reads the ring buffer's header and oldest
-    // record, which fills the store's caches.
-    if let Some(persisted) = canister_state_bits.log_memory_store_metadata {
-        let actual = system_state.log_memory_store.checkpoint_metadata();
-        if actual != Some(persisted) {
-            metrics.observe_broken_soft_invariant(format!(
-                "{canister_id}: persisted log memory store metadata {persisted:?} \
-                 does not match the ring buffer's {actual:?}"
-            ));
-        }
-    }
 
     let canister_state = CanisterState {
         system_state,
