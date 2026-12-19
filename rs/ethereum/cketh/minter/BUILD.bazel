@@ -273,8 +273,11 @@ rust_ic_test(
     name = "ckerc20_test",
     timeout = "long",
     srcs = ["tests/ckerc20.rs"],
-    data = INTEGRATION_TESTS_DATA,
-    env = INTEGRATION_TESTS_ENV,
+    data = INTEGRATION_TESTS_DATA + ["//rs/universal_canister/impl:universal_canister.wasm.gz"],
+    env = dict(
+        INTEGRATION_TESTS_ENV,
+        UNIVERSAL_CANISTER_WASM_PATH = "$(rootpath //rs/universal_canister/impl:universal_canister.wasm.gz)",
+    ),
     tags = [
         "long_test",  # The P90 duration was over 5 minutes in the month up to 2026-10-28.
     ],

@@ -1143,14 +1143,28 @@ impl DepositEthFlow {
         self.setup
     }
 
+    pub fn expect_error(self, error: DepositEthError) -> CkErc20Setup {
+        assert_eq!(
+            self.minter_response(),
+            Err(error),
+            "BUG: unexpected result during deposit_eth"
+        );
+        self.setup
+    }
+
     pub fn expect_deposit_response(self) -> (CkErc20Setup, DepositEthResponse) {
-        let response = Decode!(
+        let response = self
+            .minter_response()
+            .expect("BUG: unexpected error from minter during deposit_eth");
+        (self.setup, response)
+    }
+
+    fn minter_response(&self) -> Result<DepositEthResponse, DepositEthError> {
+        Decode!(
             &assert_reply(self.setup.env.await_call(self.message_id.clone())),
             Result<DepositEthResponse, DepositEthError>
         )
         .unwrap()
-        .expect("BUG: unexpected error from minter during deposit_eth");
-        (self.setup, response)
     }
 }
 

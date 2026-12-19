@@ -53,6 +53,34 @@ const MAX_ACTIVE_DEPOSITS: NonZeroUsize = NonZeroUsize::new(7_000).unwrap();
 /// set.
 const MAX_ASSETS_PER_ACCOUNT: usize = 5;
 
+/// Number of armed pairs below which arming one more is free. Above it, every registration pays
+/// [`registration_price`] in cycles, so filling the watchlist costs whoever fills it.
+pub const FREE_ACTIVE_DEPOSITS: usize = 100;
+
+/// Cycles charged for the first registration above [`FREE_ACTIVE_DEPOSITS`]. Scanning one pair
+/// for its whole window costs the minter a few billion cycles when its balance reads are batched
+/// with others, which is always the case once the free slots are taken.
+pub const BASE_REGISTRATION_PRICE: u128 = 10_000_000_000;
+
+/// Number of armed pairs over which the registration price doubles. Filling the watchlist up to
+/// [`MAX_ACTIVE_DEPOSITS`] then costs about twice the doubling interval times the last price paid.
+const REGISTRATION_PRICE_DOUBLING_INTERVAL: usize = 500;
+
+/// Cycles charged to arm one more pair while `armed` pairs are armed: nothing below
+/// [`FREE_ACTIVE_DEPOSITS`], then [`BASE_REGISTRATION_PRICE`] doubling every
+/// [`REGISTRATION_PRICE_DOUBLING_INTERVAL`] pairs.
+pub fn registration_price(armed: usize) -> u128 {
+    match armed.checked_sub(FREE_ACTIVE_DEPOSITS) {
+        None => 0,
+        Some(paid) => {
+            let doublings =
+                u32::try_from(paid / REGISTRATION_PRICE_DOUBLING_INTERVAL).unwrap_or(u32::MAX);
+            let factor = 1_u128.checked_shl(doublings).unwrap_or(u128::MAX);
+            BASE_REGISTRATION_PRICE.saturating_mul(factor)
+        }
+    }
+}
+
 /// Registry of minter-controlled ckERC20 deposits, each a user account paired with an
 /// ERC-20 token it wants to deposit. Every account's tokens share one deposit address,
 /// derived individually for the account; this in particular enables deposits from
@@ -682,6 +710,11 @@ impl AutomaticDeposits {
         self.armed_iter(now).count()
     }
 
+    /// Cycles charged to arm one more pair as of `now`, given how many pairs are armed then.
+    pub fn next_registration_price(&self, now: Timestamp) -> u128 {
+        registration_price(self.armed_len(now))
+    }
+
     /// How long the oldest still-armed pair has been waiting for a deposit to be detected, or
     /// `None` when nothing is armed. Every pair is armed for the same window, so the oldest is the
     /// one expiring first.
@@ -875,6 +908,11 @@ pub enum RegisterDepositError {
     TooManyAssetsForAccount,
     TooManyActiveDeposits,
     KeyNotInitialized,
+    /// The caller attached fewer cycles than the registration costs.
+    InsufficientCycles {
+        expected: u128,
+        received: u128,
+    },
 }
 
 /// The due targets of one balance-scan tick, partitioned by asset kind: each vector can only

@@ -93,6 +93,7 @@ pub struct MinterInfo {
     pub last_deposit_with_subaccount_scraped_block_number: Option<Nat>,
     pub cketh_ledger_id: Option<Principal>,
     pub evm_rpc_id: Option<Principal>,
+    pub deposit_registration_price: Option<Nat>,
 }
 
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
@@ -349,6 +350,9 @@ pub enum DepositEthError {
     TooManyActiveDeposits,
     /// The minter is temporarily unavailable, retry the request.
     TemporarilyUnavailable(String),
+    /// Arming a new deposit address costs `expected` cycles, but the call carried only
+    /// `received`. The current price is reported by `get_minter_info`.
+    InsufficientCycles { expected: Nat, received: Nat },
 }
 
 impl DepositErc20Response {
@@ -424,6 +428,12 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositEth
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
             ),
+            RegisterDepositError::InsufficientCycles { expected, received } => {
+                Self::InsufficientCycles {
+                    expected: expected.into(),
+                    received: received.into(),
+                }
+            }
         }
     }
 }
@@ -437,6 +447,12 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositErc
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
             ),
+            RegisterDepositError::InsufficientCycles { expected, received } => {
+                Self::InsufficientCycles {
+                    expected: expected.into(),
+                    received: received.into(),
+                }
+            }
         }
     }
 }
@@ -452,6 +468,9 @@ pub enum DepositErc20Error {
     TooManyActiveDeposits,
     /// The minter is temporarily unavailable, retry the request.
     TemporarilyUnavailable(String),
+    /// Arming a new deposit address costs `expected` cycles, but the call carried only
+    /// `received`. The current price is reported by `get_minter_info`.
+    InsufficientCycles { expected: Nat, received: Nat },
 }
 
 #[derive(PartialEq, Debug, CandidType, Deserialize)]
