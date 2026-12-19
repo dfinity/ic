@@ -16,13 +16,6 @@ ic-types = { path = "../../types/types" }
 ic-validator = { path = "../../validator" }
 time = { workspace = true }
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-ic-cdk = { workspace = true, optional = true }
-
-[features]
-default = ["dep:ic-cdk"]
-js = ["time/wasm-bindgen"]
-
 [dev-dependencies]
 assert_matches = { workspace = true }
 ic-canister-client-sender = { path = "../../canister_client/sender" }
