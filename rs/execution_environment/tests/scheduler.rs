@@ -1,16 +1,22 @@
+use assert_matches::assert_matches;
 use candid::Encode;
-use ic_base_types::{CanisterId, PrincipalId};
+use ic_base_types::{CanisterId, NumSeconds, PrincipalId};
 use ic_config::{
     execution_environment::Config as HypervisorConfig,
     subnet_config::{SchedulerConfig, SubnetConfig},
 };
-use ic_management_canister_types_private::{CanisterIdRecord, IC_00, Method};
+use ic_management_canister_types_private::{
+    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, CanisterSettingsArgsBuilder,
+    EmptyBlob, FlexibleCanisterHttpRequestArgs, HttpMethod, IC_00, Method, Payload,
+    ReplicationCounts, UpdateSettingsArgs,
+};
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::canister_state::system_state::ConnectionMetrics;
 use ic_state_machine_tests::{StateMachine, StateMachineBuilder, StateMachineConfig, WasmResult};
 use ic_test_utilities_metrics::fetch_int_counter_vec;
 use ic_types::NumInstructions;
-use ic_types::ingress::IngressStatus;
+use ic_types::canister_http::Replication;
+use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types_cycles::Cycles;
 use ic_universal_canister::{
     UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM, UNIVERSAL_CANISTER_WASM, call_args, wasm,
@@ -244,4 +250,259 @@ fn connection_metrics_record_every_subnet_local_request_when_executed() {
     // depositing cycles to B were recorded.
     assert_eq!(connection_metrics(b_id), b_connection_metrics);
     assert_eq!(connection_metrics(a_id), BTreeMap::new());
+}
+
+/// A canister's call to the management canister of its own subnet is executed in
+/// the round in which the call is made.
+#[test]
+fn management_call_is_executed_in_the_round_in_which_it_is_made() {
+    let env = StateMachine::new();
+    let caller = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            None,
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+    let callee = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            Some(
+                CanisterSettingsArgsBuilder::new()
+                    .with_controllers(vec![caller.get()])
+                    .build(),
+            ),
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+    let freeze_threshold = |canister_id: CanisterId| {
+        env.get_latest_state()
+            .canister_state(&canister_id)
+            .unwrap()
+            .system_state
+            .freeze_threshold
+    };
+    assert_ne!(freeze_threshold(callee), NumSeconds::from(1_234_567));
+
+    let update_settings = wasm()
+        .call_simple(
+            IC_00,
+            Method::UpdateSettings,
+            call_args()
+                .other_side(
+                    UpdateSettingsArgs::new(
+                        callee,
+                        CanisterSettingsArgsBuilder::new()
+                            .with_freezing_threshold(1_234_567)
+                            .build(),
+                    )
+                    .encode(),
+                )
+                .on_reply(wasm().reply_data(b"updated"))
+                .on_reject(wasm().reject_message().reject()),
+        )
+        .build();
+    let ingress_id = env.send_ingress(
+        PrincipalId::new_anonymous(),
+        caller,
+        "update",
+        update_settings,
+    );
+
+    // The round that executed the ingress message also updated the callee's settings.
+    assert_eq!(freeze_threshold(callee), NumSeconds::from(1_234_567));
+    assert!(matches!(
+        env.ingress_status(&ingress_id),
+        IngressStatus::Known {
+            state: IngressState::Processing,
+            ..
+        }
+    ));
+
+    // The response is delivered in the next round.
+    env.tick();
+    assert!(matches!(
+        env.ingress_status(&ingress_id),
+        IngressStatus::Known {
+            state: IngressState::Completed(WasmResult::Reply(reply)),
+            ..
+        } if reply == b"updated"
+    ));
+}
+
+/// A canister's `raw_rand` call is answered at the start of the round after the
+/// one in which the call is made.
+#[test]
+fn raw_rand_is_answered_at_the_start_of_the_next_round() {
+    let env = StateMachine::new();
+    let canister_id = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            None,
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+
+    let raw_rand = wasm()
+        .call_simple(
+            IC_00,
+            Method::RawRand,
+            call_args()
+                .other_side(EmptyBlob.encode())
+                .on_reply(wasm().reply_data(b"answered"))
+                .on_reject(wasm().reject_message().reject()),
+        )
+        .build();
+    let ingress_id = env.send_ingress(
+        PrincipalId::new_anonymous(),
+        canister_id,
+        "update",
+        raw_rand,
+    );
+
+    // The round that executed the ingress message postponed the call.
+    let state = env.get_latest_state();
+    assert_eq!(
+        state
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .len(),
+        1
+    );
+    assert_eq!(state.subnet_queues().input_queues_message_count(), 0);
+
+    // The next round answers it.
+    env.tick();
+    assert!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .is_empty()
+    );
+
+    // The response is delivered in the round after.
+    env.tick();
+    assert!(matches!(
+        env.ingress_status(&ingress_id),
+        IngressStatus::Known {
+            state: IngressState::Completed(WasmResult::Reply(reply)),
+            ..
+        } if reply == b"answered"
+    ));
+}
+
+fn http_request_args(is_replicated: Option<bool>) -> CanisterHttpRequestArgs {
+    CanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: Some(1_000),
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        is_replicated,
+        pricing_version: None,
+    }
+}
+
+/// The cycles attached to each outcall, more than any of them costs.
+const OUTCALL_CYCLES: u128 = 100_000_000_000;
+
+/// Non-replicated and flexible HTTP outcalls draw their nodes from the random
+/// generator, so they are postponed to the start of the next round, like
+/// `raw_rand`. A fully replicated outcall draws nothing and is handled in the
+/// round in which it is made.
+#[test]
+fn outcalls_that_draw_nodes_are_handled_at_the_start_of_the_next_round() {
+    let env = StateMachineBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    let canister_id = env
+        .install_canister_with_cycles(
+            UNIVERSAL_CANISTER_NO_HEARTBEAT_WASM.to_vec(),
+            vec![],
+            None,
+            INITIAL_CYCLES_BALANCE,
+        )
+        .unwrap();
+
+    let flexible_args = FlexibleCanisterHttpRequestArgs {
+        url: "https://example.com".to_string(),
+        max_response_bytes: Some(1_000),
+        headers: BoundedHttpHeaders::new(vec![]),
+        body: None,
+        method: HttpMethod::GET,
+        transform: None,
+        replication: Some(ReplicationCounts {
+            total_requests: 1,
+            min_responses: 1,
+            max_responses: 1,
+        }),
+    };
+    let outcalls = wasm()
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            call_args().other_side(http_request_args(None).encode()),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(
+            IC_00,
+            Method::HttpRequest,
+            call_args().other_side(http_request_args(Some(false)).encode()),
+            OUTCALL_CYCLES,
+        )
+        .call_with_cycles(
+            IC_00,
+            Method::FlexibleHttpRequest,
+            call_args().other_side(flexible_args.encode()),
+            OUTCALL_CYCLES,
+        )
+        .reply()
+        .build();
+    let replications = |env: &StateMachine| -> Vec<Replication> {
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .canister_http_request_contexts
+            .values()
+            .map(|context| context.replication.clone())
+            .collect()
+    };
+
+    // The round that made the calls handled the fully replicated outcall and
+    // postponed the other two.
+    env.execute_ingress(canister_id, "update", outcalls)
+        .unwrap();
+    assert_eq!(replications(&env), vec![Replication::FullyReplicated]);
+    assert_eq!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .len(),
+        2
+    );
+
+    // The next round draws their nodes.
+    env.tick();
+    assert_matches!(
+        replications(&env)[..],
+        [
+            Replication::FullyReplicated,
+            Replication::NonReplicated(_),
+            Replication::Flexible { ref committee, .. },
+        ] if committee.len() == 1
+    );
+    assert!(
+        env.get_latest_state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .is_empty()
+    );
 }

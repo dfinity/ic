@@ -310,28 +310,28 @@ fn run_upgrade_test(canister_type: SnsCanisterType) {
     )
     .unwrap();
 
-    sns_wait_for_pending_upgrade(&machine, governance);
-
-    // After the pending upgrade is set, but before upgrade has completed, we expect the old
-    // version to be reported as running. The proposal should still be in the "adopted" state.
-    let version_response = Decode!(
-        &query(
-            &machine,
-            governance,
-            "get_running_sns_version",
-            Encode!(&GetRunningSnsVersionRequest {}).unwrap(),
+    if sns_wait_for_pending_upgrade(&machine, governance, &old_version) {
+        // After the pending upgrade is set, but before upgrade has completed, we expect the old
+        // version to be reported as running. The proposal should still be in the "adopted" state.
+        let version_response = Decode!(
+            &query(
+                &machine,
+                governance,
+                "get_running_sns_version",
+                Encode!(&GetRunningSnsVersionRequest {}).unwrap(),
+            )
+            .unwrap(),
+            GetRunningSnsVersionResponse
         )
-        .unwrap(),
-        GetRunningSnsVersionResponse
-    )
-    .unwrap();
-    assert_eq!(version_response.deployed_version, Some(old_version.clone()));
-    assert!(version_response.pending_version.is_some());
+        .unwrap();
+        assert_eq!(version_response.deployed_version, Some(old_version.clone()));
+        assert!(version_response.pending_version.is_some());
 
-    let proposal = state_test_helpers::sns_get_proposal(&machine, governance, proposal_id)
-        .expect("Unable to get proposal");
+        let proposal = state_test_helpers::sns_get_proposal(&machine, governance, proposal_id)
+            .expect("Unable to get proposal");
 
-    assert_eq!(proposal.status(), ProposalDecisionStatus::Adopted);
+        assert_eq!(proposal.status(), ProposalDecisionStatus::Adopted);
+    }
 
     // Wait for proposal execution
     state_test_helpers::sns_wait_for_proposal_execution(&machine, governance, proposal_id);
@@ -936,7 +936,7 @@ fn test_out_of_sync_version_still_allows_upgrade_to_succeed() {
         },
     )
     .unwrap();
-    sns_wait_for_pending_upgrade(&machine, governance);
+    sns_wait_for_pending_upgrade(&machine, governance, &old_version);
 
     // advance time so proposal can possibly fail
     machine.advance_time(Duration::from_secs(60 * 60));
@@ -1114,28 +1114,34 @@ fn get_canister_statuses(
     }
 }
 
-/// Return once Governance has a set pending upgrade
-fn sns_wait_for_pending_upgrade(machine: &StateMachine, governance: CanisterId) {
+/// Returns `true` once Governance has a set pending upgrade, or `false` once it has
+/// deployed a version other than `old_version`, i.e. has already completed the upgrade.
+fn sns_wait_for_pending_upgrade(
+    machine: &StateMachine,
+    governance: CanisterId,
+    old_version: &Version,
+) -> bool {
     // We create some blocks until the proposal has finished executing (machine.tick())
     let mut attempt_count = 0;
-    let mut pending_upgrade_exists = false;
-    while !pending_upgrade_exists {
+    loop {
         attempt_count += 1;
         machine.tick();
 
-        let version_response = Decode!(
-            &query(
-                machine,
-                governance,
-                "get_running_sns_version",
-                Encode!(&GetRunningSnsVersionRequest {}).unwrap(),
-            )
-            .unwrap(),
-            GetRunningSnsVersionResponse
-        )
-        .unwrap();
-
-        pending_upgrade_exists = version_response.pending_version.is_some();
+        // Governance is stopped while it upgrades itself.
+        if let Ok(response) = query(
+            machine,
+            governance,
+            "get_running_sns_version",
+            Encode!(&GetRunningSnsVersionRequest {}).unwrap(),
+        ) {
+            let version_response = Decode!(&response, GetRunningSnsVersionResponse).unwrap();
+            if version_response.pending_version.is_some() {
+                return true;
+            }
+            if version_response.deployed_version.as_ref() != Some(old_version) {
+                return false;
+            }
+        }
 
         assert!(
             attempt_count < 50,

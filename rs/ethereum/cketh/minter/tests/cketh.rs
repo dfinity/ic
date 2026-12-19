@@ -727,6 +727,7 @@ fn should_not_overlap_when_scrapping_logs() {
 
     cketh.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
     MockJsonRpcProviders::when(JsonRpcMethod::EthGetBlockByNumber)
+        .with_request_params(json!(["finalized", false]))
         .respond_for_all_with(block_response(DEFAULT_BLOCK_NUMBER))
         .build()
         .expect_rpc_calls(&cketh);
@@ -836,6 +837,7 @@ fn should_scrap_one_block_when_at_boundary_with_last_finalized_block() {
 
     cketh.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
     MockJsonRpcProviders::when(JsonRpcMethod::EthGetBlockByNumber)
+        .with_request_params(json!(["finalized", false]))
         .respond_for_all_with(block_response(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL + 1))
         .build()
         .expect_rpc_calls(&cketh);
@@ -1075,6 +1077,7 @@ fn should_half_range_of_scrapped_logs_when_response_over_two_mega_bytes() {
 
     cketh.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
     MockJsonRpcProviders::when(JsonRpcMethod::EthGetBlockByNumber)
+        .with_request_params(json!(["finalized", false]))
         .respond_for_all_with(block_response(DEFAULT_BLOCK_NUMBER))
         .build()
         .expect_rpc_calls(&cketh);
@@ -1124,6 +1127,7 @@ fn should_skip_single_block_containing_too_many_events() {
 
     cketh.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
     MockJsonRpcProviders::when(JsonRpcMethod::EthGetBlockByNumber)
+        .with_request_params(json!(["finalized", false]))
         .respond_for_all_with(block_response(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL + 3))
         .build()
         .expect_rpc_calls(&cketh);
@@ -1222,13 +1226,27 @@ fn should_retrieve_minter_info() {
     let destination = DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string();
 
     let info_at_start = cketh.get_minter_info();
+    // The minter derives its addresses from a timer scheduled at install, which may
+    // already have completed.
+    assert!(
+        [
+            None,
+            Some(format_ethereum_address_to_eip_55(MINTER_ADDRESS))
+        ]
+        .contains(&info_at_start.minter_address)
+    );
+    assert!(
+        [
+            None,
+            Some(format_ethereum_address_to_eip_55(SWEEPER_ADDRESS))
+        ]
+        .contains(&info_at_start.sweeper_address)
+    );
     assert_eq!(
         info_at_start,
         MinterInfo {
-            // The minter derives its addresses from a timer scheduled at install, so a
-            // fixture that has executed no round has not derived them yet.
-            minter_address: None,
-            sweeper_address: None,
+            minter_address: info_at_start.minter_address.clone(),
+            sweeper_address: info_at_start.sweeper_address.clone(),
             smart_contract_address: Some(format_ethereum_address_to_eip_55(
                 ETH_HELPER_CONTRACT_ADDRESS
             )),

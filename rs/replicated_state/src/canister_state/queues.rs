@@ -1119,6 +1119,20 @@ impl CanisterQueues {
         Ok(())
     }
 
+    /// Returns `Ok(())` if a request from `sender` fits into the input queues: its
+    /// input queue has a free request slot and the reverse output queue a free
+    /// response slot. A sender without queues has both.
+    pub(crate) fn check_has_input_request_slot(
+        &self,
+        sender: &CanisterId,
+    ) -> Result<(), StateError> {
+        let Some((input_queue, output_queue)) = self.canister_queues.get(sender) else {
+            return Ok(());
+        };
+        input_queue.check_has_request_slot()?;
+        output_queue.check_has_response_slot()
+    }
+
     /// Immediately reject an output request by pushing a `Response` onto the
     /// input queue without ever putting the `Request` on an output queue. This
     /// can only be used for `IC00` requests and requests to subnet IDs.

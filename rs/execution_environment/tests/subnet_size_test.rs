@@ -495,10 +495,8 @@ fn simulate_sign_with_ecdsa_cost(
         "update",
         sign_with_ecdsa,
     );
-    // Run `execute_subnet_message`.
-    env.tick();
-
-    // Expect `SignWithEcdsa` request to be added into subnet call context manager.
+    // Expect `SignWithEcdsa` request to be added into subnet call context manager,
+    // in the round that executed the ingress message.
     // Signature fee is deduced from `request.payment`, the excess amount
     // will be reimbursed after the consensus response.
     let sign_with_ecdsa_contexts = env.sign_with_ecdsa_contexts();
@@ -559,10 +557,8 @@ fn simulate_http_request_cost(subnet_type: SubnetType, subnet_size: usize) -> Cy
         http_request,
     );
 
-    // Run `execute_subnet_message`.
-    env.tick();
-
-    // Expect `HttpRequest` request to be added into subnet call context manager.
+    // Expect `HttpRequest` request to be added into subnet call context manager,
+    // in the round that executed the ingress message.
     // HttpRequest fee is deduced from `request.payment`, the excess amount
     // will be reimbursed after the consensus response.
     let canister_http_request_contexts = env.canister_http_request_contexts();

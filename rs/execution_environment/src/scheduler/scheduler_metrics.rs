@@ -35,7 +35,7 @@ pub struct SchedulerMetrics {
     pub(super) round_preparation_duration: Histogram,
     pub(super) round_preparation_ingress: Histogram,
     pub(super) round_consensus_queue: ScopedMetrics,
-    pub(super) round_postponed_raw_rand_queue: ScopedMetrics,
+    pub(super) round_postponed_requests: ScopedMetrics,
     pub(super) round_inner_subnet_queue: ScopedMetrics,
     pub(super) round_advance_long_install_code: ScopedMetrics,
     pub(super) round_update_signature_request_contexts_duration: Histogram,
@@ -195,12 +195,12 @@ impl SchedulerMetrics {
                 slices: round_phase_slices_histogram("consensus", metrics_registry),
                 messages: round_phase_messages_histogram("consensus", metrics_registry),
             },
-            // Processing of postponed `raw_rand` calls.
-            round_postponed_raw_rand_queue: ScopedMetrics {
-                duration: round_phase_duration_histogram("raw_rand", metrics_registry),
-                instructions: round_phase_instructions_histogram("raw_rand", metrics_registry),
-                slices: round_phase_slices_histogram("raw_rand", metrics_registry),
-                messages: round_phase_messages_histogram("raw_rand", metrics_registry),
+            // Execution of the requests postponed for want of randomness.
+            round_postponed_requests: ScopedMetrics {
+                duration: round_phase_duration_histogram("postponed", metrics_registry),
+                instructions: round_phase_instructions_histogram("postponed", metrics_registry),
+                slices: round_phase_slices_histogram("postponed", metrics_registry),
+                messages: round_phase_messages_histogram("postponed", metrics_registry),
             },
             // Subnet queue processing happens in `inner_round()`, so in terms of
             // instrumentation it is an inner round phase.

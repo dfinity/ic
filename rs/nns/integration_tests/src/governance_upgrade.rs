@@ -120,6 +120,10 @@ fn test_root_restarts_canister_during_upgrade_canister_with_stop_canister_timeou
     let nns_init_payload = NnsInitPayloadsBuilder::new().build();
     setup_nns_root_with_correct_canister_id(&state_machine, nns_init_payload.root);
 
+    // Let the canister's timer start its endless loop of calls before root stops it.
+    state_machine.advance_time(Duration::from_millis(10));
+    state_machine.tick();
+
     let wasm_module = UNIVERSAL_CANISTER_WASM.to_vec();
 
     let proposal = ChangeCanisterRequest {
