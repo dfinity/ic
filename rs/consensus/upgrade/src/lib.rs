@@ -204,7 +204,7 @@ pub fn validate_shares(
 ) -> Result<BTreeMap<NodeId, BasicSigOf<UpgradeAuthorizationContent>>, InvalidUpgradePayloadReason>
 {
     for signer in shares.signature.signatures_map.keys() {
-        if !membership.is_staying(&signer) {
+        if !membership.is_staying(signer) {
             return Err(InvalidUpgradePayloadReason::AuthorizeInvalidShare { signer: *signer });
         }
         if upgrade_state

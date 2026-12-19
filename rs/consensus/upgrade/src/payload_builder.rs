@@ -274,7 +274,7 @@ impl BatchPayloadBuilder for UpgradePayloadBuilderImpl {
                     }
 
                     let signatures_map = validate_shares(
-                        &shares,
+                        shares,
                         &membership,
                         &upgrade_state,
                         registry_version,
