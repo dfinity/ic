@@ -417,16 +417,23 @@ fn test_initiate_maturity_disbursement_to_minting_account_rejected() {
         assert!(reason.contains("minting account"), "{reason}");
 
         // Step 3.2: Inspect the neuron. Nothing may be queued, and no maturity deducted.
-        let (maturity_disbursements, maturity_e8s_equivalent) = neuron_store
+        neuron_store
             .with_neuron(&NeuronId { id: 1 }, |neuron| {
-                (
+                // No maturity disbursements.
+                assert_eq!(
                     neuron.maturity_disbursements_in_progress().to_vec(),
+                    vec![],
+                    "{to_account} - {to_account_identifier}",
+                );
+                
+                // Maturity remained the same, not decremented.
+                assert_eq!(
                     neuron.maturity_e8s_equivalent,
-                )
+                    10 * E8,
+                    "{to_account} - {to_account_identifier}",
+                );
             })
             .unwrap();
-        assert_eq!(maturity_disbursements, vec![]);
-        assert_eq!(maturity_e8s_equivalent, 100_000_000_000);
     }
 }
 
