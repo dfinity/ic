@@ -42,6 +42,7 @@ on the process that this file is part of, see
   another subnet. During the upgrade, the registry moves the shard to the correct key (the one for
   canister ID `2vstd-2aaaa-aaaac-aaaaa-cai`) by inserting the same value under the new key and
   deleting the old key. No canister ID is assigned to a different subnet. If the routing table does
-  not look exactly as expected, the upgrade leaves it unchanged.
+  not match the expected layout, the migration skips this repair. The upgrade still aborts if the
+  routing table violates the shard invariants.
 
 ## Security
