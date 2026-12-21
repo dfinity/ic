@@ -70,25 +70,27 @@ impl Governance {
             ));
         }
 
-        // Validate followees if present.
-        if let Some(ref followees) = followees {
-            let set_following = SetFollowing::from(followees.clone());
-            set_following.validate_intrinsically()?;
-            governance.with_borrow(|governance| {
-                set_following.topic_following.into_iter().try_fold(
-                    HashMap::new(),
-                    |topic_to_followees, FolloweesForTopic { topic, followees }| {
-                        modify_followees(
-                            &governance.neuron_store,
-                            controller,
-                            &topic_to_followees,
-                            topic.unwrap_or_default(),
-                            Followees { followees },
-                        )
-                    },
-                )
-            })?;
-        }
+        // Validate followees if present, and convert them to the form stored in the neuron.
+        let followees = followees
+            .map(|followees| {
+                let set_following = SetFollowing::from(followees);
+                set_following.validate_intrinsically()?;
+                governance.with_borrow(|governance| {
+                    set_following.topic_following.into_iter().try_fold(
+                        HashMap::new(),
+                        |topic_to_followees, FolloweesForTopic { topic, followees }| {
+                            modify_followees(
+                                &governance.neuron_store,
+                                controller,
+                                &topic_to_followees,
+                                topic.unwrap_or_default(),
+                                Followees { followees },
+                            )
+                        },
+                    )
+                })
+            })
+            .transpose()?;
 
         let dissolve_delay_seconds =
             dissolve_delay_seconds.unwrap_or(INITIAL_NEURON_DISSOLVE_DELAY);
@@ -183,9 +185,7 @@ impl Governance {
             subaccount: Some(neuron_subaccount.0),
         };
 
-        let followees = followees
-            .map(|f| SetFollowing::from(f).into_followees())
-            .unwrap_or(default_followees);
+        let followees = followees.unwrap_or(default_followees);
         let auto_stake_maturity = auto_stake_maturity.unwrap_or(false);
 
         // Get ready to pull the ICP for the neuron. This records information that would be
