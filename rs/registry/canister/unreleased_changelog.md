@@ -33,4 +33,15 @@ on the process that this file is part of, see
   for canister IDs in that range. The spanned shard key is now dropped, and the registry invariants
   check that the entries of every shard lie between its own shard key and the next one.
 
+* Repaired the mainnet routing table shard that was left under the wrong key (the
+  `canister_ranges_*` key for canister ID `kwosp-gaaaa-aaaab-qhgoa-cai`) when subnet
+  `pae4o-o6dxf-xki7q-ezclx-znyd6-fnk6w-vkv5z-5lfwh-xym2i-otrrw-fqe` was split and later merged
+  again. Because of that key, `get_subnet_for_canister` reported that no subnet is assigned for the
+  canister IDs from `kwosp-gaaaa-aaaab-qhgoa-cai` to `zz5hj-2qaaa-aaaab-7777q-cai`, even though
+  they belong to that subnet. Among other things, this prevented migrating these canisters to
+  another subnet. During the upgrade, the registry moves the shard to the correct key (the one for
+  canister ID `2vstd-2aaaa-aaaac-aaaaa-cai`) by inserting the same value under the new key and
+  deleting the old key. No canister ID is assigned to a different subnet. If the routing table does
+  not look exactly as expected, the upgrade leaves it unchanged.
+
 ## Security
