@@ -103,11 +103,11 @@ pub mod nonblocking;
 
 const POCKET_IC_SERVER_NAME: &str = "pocket-ic-server";
 
-const MIN_SERVER_VERSION: &str = "16.0.0";
-const MAX_SERVER_VERSION: &str = "17";
+const MIN_SERVER_VERSION: &str = "17.0.0";
+const MAX_SERVER_VERSION: &str = "18";
 
 /// Public to facilitate downloading the PocketIC server.
-pub const LATEST_SERVER_VERSION: &str = "16.1.0";
+pub const LATEST_SERVER_VERSION: &str = "17.0.0";
 
 // the default timeout of a PocketIC operation
 const DEFAULT_MAX_REQUEST_TIME_MS: u64 = 300_000;
@@ -2635,25 +2635,25 @@ mod test {
                 .contains("Unexpected PocketIC server version")
         );
         assert!(
-            check_pocketic_server_version("pocket-ic 16.0.0")
+            check_pocketic_server_version("pocket-ic 17.0.0")
                 .unwrap_err()
                 .contains("Unexpected PocketIC server version")
         );
         assert!(
-            check_pocketic_server_version("pocket-ic-server 16 0 0")
+            check_pocketic_server_version("pocket-ic-server 17 0 0")
                 .unwrap_err()
                 .contains("Failed to parse PocketIC server version")
         );
         assert!(
-            check_pocketic_server_version("pocket-ic-server 15.0.0")
+            check_pocketic_server_version("pocket-ic-server 16.1.0")
                 .unwrap_err()
                 .contains("Incompatible PocketIC server version")
         );
-        check_pocketic_server_version("pocket-ic-server 16.0.0").unwrap();
-        check_pocketic_server_version("pocket-ic-server 16.0.1").unwrap();
-        check_pocketic_server_version("pocket-ic-server 16.1.0").unwrap();
+        check_pocketic_server_version("pocket-ic-server 17.0.0").unwrap();
+        check_pocketic_server_version("pocket-ic-server 17.0.1").unwrap();
+        check_pocketic_server_version("pocket-ic-server 17.1.0").unwrap();
         assert!(
-            check_pocketic_server_version("pocket-ic-server 17.0.0")
+            check_pocketic_server_version("pocket-ic-server 18.0.0")
                 .unwrap_err()
                 .contains("Incompatible PocketIC server version")
         );

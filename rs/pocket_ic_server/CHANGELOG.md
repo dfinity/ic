@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+
+
+## 17.0.0 - 2026-12-21
+
 ### Changed
 - Every round (executed by `/instances/<instance_id>/update/tick` or automatically on a live instance) certifies the state it produces,
   so that a synchronous update call (`/api/v3` or `/api/v4` call endpoint) processed in that round completes without another round.
@@ -27,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A flexible HTTP outcall delivers responses up to 2,031,616 bytes (2 MiB − 64 KiB) in total rather than 2 MiB:
   it delivers fewer than `max_responses` responses where more would exceed that, and fails with `responses_too_large`
   once the smallest responses that would have to be delivered exceed it.
+- An HTTP outcall made by a bounded-wait call to `http_request` or `flexible_http_request` times out one second
+  after the call's deadline, or 60 seconds after the outcall was made if that comes first,
+  instead of always 60 seconds after the outcall was made.
 - If the TLS certificate or private key file of an HTTPS gateway (`https_config`) cannot be parsed,
   the error message is worded differently, e.g., `The private key file contained no keys` instead of `private key format not supported`.
 - `sign_with_ecdsa` derives the RFC 6979 nonce from the message hash reduced modulo the group order of the key's curve,
