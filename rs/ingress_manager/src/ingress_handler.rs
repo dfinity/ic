@@ -12,8 +12,10 @@ use ic_limits::MAX_INGRESS_TTL;
 use ic_logger::{debug, error};
 use ic_registry_client_helpers::subnet::IngressMessageSettings;
 use ic_types::{
-    CountBytes, RegistryVersion, Time, artifact::IngressMessageId, ingress::IngressStatus,
-    messages::MessageId,
+    CountBytes, RegistryVersion, Time,
+    artifact::IngressMessageId,
+    ingress::IngressStatus,
+    messages::{Authentication, MessageId, SignedIngress},
 };
 use ic_validator::RequestValidationError;
 
@@ -110,22 +112,28 @@ impl<T: IngressPool> PoolMutationsProducer<T> for IngressManager {
         change_set.extend(unvalidated_artifacts_changeset);
 
         // Check validated messages and remove if they are not required anymore (i.e.
-        // IngressHistoryReader returns status other than Unknown).
+        // IngressHistoryReader returns status other than Unknown), or can never be included
+        // in a block because a sender delegation expired.
         for validated_artifact in pool.validated().get_all_by_expiry_range(expiry_range) {
             let ingress_object = &validated_artifact.msg;
 
             // Check status of the ingress message against IngressHistoryReader,
             // If Unknown, consider the ingress message valid
             let status = get_status(&ingress_object.message_id);
-            if status != IngressStatus::Unknown {
-                debug!(
-                    self.log,
-                    "ingress_message_remove_validated";
-                    ingress_message.message_id => format!("{}", ingress_object.message_id),
-                    ingress_message.reason => format!("{:?}", status),
-                );
-                change_set.push(RemoveFromValidated(IngressMessageId::from(ingress_object)));
-            }
+            let reason = if status != IngressStatus::Unknown {
+                format!("{status:?}")
+            } else if has_expired_delegation(ingress_object.signed_ingress(), consensus_time) {
+                "expired sender delegation".to_string()
+            } else {
+                continue;
+            };
+            debug!(
+                self.log,
+                "ingress_message_remove_validated";
+                ingress_message.message_id => format!("{}", ingress_object.message_id),
+                ingress_message.reason => reason,
+            );
+            change_set.push(RemoveFromValidated(IngressMessageId::from(ingress_object)));
         }
 
         // Also include finalized messages that were requested to purge.
@@ -137,6 +145,19 @@ impl<T: IngressPool> PoolMutationsProducer<T> for IngressManager {
         }
 
         change_set
+    }
+}
+
+/// Whether any sender delegation of `ingress` expired before `consensus_time`. Block times
+/// don't go below the consensus time, so such a message fails validation in every future block.
+fn has_expired_delegation(ingress: &SignedIngress, consensus_time: Time) -> bool {
+    match ingress.authentication() {
+        Authentication::Authenticated(signature) => signature
+            .sender_delegation
+            .iter()
+            .flatten()
+            .any(|delegation| delegation.delegation().expiration() < consensus_time),
+        Authentication::Anonymous => false,
     }
 }
 
@@ -227,7 +248,7 @@ mod tests {
     use ic_types::time::UNIX_EPOCH;
     use ic_types::{
         ingress::{IngressState, IngressStatus},
-        messages::SignedIngress,
+        messages::{Delegation, SignedDelegation, SignedIngress},
     };
     use std::time::Duration;
     use std::{collections::HashSet, sync::Arc};
@@ -482,6 +503,64 @@ mod tests {
 
                 let expected_change_action = ChangeAction::RemoveFromValidated(message_id);
                 assert!(change_set.contains(&expected_change_action));
+            },
+        )
+    }
+
+    #[test]
+    fn test_ingress_on_state_change_remove_validated_with_expired_delegation() {
+        let time = UNIX_EPOCH + Duration::from_secs(10);
+        let mut consensus_time = MockConsensusTime::new();
+        consensus_time
+            .expect_consensus_time()
+            .return_const(Some(time));
+        let mut ingress_hist_reader = Box::new(MockIngressHistory::new());
+        ingress_hist_reader
+            .expect_get_latest_status()
+            .returning(|| Box::new(|_| IngressStatus::Unknown));
+
+        setup_with_params(
+            Some(ingress_hist_reader),
+            None,
+            Some(Arc::new(consensus_time)),
+            None,
+            /*ingress_pool_max_count=*/ None,
+            |ingress_manager, ingress_pool| {
+                let message_with_delegation = |nonce, delegation_expiration| {
+                    let message = SignedIngressBuilder::new()
+                        .expiry_time(UNIX_EPOCH + MAX_INGRESS_TTL)
+                        .nonce(nonce)
+                        .sender_delegation(vec![SignedDelegation::new(
+                            Delegation::new(vec![], delegation_expiration),
+                            vec![],
+                        )])
+                        .sign_for_randomly_generated_sender()
+                        .build();
+                    let message_id = IngressMessageId::from(&message);
+                    (message, message_id)
+                };
+                let (expired, expired_id) = message_with_delegation(
+                    1,
+                    UNIX_EPOCH + (Duration::from_secs(10) - Duration::from_nanos(1)),
+                );
+                let (valid, valid_id) = message_with_delegation(2, time);
+
+                let change_set = access_ingress_pool(&ingress_pool, |ingress_pool| {
+                    for (message, message_id) in
+                        [(expired, expired_id.clone()), (valid, valid_id.clone())]
+                    {
+                        ingress_pool.insert(UnvalidatedArtifact {
+                            message,
+                            peer_id: node_test_id(0),
+                            timestamp: UNIX_EPOCH,
+                        });
+                        ingress_pool.apply(vec![ChangeAction::MoveToValidated(message_id)]);
+                    }
+                    ingress_manager.on_state_change(ingress_pool)
+                });
+
+                assert!(change_set.contains(&ChangeAction::RemoveFromValidated(expired_id)));
+                assert!(!change_set.contains(&ChangeAction::RemoveFromValidated(valid_id)));
             },
         )
     }
