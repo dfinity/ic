@@ -1658,13 +1658,6 @@ impl CanisterQueues {
         }
     }
 
-    /// Returns whether any sender is enqueued in either input schedule.
-    pub(crate) fn has_scheduled_senders(&self) -> bool {
-        use InputQueueType::{LocalSubnet, RemoteSubnet};
-        self.input_schedule.peek(LocalSubnet).is_some()
-            || self.input_schedule.peek(RemoteSubnet).is_some()
-    }
-
     /// Repartitions the local and remote sender schedules, treating exactly the
     /// senders in `local_senders` as local.
     ///
