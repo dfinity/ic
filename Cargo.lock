@@ -14689,6 +14689,7 @@ dependencies = [
  "ic-state-tool",
  "ic-test-utilities-tmpdir",
  "ic-types",
+ "leb128",
  "serde_cbor_2",
  "slog",
  "url",

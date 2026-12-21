@@ -8,6 +8,7 @@ use ic_recovery::{
     file_sync_helper::{read_bytes, write_bytes},
     util::{block_on, write_public_key_to_file},
 };
+use ic_types::Time;
 use slog::{Logger, debug, info};
 use url::Url;
 
@@ -17,6 +18,7 @@ const NNS_REGISTRY_CANISTER_ID: &str = "rwlgt-iiaaa-aaaaa-aaaaa-cai";
 
 const SUBNET_LABEL: &[u8] = b"subnet";
 const PUBLIC_KEY_LABEL: &[u8] = b"public_key";
+const TIME_LABEL: &[u8] = b"time";
 
 type StorageType = Vec<u8>;
 
@@ -64,6 +66,15 @@ impl StateTree {
             create_path(self.subnet_id, PUBLIC_KEY_LABEL),
         )
         .map_err(|err| agent_error("Failed to retrieve the public key", err))
+    }
+
+    /// Extracts the time at which the state tree was certified.
+    pub fn lookup_time(&self) -> RecoveryResult<Time> {
+        let mut time = lookup_value(&self.certificate, [TIME_LABEL])
+            .map_err(|err| agent_error("Failed to retrieve the time", err))?;
+        let nanos = leb128::read::unsigned(&mut time)
+            .map_err(|err| agent_error("Failed to decode the time", err))?;
+        Ok(Time::from_nanos_since_unix_epoch(nanos))
     }
 }
 
@@ -149,8 +160,14 @@ impl AgentHelper {
     /// that it is the state tree of the NNS subnet.
     ///
     /// The time of the certificate is not checked, so a state tree saved to the disk can be
-    /// validated at any time later.
+    /// validated at any time later. The time is logged instead: if the subnet public key has
+    /// changed since then, it explains why the CUP fails to validate against it.
     pub fn validate_state_tree(&self, state_tree: &StateTree) -> RecoveryResult<()> {
+        info!(
+            self.logger,
+            "Validating the state tree certified at {}",
+            state_tree.lookup_time()?
+        );
         validate_nns_state_tree(
             &state_tree.certificate,
             &self.agent.read_root_key(),
@@ -159,6 +176,7 @@ impl AgentHelper {
     }
 }
 
+/// Implementation of [AgentHelper::validate_state_tree].
 fn validate_nns_state_tree(
     certificate: &Certificate,
     nns_public_key_der: &[u8],
@@ -269,6 +287,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state_tree.lookup_public_key().unwrap(), SUBNET_PUBLIC_KEY);
+    }
+
+    #[test]
+    fn looks_up_the_time_of_the_state_tree() {
+        let time = 1_700_000_000_123_456_789;
+        let (_, _, certificate_cbor) = CertificateBuilder::new(pruned_nns_state_tree(time)).build();
+        let state_tree = save_and_read_state_tree(&certificate_cbor);
+
+        assert_eq!(
+            state_tree.lookup_time().unwrap(),
+            Time::from_nanos_since_unix_epoch(time)
+        );
     }
 
     #[test]
