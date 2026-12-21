@@ -11,11 +11,11 @@ use ic_crypto_internal_types::curves::bls12_381::G2Bytes;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use ic_types::crypto::{AlgorithmId, CryptoError, CryptoResult};
 use proptest::prelude::*;
-use rand::{CryptoRng, Rng};
+use rand::CryptoRng;
 
 /// Generate a G1 point that is not in the prime-order subgroup (has torsion).
 /// Used to test that malformed inputs are properly rejected.
-fn non_torsion_g1<R: Rng + CryptoRng>(rng: &mut R) -> G1Affine {
+fn non_torsion_g1<R: CryptoRng>(rng: &mut R) -> G1Affine {
     let mut buf = [0_u8; G1Affine::BYTES];
 
     loop {
@@ -34,7 +34,7 @@ fn non_torsion_g1<R: Rng + CryptoRng>(rng: &mut R) -> G1Affine {
 
 /// Generate a G2 point that is not in the prime-order subgroup (has torsion).
 /// Used to test that malformed inputs are properly rejected.
-fn non_torsion_g2<R: Rng + CryptoRng>(rng: &mut R) -> G2Affine {
+fn non_torsion_g2<R: CryptoRng>(rng: &mut R) -> G2Affine {
     let mut buf = [0_u8; G2Affine::BYTES];
 
     loop {
@@ -236,9 +236,7 @@ fn verify_pop_fails_on_public_key_bytes_not_on_curve() {
     let mut public_key_bytes = public_key;
     // Zero out the bytes, set the compression flag.
     // This represents x = 0, which happens to have no solution on the G2 curve.
-    for i in 0..G2Bytes::SIZE {
-        public_key_bytes.0[i] = 0;
-    }
+    public_key_bytes.0.fill(0);
     public_key_bytes.0[G2Bytes::FLAG_BYTE_OFFSET] |= G2Bytes::COMPRESSED_FLAG;
     match multi_sig::verify_pop(&pop, &public_key_bytes) {
         Err(e) => assert!(e.to_string().contains("Point decoding failed")),
@@ -254,9 +252,7 @@ fn verify_pop_fails_on_public_key_bytes_not_in_subgroup() {
     let mut public_key_bytes = public_key;
     // By manual rejection sampling, we found an x-coordinate with a
     // solution, which is unlikely to have order r.
-    for i in 0..G2Bytes::SIZE {
-        public_key_bytes.0[i] = 0;
-    }
+    public_key_bytes.0.fill(0);
     public_key_bytes.0[G2Bytes::FLAG_BYTE_OFFSET] |= G2Bytes::COMPRESSED_FLAG;
     public_key_bytes.0[5] = 3;
     match multi_sig::verify_pop(&pop, &public_key_bytes) {

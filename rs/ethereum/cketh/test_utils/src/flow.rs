@@ -2,8 +2,8 @@ use crate::events::MinterEventAssert;
 use crate::mock::{JsonRpcMethod, MockJsonRpcProviders, MockJsonRpcProvidersBuilder};
 use crate::response::{
     block_response, decode_transaction, empty_logs, encode_transaction, fee_history,
-    hash_transaction, minter_address, send_raw_transaction_response, transaction_count_response,
-    transaction_receipt,
+    hash_transaction, minter_address, recover_signer, send_raw_transaction_response,
+    transaction_count_response, transaction_receipt,
 };
 use crate::{
     CkEthSetup, DEFAULT_DEPOSIT_BLOCK_HASH, DEFAULT_DEPOSIT_BLOCK_NUMBER,
@@ -892,8 +892,7 @@ impl<T: AsRef<CkEthSetup>, Req: HasWithdrawalId> SendRawTransactionProcessWithdr
 
     pub fn send_raw_transaction_expecting(self, expected_sent_tx: &str) -> Self {
         let signed = decode_transaction(expected_sent_tx);
-        let signer = signed
-            .recover_signer()
+        let signer = recover_signer(&signed)
             .expect("BUG: cannot recover the signer of minter's ETH transaction");
         assert_eq!(
             signer,

@@ -36,16 +36,19 @@ use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::metadata_state::ApiBoundaryNodeEntry;
 use ic_replicated_state::{
     DroppedMessageMetrics, NetworkTopology, OwnSubnetInfo, ReplicatedState, SubnetTopology,
+    UpgradePermitMetrics,
 };
 use ic_types::batch::{Batch, BatchContent, BatchSummary};
 use ic_types::crypto::{KeyPurpose, threshold_sig::ThresholdSigPublicKey};
+use ic_types::ingress::IngressStatus;
 use ic_types::malicious_flags::MaliciousFlags;
+use ic_types::messages::MessageId;
 use ic_types::registry::RegistryClientError;
 use ic_types::state_manager::StateManagerError;
 use ic_types::xnet::{StreamHeader, StreamIndex};
 use ic_types::{
-    ExecutionRound, Height, NodeId, PrincipalId, PrincipalIdBlobParseError, RegistryVersion,
-    SubnetId, Time,
+    ExecutionRound, Height, NodeId, NumBytes, PrincipalId, PrincipalIdBlobParseError,
+    RegistryVersion, SubnetId, Time,
 };
 use ic_types_cycles::CanisterCyclesCostSchedule;
 use ic_utils_thread::JoinOnDrop;
@@ -87,7 +90,7 @@ const STATUS_QUEUE_FULL: &str = "queue_full";
 const STATUS_SUCCESS: &str = "success";
 
 const PHASE_LOAD_STATE: &str = "load_state";
-const PHASE_READ_REGISTRY: &str = "read_registry";
+const PHASE_BLOCKMAKER_METRICS: &str = "blockmaker_metrics";
 const PHASE_GARBAGE_COLLECT: &str = "garbage_collect";
 const PHASE_COMMIT: &str = "commit";
 
@@ -107,12 +110,14 @@ const METRIC_TIMED_OUT_MESSAGES_TOTAL: &str = "mr_timed_out_messages_total";
 const METRIC_TIMED_OUT_CALLBACKS_TOTAL: &str = "mr_timed_out_callbacks_total";
 const METRIC_SHED_MESSAGES_TOTAL: &str = "mr_shed_messages_total";
 const METRIC_SHED_MESSAGE_BYTES_TOTAL: &str = "mr_shed_message_bytes_total";
+const METRIC_UPGRADE_PERMIT_UNEXPECTED_RETURN_COUNT: &str =
+    "mr_upgrade_permit_unexpected_return_count";
+const METRIC_UPGRADE_PERMIT_EXPIRED_COUNT: &str = "mr_upgrade_permit_expired_count";
 const METRIC_SUBNET_SPLIT_HEIGHT: &str = "mr_subnet_split_height";
 const BLOCKS_PROPOSED_TOTAL: &str = "mr_blocks_proposed_total";
 const BLOCKS_NOT_PROPOSED_TOTAL: &str = "mr_blocks_not_proposed_total";
 const BLOCKS_NOT_PROPOSED_BY_BLOCKMAKER_TOTAL: &str = "mr_blocks_not_proposed_by_blockmaker_total";
 const METRIC_NEXT_CHECKPOINT_HEIGHT: &str = "mr_next_checkpoint_height";
-const METRIC_REMOTE_CERTIFIED_HEIGHTS: &str = "mr_remote_certified_heights";
 
 const METRIC_SUBNET_INFO: &str = "mr_subnet_info";
 const METRIC_SUBNET_SIZE: &str = "mr_subnet_size";
@@ -133,6 +138,8 @@ pub const CRITICAL_ERROR_NON_INCREASING_BATCH_TIME: &str = "mr_non_increasing_ba
 pub const CRITICAL_ERROR_INDUCT_RESPONSE_FAILED: &str = "mr_induct_response_failed";
 pub const CRITICAL_ERROR_ILLEGAL_ENGINE_MESSAGE: &str = "mr_illegal_engine_message";
 const CRITICAL_ERROR_ILLEGAL_NON_EMPTY_SUBNET_ADMINS: &str = "mr_illegal_non_empty_subnet_admins";
+const CRITICAL_ERROR_UNEXPECTED_INGRESS_STATUS_AFTER_MERGE: &str =
+    "mr_unexpected_ingress_status_after_merge";
 
 /// Records the timestamp when all messages before the given index (down to the
 /// previous `MessageTime`) were first added to / learned about in a stream.
@@ -301,8 +308,6 @@ pub(crate) struct MessageRoutingMetrics {
     pub(crate) induct_batch_latency: Histogram,
     /// Batch processing durations.
     process_batch_duration: Histogram,
-    /// Most recently seen certified height, per remote subnet
-    pub(crate) remote_certified_heights: IntGaugeVec,
     /// Batch processing phase durations, by phase.
     process_batch_phase_duration: HistogramVec,
     /// Number of timed out messages.
@@ -313,6 +318,11 @@ pub(crate) struct MessageRoutingMetrics {
     shed_messages_total: IntCounterVec,
     /// Byte size of shed best-effort messages.
     shed_message_bytes_total: IntCounterVec,
+    /// Number of upgrade permits that have been returned, without first being authorized.
+    upgrade_permit_unexpected_return_count: IntCounter,
+    /// Number of upgrade permits that have expired, either from membership
+    /// changes, or for taking too long.
+    upgrade_permit_expired_count: IntCounter,
     /// Height at which the subnet last split (if during the lifetime of this
     /// replica process; otherwise zero).
     subnet_split_height: IntGaugeVec,
@@ -355,6 +365,10 @@ pub(crate) struct MessageRoutingMetrics {
     pub critical_error_engine_message: IntCounter,
     /// Critical error: a non-rental subnet has a non-empty subnet admins list.
     critical_error_illegal_non_empty_subnet_admins: IntCounter,
+    /// Critical error: an in-progress ingress message had an ingress history entry
+    /// with a status other than `Processing` in the first round after a subnet
+    /// merge.
+    critical_error_unexpected_ingress_status_after_merge: IntCounter,
 
     /// Metrics for query stats aggregator
     pub query_stats_metrics: QueryStatsAggregatorMetrics,
@@ -411,11 +425,6 @@ impl MessageRoutingMetrics {
                 decimal_buckets(-3, 1),
                 &["phase"],
             ),
-            remote_certified_heights: metrics_registry.int_gauge_vec(
-                METRIC_REMOTE_CERTIFIED_HEIGHTS,
-                "Most recently observed remote subnet certified heights.",
-                &[LABEL_REMOTE],
-            ),
             timed_out_messages_total: metrics_registry.int_counter_vec(
                 METRIC_TIMED_OUT_MESSAGES_TOTAL,
                 "Count of timed out messages, by kind, context and class.",
@@ -434,6 +443,14 @@ impl MessageRoutingMetrics {
                 METRIC_SHED_MESSAGE_BYTES_TOTAL,
                 "Total byte size of shed best-effort messages, by kind and context.",
                 &[LABEL_KIND, LABEL_CONTEXT],
+            ),
+            upgrade_permit_unexpected_return_count: metrics_registry.int_counter(
+                METRIC_UPGRADE_PERMIT_UNEXPECTED_RETURN_COUNT,
+                "Number of upgrade permits that have been returned, without first being authorized.",
+            ),
+            upgrade_permit_expired_count: metrics_registry.int_counter(
+                METRIC_UPGRADE_PERMIT_EXPIRED_COUNT,
+                "Number of upgrade permits that have expired, either from membership changes, or for taking too long.",
             ),
             subnet_split_height: metrics_registry.int_gauge_vec(
                 METRIC_SUBNET_SPLIT_HEIGHT,
@@ -503,6 +520,8 @@ impl MessageRoutingMetrics {
                 .error_counter(CRITICAL_ERROR_ILLEGAL_ENGINE_MESSAGE),
             critical_error_illegal_non_empty_subnet_admins: metrics_registry
                 .error_counter(CRITICAL_ERROR_ILLEGAL_NON_EMPTY_SUBNET_ADMINS),
+            critical_error_unexpected_ingress_status_after_merge: metrics_registry
+                .error_counter(CRITICAL_ERROR_UNEXPECTED_INGRESS_STATUS_AFTER_MERGE),
 
             query_stats_metrics: QueryStatsAggregatorMetrics::new(metrics_registry),
 
@@ -543,6 +562,23 @@ impl MessageRoutingMetrics {
         );
     }
 
+    pub fn observe_unexpected_ingress_status_after_merge(
+        &self,
+        log: &ReplicaLogger,
+        message_id: &MessageId,
+        status: &IngressStatus,
+    ) {
+        self.critical_error_unexpected_ingress_status_after_merge
+            .inc();
+        warn!(
+            log,
+            "{}: In-progress ingress message {} has unexpected status {} after a subnet merge.",
+            CRITICAL_ERROR_UNEXPECTED_INGRESS_STATUS_AFTER_MERGE,
+            message_id,
+            status.as_str()
+        );
+    }
+
     pub fn start_phase_timer(&self, phase: &str) -> HistogramTimer {
         self.process_batch_phase_duration
             .with_label_values(&[phase])
@@ -567,6 +603,16 @@ impl DroppedMessageMetrics for MessageRoutingMetrics {
     }
 }
 
+impl UpgradePermitMetrics for MessageRoutingMetrics {
+    fn observe_unexpected_permit_return(&self) {
+        self.upgrade_permit_unexpected_return_count.inc();
+    }
+
+    fn observe_expired_permit(&self) {
+        self.upgrade_permit_expired_count.inc();
+    }
+}
+
 /// Implementation of the `MessageRouting` trait.
 pub struct MessageRoutingImpl {
     last_seen_batch: RwLock<Height>,
@@ -588,12 +634,14 @@ trait BatchProcessor: Send {
 }
 
 /// Implementation of [`BatchProcessor`].
-struct BatchProcessorImpl<RegistryClient_: RegistryClient> {
+struct BatchProcessorImpl {
     state_manager: Arc<dyn StateManager<State = ReplicatedState>>,
     state_machine: Box<dyn StateMachine>,
-    registry_reader: RegistryReader<RegistryClient_>,
     metrics: MessageRoutingMetrics,
     log: ReplicaLogger,
+    /// Soft limit on the memory footprint of the ingress history; used when
+    /// recording in-progress ingress messages after a subnet merge.
+    ingress_history_memory_capacity: NumBytes,
     #[allow(dead_code)]
     malicious_flags: MaliciousFlags,
 }
@@ -645,7 +693,7 @@ pub(crate) type NodePublicKeys = BTreeMap<NodeId, Vec<u8>>;
 /// A mapping from node IDs to ApiBoundaryNodeEntry.
 pub(crate) type ApiBoundaryNodes = BTreeMap<NodeId, ApiBoundaryNodeEntry>;
 
-impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
+impl BatchProcessorImpl {
     #[allow(clippy::too_many_arguments)]
     fn new(
         state_manager: Arc<dyn StateManager<State = ReplicatedState>>,
@@ -660,7 +708,7 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
         metrics: MessageRoutingMetrics,
         metrics_registry: &MetricsRegistry,
         log: ReplicaLogger,
-        registry: Arc<RegistryClient_>,
+        registry: Arc<impl RegistryClient + 'static>,
         malicious_flags: MaliciousFlags,
     ) -> Self {
         let time_in_stream_metrics = Arc::new(Mutex::new(LatencyMetrics::new_time_in_stream(
@@ -683,7 +731,6 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
             vsr,
             stream_handler,
             certified_stream_store,
-            metrics.clone(),
             log.clone(),
         ));
         let stream_builder = Box::new(routing::stream_builder::StreamBuilderImpl::new(
@@ -696,56 +743,83 @@ impl<RegistryClient_: RegistryClient> BatchProcessorImpl<RegistryClient_> {
             time_in_stream_metrics,
             log.clone(),
         ));
-        let state_machine = Box::new(StateMachineImpl::new(
-            scheduler,
-            demux,
-            stream_builder,
-            log.clone(),
-            metrics.clone(),
-        ));
-
-        let registry_reader = RegistryReader::new(
+        let registry_reader = Box::new(RegistryReaderImpl::new(
             registry,
             hypervisor_config.bitcoin,
             metrics.clone(),
             log.clone(),
-        );
+        ));
+        let state_machine = Box::new(StateMachineImpl::new(
+            scheduler,
+            demux,
+            stream_builder,
+            registry_reader,
+            log.clone(),
+            metrics.clone(),
+        ));
+
+        let ingress_history_memory_capacity = hypervisor_config.ingress_history_memory_capacity;
 
         Self {
             state_manager,
             state_machine,
-            registry_reader,
             metrics,
             log,
+            ingress_history_memory_capacity,
             malicious_flags,
         }
     }
 }
 
-/// The registry-derived values read at a given registry version, cached by
-/// [`RegistryReader`] so that repeated reads at the same version are cheap.
+/// Reads the registry contents required to execute a round.
+#[cfg_attr(test, automock)]
+pub(crate) trait RegistryReader: Send {
+    /// Reads the network topology (as seen by `own_subnet_id`), the registry
+    /// records of `own_subnet_id` and the execution settings at `registry_version`.
+    ///
+    /// Returns `Arc` clones of the cached values if they were previously read at
+    /// the same `registry_version` for the same `own_subnet_id`; otherwise reads
+    /// the registry, caches the results and returns them.
+    ///
+    /// # Warning
+    /// If the registry is unavailable, this method loops until it becomes
+    /// available. If registry contents are invalid, the method loops forever.
+    fn read_registry(
+        &self,
+        registry_version: RegistryVersion,
+        own_subnet_id: SubnetId,
+    ) -> (
+        Arc<NetworkTopology>,
+        Arc<OwnSubnetInfo>,
+        Arc<RegistryExecutionSettings>,
+    );
+}
+
+/// The registry-derived values read at a given registry version for a given subnet,
+/// cached by [`RegistryReaderImpl`] so that repeated reads are cheap.
 struct CachedRegistryData {
     registry_version: RegistryVersion,
+    own_subnet_id: SubnetId,
     network_topology: Arc<NetworkTopology>,
     own_subnet_info: Arc<OwnSubnetInfo>,
     registry_execution_settings: Arc<RegistryExecutionSettings>,
 }
 
-/// Reads the registry contents required by `BatchProcessorImpl::process_batch()`.
+/// Implementation of [`RegistryReader`].
 ///
-/// Caches the values read at the most recent registry version, so that a
-/// subsequent read at the same version returns `Arc` clones of the cached
+/// Caches the values of the most recent read, so that a subsequent read at the
+/// same registry version for the same subnet returns `Arc` clones of the cached
 /// values instead of reading the registry again.
-struct RegistryReader<RegistryClient_: RegistryClient> {
+struct RegistryReaderImpl<RegistryClient_: RegistryClient> {
     registry: Arc<RegistryClient_>,
     bitcoin_config: BitcoinConfig,
-    /// Cache holding the values read at the most recent registry version.
+    /// Cache holding the values of the most recent read.
     cache: RefCell<Option<CachedRegistryData>>,
     metrics: MessageRoutingMetrics,
     log: ReplicaLogger,
 }
 
-impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
+impl<RegistryClient_: RegistryClient> RegistryReaderImpl<RegistryClient_> {
     fn new(
         registry: Arc<RegistryClient_>,
         bitcoin_config: BitcoinConfig,
@@ -760,16 +834,9 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
             log,
         }
     }
+}
 
-    /// Reads registry contents required by `BatchProcessorImpl::process_batch()`.
-    ///
-    /// Returns `Arc` clones of the cached values if they were previously read at
-    /// the same `registry_version`; otherwise reads the registry, caches the
-    /// results and returns them.
-    //
-    /// # Warning
-    /// If the registry is unavailable, this method loops until it becomes
-    /// available. If registry contents are invalid, the method loops forever.
+impl<RegistryClient_: RegistryClient> RegistryReader for RegistryReaderImpl<RegistryClient_> {
     fn read_registry(
         &self,
         registry_version: RegistryVersion,
@@ -779,9 +846,11 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
         Arc<OwnSubnetInfo>,
         Arc<RegistryExecutionSettings>,
     ) {
-        // Return the cached values if they were read at the requested version.
+        // Return the cached values if they were read at the requested version, for
+        // the requested subnet.
         if let Some(cached) = self.cache.borrow().as_ref()
             && cached.registry_version == registry_version
+            && cached.own_subnet_id == own_subnet_id
         {
             return (
                 Arc::clone(&cached.network_topology),
@@ -822,6 +891,7 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
 
         *self.cache.borrow_mut() = Some(CachedRegistryData {
             registry_version,
+            own_subnet_id,
             network_topology: Arc::clone(&network_topology),
             own_subnet_info: Arc::clone(&own_subnet_info),
             registry_execution_settings: Arc::clone(&registry_execution_settings),
@@ -833,7 +903,9 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
             registry_execution_settings,
         )
     }
+}
 
+impl<RegistryClient_: RegistryClient> RegistryReaderImpl<RegistryClient_> {
     /// Loads the `NetworkTopology`, `OwnSubnetInfo` and execution settings from the
     /// registry.
     ///
@@ -1358,17 +1430,15 @@ impl<RegistryClient_: RegistryClient> RegistryReader<RegistryClient_> {
     }
 }
 
-impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<RegistryClient_> {
+impl BatchProcessor for BatchProcessorImpl {
     #[instrument(skip_all)]
     fn process_batch(&self, batch: Batch) {
         let since = Instant::now();
         let load_state_timer = self.metrics.start_phase_timer(PHASE_LOAD_STATE);
 
         // Fetch the mutable tip from StateManager
-        let mut state = match self
-            .state_manager
-            .take_tip_at(batch.batch_number.decrement())
-        {
+        let tip_height = batch.batch_number.decrement();
+        let mut state = match self.state_manager.take_tip_at(tip_height) {
             Ok(state) => state,
             Err(StateManagerError::StateRemoved(_)) => {
                 info!(
@@ -1421,47 +1491,57 @@ impl<RegistryClient_: RegistryClient> BatchProcessor for BatchProcessorImpl<Regi
                 .set(batch.batch_number.get() as i64);
             state.metadata.subnet_split_from = None;
         }
+        // If this is the first round after a subnet merge, make the necessary
+        // adjustments to the state (see `ReplicatedState::after_merge()`).
+        if state.metadata.subnet_merged {
+            info!(
+                self.log,
+                "State has resulted from a subnet merge, making post-merge state adjustments"
+            );
+            state.after_merge(
+                tip_height,
+                batch.time,
+                self.ingress_history_memory_capacity,
+                |message_id, status| {
+                    self.metrics.observe_unexpected_ingress_status_after_merge(
+                        &self.log, message_id, status,
+                    )
+                },
+            );
+        }
         load_state_timer.observe_duration();
 
         debug!(self.log, "Processing batch {}", batch.batch_number);
 
-        let read_registry_timer = self.metrics.start_phase_timer(PHASE_READ_REGISTRY);
         let certification_scope = if batch.requires_full_state_hash() {
             CertificationScope::Full
         } else {
             CertificationScope::Metadata
         };
 
-        let registry_version = batch.registry_version;
-        let (network_topology, own_subnet_info, registry_execution_settings) = self
-            .registry_reader
-            .read_registry(registry_version, state.metadata.own_subnet_id);
-
-        self.metrics.blocks_proposed_total.inc();
-        self.metrics
-            .blocks_not_proposed_total
-            .inc_by(batch.blockmaker_metrics.failed_blockmakers.len() as u64);
-        for failed_blockmaker in &batch.blockmaker_metrics.failed_blockmakers {
+        let blockmaker_metrics_timer = self.metrics.start_phase_timer(PHASE_BLOCKMAKER_METRICS);
+        if let Some(blockmaker_metrics) = &batch.blockmaker_metrics {
+            self.metrics.blocks_proposed_total.inc();
             self.metrics
-                .blocks_not_proposed_by_blockmaker_total
-                .with_label_values(&[&failed_blockmaker.to_string()])
-                .inc();
+                .blocks_not_proposed_total
+                .inc_by(blockmaker_metrics.failed_blockmakers.len() as u64);
+            for failed_blockmaker in &blockmaker_metrics.failed_blockmakers {
+                self.metrics
+                    .blocks_not_proposed_by_blockmaker_total
+                    .with_label_values(&[&failed_blockmaker.to_string()])
+                    .inc();
+            }
+            state
+                .metadata
+                .blockmaker_metrics_time_series
+                .observe(batch.time, blockmaker_metrics);
         }
-        state
-            .metadata
-            .blockmaker_metrics_time_series
-            .observe(batch.time, &batch.blockmaker_metrics);
-        read_registry_timer.observe_duration();
+        blockmaker_metrics_timer.observe_duration();
 
+        let registry_version = batch.registry_version;
         let batch_summary = batch.batch_summary.clone();
         let batch_number = batch.batch_number;
-        let mut state_after_round = self.state_machine.execute_round(
-            state,
-            batch,
-            network_topology,
-            own_subnet_info,
-            &registry_execution_settings,
-        );
+        let mut state_after_round = self.state_machine.execute_round(state, batch);
 
         let garbage_collect_timer = self.metrics.start_phase_timer(PHASE_GARBAGE_COLLECT);
         // Prune any orphaned canister priorities.
@@ -1568,6 +1648,9 @@ impl BatchProcessor for FakeBatchProcessorImpl {
         // Get only ingress out of the batch_messages
         let signed_ingress_msgs = match batch.content {
             BatchContent::Data { batch_messages, .. } => batch_messages.signed_ingress_msgs,
+            BatchContent::CheckpointingWithoutExecution => {
+                unimplemented!("Checkpointing without execution is not supported here")
+            }
             BatchContent::Splitting { .. } => unimplemented!("Subnet splitting is not yet enabled"),
         };
 

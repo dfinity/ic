@@ -36,11 +36,9 @@ ic-types = { path = "../../types/types" }
 mockall = { workspace = true }
 pin-project-lite = { workspace = true }
 quinn = { workspace = true }
-quinn-udp = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
-slog = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 turmoil = { workspace = true }

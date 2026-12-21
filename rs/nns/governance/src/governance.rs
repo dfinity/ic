@@ -35,10 +35,11 @@ use crate::{
         proposal_conversions::{ProposalDisplayOptions, proposal_data_to_info},
         v1::{
             ArchivedMonthlyNodeProviderRewards, Ballot, BlessAlternativeGuestOsVersion,
-            CreateServiceNervousSystem, Followees, GetNeuronsFundAuditInfoRequest,
-            GetNeuronsFundAuditInfoResponse, Governance as GovernanceProto, GovernanceError,
-            KnownNeuron, ListKnownNeuronsResponse, ManageNeuron, MonthlyNodeProviderRewards,
-            Motion, NetworkEconomics, NeuronState, NeuronsFundAuditInfo, NeuronsFundData,
+            CreateServiceNervousSystem, DateUtc as DateUtcPb, Followees,
+            GetNeuronsFundAuditInfoRequest, GetNeuronsFundAuditInfoResponse,
+            Governance as GovernanceProto, GovernanceError, KnownNeuron, ListKnownNeuronsResponse,
+            ManageNeuron, MonthlyNodeProviderRewards, Motion, NetworkEconomics, NeuronState,
+            NeuronsFundAuditInfo, NeuronsFundData,
             NeuronsFundParticipation as NeuronsFundParticipationPb,
             NeuronsFundSnapshot as NeuronsFundSnapshotPb, NnsFunction, NodeProvider, Proposal,
             ProposalData, ProposalRewardStatus, ProposalStatus, RestoreAgingSummary, RewardEvent,
@@ -77,14 +78,16 @@ use crate::{
         fulfill_subnet_rental_request::ValidFulfillSubnetRentalRequest,
         sum_weighted_voting_power,
     },
-    storage::{VOTING_POWER_SNAPSHOTS, with_voting_history_store, with_voting_history_store_mut},
+    storage::{
+        VOTING_POWER_SNAPSHOTS, neurons::NeuronSections, with_voting_history_store,
+        with_voting_history_store_mut,
+    },
     timer_tasks::{
         MATURITY_MODULATION_MAX_PERMYRIAD_MISSION_70, MATURITY_MODULATION_MIN_PERMYRIAD_MISSION_70,
     },
 };
 use async_trait::async_trait;
 use candid::{Decode, Encode};
-use chrono::NaiveDate;
 use cycles_minting_canister::{IcpXdrConversionRate, IcpXdrConversionRateCertifiedResponse};
 use disburse_maturity::initiate_maturity_disbursement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,6 +142,7 @@ use ic_types::Time;
 use icp_ledger::{AccountIdentifier, Subaccount, TOKEN_SUBDIVIDABLE_BY, Tokens};
 use itertools::Itertools;
 use maplit::hashmap;
+use prost::Message;
 use registry_canister::mutations::do_add_node_operator::AddNodeOperatorPayload;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
@@ -180,11 +184,13 @@ pub use tla::{
     CLAIM_NEURON_DESC, DISBURSE_MATURITY_DESC, DISBURSE_NEURON_DESC, DISBURSE_TO_NEURON_DESC,
     InstrumentationState, MERGE_NEURONS_DESC, REFRESH_NEURON_DESC, SPAWN_NEURON_DESC,
     SPAWN_NEURONS_DESC, SPLIT_NEURON_DESC, TLA_INSTRUMENTATION_STATE, TLA_TRACES_LKEY,
-    TLA_TRACES_MUTEX, ToTla, tla_update_method,
+    TLA_TRACES_MUTEX, ToTla, tla_function, tla_update_method,
 };
 
 // 70 KB (for executing NNS functions that are not canister upgrades)
-const PROPOSAL_EXECUTE_NNS_FUNCTION_PAYLOAD_BYTES_MAX: usize = 70000;
+//
+// `MAX_SELF_DESCRIBING_VALUE_ENCODED_LEN_BYTES` uses this to set its value.
+pub(crate) const PROPOSAL_EXECUTE_NNS_FUNCTION_PAYLOAD_BYTES_MAX: usize = 70_000;
 
 // When wait for quiet is used, a proposal does not need to reach absolute
 // majority to be accepted. However there is a minimum amount of votes needed
@@ -253,6 +259,13 @@ pub const MAX_NUMBER_OF_PROPOSALS_WITH_BALLOTS: usize = 200;
 
 /// The max number of open manage neuron proposals.
 pub const MAX_NUMBER_OF_OPEN_MANAGE_NEURON_PROPOSALS: usize = 10_000;
+
+/// The max size of the action of a ManageNeuron proposal (i.e. of its ManageNeuron), measured as
+/// the length of its protobuf encoding. ManageNeuron proposals are cheap, and many of them can be
+/// open at the same time, so each of them must be small. Every command other than MakeProposal
+/// is much smaller than this. With MakeProposal, this limits the size of the proposal that is
+/// made (e.g. its summary).
+pub const MANAGE_NEURON_ACTION_ENCODED_BYTES_MAX: usize = 10_000;
 
 /// Max number of hot key for each neuron.
 pub const MAX_NUM_HOT_KEYS_PER_NEURON: usize = 10;
@@ -3128,12 +3141,12 @@ impl Governance {
         set_following: &manage_neuron::SetFollowing,
     ) -> Result<(), GovernanceError> {
         // Start with original following of the neuron.
-        let (neuron, mut topic_to_followees) = self.with_neuron(
+        let (controller, mut topic_to_followees) = self.with_neuron(
             id,
-            |neuron| -> Result<(Neuron, HashMap</* topic */ i32, Followees>), GovernanceError> {
+            |neuron| -> Result<(PrincipalId, HashMap</* topic */ i32, Followees>), GovernanceError> {
                 set_following.validate(caller, neuron)?;
 
-                Ok((neuron.clone(), neuron.followees.clone()))
+                Ok((neuron.controller(), neuron.followees.clone()))
             },
         )??;
 
@@ -3145,7 +3158,7 @@ impl Governance {
 
             topic_to_followees = modify_followees(
                 &self.neuron_store,
-                &neuron,
+                controller,
                 &topic_to_followees,
                 topic,
                 Followees { followees },
@@ -3664,7 +3677,7 @@ impl Governance {
     pub fn ready_to_be_settled_proposal_ids(
         &self,
         as_of_timestamp_seconds: u64,
-    ) -> impl Iterator<Item = ProposalId> + '_ {
+    ) -> impl Iterator<Item = ProposalId> {
         self.heap_data
             .proposals
             .iter()
@@ -4138,9 +4151,7 @@ impl Governance {
         if let Some(rewards) = self.get_most_recent_monthly_node_provider_rewards() {
             if let Some(end_date) = rewards.end_date {
                 // Case 1a: end_date exists → next start date is the day after
-                let naive_date =
-                    NaiveDate::from_ymd(end_date.year as i32, end_date.month, end_date.day);
-                return DateUtc::from(naive_date.succ());
+                return day_after(end_date);
             }
 
             // Case 1b: end_date is None → fall back to the timestamp of the reward
@@ -4627,18 +4638,10 @@ impl Governance {
             return Self::merge_maturity_removed_error();
         }
 
-        // Below we make sure the manage neuron proposal is not too large. Otherwise they can occupy
-        // a lot of space due to its low fee (0.01 ICP) and high limit of open proposals (100K).
-        //
         // TODO: consolidate the validation logic with the `manage_neuron` implementation.
         match command {
-            // We could implement more complicated logic to check its encoded size, or treat each
-            // type of proposal differently, but in the hotfix we simply disable it.
-            Command::MakeProposal(_) => {
-                return Err(GovernanceError::new_with_message(
-                    ErrorType::PreconditionFailed,
-                    "Cannot issue a make proposal command through a proposal",
-                ));
+            Command::MakeProposal(nested_proposal) => {
+                self.validate_nested_make_proposal(nested_proposal)?;
             }
             // DisburseMaturity contains a subaccount which can be unbounded without checking. This
             // command is not implemented yet, and before we implement it we should also validate
@@ -4688,6 +4691,20 @@ impl Governance {
             _ => {}
         };
 
+        // Make sure the manage neuron proposal is not too large. Otherwise they can occupy
+        // a lot of space due to its low fee (0.01 ICP) and high limit of open proposals (10K).
+        let encoded_bytes = manage_neuron.encoded_len();
+        if encoded_bytes > MANAGE_NEURON_ACTION_ENCODED_BYTES_MAX {
+            return Err(GovernanceError::new_with_message(
+                ErrorType::InvalidProposal,
+                format!(
+                    "The action of a ManageNeuron proposal can be at most {} bytes \
+                     (protobuf encoded), but it is {} bytes.",
+                    MANAGE_NEURON_ACTION_ENCODED_BYTES_MAX, encoded_bytes,
+                ),
+            ));
+        }
+
         let is_managed_neuron_not_for_profit = self
             .with_neuron_by_neuron_id_or_subaccount(&managed_id, |managed_neuron| {
                 managed_neuron.not_for_profit
@@ -4712,6 +4729,45 @@ impl Governance {
                 _ => {}
             }
         }
+
+        Ok(())
+    }
+
+    /// Validates the proposal in the MakeProposal command of a ManageNeuron proposal (the "nested"
+    /// proposal). Enforces the following:
+    ///
+    ///     1. The nested proposal is a ManageNeuron proposal.
+    ///     2. Its command is not MakeProposal (i.e. making a third proposal is not allowed).
+    ///     3. It is valid on its own (see validate_proposal).
+    ///
+    /// (The size of the nested proposal is limited by MANAGE_NEURON_ACTION_ENCODED_BYTES_MAX,
+    /// which is checked by the caller. That bounds memory usage only because the commands of a
+    /// ManageNeuron proposal cannot expand much when decoded; other proposal types can, e.g. a
+    /// long list of empty elements.)
+    fn validate_nested_make_proposal(
+        &self,
+        nested_proposal: &Proposal,
+    ) -> Result<(), GovernanceError> {
+        let invalid_proposal_error =
+            |message: &str| GovernanceError::new_with_message(ErrorType::InvalidProposal, message);
+
+        let Some(Action::ManageNeuron(nested_manage_neuron)) = &nested_proposal.action else {
+            return Err(invalid_proposal_error(
+                "When a ManageNeuron proposal is to make (another) proposal, \
+                 the second proposal must be (another) ManageNeuron proposal.",
+            ));
+        };
+
+        if let Some(Command::MakeProposal(_)) = &nested_manage_neuron.command {
+            return Err(invalid_proposal_error(
+                "A proposal made through a ManageNeuron proposal cannot itself \
+                 make a third proposal.",
+            ));
+        }
+
+        // Reject an invalid nested proposal now, rather than only after the enclosing proposal
+        // has been adopted.
+        self.validate_proposal(nested_proposal)?;
 
         Ok(())
     }
@@ -5179,16 +5235,7 @@ impl Governance {
 
         let self_describing_action =
             if cfg!(target_arch = "wasm32") && !cfg!(feature = "canbench-rs") {
-                match action.to_self_describing(self.env.clone()).await {
-                    Ok(self_describing_action) => Some(self_describing_action),
-                    Err(e) => {
-                        println!(
-                            "{}Failed to get self_describing_action for proposal: {:?}",
-                            LOG_PREFIX, e
-                        );
-                        None
-                    }
-                }
+                Some(action.to_self_describing(self.env.clone()).await)
             } else {
                 None
             };
@@ -5794,7 +5841,7 @@ impl Governance {
         let new_neuron_followees = self.with_neuron(id, |neuron| {
             modify_followees(
                 &self.neuron_store,
-                neuron,
+                neuron.controller(),
                 &neuron.followees,
                 topic as i32,
                 Followees {
@@ -5883,7 +5930,7 @@ impl Governance {
         let subaccount = ledger::compute_neuron_staking_subaccount(controller, memo);
         match self.neuron_store.get_neuron_id_for_subaccount(subaccount) {
             Some(neuron_id) => {
-                self.refresh_neuron(neuron_id, subaccount, claim_or_refresh)
+                self.refresh_neuron(caller, neuron_id, subaccount, claim_or_refresh)
                     .await
             }
             None => {
@@ -5897,6 +5944,7 @@ impl Governance {
     /// of them was provided as argument.
     async fn refresh_neuron_by_id_or_subaccount(
         &mut self,
+        caller: &PrincipalId,
         id: NeuronIdOrSubaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
@@ -5915,18 +5963,74 @@ impl Governance {
                 (neuron_id, subaccount)
             }
         };
-        self.refresh_neuron(nid, subaccount, claim_or_refresh).await
+        self.refresh_neuron(caller, nid, subaccount, claim_or_refresh)
+            .await
     }
 
     /// Refreshes the stake of a given neuron by checking it's account.
     #[cfg_attr(feature = "tla", tla_update_method(REFRESH_NEURON_DESC.clone(), tla_snapshotter!()))]
     async fn refresh_neuron(
         &mut self,
+        caller: &PrincipalId,
         nid: NeuronId,
         subaccount: Subaccount,
         claim_or_refresh: &ClaimOrRefresh,
     ) -> Result<NeuronId, GovernanceError> {
+        /// The same as `ledger.account_balance`. It is a separate function only
+        /// so that TLA+ traces can tell this read apart from the one made
+        /// while holding the lock.
+        #[cfg_attr(feature = "tla", tla_function)]
+        async fn read_neuron_account_balance_without_lock(
+            ledger: &dyn IcpLedger,
+            account: AccountIdentifier,
+        ) -> Result<Tokens, NervousSystemError> {
+            ledger.account_balance(account).await
+        }
+
         let account = neuron_subaccount(subaccount);
+
+        // Anyone can refresh any neuron. So unless the caller is the
+        // controller, fail if the balance has not changed sufficiently.
+        // Proceed only when the balance either
+        //     1. is below the neuron's stake, or
+        //     2. exceeds it by at least the minimum stake (1 ICP).
+        // Checking this without the lock is safe: either we fail without
+        // changing anything, or the rest of this function runs as it would
+        // without the check.
+        let is_controller =
+            self.neuron_store
+                .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                    neuron.is_controlled_by(caller)
+                })?;
+        if !is_controller {
+            tla_log_label!("RefreshNeuron_Unlocked");
+            tla_log_locals! { neuron_id: nid.id };
+            let balance_e8s = read_neuron_account_balance_without_lock(&*self.ledger, account)
+                .await?
+                .get_e8s();
+            // Read the stake only now, as it may have changed during the
+            // ledger call.
+            let stake_e8s =
+                self.neuron_store
+                    .with_neuron_sections(&nid, NeuronSections::NONE, |neuron| {
+                        neuron.cached_neuron_stake_e8s
+                    })?;
+            let min_stake_e8s = self.economics().neuron_minimum_stake_e8s;
+            let is_increase_small =
+                balance_e8s >= stake_e8s && balance_e8s < stake_e8s + min_stake_e8s;
+            if is_increase_small {
+                return Err(GovernanceError::new_with_message(
+                    ErrorType::PreconditionFailed,
+                    format!(
+                        "Only the controller can refresh neuron {} unless its account balance \
+                         is below its stake or exceeds it by at least the minimum stake \
+                         ({} e8s).",
+                        nid.id, min_stake_e8s
+                    ),
+                ));
+            }
+        }
+
         // We need to lock the neuron to make sure it doesn't undergo
         // concurrent changes while we're checking the balance and
         // refreshing the stake.
@@ -6199,7 +6303,7 @@ impl Governance {
                             "No neuron ID specified in the management request.",
                         )
                     })?;
-                    self.refresh_neuron_by_id_or_subaccount(id, claim_or_refresh)
+                    self.refresh_neuron_by_id_or_subaccount(caller, id, claim_or_refresh)
                         .await
                         .map(ManageNeuronResponse::claim_or_refresh_neuron_response)
                 }
@@ -8218,6 +8322,19 @@ async fn call_deploy_new_sns(
     }
 }
 
+/// Returns the day after `date`.
+///
+/// Panics if `date` is not a valid date.
+fn day_after(date: DateUtcPb) -> DateUtc {
+    let date = time::Date::try_from(DateUtc {
+        year: Some(date.year),
+        month: Some(date.month),
+        day: Some(date.day),
+    })
+    .unwrap_or_else(|err| panic!("{err}"));
+    DateUtc::from(date.next_day().expect("date is the last representable day"))
+}
+
 fn validate_motion(motion: &Motion) -> Result<(), GovernanceError> {
     if motion.motion_text.len() > PROPOSAL_MOTION_TEXT_BYTES_MAX {
         return Err(GovernanceError::new_with_message(
@@ -8425,14 +8542,18 @@ impl TimeWarp {
     }
 }
 
+/// Returns `topic_to_followees` with the followees for `topic` replaced by
+/// `new_followees`. Fails if a neuron controlled by `controller` is not allowed
+/// to follow one of the newly added followees. A neuron may follow a private
+/// neuron only if `controller` is that neuron's controller or one of its hot
+/// keys, because following would otherwise reveal the private neuron's ballots.
 fn modify_followees(
     neuron_store: &NeuronStore,
-    neuron: &Neuron,
+    controller: PrincipalId,
     topic_to_followees: &HashMap<i32, Followees>,
     topic: i32,
     new_followees: Followees,
 ) -> Result<HashMap<i32, Followees>, GovernanceError> {
-    let controller = neuron.controller();
     let mut updated_followees = topic_to_followees.clone();
     if new_followees.followees.is_empty() {
         // If the new followees list is empty, remove the entry for the topic.

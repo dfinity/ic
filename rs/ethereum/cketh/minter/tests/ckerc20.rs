@@ -1,6 +1,6 @@
 use alloy_consensus::TxEip1559;
 use assert_matches::assert_matches;
-use candid::{Nat, Principal};
+use candid::{Encode, Nat, Principal};
 use ic_cketh_minter::blocklist::SAMPLE_BLOCKED_ADDRESS;
 use ic_cketh_minter::endpoints::CandidBlockTag::Finalized;
 use ic_cketh_minter::endpoints::events::{EventPayload, EventSource};
@@ -145,10 +145,272 @@ fn should_mint_with_ckerc20_setup() {
         .expect_mint();
 }
 
+mod deposit_eth {
+    use assert_matches::assert_matches;
+    use candid::{Nat, Principal};
+    use ic_cketh_minter::endpoints::events::{Asset as EventAsset, EventPayload};
+    use ic_cketh_minter::endpoints::{DepositEthStatus, DepositStatus};
+    use ic_cketh_minter::state::automatic_deposits::DEPOSIT_ADDRESS_SCAN_WINDOW;
+    use ic_cketh_test_utils::ckerc20::{CkErc20Setup, ckwbtc};
+    use ic_cketh_test_utils::{DEFAULT_USER_SUBACCOUNT, format_ethereum_address_to_eip_55};
+
+    const MINIMUM_ETH_DEPOSIT_WEI: u64 = 5_000_000_000_000_000;
+
+    #[test]
+    fn should_arm_the_pair_and_report_scanning() {
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+        let scan_window_nanos = DEPOSIT_ADDRESS_SCAN_WINDOW.as_nanos() as u64;
+
+        let time_before = ckerc20.env.get_time().as_nanos_since_unix_epoch();
+        let (ckerc20, response) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        let time_after = ckerc20.env.get_time().as_nanos_since_unix_epoch();
+
+        assert_eq!(
+            response.minimum_deposit_amount,
+            candid::Nat::from(MINIMUM_ETH_DEPOSIT_WEI)
+        );
+        let valid_until = match &response.status {
+            DepositEthStatus::Scanning {
+                valid_until,
+                last_scanned_block: None,
+                scan_count: 0,
+            } => *valid_until,
+            other => panic!("BUG: expected a never-scanned Scanning status, got {other:?}"),
+        };
+        assert!(
+            (time_before + scan_window_nanos..=time_after + scan_window_nanos)
+                .contains(&valid_until),
+            "BUG: valid_until {} not in [{}, {}]",
+            valid_until,
+            time_before + scan_window_nanos,
+            time_after + scan_window_nanos,
+        );
+
+        let (ckerc20, response2) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_eq!(response, response2, "BUG: deposit_eth should be idempotent");
+
+        ckerc20
+            .cketh
+            .check_minter_metrics()
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="armed"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="eth",outcome="existing"\} 1 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_deposit_registrations_total\{asset="erc20",outcome="watchlist_full"\} 0 \d+"#,
+            );
+
+        ckerc20
+            .cketh
+            .check_audit_logs_and_upgrade_as_ref(Default::default());
+
+        let (_ckerc20, response3) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_eq!(
+            response, response3,
+            "BUG: the armed ETH pair should survive a canister upgrade"
+        );
+    }
+
+    #[test]
+    fn should_detect_eth_deposit() {
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+
+        let (ckerc20, before) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+
+        let scanned_at = 4_500_000_u64;
+        ckerc20.refresh_latest_block(scanned_at);
+        ckerc20.run_balance_scan(&[(before.address.as_str(), MINIMUM_ETH_DEPOSIT_WEI as u128)]);
+
+        let received: Vec<_> = ckerc20
+            .cketh
+            .get_all_events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::AutomaticDepositReceived {
+                    owner,
+                    subaccount,
+                    address,
+                    asset,
+                    scanned_balance,
+                    ..
+                } => Some((owner, subaccount, address, asset, scanned_balance)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            received.len(),
+            1,
+            "one AutomaticDepositReceived event for the funded ETH pair"
+        );
+        let (owner, subaccount, address, asset, scanned_balance) = &received[0];
+        assert_eq!(*owner, caller);
+        assert_eq!(*subaccount, Some(DEFAULT_USER_SUBACCOUNT));
+        assert_eq!(*address, before.address);
+        assert_eq!(*asset, EventAsset::Eth);
+        assert_eq!(*scanned_balance, candid::Nat::from(MINIMUM_ETH_DEPOSIT_WEI));
+
+        let (_ckerc20, detected) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_eq!(detected.address, before.address);
+        let deposit = match &detected.status {
+            DepositEthStatus::AwaitingSweep(deposit) => deposit.clone(),
+            other => panic!("BUG: expected AwaitingSweep, got {other:?}"),
+        };
+        assert_eq!(
+            deposit.scanned_balance,
+            candid::Nat::from(MINIMUM_ETH_DEPOSIT_WEI)
+        );
+        assert_eq!(deposit.detected_at_block, candid::Nat::from(scanned_at));
+    }
+
+    #[test]
+    fn should_scan_eth_and_erc20_pairs_in_one_tick() {
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+        let token =
+            format_ethereum_address_to_eip_55(&ckerc20.supported_erc20_tokens[0].contract.address);
+
+        let (ckerc20, armed) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        let (ckerc20, _) = ckerc20
+            .call_minter_deposit_erc20(caller, Some(DEFAULT_USER_SUBACCOUNT), token.clone())
+            .expect_deposit_response();
+
+        let scanned_at = 4_500_000_u64;
+        let scanned_at_block = Nat::from(scanned_at);
+        ckerc20.refresh_latest_block(scanned_at);
+        ckerc20.run_balance_scan_with_eth(
+            &[(armed.address.as_str(), 1)],
+            &[(armed.address.as_str(), 1)],
+        );
+
+        let (ckerc20, erc20_response) = ckerc20
+            .call_minter_deposit_erc20(caller, Some(DEFAULT_USER_SUBACCOUNT), token)
+            .expect_deposit_response();
+        assert_matches!(
+            erc20_response.status,
+            DepositStatus::Scanning { scan_count: 1, last_scanned_block: Some(ref block), .. }
+                if *block == scanned_at_block
+        );
+
+        let (_ckerc20, eth_response) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_matches!(
+            eth_response.status,
+            DepositEthStatus::Scanning { scan_count: 1, last_scanned_block: Some(ref block), .. }
+                if *block == scanned_at_block
+        );
+    }
+
+    #[test]
+    fn should_record_erc20_outcomes_before_awaiting_the_eth_scan() {
+        let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
+        let caller = ckerc20.caller();
+        let token =
+            format_ethereum_address_to_eip_55(&ckerc20.supported_erc20_tokens[0].contract.address);
+
+        let (ckerc20, armed) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        let (ckerc20, _) = ckerc20
+            .call_minter_deposit_erc20(caller, Some(DEFAULT_USER_SUBACCOUNT), token.clone())
+            .expect_deposit_response();
+
+        ckerc20.refresh_latest_block(4_500_000);
+        ckerc20.answer_erc20_balance_scan(&[(armed.address.as_str(), 1)]);
+
+        let (ckerc20, erc20_response) = ckerc20
+            .call_minter_deposit_erc20(caller, Some(DEFAULT_USER_SUBACCOUNT), token)
+            .expect_deposit_response();
+        assert_matches!(
+            erc20_response.status,
+            DepositStatus::Scanning { scan_count: 1, .. }
+        );
+        let (ckerc20, eth_response) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_matches!(
+            eth_response.status,
+            DepositEthStatus::Scanning {
+                scan_count: 0,
+                last_scanned_block: None,
+                ..
+            }
+        );
+
+        ckerc20.answer_eth_balance_scan(&[(armed.address.as_str(), 1)]);
+        let (_ckerc20, eth_response) = ckerc20
+            .call_minter_deposit_eth(caller, Some(DEFAULT_USER_SUBACCOUNT))
+            .expect_deposit_response();
+        assert_matches!(
+            eth_response.status,
+            DepositEthStatus::Scanning { scan_count: 1, .. }
+        );
+    }
+
+    #[test]
+    fn should_derive_same_address_as_deposit_erc20() {
+        let mut ckerc20 = CkErc20Setup::default()
+            .add_supported_erc20_tokens()
+            .add_supported_erc20_token(ckwbtc());
+        let caller = ckerc20.caller();
+        let tokens: Vec<String> = ckerc20
+            .supported_erc20_tokens
+            .iter()
+            .map(|token| format_ethereum_address_to_eip_55(&token.contract.address))
+            .collect();
+        assert!(
+            tokens.len() > 1,
+            "BUG: need several tokens to show the address does not depend on the token"
+        );
+
+        for subaccount in [None, Some(DEFAULT_USER_SUBACCOUNT)] {
+            let (setup, eth_response) = ckerc20
+                .call_minter_deposit_eth(caller, subaccount)
+                .expect_deposit_response();
+            ckerc20 = setup;
+
+            for token in &tokens {
+                let (setup, erc20_response) = ckerc20
+                    .call_minter_deposit_erc20(caller, subaccount, token.clone())
+                    .expect_deposit_response();
+                ckerc20 = setup;
+
+                assert_eq!(
+                    eth_response.address, erc20_response.address,
+                    "BUG: deposit_eth and deposit_erc20 disagree for token {token} and subaccount {subaccount:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_trap_when_caller_anonymous() {
+        CkErc20Setup::default()
+            .call_minter_deposit_eth(Principal::anonymous(), None)
+            .expect_trap("anonymous");
+    }
+}
+
 mod deposit_erc20 {
     use assert_matches::assert_matches;
     use candid::{Nat, Principal};
-    use ic_cketh_minter::endpoints::events::EventPayload;
+    use ic_cketh_minter::endpoints::events::{Asset as EventAsset, EventPayload};
     use ic_cketh_minter::endpoints::{DepositErc20Error, DepositStatus};
     use ic_cketh_minter::state::automatic_deposits::DEPOSIT_ADDRESS_SCAN_WINDOW;
     use ic_cketh_test_utils::ckerc20::{CKWBTC_CONTRACT_ADDRESS, CkErc20Setup, ckwbtc};
@@ -157,12 +419,9 @@ mod deposit_erc20 {
 
     /// Number of `AutomaticDepositReceived` events currently in the minter's audit log.
     fn count_automatic_deposits_received(ckerc20: &CkErc20Setup) -> usize {
-        ckerc20
-            .cketh
-            .get_all_events()
-            .into_iter()
-            .filter(|event| matches!(event.payload, EventPayload::AutomaticDepositReceived { .. }))
-            .count()
+        ckerc20.cketh.minter_count_events(|event| {
+            matches!(event.payload, EventPayload::AutomaticDepositReceived { .. })
+        })
     }
 
     /// EIP-55 address string of the first supported ckERC20 token.
@@ -412,7 +671,7 @@ mod deposit_erc20 {
         // pair (one balance; the value is irrelevant to scan progress).
         let scanned_at = 4_500_000_u64;
         ckerc20.refresh_latest_block(scanned_at);
-        ckerc20.run_balance_scan(&[2_000_000_u128]);
+        ckerc20.run_balance_scan(&[(before.address.as_str(), 2_000_000)]);
 
         // deposit_erc20 now reports the pair as scanned once, at that block height.
         let (ckerc20, after) = ckerc20
@@ -452,7 +711,7 @@ mod deposit_erc20 {
         // it is moved out of the watchlist into the sweep queue.
         let scanned_at = 4_500_000_u64;
         ckerc20.refresh_latest_block(scanned_at);
-        ckerc20.run_balance_scan(&[1_000_000_000_u128]);
+        ckerc20.run_balance_scan(&[(before.address.as_str(), 1_000_000_000)]);
 
         // The move is event-sourced (metrics are deferred to DEFI-2965, so get_events is the sole
         // observable): a single AutomaticDepositReceived event for the scanned (account, token) pair,
@@ -466,10 +725,10 @@ mod deposit_erc20 {
                     owner,
                     subaccount,
                     address,
-                    erc20_contract_address: event_token,
+                    asset,
                     scanned_balance,
                     ..
-                } => Some((owner, subaccount, address, event_token, scanned_balance)),
+                } => Some((owner, subaccount, address, asset, scanned_balance)),
                 _ => None,
             })
             .collect();
@@ -478,11 +737,11 @@ mod deposit_erc20 {
             1,
             "one AutomaticDepositReceived event for the funded pair"
         );
-        let (owner, subaccount, address, event_token, scanned_balance) = &received[0];
+        let (owner, subaccount, address, asset, scanned_balance) = &received[0];
         assert_eq!(*owner, caller);
         assert_eq!(*subaccount, Some(DEFAULT_USER_SUBACCOUNT));
         assert_eq!(*address, before.address);
-        assert_eq!(*event_token, token);
+        assert_eq!(*asset, EventAsset::Erc20(token.clone()));
         assert_eq!(*scanned_balance, candid::Nat::from(1_000_000_000_u64));
 
         // deposit_erc20 now reports the detected funds (AwaitingSweep) at the same address, with a
@@ -1780,6 +2039,177 @@ mod withdraw_erc20 {
     }
 }
 
+/// Smoke-tests `icrc21_canister_call_consent_message` for `withdraw_erc20`: the ckERC20 token
+/// symbol is resolved from the minter state and its decimals are retrieved from the ckERC20
+/// ledger (6 for ckUSDC, 8 for ckWBTC), and the message mentions the ckETH burned for the
+/// transaction fee.
+#[test]
+fn should_provide_icrc21_consent_message_for_withdraw_erc20() {
+    use ic_cketh_minter::endpoints::ckerc20::WithdrawErc20Arg;
+    use ic_cketh_test_utils::ckerc20::{DEFAULT_ERC20_WITHDRAWAL_DESTINATION_ADDRESS, ckwbtc};
+    use icrc_ledger_types::icrc21::errors::Icrc21Error;
+    use icrc_ledger_types::icrc21::requests::{
+        ConsentMessageMetadata, ConsentMessageRequest, ConsentMessageSpec, DisplayMessageType,
+    };
+    use icrc_ledger_types::icrc21::responses::{ConsentMessage, Value};
+
+    let ckerc20 = CkErc20Setup::default()
+        .add_supported_erc20_tokens()
+        .add_supported_erc20_token(ckwbtc());
+    let caller = ckerc20.caller();
+    let ckusdc = ckerc20.find_ckerc20_token("ckUSDC");
+    let ckwbtc = ckerc20.find_ckerc20_token("ckWBTC");
+    let make_request = |arg: &WithdrawErc20Arg,
+                        device_spec: Option<DisplayMessageType>|
+     -> ConsentMessageRequest {
+        ConsentMessageRequest {
+            method: "withdraw_erc20".to_string(),
+            arg: Encode!(arg).unwrap(),
+            user_preferences: ConsentMessageSpec {
+                metadata: ConsentMessageMetadata {
+                    language: "en".to_string(),
+                    utc_offset_minutes: None,
+                },
+                device_spec,
+            },
+        }
+    };
+    let cketh_subaccount = [2_u8; 32];
+    let withdraw_erc20_arg = |ckerc20_ledger_id: Principal| WithdrawErc20Arg {
+        amount: Nat::from(1_500_000_u64),
+        ckerc20_ledger_id,
+        recipient: DEFAULT_ERC20_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+        from_cketh_subaccount: Some(cketh_subaccount),
+        from_ckerc20_subaccount: None,
+    };
+    let args = withdraw_erc20_arg(ckusdc.ledger_canister_id);
+
+    // 1. GenericDisplay: full-string equality so any wording change has to be updated here
+    // consciously.
+    let info = ckerc20
+        .cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request(&args, Some(DisplayMessageType::GenericDisplay)),
+        )
+        .expect("consent message should be produced for withdraw_erc20");
+    let message = match info.consent_message {
+        ConsentMessage::GenericDisplayMessage(m) => m,
+        other => panic!("expected GenericDisplayMessage, got {other:?}"),
+    };
+    assert_eq!(
+        message,
+        format!(
+            "# Convert ckUSDC to USDC\n\n\
+             Authorize the ckETH minter to burn ckUSDC from your account and send the same \
+             amount in USDC to the Ethereum address below.\n\n\
+             The minter also burns ckETH from your account to pay for the Ethereum transaction \
+             fee. The fee is the maximum fee estimated by the minter at current gas prices \
+             when this call is executed. If your ckETH allowance to the minter does not cover \
+             it, the call fails and nothing is burned. The ckETH is burned first: if burning \
+             the ckUSDC then fails, no withdrawal takes place and the fee is \
+             reimbursed, possibly minus a small penalty. Once the transaction is sent to \
+             Ethereum, any unused part of the fee is not refunded.\n\n\
+             **Amount to convert:** `1.5 ckUSDC`\n\n\
+             **Ethereum destination address:**\n`{DEFAULT_ERC20_WITHDRAWAL_DESTINATION_ADDRESS}`\n\n\
+             **ckETH source subaccount (transaction fee):**\n`{}`",
+            hex::encode(cketh_subaccount)
+        )
+    );
+
+    // 2. FieldsDisplay.
+    let info = ckerc20
+        .cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request(&args, Some(DisplayMessageType::FieldsDisplay)),
+        )
+        .expect("consent message should be produced for withdraw_erc20");
+    let fields_display = match info.consent_message {
+        ConsentMessage::FieldsDisplayMessage(f) => f,
+        other => panic!("expected FieldsDisplayMessage, got {other:?}"),
+    };
+    assert_eq!(fields_display.intent, "ckUSDC to USDC");
+    assert_eq!(
+        fields_display.fields,
+        vec![
+            (
+                "Amount".to_string(),
+                Value::TokenAmount {
+                    decimals: 6,
+                    amount: 1_500_000,
+                    symbol: "ckUSDC".to_string(),
+                }
+            ),
+            (
+                "Ethereum address".to_string(),
+                Value::Text {
+                    content: DEFAULT_ERC20_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+                }
+            ),
+            (
+                "Transaction fee".to_string(),
+                Value::Text {
+                    content: "Paid in ckETH as estimated by the minter; reimbursed, possibly \
+                              minus a penalty, if the ckUSDC burn fails; otherwise any unused \
+                              part is not refunded"
+                        .to_string(),
+                }
+            ),
+            (
+                "Fee subaccount".to_string(),
+                Value::Text {
+                    content: hex::encode(cketh_subaccount),
+                }
+            ),
+        ]
+    );
+
+    // 3. The decimals are those of the requested ckERC20 ledger.
+    let info = ckerc20
+        .cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request(
+                &withdraw_erc20_arg(ckwbtc.ledger_canister_id),
+                Some(DisplayMessageType::FieldsDisplay),
+            ),
+        )
+        .expect("consent message should be produced for withdraw_erc20");
+    let fields_display = match info.consent_message {
+        ConsentMessage::FieldsDisplayMessage(f) => f,
+        other => panic!("expected FieldsDisplayMessage, got {other:?}"),
+    };
+    assert_eq!(fields_display.intent, "ckWBTC to WBTC");
+    assert_eq!(
+        fields_display.fields[0],
+        (
+            "Amount".to_string(),
+            Value::TokenAmount {
+                decimals: 8,
+                amount: 1_500_000,
+                symbol: "ckWBTC".to_string(),
+            }
+        )
+    );
+
+    // 4. Ledgers that are not ckERC20 ledgers known to the minter are rejected.
+    for ckerc20_ledger_id in [ckerc20.cketh_ledger_id(), Principal::management_canister()] {
+        let err = ckerc20
+            .cketh
+            .icrc21_canister_call_consent_message(
+                caller,
+                &make_request(&withdraw_erc20_arg(ckerc20_ledger_id), None),
+            )
+            .expect_err("expected UnsupportedCanisterCall");
+        assert_matches!(
+            err,
+            Icrc21Error::UnsupportedCanisterCall(info)
+            if info.description.contains("is not supported by the minter")
+        );
+    }
+}
+
 #[test]
 fn should_deposit_ckerc20() {
     let ckerc20 = CkErc20Setup::default().add_supported_erc20_tokens();
@@ -2119,6 +2549,7 @@ fn should_retrieve_minter_info() {
         .collect();
 
     const USD_STABLECOIN_MINIMUM_DEPOSIT: u64 = 10_000_000;
+    const MINIMUM_ETH_DEPOSIT_WEI: u64 = 5_000_000_000_000_000;
     let minimum_deposit_amounts = supported_ckerc20_tokens
         .iter()
         .map(|token| Erc20MinimumDeposit {
@@ -2152,6 +2583,7 @@ fn should_retrieve_minter_info() {
             last_gas_fee_estimate: None,
             erc20_balances: Some(erc20_balances),
             minimum_deposit_amounts: Some(minimum_deposit_amounts),
+            minimum_eth_deposit_amount: Some(Nat::from(MINIMUM_ETH_DEPOSIT_WEI)),
             last_eth_scraped_block_number: Some(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL.into()),
             last_erc20_scraped_block_number: Some(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL.into()),
             last_deposit_with_subaccount_scraped_block_number: Some(

@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 mod metrics;
 mod peer_counter;
 
-use peer_counter::PeerCounters;
+use peer_counter::{Counter, PeerCounters};
 
 const INGRESS_MESSAGE_ARTIFACT_TYPE: &str = "ingress_message";
 
@@ -210,6 +210,13 @@ impl IngressPoolImpl {
             log,
         }
     }
+
+    fn is_full_for(&self, peer_id: &NodeId, excluded: Counter) -> bool {
+        let usage = self.unvalidated.peer_counters.get_counters(peer_id)
+            + self.validated.peer_counters.get_counters(peer_id);
+        usage.bytes.saturating_sub(excluded.bytes) > self.ingress_pool_max_bytes
+            || usage.messages.saturating_sub(excluded.messages) > self.ingress_pool_max_count
+    }
 }
 
 impl IngressPool for IngressPoolImpl {
@@ -223,12 +230,14 @@ impl IngressPool for IngressPoolImpl {
         &self.unvalidated
     }
 
-    fn exceeds_limit(&self, peer_id: &NodeId) -> bool {
-        let counters = self.unvalidated.peer_counters.get_counters(peer_id)
-            + self.validated.peer_counters.get_counters(peer_id);
-
-        counters.bytes > self.ingress_pool_max_bytes
-            || counters.messages > self.ingress_pool_max_count
+    fn exceeds_limit(&self, ingress_object: &IngressPoolObject) -> bool {
+        self.is_full_for(
+            &ingress_object.originator_id,
+            Counter {
+                bytes: ingress_object.count_bytes(),
+                messages: 1,
+            },
+        )
     }
 }
 
@@ -281,7 +290,7 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
                             // boundary node.
                             if unvalidated_artifact.peer_id == self.node_id {
                                 transmits.push(ArtifactTransmit::Deliver(ArtifactWithOpt {
-                                    artifact: unvalidated_artifact.message.signed_ingress.clone(),
+                                    artifact: unvalidated_artifact.message.signed_ingress().clone(),
                                     is_latency_sensitive: true,
                                 }));
                             }
@@ -316,7 +325,7 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
                     transmits.extend(
                         expired_validated
                             .values()
-                            .map(|i| (&i.msg.signed_ingress).into())
+                            .map(|i| i.msg.signed_ingress().into())
                             .map(ArtifactTransmit::Abort),
                     );
 
@@ -350,18 +359,15 @@ impl MutablePool<SignedIngress> for IngressPoolImpl {
 
 impl ValidatedPoolReader<SignedIngress> for IngressPoolImpl {
     fn get(&self, id: &IngressMessageId) -> Option<SignedIngress> {
-        self.validated.get(id).map(|a| a.msg.signed_ingress.clone())
-    }
-
-    fn get_all_for_initial_broadcast(&self) -> Box<dyn Iterator<Item = SignedIngress>> {
-        // Ingress artifacts are not persisted.
-        Box::new(std::iter::empty())
+        self.validated
+            .get(id)
+            .map(|a| a.msg.signed_ingress().clone())
     }
 }
 
 impl IngressPoolThrottler for IngressPoolImpl {
     fn exceeds_threshold(&self) -> bool {
-        if self.exceeds_limit(&self.node_id) {
+        if self.is_full_for(&self.node_id, Counter::default()) {
             self.metrics.ingress_messages_throttled.inc();
 
             true
@@ -382,7 +388,7 @@ mod tests {
     use ic_test_utilities_time::FastForwardTimeSource;
     use ic_test_utilities_types::{ids::node_test_id, messages::SignedIngressBuilder};
     use ic_types::{artifact::IdentifiableArtifact, time::UNIX_EPOCH};
-    use rand::Rng;
+    use rand::RngExt;
     use std::time::Duration;
 
     #[test]
@@ -499,46 +505,6 @@ mod tests {
     }
 
     #[test]
-    fn test_get_all_validated() {
-        with_test_replica_logger(|log| {
-            ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
-                let time_source = FastForwardTimeSource::new();
-                let time = time_source.get_relative_time();
-                let metrics_registry = MetricsRegistry::new();
-                let mut ingress_pool =
-                    IngressPoolImpl::new(node_test_id(0), pool_config, metrics_registry, log);
-
-                let max_seconds = 10;
-                let range_min = 3;
-                let range_max = 7;
-                let step = 66; // in seconds
-                let range_min = time + Duration::from_secs(range_min * step);
-                let range_max = time + Duration::from_secs(range_max * step);
-                let range = range_min..=range_max;
-                let mut msgs_in_range = Vec::new();
-                for i in 0..max_seconds {
-                    let expiry = time + Duration::from_secs(i * step);
-                    let ingress_msg = SignedIngressBuilder::new().expiry_time(expiry).build();
-                    if range.contains(&expiry) {
-                        msgs_in_range.push(ingress_msg.clone())
-                    }
-                    let message_id = IngressMessageId::from(&ingress_msg);
-                    ingress_pool.validated.insert(
-                        message_id.clone(),
-                        ValidatedIngressArtifact {
-                            msg: IngressPoolObject::new(node_test_id(0), ingress_msg),
-                            timestamp: UNIX_EPOCH,
-                        },
-                    );
-                }
-                // empty
-                let filtered_msgs = ingress_pool.get_all_for_initial_broadcast();
-                assert!(filtered_msgs.count() == 0);
-            })
-        })
-    }
-
-    #[test]
     fn test_timestamp() {
         with_test_replica_logger(|log| {
             ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
@@ -617,14 +583,14 @@ mod tests {
                 let nodes = 10;
                 let mut changeset = Mutations::new();
                 let ingress_size = 10;
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 let now = time_source.get_relative_time();
                 let cutoff_time = now + MAX_INGRESS_TTL * 3 / 2;
                 let initial_count = 1000;
                 let mut non_expired_count = 0;
                 for i in 0..initial_count {
                     let expiry = Duration::from_millis(
-                        rng.r#gen::<u64>() % (3 * (MAX_INGRESS_TTL.as_millis() as u64)),
+                        rng.random::<u64>() % (3 * (MAX_INGRESS_TTL.as_millis() as u64)),
                     );
                     if now + expiry >= cutoff_time {
                         non_expired_count += 1;
@@ -734,6 +700,48 @@ mod tests {
                 // MESSAGE #4
                 insert_validated_artifact(&mut ingress_pool, 5);
                 assert!(ingress_pool.exceeds_threshold());
+            })
+        })
+    }
+
+    #[test]
+    fn test_exceeds_limit_bytes() {
+        with_test_replica_logger(|log| {
+            ic_test_utilities::artifact_pool_config::with_test_pool_config(|mut pool_config| {
+                pool_config.ingress_pool_max_count = usize::MAX;
+                let metrics_registry = MetricsRegistry::new();
+                let mut ingress_pool =
+                    IngressPoolImpl::new(node_test_id(0), pool_config, metrics_registry, log);
+                insert_validated_artifact(&mut ingress_pool, 1);
+                let prior_bytes = ingress_pool
+                    .validated
+                    .peer_counters
+                    .get_counters(&node_test_id(0))
+                    .bytes;
+                let ingress_msg = SignedIngressBuilder::new()
+                    .nonce(2)
+                    .method_payload(vec![0; 1000])
+                    .build();
+                ingress_pool.insert(UnvalidatedArtifact {
+                    message: ingress_msg.clone(),
+                    peer_id: node_test_id(0),
+                    timestamp: UNIX_EPOCH,
+                });
+                let ingress_object = IngressPoolObject::new(node_test_id(0), ingress_msg);
+
+                // `ingress_msg` crosses the limit in all cases.
+                for (max_bytes, exceeds) in [
+                    (prior_bytes + 1, false),
+                    (prior_bytes, false),
+                    (prior_bytes - 1, true),
+                ] {
+                    ingress_pool.ingress_pool_max_bytes = max_bytes;
+                    assert_eq!(
+                        ingress_pool.exceeds_limit(&ingress_object),
+                        exceeds,
+                        "max_bytes: {max_bytes}"
+                    );
+                }
             })
         })
     }

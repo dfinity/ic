@@ -36,7 +36,7 @@ use icrc_ledger_types::{
     icrc::generic_metadata_value::MetadataValue, icrc::metadata_key::MetadataKey,
     icrc1::account::Account,
 };
-use isocountry::CountryCode;
+use iso_3166_1_alpha_2::{ISO_3166_1_ALPHA_2, is_iso_3166_1_alpha_2};
 use maplit::btreemap;
 use pb::v1::DappCanisters;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,7 @@ use std::{
 
 mod create_service_nervous_system;
 pub mod distributions;
+pub mod iso_3166_1_alpha_2;
 pub mod pb;
 
 /// The maximum count of dapp canisters that can be initially decentralized.
@@ -253,7 +254,7 @@ impl std::fmt::Display for RestrictedCountriesValidationError {
             Self::TooManyItems(num_items) => {
                 format!(
                     "must include fewer than {} country codes, given country code count: {}",
-                    CountryCode::num_country_codes(),
+                    ISO_3166_1_ALPHA_2.len(),
                     num_items,
                 )
             }
@@ -549,7 +550,15 @@ impl SnsInitPayload {
             token_logo: Some(redacted_logo),
             ..self.clone()
         };
-        serde_yaml::to_string(&self_without_logos)
+        let options = serde_saphyr::ser_options! {
+            // Quote only strings that YAML 1.2 would read as another type, without a `%YAML`
+            // directive.
+            yaml_12: true,
+            no_lang_directive: true,
+            // Keep long strings on one line instead of folding them.
+            folded_wrap_chars: usize::MAX,
+        };
+        serde_saphyr::to_string_with_options(&self_without_logos, options)
             .map_err(|e| format!("Could not create initialization parameters {e}"))
     }
 
@@ -1416,7 +1425,7 @@ impl SnsInitPayload {
                 return RestrictedCountriesValidationError::EmptyList.into();
             }
             let num_items = restricted_countries.iso_codes.len();
-            if CountryCode::num_country_codes() < num_items {
+            if ISO_3166_1_ALPHA_2.len() < num_items {
                 return RestrictedCountriesValidationError::TooManyItems(
                     restricted_countries.iso_codes.len(),
                 )
@@ -1424,7 +1433,7 @@ impl SnsInitPayload {
             }
             let mut unique_iso_codes = BTreeSet::<String>::new();
             for item in &restricted_countries.iso_codes {
-                if CountryCode::for_alpha2(item).is_err() {
+                if !is_iso_3166_1_alpha_2(item) {
                     return RestrictedCountriesValidationError::NotIsoCompliant(item.clone())
                         .into();
                 }
@@ -1928,8 +1937,27 @@ impl SnsInitPayload {
     }
 }
 
+/// Writes the distribution's variant as a YAML tag (`!FractionalDeveloperVotingPower`), the form
+/// serde_yaml 0.9 reads, rather than as a single-key map. Serializers other than serde-saphyr's
+/// get a `[tag, value]` pair instead, which `Deserialize` does not read.
+fn serialize_initial_token_distribution<S: serde::Serializer>(
+    initial_token_distribution: &Option<pb::v1::sns_init_payload::InitialTokenDistribution>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match initial_token_distribution {
+        None => serializer.serialize_none(),
+        Some(distribution @ FractionalDeveloperVotingPower(_)) => {
+            serializer.serialize_some(&serde_saphyr::Tagged(
+                distribution,
+                Some("!FractionalDeveloperVotingPower".to_string()),
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
+    use crate::iso_3166_1_alpha_2::ISO_3166_1_ALPHA_2;
     use crate::{
         FractionalDeveloperVotingPower, ICRC1_TOKEN_LOGO_KEY, MAX_CONFIRMATION_TEXT_LENGTH,
         MAX_DAPP_CANISTERS_COUNT, MAX_DIRECT_ICP_CONTRIBUTION_TO_SWAP,
@@ -1962,7 +1990,6 @@ mod test {
         NeuronBasketConstructionParameters, NeuronsFundParticipationConstraints,
     };
     use icrc_ledger_types::{icrc::generic_metadata_value::MetadataValue, icrc1::account::Account};
-    use isocountry::CountryCode;
     use pretty_assertions::assert_eq;
     use std::{
         collections::{BTreeMap, HashSet},
@@ -2174,7 +2201,7 @@ mod test {
 
         let observed = sns_init_payload.stringify_without_logos();
 
-        let expected = "transaction_fee_e8s: 10000
+        let expected = r#"transaction_fee_e8s: 10000
 token_name: ServiceNervousSystem Coin
 token_symbol: SNS
 proposal_reject_cost_e8s: 100000000
@@ -2227,7 +2254,7 @@ neurons_fund_participation_constraints:
     slope_denominator: 1
     intercept_icp_e8s: 0
   ideal_matched_participation_function:
-    serialized_representation: '{\"t_1\":\"33300.000000000\",\"t_2\":\"99900.000000000\",\"t_3\":\"166500.000000000\",\"t_4\":\"200000.0000000000\",\"cap\":\"100000.000000000\"}'
+    serialized_representation: "{\"t_1\":\"33300.000000000\",\"t_2\":\"99900.000000000\",\"t_3\":\"166500.000000000\",\"t_4\":\"200000.0000000000\",\"cap\":\"100000.000000000\"}"
 custom_proposal_criticality: null
 initial_token_distribution: !FractionalDeveloperVotingPower
   developer_distribution:
@@ -2242,9 +2269,67 @@ initial_token_distribution: !FractionalDeveloperVotingPower
   swap_distribution:
     total_e8s: 10000000000
     initial_swap_amount_e8s: 10000000000
-".to_string();
+"#
+        .to_string();
 
         assert_eq!(observed, Ok(expected));
+    }
+
+    // Values that YAML has to quote are quoted, and long values stay on one line.
+    #[test]
+    fn stringify_without_logos_quotes_strings_as_needed() {
+        let sns_init_payload = SnsInitPayload {
+            token_name: Some(r#"Token: "Double" and 'single' quotes \ backslash"#.to_string()),
+            name: Some("{Braces} # and a hash".to_string()),
+            confirmation_text: Some(
+                "I confirm that I have read the terms, which are a lot longer than eighty \
+                 characters, and agree with them."
+                    .to_string(),
+            ),
+            ..SnsInitPayload::with_valid_values_for_testing_post_execution()
+        };
+
+        let observed = sns_init_payload.stringify_without_logos().unwrap();
+
+        for expected in [
+            r#"token_name: "Token: \"Double\" and 'single' quotes \\ backslash""#,
+            r#"name: "{Braces} # and a hash""#,
+            "confirmation_text: I confirm that I have read the terms, which are a lot longer than \
+             eighty characters, and agree with them.",
+        ] {
+            assert!(observed.lines().any(|line| line == expected), "{observed}");
+        }
+
+        let redacted_logo = Some("<redacted-to-save-space>".to_string());
+        assert_eq!(
+            serde_saphyr::from_str::<SnsInitPayload>(&observed).unwrap(),
+            SnsInitPayload {
+                logo: redacted_logo.clone(),
+                token_logo: redacted_logo,
+                ..sns_init_payload
+            }
+        );
+    }
+
+    #[test]
+    fn stringify_without_logos_round_trips_multi_line_strings_with_tabs() {
+        let sns_init_payload = SnsInitPayload {
+            description: Some("\tIndented first line\nsecond line".to_string()),
+            confirmation_text: Some("Intro:\n\tfirst item\n\tsecond item".to_string()),
+            ..SnsInitPayload::with_valid_values_for_testing_post_execution()
+        };
+
+        let observed = sns_init_payload.stringify_without_logos().unwrap();
+
+        let redacted_logo = Some("<redacted-to-save-space>".to_string());
+        assert_eq!(
+            serde_saphyr::from_str::<SnsInitPayload>(&observed).unwrap(),
+            SnsInitPayload {
+                logo: redacted_logo.clone(),
+                token_logo: redacted_logo,
+                ..sns_init_payload
+            }
+        );
     }
 
     #[test]
@@ -2282,7 +2367,8 @@ initial_token_distribution: !FractionalDeveloperVotingPower
         );
 
         // Assert that the init params can be deserialized.
-        serde_yaml::from_str::<SnsInitPayload>(&governance.sns_initialization_parameters).unwrap();
+        serde_saphyr::from_str::<SnsInitPayload>(&governance.sns_initialization_parameters)
+            .unwrap();
     }
 
     #[test]
@@ -2420,9 +2506,7 @@ initial_token_distribution: !FractionalDeveloperVotingPower
         {
             let sns_init_payload = SnsInitPayload {
                 restricted_countries: Some(Countries {
-                    iso_codes: CountryCode::as_array_alpha2()
-                        .map(|x| x.alpha2().to_string())
-                        .to_vec(),
+                    iso_codes: ISO_3166_1_ALPHA_2.map(str::to_string).to_vec(),
                 }),
                 ..SnsInitPayload::with_valid_values_for_testing_post_execution()
             };
@@ -2432,7 +2516,7 @@ initial_token_distribution: !FractionalDeveloperVotingPower
         }
         // Check that item count is checked before duplicate analysis.
         {
-            let num_items = CountryCode::num_country_codes() + 1;
+            let num_items = ISO_3166_1_ALPHA_2.len() + 1;
             let sns_init_payload = SnsInitPayload {
                 restricted_countries: Some(Countries {
                     iso_codes: (0..num_items).map(|x| x.to_string()).collect(),

@@ -1,6 +1,7 @@
 /* tag::catalog[]
 end::catalog[] */
 use anyhow::Result;
+use base64::prelude::*;
 use candid::Encode;
 use ic_agent::Identity;
 use ic_agent::export::Principal;
@@ -26,7 +27,7 @@ use ic_types::messages::{
 };
 use ic_types::{CanisterId, PrincipalId, Time};
 use ic_universal_canister::wasm;
-use rand::{CryptoRng, Rng, SeedableRng, rngs::StdRng};
+use rand::{CryptoRng, RngExt, SeedableRng, rngs::StdRng};
 use reqwest::{StatusCode, Url};
 use slog::debug;
 
@@ -82,11 +83,11 @@ enum GenericIdentityType<'a> {
 }
 
 impl<'a> GenericIdentityType<'a> {
-    fn random_incl_canister<R: Rng + CryptoRng>(
+    fn random_incl_canister<R: CryptoRng>(
         canister: &'a UniversalCanister<'a>,
         rng: &mut R,
     ) -> Self {
-        match rng.r#gen::<usize>() % 7 {
+        match rng.random::<u64>() % 7 {
             0 => Self::EcdsaSecp256k1,
             1 => Self::EcdsaSecp256r1,
             2 => Self::Canister(canister),
@@ -97,8 +98,8 @@ impl<'a> GenericIdentityType<'a> {
         }
     }
 
-    fn random<R: Rng + CryptoRng>(rng: &mut R) -> Self {
-        match rng.r#gen::<usize>() % 6 {
+    fn random<R: CryptoRng>(rng: &mut R) -> Self {
+        match rng.random::<u64>() % 6 {
             0 => Self::EcdsaSecp256k1,
             1 => Self::EcdsaSecp256r1,
             2 => Self::WebAuthnEcdsaSecp256r1,
@@ -116,7 +117,7 @@ enum GenericIdentityInner<'a> {
     Ed25519(ic_ed25519::PrivateKey),
     Canister(CanisterSigner<'a>),
     WebAuthnEcdsaSecp256r1(ic_secp256r1::PrivateKey),
-    WebAuthnRsaPkcs1(rsa::RsaPrivateKey),
+    WebAuthnRsaPkcs1(rsa::PrivateKey),
     WebAuthnEd25519(ic_ed25519::PrivateKey),
 }
 
@@ -128,7 +129,7 @@ struct GenericIdentity<'a> {
 }
 
 impl<'a> GenericIdentity<'a> {
-    fn new<R: Rng + CryptoRng>(typ: GenericIdentityType<'a>, rng: &mut R) -> Self {
+    fn new<R: CryptoRng>(typ: GenericIdentityType<'a>, rng: &mut R) -> Self {
         let (inner, public_key_der) = match typ {
             GenericIdentityType::Ed25519 => {
                 let sk = ic_ed25519::PrivateKey::generate_using_rng(rng);
@@ -157,8 +158,9 @@ impl<'a> GenericIdentity<'a> {
                 (GenericIdentityInner::WebAuthnEcdsaSecp256r1(sk), pk)
             }
             GenericIdentityType::WebAuthnRsaPkcs1 => {
-                let sk = rsa::RsaPrivateKey::new(rng, 2048).expect("RSA keygen failed");
-                let pk = webauthn_cose_wrap_rsa_pkcs1_key(&rsa::RsaPublicKey::from(&sk));
+                let mut rsa_rng = StdRng::from_seed(rng.random());
+                let sk = rsa::PrivateKey::new(&mut rsa_rng, 2048).expect("RSA keygen failed");
+                let pk = webauthn_cose_wrap_rsa_pkcs1_key(&rsa::PublicKey::from(&sk));
                 (GenericIdentityInner::WebAuthnRsaPkcs1(sk), pk)
             }
             GenericIdentityType::WebAuthnEd25519 => {
@@ -350,7 +352,7 @@ impl<'a> CanisterSigner<'a> {
             tree: sig_tree,
         };
         // serialize to self-describing CBOR
-        let mut serializer = serde_cbor::Serializer::new(Vec::new());
+        let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
         serializer.self_describe().unwrap();
         canister_sig.serialize(&mut serializer).unwrap();
         serializer.into_inner()
@@ -1516,7 +1518,7 @@ pub fn requests_with_canister_signature(env: TestEnv) {
 
             ///////////////////////////////////////////////////////////////////
             // Empty and non-empty seeds should work
-            for seed in [vec![], random_n_bytes(rng.gen_range(1..=32), rng)] {
+            for seed in [vec![], random_n_bytes(rng.random_range(1..=32), rng)] {
                 // Single canister identity for sender and signer, no delegations
                 let id = GenericIdentity::new_canister(CanisterSigner::new(&c1, seed.clone()));
                 let test_info = TestInformation {
@@ -1625,7 +1627,7 @@ pub fn requests_with_canister_signature(env: TestEnv) {
             // signed by an invalid root key
             let id = GenericIdentity::new_canister(
                 CanisterSigner::new(&c1, b"seed".to_vec())
-                    .with_random_certificate_signature(rng.r#gen()),
+                    .with_random_certificate_signature(rng.random()),
             );
             let test_info = TestInformation {
                 url: node_url.clone(),
@@ -1742,11 +1744,11 @@ fn create_delegations_with_permissions(
     delegations
 }
 
-fn random_canister_id<R: Rng + CryptoRng>(rng: &mut R) -> CanisterId {
-    CanisterId::from_u64(rng.r#gen::<u64>())
+fn random_canister_id<R: CryptoRng>(rng: &mut R) -> CanisterId {
+    CanisterId::from_u64(rng.random::<u64>())
 }
 
-fn random_canister_ids<R: Rng + CryptoRng>(cnt: usize, rng: &mut R) -> Vec<CanisterId> {
+fn random_canister_ids<R: CryptoRng>(cnt: usize, rng: &mut R) -> Vec<CanisterId> {
     let mut result = Vec::with_capacity(cnt);
 
     for _ in 0..cnt {
@@ -1756,7 +1758,7 @@ fn random_canister_ids<R: Rng + CryptoRng>(cnt: usize, rng: &mut R) -> Vec<Canis
     result
 }
 
-fn random_canister_ids_including<R: Rng + CryptoRng>(
+fn random_canister_ids_including<R: CryptoRng>(
     canister_id: &CanisterId,
     total_cnt: usize,
     include_cnt: usize,
@@ -1785,7 +1787,7 @@ fn sign_delegation(delegation: Delegation, identity: &GenericIdentity<'_>) -> Si
 enum ResponseBody {
     Empty,
     Text(String),
-    Cbor(serde_cbor::Value),
+    Cbor(serde_cbor_2::Value),
 }
 
 #[derive(Clone, Debug)]
@@ -1843,8 +1845,8 @@ impl ReplicaResponse {
         match &self.body {
             ResponseBody::Empty => panic!("Expected certificate response but got empty instead"),
             ResponseBody::Cbor(c) => match &c {
-                serde_cbor::Value::Map(m) => {
-                    if !m.contains_key(&serde_cbor::Value::Text("certificate".to_owned())) {
+                serde_cbor_2::Value::Map(m) => {
+                    if !m.contains_key(&serde_cbor_2::Value::Text("certificate".to_owned())) {
                         panic!("Missing certificate field in CBOR {:?}", m);
                     }
                 }
@@ -1869,16 +1871,16 @@ impl ReplicaResponse {
         };
 
         let cert_bytes = match cbor {
-            serde_cbor::Value::Map(m) => {
-                match m.get(&serde_cbor::Value::Text("certificate".to_string())) {
-                    Some(serde_cbor::Value::Bytes(b)) => b.clone(),
+            serde_cbor_2::Value::Map(m) => {
+                match m.get(&serde_cbor_2::Value::Text("certificate".to_string())) {
+                    Some(serde_cbor_2::Value::Bytes(b)) => b.clone(),
                     other => panic!("Expected 'certificate' bytes in CBOR map, got: {other:?}"),
                 }
             }
             other => panic!("Expected CBOR map, got: {other:?}"),
         };
 
-        let certificate: Certificate = serde_cbor::from_slice(&cert_bytes)
+        let certificate: Certificate = serde_cbor_2::from_slice(&cert_bytes)
             .expect("Failed to parse certificate from response body");
 
         let status_path: [&[u8]; 3] = [b"request_status", request_id.as_ref(), b"status"];
@@ -1905,8 +1907,8 @@ impl ReplicaResponse {
         match &self.body {
             ResponseBody::Empty => panic!("Expected CBOR response but got empty instead"),
             ResponseBody::Cbor(c) => match &c {
-                serde_cbor::Value::Map(m) => {
-                    if !m.contains_key(&serde_cbor::Value::Text("reply".to_owned())) {
+                serde_cbor_2::Value::Map(m) => {
+                    if !m.contains_key(&serde_cbor_2::Value::Text("reply".to_owned())) {
                         panic!("Missing reply field in CBOR {:?}", m);
                     }
                 }
@@ -1920,15 +1922,15 @@ impl ReplicaResponse {
 
     fn expect_query_reply_arg(&self, _api_ver: usize, expected_arg: &[u8]) {
         match &self.body {
-            ResponseBody::Cbor(serde_cbor::Value::Map(m)) => {
+            ResponseBody::Cbor(serde_cbor_2::Value::Map(m)) => {
                 let reply = m
-                    .get(&serde_cbor::Value::Text("reply".to_owned()))
+                    .get(&serde_cbor_2::Value::Text("reply".to_owned()))
                     .expect("Missing 'reply' field in CBOR response");
-                if let serde_cbor::Value::Map(reply_map) = reply {
+                if let serde_cbor_2::Value::Map(reply_map) = reply {
                     let arg = reply_map
-                        .get(&serde_cbor::Value::Text("arg".to_owned()))
+                        .get(&serde_cbor_2::Value::Text("arg".to_owned()))
                         .expect("Missing 'arg' field in reply");
-                    if let serde_cbor::Value::Bytes(bytes) = arg {
+                    if let serde_cbor_2::Value::Bytes(bytes) = arg {
                         assert_eq!(bytes, expected_arg, "Query reply arg mismatch");
                     } else {
                         panic!("Expected bytes for 'arg', got {:?}", arg);
@@ -1973,7 +1975,7 @@ async fn send_request<C: serde::ser::Serialize>(
         sender_sig: Some(Blob(sender_sig)),
     };
 
-    let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
     let client = reqwest::Client::new();
 
     let url = format!(
@@ -2008,7 +2010,7 @@ async fn send_request<C: serde::ser::Serialize>(
             ResponseBody::Empty
         }
         Some("application/cbor") => ResponseBody::Cbor(
-            serde_cbor::from_slice(&bytes).expect("Failed to parse CBOR response"),
+            serde_cbor_2::from_slice(&bytes).expect("Failed to parse CBOR response"),
         ),
         Some("text/plain; charset=utf-8") => ResponseBody::Text(
             String::from_utf8(bytes).expect("Replica sent invalid text response"),
@@ -2121,15 +2123,15 @@ async fn await_ingress_via_read_state(
                     // The certificate bytes come from the read_state response
                     // and contain the state tree with the reply at
                     // request_status/<id>/reply.
-                    let body = serde_cbor::Value::Map(
+                    let body = serde_cbor_2::Value::Map(
                         [
                             (
-                                serde_cbor::Value::Text("status".to_string()),
-                                serde_cbor::Value::Text("replied".to_string()),
+                                serde_cbor_2::Value::Text("status".to_string()),
+                                serde_cbor_2::Value::Text("replied".to_string()),
                             ),
                             (
-                                serde_cbor::Value::Text("certificate".to_string()),
-                                serde_cbor::Value::Bytes(reply),
+                                serde_cbor_2::Value::Text("certificate".to_string()),
+                                serde_cbor_2::Value::Bytes(reply),
                             ),
                         ]
                         .into_iter()
@@ -2180,11 +2182,11 @@ fn ingress_status_from_read_state_response(
         other => panic!("Expected CBOR response body from read_state, got: {other:?}"),
     };
 
-    let read_state_response: HttpReadStateResponse =
-        serde_cbor::value::from_value(cbor.clone()).expect("Failed to parse HttpReadStateResponse");
+    let read_state_response: HttpReadStateResponse = serde_cbor_2::value::from_value(cbor.clone())
+        .expect("Failed to parse HttpReadStateResponse");
 
     let certificate: Certificate =
-        serde_cbor::from_slice(read_state_response.certificate.0.as_ref())
+        serde_cbor_2::from_slice(read_state_response.certificate.0.as_ref())
             .expect("Failed to parse certificate from read_state response");
 
     let status_path: [&[u8]; 3] = [b"request_status", request_id.as_ref(), b"status"];
@@ -2525,11 +2527,11 @@ async fn perform_read_state_call_with_expiry(
     .await
 }
 
-fn random_n_bytes<R: Rng + CryptoRng>(n: u32, rng: &mut R) -> Vec<u8> {
-    (0..n).map(|_| rng.r#gen::<u8>()).collect()
+fn random_n_bytes<R: CryptoRng>(n: u32, rng: &mut R) -> Vec<u8> {
+    (0..n).map(|_| rng.random::<u8>()).collect()
 }
 
-fn resign_certificate_with_random_signature<R: Rng + CryptoRng>(
+fn resign_certificate_with_random_signature<R: CryptoRng>(
     certificate_cbor: &[u8],
     rng: &mut R,
 ) -> Vec<u8> {
@@ -2541,43 +2543,40 @@ fn resign_certificate_with_random_signature<R: Rng + CryptoRng>(
         panic!("certificate CBOR doesn't have a self-describing tag");
     }
     let mut certificate: ic_certification::Certificate =
-        serde_cbor::from_slice(certificate_cbor).expect("failed to parse certificate CBOR");
+        serde_cbor_2::from_slice(certificate_cbor).expect("failed to parse certificate CBOR");
 
     let previous_signature = certificate.signature.clone();
     assert_eq!(previous_signature.len(), 48);
 
-    let random_g1 = G1Affine::hash("bls_signature", &rng.r#gen::<[u8; 32]>());
+    let random_g1 = G1Affine::hash("bls_signature", &rng.random::<[u8; 32]>());
     certificate.signature = random_g1.serialize().to_vec();
     assert_eq!(certificate.signature.len(), 48);
     assert_ne!(certificate.signature, previous_signature);
 
     // serialize back to self-describing CBOR
     use serde::Serialize;
-    let mut serializer = serde_cbor::Serializer::new(Vec::new());
+    let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
     serializer.self_describe().unwrap();
     certificate.serialize(&mut serializer).unwrap();
     serializer.into_inner()
 }
 
-fn wrap_cose_key_in_der_spki(cose: &serde_cbor::Value) -> Vec<u8> {
+fn wrap_cose_key_in_der_spki(cose: &serde_cbor_2::Value) -> Vec<u8> {
     use ic_crypto_internal_basic_sig_der_utils::subject_public_key_info_der;
     use simple_asn1::oid;
     // OID 1.3.6.1.4.1.56387.1.1
     // See https://internetcomputer.org/docs/current/references/ic-interface-spec#signatures
     let webauthn_key_oid = oid!(1, 3, 6, 1, 4, 1, 56387, 1, 1);
-    let pk_cose = serde_cbor::to_vec(cose).unwrap();
+    let pk_cose = serde_cbor_2::to_vec(cose).unwrap();
     subject_public_key_info_der(webauthn_key_oid, &pk_cose).unwrap()
 }
 
-fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::RsaPublicKey) -> Vec<u8> {
+fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::PublicKey) -> Vec<u8> {
     use rsa::traits::PublicKeyParts;
-
-    let n = pk.n();
-    let e = pk.e();
 
     let mut map = std::collections::BTreeMap::new();
 
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     /*
     Reference
@@ -2590,19 +2589,19 @@ fn webauthn_cose_wrap_rsa_pkcs1_key(pk: &rsa::RsaPublicKey) -> Vec<u8> {
       Object Signing and Encryption (JOSE) Registrations for Web
       Authentication (WebAuthn) Algorithms"
      */
-    const COSE_PARAM_KTY: serde_cbor::Value = serde_cbor::Value::Integer(1);
-    const COSE_PARAM_KTY_RSA: serde_cbor::Value = serde_cbor::Value::Integer(3);
+    const COSE_PARAM_KTY: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
+    const COSE_PARAM_KTY_RSA: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
 
-    const COSE_PARAM_ALG: serde_cbor::Value = serde_cbor::Value::Integer(3);
-    const COSE_PARAM_ALG_RS256: serde_cbor::Value = serde_cbor::Value::Integer(-257);
+    const COSE_PARAM_ALG: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
+    const COSE_PARAM_ALG_RS256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-257);
 
-    const COSE_PARAM_RSA_N: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-    const COSE_PARAM_RSA_E: serde_cbor::Value = serde_cbor::Value::Integer(-2);
+    const COSE_PARAM_RSA_N: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+    const COSE_PARAM_RSA_E: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
 
     map.insert(COSE_PARAM_KTY, COSE_PARAM_KTY_RSA);
     map.insert(COSE_PARAM_ALG, COSE_PARAM_ALG_RS256);
-    map.insert(COSE_PARAM_RSA_E, Value::Bytes(e.to_bytes_be()));
-    map.insert(COSE_PARAM_RSA_N, Value::Bytes(n.to_bytes_be()));
+    map.insert(COSE_PARAM_RSA_E, Value::Bytes(pk.e_bytes().into_vec()));
+    map.insert(COSE_PARAM_RSA_N, Value::Bytes(pk.n_bytes().into_vec()));
 
     wrap_cose_key_in_der_spki(&Value::Map(map))
 }
@@ -2612,23 +2611,23 @@ fn webauthn_cose_wrap_ecdsa_secp256r1_key(pk: &ic_secp256r1::PublicKey) -> Vec<u
 
     let mut map = std::collections::BTreeMap::new();
 
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     /*
     See RFC 8152 ("CBOR Object Signing and Encryption (COSE)"), sections 8.1
     and 13.1 for these constants
      */
-    const COSE_PARAM_KTY: serde_cbor::Value = serde_cbor::Value::Integer(1);
-    const COSE_PARAM_KTY_EC2: serde_cbor::Value = serde_cbor::Value::Integer(2);
+    const COSE_PARAM_KTY: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
+    const COSE_PARAM_KTY_EC2: serde_cbor_2::Value = serde_cbor_2::Value::Integer(2);
 
-    const COSE_PARAM_ALG: serde_cbor::Value = serde_cbor::Value::Integer(3);
-    const COSE_PARAM_ALG_ES256: serde_cbor::Value = serde_cbor::Value::Integer(-7);
+    const COSE_PARAM_ALG: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
+    const COSE_PARAM_ALG_ES256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-7);
 
-    const COSE_PARAM_EC2_CRV: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-    const COSE_PARAM_EC2_CRV_P256: serde_cbor::Value = serde_cbor::Value::Integer(1);
+    const COSE_PARAM_EC2_CRV: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+    const COSE_PARAM_EC2_CRV_P256: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
 
-    const COSE_PARAM_EC2_X: serde_cbor::Value = serde_cbor::Value::Integer(-2);
-    const COSE_PARAM_EC2_Y: serde_cbor::Value = serde_cbor::Value::Integer(-3);
+    const COSE_PARAM_EC2_X: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
+    const COSE_PARAM_EC2_Y: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-3);
 
     let x = &sec1[1..33];
     let y = &sec1[33..];
@@ -2645,7 +2644,7 @@ fn webauthn_cose_wrap_ecdsa_secp256r1_key(pk: &ic_secp256r1::PublicKey) -> Vec<u
 fn webauthn_cose_wrap_ed25519_key(pk: &ic_ed25519::PublicKey) -> Vec<u8> {
     let mut map = std::collections::BTreeMap::new();
 
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     /*
     See:
@@ -2655,16 +2654,16 @@ fn webauthn_cose_wrap_ed25519_key(pk: &ic_ed25519::PublicKey) -> Vec<u8> {
       Signing and Encryption (JOSE) Registrations for Web Authentication
       (WebAuthn) Algorithms"), section 3.1 for the EdDSA algorithm code.
      */
-    const COSE_PARAM_KTY: serde_cbor::Value = serde_cbor::Value::Integer(1);
-    const COSE_PARAM_KTY_OKP: serde_cbor::Value = serde_cbor::Value::Integer(1);
+    const COSE_PARAM_KTY: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
+    const COSE_PARAM_KTY_OKP: serde_cbor_2::Value = serde_cbor_2::Value::Integer(1);
 
-    const COSE_PARAM_ALG: serde_cbor::Value = serde_cbor::Value::Integer(3);
-    const COSE_PARAM_ALG_EDDSA: serde_cbor::Value = serde_cbor::Value::Integer(-8);
+    const COSE_PARAM_ALG: serde_cbor_2::Value = serde_cbor_2::Value::Integer(3);
+    const COSE_PARAM_ALG_EDDSA: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-8);
 
-    const COSE_PARAM_OKP_CRV: serde_cbor::Value = serde_cbor::Value::Integer(-1);
-    const COSE_PARAM_OKP_CRV_ED25519: serde_cbor::Value = serde_cbor::Value::Integer(6);
+    const COSE_PARAM_OKP_CRV: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-1);
+    const COSE_PARAM_OKP_CRV_ED25519: serde_cbor_2::Value = serde_cbor_2::Value::Integer(6);
 
-    const COSE_PARAM_OKP_X: serde_cbor::Value = serde_cbor::Value::Integer(-2);
+    const COSE_PARAM_OKP_X: serde_cbor_2::Value = serde_cbor_2::Value::Integer(-2);
 
     map.insert(COSE_PARAM_KTY, COSE_PARAM_KTY_OKP);
     map.insert(COSE_PARAM_ALG, COSE_PARAM_ALG_EDDSA);
@@ -2686,7 +2685,7 @@ fn webauthn_sign_message<F: FnOnce(&[u8]) -> Vec<u8>>(msg: &[u8], sign_fn: F) ->
 
     let client_data = ClientData {
         r#type: "webauthn.get".to_string(),
-        challenge: base64::encode_config(msg, base64::URL_SAFE_NO_PAD),
+        challenge: BASE64_URL_SAFE_NO_PAD.encode(msg),
         origin: "ic-ingress-verification-test".to_string(),
     };
 
@@ -2707,7 +2706,7 @@ fn webauthn_sign_message<F: FnOnce(&[u8]) -> Vec<u8>>(msg: &[u8], sign_fn: F) ->
     );
 
     // serialize to self-describing CBOR
-    let mut serializer = serde_cbor::Serializer::new(Vec::new());
+    let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
     serializer.self_describe().unwrap();
     sig.serialize(&mut serializer).unwrap();
     serializer.into_inner()
@@ -2718,7 +2717,7 @@ fn webauthn_sign_ecdsa_secp256r1(sk: &ic_secp256r1::PrivateKey, msg: &[u8]) -> V
     webauthn_sign_message(msg, sign_fn)
 }
 
-fn webauthn_sign_rsa_pkcs1(sk: &rsa::RsaPrivateKey, msg: &[u8]) -> Vec<u8> {
+fn webauthn_sign_rsa_pkcs1(sk: &rsa::PrivateKey, msg: &[u8]) -> Vec<u8> {
     let sign_fn = |to_sign: &[u8]| -> Vec<u8> {
         let signing_key = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(sk.clone());
         use rsa::signature::{SignatureEncoding, Signer};

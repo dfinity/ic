@@ -23,8 +23,9 @@ use ic_protobuf::registry::replica_version::v1::{GuestLaunchMeasurements, Replic
 use ic_registry_client_helpers::node::NodeRegistry;
 use ic_replay::{
     cmd::{AddRegistryContentCmd, SubCommand, UpgradeSubnetToReplicaVersionCmd},
-    player::StateParams,
+    player::ReplayOutput,
 };
+use ic_state_layout::MANIFESTS_DIR;
 use ic_types::{Height, ReplicaVersion, SubnetId, messages::HttpStatusResponse};
 use registry_helper::RegistryPollingStrategy;
 use serde::{Deserialize, Serialize};
@@ -126,6 +127,13 @@ pub struct Recovery {
     pub admin_key_file: Option<PathBuf>,
     pub ssh_confirmation: bool,
 
+    /// The replica version passed on the command line, if any.
+    ///
+    /// Besides selecting the `ic-admin` binary to download, it is the version
+    /// `ic-replay` is run with when no consensus pool was downloaded; see
+    /// [`Recovery::get_replay_step`].
+    pub replica_version: Option<ReplicaVersion>,
+
     pub logger: Logger,
 }
 
@@ -192,10 +200,10 @@ impl Recovery {
                 if local_ic_admin_path.exists() {
                     // env var not set, but local ic admin was found, so use that
                     local_ic_admin_path
-                } else if let Some(version) = args.replica_version {
+                } else if let Some(version) = &args.replica_version {
                     block_on(download_binary(
                         &logger,
-                        &version,
+                        version,
                         String::from("ic-admin"),
                         &binary_dir,
                     ))?;
@@ -228,6 +236,7 @@ impl Recovery {
             registry_helper,
             admin_key_file: args.admin_key_file,
             ssh_confirmation,
+            replica_version: args.replica_version,
             logger,
         })
     }
@@ -386,12 +395,12 @@ impl Recovery {
     /// checkpoint.
     pub fn get_ic_state_includes(
         logger: &Logger,
-        execution_mode: ExecutionMode<'_>,
+        execution_mode: ExecutionMode,
         checkpoint_height_to_download: CheckpointHeight,
     ) -> RecoveryResult<Vec<PathBuf>> {
         let ic_checkpoints_path = PathBuf::from(IC_DATA_PATH).join(IC_CHECKPOINTS_PATH);
 
-        let checkpoint_name = match checkpoint_height_to_download {
+        let (checkpoint_name, checkpoint_height) = match checkpoint_height_to_download {
             CheckpointHeight::Specified(height) => {
                 let name = format!("{height:016x}");
                 if !execution_mode.path_exists(&ic_checkpoints_path.join(&name))? {
@@ -403,10 +412,10 @@ impl Recovery {
                     )));
                 }
 
-                name
+                (name, Height::from(height))
             }
             CheckpointHeight::Latest => {
-                let Some((name, _height)) = execution_mode
+                let Some((name, height)) = execution_mode
                     .get_maybe_latest_checkpoint_name_and_height(&ic_checkpoints_path)?
                 else {
                     // No checkpoints, return an empty list of includes. This is not an error, as the
@@ -421,16 +430,25 @@ impl Recovery {
                     return Ok(vec![]);
                 };
 
-                name
+                (name, height)
             }
         };
 
-        Ok(
-            Self::get_state_includes_with_given_checkpoint(&checkpoint_name)
-                .iter()
-                .map(|p| PathBuf::from(IC_STATE).join(p))
-                .collect(),
-        )
+        info!(
+            logger,
+            "Will download checkpoint {checkpoint_name} at height {checkpoint_height}"
+        );
+
+        let mut includes = vec![];
+        for path in Self::get_state_includes_with_given_checkpoint(&checkpoint_name) {
+            let path = PathBuf::from(IC_STATE).join(path);
+            if !Self::is_manifest_path(&path)
+                || execution_mode.path_exists(&PathBuf::from(IC_DATA_PATH).join(&path))?
+            {
+                includes.push(path);
+            }
+        }
+        Ok(includes)
     }
 
     /// Return the list of paths to include when downloading/uploading the state with rsync.
@@ -440,7 +458,20 @@ impl Recovery {
         vec![
             PathBuf::from(STATES_METADATA),
             PathBuf::from(CHECKPOINTS).join(checkpoint_name),
+            // See `StateLayout::manifest_file`.
+            PathBuf::from(MANIFESTS_DIR).join(format!("{checkpoint_name}.pbuf")),
         ]
+    }
+
+    /// Whether `path`, one of `get_state_includes_with_given_checkpoint`, holds
+    /// persisted manifests. `path` may be relative to the state directory (as
+    /// returned there) or to the data directory (prefixed with `IC_STATE`). The
+    /// state manager recomputes them if missing, so they are only transferred if
+    /// present: the checkpoint's manifest file, or the states metadata, where
+    /// earlier releases persisted the manifests of all checkpoints.
+    pub fn is_manifest_path(path: &Path) -> bool {
+        let path = path.strip_prefix(IC_STATE).unwrap_or(path);
+        path == Path::new(STATES_METADATA) || path.starts_with(MANIFESTS_DIR)
     }
 
     /// Return a [DownloadIcDataStep] downloading the ic_state of the given node.
@@ -462,7 +493,7 @@ impl Recovery {
 
         let includes = Self::get_ic_state_includes(
             &self.logger,
-            ExecutionMode::Remote(&ssh_helper),
+            ExecutionMode::Remote(ssh_helper.clone()),
             CheckpointHeight::from(download_height),
         )?;
 
@@ -498,8 +529,7 @@ impl Recovery {
         Ok(DownloadIcDataStep {
             logger: self.logger.clone(),
             ssh_helper,
-            backup_dir: self.data_dir.clone(),
-            keep_downloaded_data,
+            backup_dir: keep_downloaded_data.then(|| self.data_dir.clone()),
             working_dir: self.work_dir.clone(),
             data_includes,
             include_config,
@@ -523,6 +553,7 @@ impl Recovery {
             working_dir: self.work_dir.clone(),
             require_confirmation: self.ssh_confirmation,
             data_includes,
+            include_config: true,
         })
     }
 
@@ -546,6 +577,7 @@ impl Recovery {
             replay_until_height,
             result: self.work_dir.join(replay_helper::OUTPUT_FILE_NAME),
             skip_prompts,
+            replica_version: self.replica_version.clone(),
         }
     }
 
@@ -563,7 +595,7 @@ impl Recovery {
         skip_prompts: bool,
     ) -> RecoveryResult<impl Step + use<>> {
         let version_record = ReplicaVersionRecord {
-            replica_version_id: Some(upgrade_version.to_string()),
+            replica_version_id: upgrade_version.to_string(),
             release_package_sha256_hex: sha256,
             release_package_urls: vec![upgrade_url.to_string()],
             guest_launch_measurements: Some(guest_launch_measurements),
@@ -653,7 +685,7 @@ impl Recovery {
     }
 
     /// Parse and return the output of the replay step.
-    pub fn get_replay_output(&self) -> RecoveryResult<StateParams> {
+    pub fn get_replay_output(&self) -> RecoveryResult<ReplayOutput> {
         replay_helper::read_output(self.work_dir.join(replay_helper::OUTPUT_FILE_NAME))
     }
 
@@ -662,17 +694,14 @@ impl Recovery {
         (replay_height / 1000 + Height::from(1)) * 1000
     }
 
-    pub fn get_validate_replay_step(
-        &self,
-        subnet_id: SubnetId,
-        extra_batches: u64,
-    ) -> impl Step + use<> {
+    /// Return a [ValidateReplayStep] comparing the height of the last replayed block
+    /// to the subnet's certification height.
+    pub fn get_validate_replay_step(&self, subnet_id: SubnetId) -> impl Step + use<> {
         ValidateReplayStep {
             logger: self.logger.clone(),
             subnet_id,
             registry_helper: self.registry_helper.clone(),
             work_dir: self.work_dir.clone(),
-            extra_batches,
         }
     }
 
@@ -847,6 +876,7 @@ impl Recovery {
                     chain_key_config,
                     replacement_nodes,
                     registry_params,
+                    /*summary=*/ None,
                     SystemTime::now(),
                 ),
         })
@@ -880,7 +910,7 @@ impl Recovery {
                 RecoveryError::invalid_output_error(format!("Failed to create request: {err}"))
             })?;
 
-        let cbor_response = serde_cbor::from_slice(&response.bytes().await.map_err(|e| {
+        let cbor_response = serde_cbor_2::from_slice(&response.bytes().await.map_err(|e| {
             RecoveryError::invalid_output_error(format!(
                 "failed to convert a response to bytes: {e}"
             ))
@@ -889,7 +919,7 @@ impl Recovery {
             RecoveryError::invalid_output_error(format!("response is not encoded as cbor: {e}"))
         })?;
 
-        serde_cbor::value::from_value::<HttpStatusResponse>(cbor_response).map_err(|e| {
+        serde_cbor_2::value::from_value::<HttpStatusResponse>(cbor_response).map_err(|e| {
             RecoveryError::invalid_output_error(format!(
                 "failed to deserialize a response to HttpStatusResponse: {e}"
             ))
@@ -976,7 +1006,8 @@ impl Recovery {
         }
     }
 
-    /// Return a [StopReplicaStep] to stop the replica with the given IP
+    /// Return a [StopReplicaStep] to stop the replica and crypto vault of the node with the
+    /// given IP
     pub fn get_stop_replica_step(&self, node_ip: IpAddr) -> impl Step + use<> {
         StopReplicaStep {
             logger: self.logger.clone(),
@@ -996,6 +1027,7 @@ impl Recovery {
             subnet_id,
             work_dir: self.work_dir.clone(),
             skip_prompts,
+            replica_version: self.replica_version.clone(),
         }
     }
 
@@ -1005,7 +1037,7 @@ impl Recovery {
         subnet_id: SubnetId,
         skip_prompts: bool,
     ) -> RecoveryResult<impl Step + use<>> {
-        let state_params = self.get_replay_output()?;
+        let state_params = self.get_replay_output()?.state_params;
         let recovery_height = Recovery::get_recovery_height(state_params.height);
         Ok(GetRecoveryCUPStep {
             subnet_id,
@@ -1015,6 +1047,7 @@ impl Recovery {
             work_dir: self.work_dir.clone(),
             recovery_height,
             skip_prompts,
+            replica_version: self.replica_version.clone(),
         })
     }
 
@@ -1209,7 +1242,7 @@ pub fn get_available_nodes_heights_from_metrics(
 }
 
 /// Lookup node IDs and corresponding IP addresses of all members of the given subnet
-fn get_member_node_ids_and_ips(
+pub fn get_member_node_ids_and_ips(
     registry_helper: &RegistryHelper,
     subnet_id: SubnetId,
 ) -> RecoveryResult<BTreeMap<NodeId, IpAddr>> {
@@ -1308,14 +1341,26 @@ mod tests {
         assert_eq!(
             includes,
             vec![
-                PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
                     .join("000000000000fd84")
             ]
         );
 
-        // Test: with specified download height, should include the checkpoint at the download height
+        // The persisted manifests, which are only included if present.
+        let ic_state_path = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
+        std::fs::write(ic_state_path.join(STATES_METADATA), b"").unwrap();
+        std::fs::create_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
+        std::fs::write(
+            ic_state_path
+                .join(MANIFESTS_DIR)
+                .join("000000000000fd20.pbuf"),
+            b"",
+        )
+        .unwrap();
+
+        // Test: with specified download height, should include the checkpoint
+        // at the download height, and the persisted manifests
         let includes = Recovery::get_ic_state_includes(
             &logger,
             ExecutionMode::Local,
@@ -1328,7 +1373,10 @@ mod tests {
                 PathBuf::from(IC_STATE).join(STATES_METADATA),
                 PathBuf::from(IC_STATE)
                     .join(CHECKPOINTS)
-                    .join("000000000000fd20")
+                    .join("000000000000fd20"),
+                PathBuf::from(IC_STATE)
+                    .join(MANIFESTS_DIR)
+                    .join("000000000000fd20.pbuf"),
             ]
         );
 
@@ -1340,6 +1388,8 @@ mod tests {
         );
         assert_matches!(result, Err(RecoveryError::OutputError(e)) if e.contains("does not exist"));
 
+        std::fs::remove_file(ic_state_path.join(STATES_METADATA)).unwrap();
+        std::fs::remove_dir_all(ic_state_path.join(MANIFESTS_DIR)).unwrap();
         remove_dir(&ic_checkpoints_path).unwrap();
     }
 

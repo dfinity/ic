@@ -14,15 +14,16 @@ use crate::{
     CanisterManager,
     hypervisor::Hypervisor,
     metrics::{MeasurementScope, QueryHandlerMetrics},
+    receiver_exists,
 };
 use ic_config::execution_environment::Config;
 use ic_config::flag_status::FlagStatus;
 use ic_crypto_tree_hash::{Label, LabeledTree, LabeledTree::SubTree, flatmap};
 use ic_cycles_account_manager::CyclesAccountManager;
-use ic_error_types::UserError;
+use ic_error_types::{ErrorCode, UserError};
 use ic_interfaces::execution_environment::{
-    QueryExecutionError, QueryExecutionInput, QueryExecutionResponse, QueryExecutionService,
-    TransformExecutionInput, TransformExecutionService,
+    NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput, QueryExecutionResponse,
+    QueryExecutionService, TransformExecutionInput, TransformExecutionService,
 };
 use ic_interfaces_state_manager::{Labeled, StateReader};
 use ic_logger::ReplicaLogger;
@@ -36,7 +37,7 @@ use ic_types::messages::CertificateDelegationMetadata;
 use ic_types::{
     CanisterId, NumInstructions,
     ingress::WasmResult,
-    messages::{Blob, Certificate, CertificateDelegation, Query},
+    messages::{Blob, Certificate, Query, QuerySource},
 };
 use prometheus::{Histogram, histogram_opts, labels};
 use serde::Serialize;
@@ -54,6 +55,7 @@ use tower::{Service, util::BoxCloneService};
 
 pub(crate) use self::query_scheduler::QueryScheduler;
 
+#[derive(Debug)]
 pub struct DataCertificateWithDelegationMetadata {
     pub data_certificate: Vec<u8>,
     pub certificate_delegation_metadata: Option<CertificateDelegationMetadata>,
@@ -61,17 +63,25 @@ pub struct DataCertificateWithDelegationMetadata {
 
 /// Convert an object into CBOR binary.
 fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
-    let mut ser = serde_cbor::Serializer::new(Vec::new());
+    let mut ser = serde_cbor_2::Serializer::new(Vec::new());
     ser.self_describe().expect("Could not write magic tag.");
     r.serialize(&mut ser).expect("Serialization failed.");
     ser.into_inner()
 }
 
+#[derive(Debug)]
+struct CertifiedStateWithDataCertificate {
+    state: Labeled<Arc<ReplicatedState>>,
+    data_certificate_with_delegation_metadata: DataCertificateWithDelegationMetadata,
+}
+
+/// Reads the latest certified state and builds the data certificate for the canister from it,
+/// embedding the NNS delegation held by `nns_delegation` and its metadata, if any.
 fn get_latest_certified_state_and_data_certificate(
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
-    certificate_delegation: Option<CertificateDelegation>,
+    nns_delegation: NNSDelegationSnapshot,
     canister_id: CanisterId,
-) -> Option<(Labeled<Arc<ReplicatedState>>, Vec<u8>)> {
+) -> Result<CertifiedStateWithDataCertificate, QueryExecutionError> {
     // The path to fetch the data certificate for the canister.
     let path = SubTree(flatmap! {
         label("canister") => SubTree(
@@ -84,18 +94,26 @@ fn get_latest_certified_state_and_data_certificate(
         label("time") => LabeledTree::Leaf(())
     });
 
-    state_reader
-        .read_certified_state(&path)
-        .map(|(state, tree, cert)| {
-            (
-                Labeled::new(cert.height, state),
-                into_cbor(&Certificate {
-                    tree,
-                    signature: Blob(cert.signed.signature.signature.get().0),
-                    delegation: certificate_delegation,
-                }),
-            )
-        })
+    let Some((state, tree, cert)) = state_reader.read_certified_state(&path) else {
+        return Err(QueryExecutionError::CertifiedStateUnavailable);
+    };
+
+    let (certificate_delegation, certificate_delegation_metadata) = nns_delegation
+        .get_delegation_with_metadata(state.as_ref())
+        .map_err(QueryExecutionError::DelegationInconsistentWithState)?
+        .unzip();
+
+    Ok(CertifiedStateWithDataCertificate {
+        state: Labeled::new(cert.height, state),
+        data_certificate_with_delegation_metadata: DataCertificateWithDelegationMetadata {
+            data_certificate: into_cbor(&Certificate {
+                tree,
+                signature: Blob(cert.signed.signature.signature.get().0),
+                delegation: certificate_delegation,
+            }),
+            certificate_delegation_metadata,
+        },
+    })
 }
 
 fn label<T: Into<Label>>(t: T) -> Label {
@@ -103,7 +121,7 @@ fn label<T: Into<Label>>(t: T) -> Label {
 }
 
 pub struct InternalHttpQueryHandler {
-    log: ReplicaLogger,
+    log: Arc<ReplicaLogger>,
     hypervisor: Arc<Hypervisor>,
     canister_manager: Arc<CanisterManager>,
     own_subnet_type: SubnetType,
@@ -131,7 +149,7 @@ impl InternalHttpQueryHandler {
         let query_max_expiry_time = config.query_cache_max_expiry_time;
         let query_data_certificate_expiry_time = config.query_cache_data_certificate_expiry_time;
         Self {
-            log,
+            log: Arc::new(log),
             hypervisor,
             canister_manager,
             own_subnet_type,
@@ -180,6 +198,22 @@ impl InternalHttpQueryHandler {
     ) -> Result<WasmResult, UserError> {
         let measurement_scope = MeasurementScope::root(&self.metrics.query);
 
+        // While the subnet is cooling down it rejects all query calls, the ones
+        // addressed to the management canister included. System queries, i.e. the
+        // `transform` functions of HTTP outcalls, are still executed, because subnet
+        // messages are still executed by a cooling down subnet.
+        if matches!(query.source, QuerySource::User { .. })
+            && state.get_ref().metadata.is_cooling_down()
+        {
+            return Err(UserError::new(
+                ErrorCode::SubnetCoolingDown,
+                format!(
+                    "Subnet {} is cooling down and does not accept query calls",
+                    state.get_ref().metadata.own_subnet_id
+                ),
+            ));
+        }
+
         // Serve the query locally if it is addressed to the management canister.
         if query.receiver == CanisterId::ic_00() {
             let method = subnet_query::parse_query_method(&query.method_name)?;
@@ -203,7 +237,7 @@ impl InternalHttpQueryHandler {
         let query_stats_collector = if self.config.query_stats_aggregation == FlagStatus::Enabled
             && enable_query_stats_tracking
         {
-            Some(self.local_query_execution_stats.as_ref())
+            Some(Arc::clone(&self.local_query_execution_stats))
         } else {
             None
         };
@@ -221,7 +255,7 @@ impl InternalHttpQueryHandler {
             let state = state.get_ref().as_ref();
             if let Some(result) =
                 self.query_cache
-                    .get_valid_result(&key, state, query_stats_collector)
+                    .get_valid_result(&key, state, query_stats_collector.as_deref())
             {
                 return result;
             }
@@ -265,9 +299,9 @@ impl InternalHttpQueryHandler {
             None => resource_limits.maximum_query_instructions_or(self.max_instructions_per_query),
         };
         let mut context = query_context::QueryContext::new(
-            &self.log,
-            self.hypervisor.as_ref(),
-            self.canister_manager.as_ref(),
+            Arc::clone(&self.log),
+            Arc::clone(&self.hypervisor),
+            Arc::clone(&self.canister_manager),
             self.own_subnet_type,
             // For composite queries, the set of evaluated canisters is not known in advance,
             // so the whole state is needed to capture later the state of the call graph.
@@ -285,7 +319,7 @@ impl InternalHttpQueryHandler {
             self.config.instruction_overhead_per_query_call,
             self.config.composite_queries,
             query.receiver,
-            &self.metrics,
+            self.metrics.clone(),
             query_stats_collector,
             Arc::clone(&self.cycles_account_manager),
             instruction_observation,
@@ -392,20 +426,25 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
         &mut self,
         QueryExecutionInput {
             query,
-            certificate_delegation_with_metadata,
+            nns_delegation,
         }: QueryExecutionInput,
     ) -> Self::Future {
         let internal = Arc::clone(&self.internal);
         let state_reader = Arc::clone(&self.state_reader);
         let (tx, rx) = oneshot::channel();
         let canister_id = query.receiver;
+        let latest_state = state_reader.get_latest_state();
+        if let Err(err) = receiver_exists(latest_state.get_ref(), canister_id) {
+            let time = latest_state.get_ref().metadata.batch_time;
+            return Box::pin(async move { Ok(Ok((Err(err), time))) });
+        }
         let latest_certified_height_pre_schedule = state_reader.latest_certified_height();
         let http_query_handler_metrics = Arc::clone(&self.metrics);
         let enable_query_stats_tracking = self.enable_query_stats_tracking;
         self.query_scheduler.push(canister_id, move || {
             let start = std::time::Instant::now();
             if !tx.is_closed() {
-                // We managed to upgrade the weak pointer, so the query was not cancelled.
+                // The caller hasn't dropped the call, so the query was not cancelled.
                 // Canceling the query after this point will have no effect: the query will
                 // be executed anyway. That is fine because the execution will take O(ms).
 
@@ -413,18 +452,16 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
                 // Otherwise, retrieving the state in the Query service in `http_endpoints` can lead to queries being queued up,
                 // with a reference to older states which can cause out-of-memory crashes.
 
-                let (certificate_delegation, certificate_delegation_metadata) =
-                    match certificate_delegation_with_metadata {
-                        Some((delegation, metadata)) => (Some(delegation), Some(metadata)),
-                        None => (None, None),
-                    };
-
-                let result = match get_latest_certified_state_and_data_certificate(
+                let result = get_latest_certified_state_and_data_certificate(
                     state_reader,
-                    certificate_delegation,
+                    nns_delegation,
                     query.receiver,
-                ) {
-                    Some((state, cert)) => {
+                )
+                .map(
+                    |CertifiedStateWithDataCertificate {
+                         state,
+                         data_certificate_with_delegation_metadata,
+                     }| {
                         let time = state.get_ref().metadata.batch_time;
 
                         let certified_height_used_for_execution = state.height();
@@ -435,12 +472,6 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
                             .height_diff_during_query_scheduling
                             .observe(height_diff as f64);
 
-                        let data_certificate_with_delegation_metadata =
-                            DataCertificateWithDelegationMetadata {
-                                data_certificate: cert,
-                                certificate_delegation_metadata,
-                            };
-
                         let response = internal.query(
                             query,
                             state,
@@ -450,10 +481,9 @@ impl Service<QueryExecutionInput> for HttpQueryHandler {
                             None,
                         );
 
-                        Ok((response, time))
-                    }
-                    None => Err(QueryExecutionError::CertifiedStateUnavailable),
-                };
+                        (response, time)
+                    },
+                );
 
                 let _ = tx.send(Ok(result));
             }
@@ -482,6 +512,7 @@ impl Service<TransformExecutionInput> for HttpQueryHandler {
             query,
             instruction_observation,
             max_instructions,
+            start: transform_start,
         }: TransformExecutionInput,
     ) -> Self::Future {
         let internal = Arc::clone(&self.internal);
@@ -493,10 +524,9 @@ impl Service<TransformExecutionInput> for HttpQueryHandler {
         let enable_query_stats_tracking = self.enable_query_stats_tracking;
         self.query_scheduler.push(canister_id, move || {
             let start = std::time::Instant::now();
-            if !tx.is_closed() {
-                // We managed to upgrade the weak pointer, so the query was not cancelled.
-                // Canceling the query after this point will have no effect: the query will
-                // be executed anyway. That is fine because the execution will take O(ms).
+            if !tx.is_closed() && transform_start.claim() {
+                // The client neither dropped the call nor gave up on the transform, and now it
+                // waits for the transform to finish.
 
                 // Retrieving the state must be done here in the query handler, and should be immediately used.
                 // Otherwise, retrieving the state in the Query service in `http_endpoints` can lead to queries being queued up,

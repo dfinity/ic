@@ -14,11 +14,14 @@ use ic_replicated_state::{
     CanisterStatus, ExportedFunctions, NumWasmPages,
     canister_state::{
         execution_state::{NextScheduledMethod, WasmMetadata},
-        system_state::{CanisterHistory, TaskQueue, wasm_chunk_store::WasmChunkStoreMetadata},
+        system_state::{
+            CanisterHistory, ConnectionMetrics, TaskQueue,
+            log_memory_store::LogMemoryStoreMetadata, wasm_chunk_store::WasmChunkStoreMetadata,
+        },
     },
     page_map::{Shard, StorageLayout, StorageResult},
 };
-use ic_sys::{fs::sync_path, mmap::ScopedMmap};
+use ic_sys::fs::sync_path;
 use ic_types::{
     CanisterId, CanisterTimer, ComputeAllocation, ExecutionRound, Height, MemoryAllocation,
     NumInstructions, PrincipalId, SnapshotId, Time, batch::TotalQueryStats,
@@ -31,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::{From, TryFrom, identity};
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
-use std::io::{Error, Write};
+use std::io::{Error, Read, Write};
 
 /// Result of marking files readonly, containing counts for monitoring
 #[derive(Clone, Debug)]
@@ -59,6 +62,7 @@ mod tests;
 // State layout directory and file names.
 pub const CHECKPOINTS_DIR: &str = "checkpoints";
 pub const CANISTER_STATES_DIR: &str = "canister_states";
+pub const MANIFESTS_DIR: &str = "manifests";
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 pub const SNAPSHOT_FILE: &str = "snapshot.pbuf";
 pub const QUEUES_FILE: &str = "queues.pbuf";
@@ -140,6 +144,7 @@ impl<T> WritePolicy for RwPolicy<'_, T> {}
 
 pub type CompleteCheckpointLayout = CheckpointLayout<ReadOnly>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckpointStatus {
     /// Locally created checkpoint that has been fully verified.
     Verified,
@@ -189,7 +194,6 @@ pub struct CanisterStateBits {
     pub executed: u64,
     pub interrupted_during_execution: u64,
     pub certified_data: Vec<u8>,
-    pub consumed_cycles: NominalCycles,
     pub consumed_cycles_monotonic: NominalCycles,
     pub stable_memory_size: NumWasmPages,
     pub heap_delta_debit: NumBytes,
@@ -198,8 +202,8 @@ pub struct CanisterStateBits {
     pub global_timer_nanos: Option<u64>,
     pub canister_version: u64,
     pub canister_creation_timestamp_nanos: Option<u64>,
-    pub consumed_cycles_by_use_cases: BTreeMap<CyclesUseCase, NominalCycles>,
     pub consumed_cycles_by_use_cases_monotonic: BTreeMap<CyclesUseCase, NominalCycles>,
+    pub connection_metrics: BTreeMap<CanisterId, ConnectionMetrics>,
     pub instructions_executed: NumInstructions,
     pub ingress_messages_executed: u64,
     pub remote_subnet_messages_executed: u64,
@@ -214,6 +218,7 @@ pub struct CanisterStateBits {
     pub status_visibility: StatusVisibility,
     pub log_memory_limit: NumBytes,
     pub log_memory_store_persistent_next_idx: u64,
+    pub log_memory_store_metadata: Option<LogMemoryStoreMetadata>,
     pub wasm_memory_limit: Option<NumBytes>,
     pub next_snapshot_id: u64,
     pub task_queue: TaskQueue,
@@ -302,7 +307,8 @@ struct CheckpointRefData {
 ///
 /// ```text
 /// <root>
-/// ├── states_metadata.pbuf
+/// ├── manifests
+/// │   └── <hex(round)>.pbuf
 /// │
 /// │── tip
 /// │   ├── canister_states
@@ -466,7 +472,7 @@ impl TipHandler {
             &state_layout.metrics,
             cp.raw_path(),
             &tip,
-            FSync::No,
+            FSync::None,
             file_copy_instruction,
             thread_pool,
         ) {
@@ -585,8 +591,15 @@ impl TipHandler {
 }
 
 enum CheckpointRemovalRequest {
-    Remove(PathBuf),
-    Wait { sender: Sender<()> },
+    /// Removes the checkpoint moved to `checkpoint` (under `fs_tmp`) and its
+    /// manifest file.
+    Remove {
+        checkpoint: PathBuf,
+        manifest_file: PathBuf,
+    },
+    Wait {
+        sender: Sender<()>,
+    },
 }
 
 fn spawn_checkpoint_removal_thread(
@@ -604,8 +617,12 @@ fn spawn_checkpoint_removal_thread(
             .spawn(move || {
                 while let Ok(req) = checkpoint_removal_receiver.recv() {
                     match req {
-                        CheckpointRemovalRequest::Remove(path) => {
+                        CheckpointRemovalRequest::Remove {
+                            checkpoint: path,
+                            manifest_file,
+                        } => {
                             debug_assert_eq!(path.parent().unwrap().file_name().unwrap(), "fs_tmp",);
+                            remove_manifest_file(&log, &metrics, &manifest_file);
                             let start = Instant::now();
                             if let Err(err) = std::fs::remove_dir_all(&path) {
                                 error!(
@@ -691,6 +708,7 @@ impl StateLayout {
         WriteOnly::check_dir(&self.checkpoints())?;
         WriteOnly::check_dir(&self.diverged_checkpoints())?;
         WriteOnly::check_dir(&self.diverged_state_markers())?;
+        WriteOnly::check_dir(&self.manifests())?;
         WriteOnly::check_dir(&self.fs_tmp())?;
         WriteOnly::check_dir(&self.tip_path())?;
         WriteOnly::check_dir(&self.tmp())?;
@@ -699,6 +717,7 @@ impl StateLayout {
             &self.checkpoints(),
             &self.diverged_checkpoints(),
             &self.diverged_state_markers(),
+            &self.manifests(),
         ] {
             sync_path(path).map_err(|err| LayoutError::IoError {
                 path: path.clone(),
@@ -810,9 +829,71 @@ impl StateLayout {
         Ok(())
     }
 
-    /// Returns the path to the serialized states metadata.
+    /// Returns the path to the states metadata, where earlier releases persisted
+    /// the manifests of all checkpoints.
     pub fn states_metadata(&self) -> PathBuf {
         self.root.join("states_metadata.pbuf")
+    }
+
+    /// Returns the directory holding the persisted manifests, one file per
+    /// checkpoint (see `manifest_file`).
+    pub fn manifests(&self) -> PathBuf {
+        self.root.join(MANIFESTS_DIR)
+    }
+
+    /// Returns the path of the manifest persisted for the checkpoint at `height`.
+    /// Removing or moving a checkpoint out of `checkpoints` removes its manifest
+    /// file too.
+    pub fn manifest_file(&self, height: Height) -> PathBuf {
+        self.manifests()
+            .join(format!("{}.pbuf", Self::checkpoint_name(height)))
+    }
+
+    /// Returns the heights of the persisted manifests (see `manifest_file`), in
+    /// ascending order. Files with other names are ignored.
+    pub fn manifest_heights(&self) -> Result<Vec<Height>, LayoutError> {
+        let names = dir_file_names(&self.manifests()).map_err(|err| LayoutError::IoError {
+            path: self.manifests(),
+            message: format!("Failed to list the manifests (err kind: {:?})", err.kind()),
+            io_err: err,
+        })?;
+        let mut heights: Vec<_> = names
+            .iter()
+            .filter_map(|name| {
+                let height =
+                    Height::new(u64::from_str_radix(name.strip_suffix(".pbuf")?, 16).ok()?);
+                (self.manifest_file(height).file_name()? == name.as_str()).then_some(height)
+            })
+            .collect();
+        heights.sort_unstable();
+        Ok(heights)
+    }
+
+    /// Removes the manifests persisted for `heights` (see `manifest_file`),
+    /// durably.
+    pub fn remove_manifests(&self, heights: &[Height]) -> std::io::Result<()> {
+        for height in heights {
+            match std::fs::remove_file(self.manifest_file(*height)) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        }
+        sync_path(self.manifests())
+    }
+
+    /// Removes every file in the manifests directory (see `manifest_file`),
+    /// durably.
+    pub fn remove_all_manifests(&self) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(self.manifests())? {
+            std::fs::remove_file(entry?.path())?;
+        }
+        sync_path(self.manifests())
+    }
+
+    /// Removes the manifest persisted for the checkpoint at `height`, if any
+    /// (see `manifest_file`).
+    fn remove_manifest_file(&self, height: Height) {
+        remove_manifest_file(&self.log, &self.metrics, &self.manifest_file(height));
     }
 
     /// Returns scratchpad used during statesync
@@ -883,21 +964,44 @@ impl StateLayout {
         self.checkpoint(height)
     }
 
-    pub fn clone_checkpoint(&self, from: Height, to: Height) -> Result<(), LayoutError> {
+    /// Atomically copies checkpoint `from` to height `to`, hard-linking its
+    /// files.
+    ///
+    /// `from` must be verified: its files are already durable, so only the
+    /// directories (and any copied files) are synced. Returns
+    /// `Err(CheckpointUnverified)` if it isn't.
+    pub fn clone_checkpoint(
+        &self,
+        from: Height,
+        to: Height,
+        thread_pool: Option<&mut scoped_threadpool::Pool>,
+    ) -> Result<(), LayoutError> {
+        match self.checkpoint_status(from)? {
+            CheckpointStatus::Verified => {}
+            CheckpointStatus::UnverifiedRegular | CheckpointStatus::UnverifiedStateSync => {
+                return Err(LayoutError::CheckpointUnverified(from));
+            }
+        }
         let src = self.checkpoints().join(Self::checkpoint_name(from));
         let dst = self.checkpoints().join(Self::checkpoint_name(to));
-        self.copy_and_sync_checkpoint(&Self::checkpoint_name(to), &src, &dst, None)
-            .map_err(|io_err| {
-                if is_already_exists_err(&io_err) {
-                    LayoutError::AlreadyExists(to)
-                } else {
-                    LayoutError::IoError {
-                        path: dst,
-                        message: format!("Failed to clone checkpoint {from} to {to}"),
-                        io_err,
-                    }
+        self.copy_checkpoint_atomically(
+            &Self::checkpoint_name(to),
+            &src,
+            &dst,
+            FSync::ExceptHardLinks,
+            thread_pool,
+        )
+        .map_err(|io_err| {
+            if is_already_exists_err(&io_err) {
+                LayoutError::AlreadyExists(to)
+            } else {
+                LayoutError::IoError {
+                    path: dst,
+                    message: format!("Failed to clone checkpoint {from} to {to}"),
+                    io_err,
                 }
-            })?;
+            }
+        })?;
         Ok(())
     }
 
@@ -1148,7 +1252,10 @@ impl StateLayout {
             .set(self.checkpoint_removal_sender.len() as i64);
 
         self.checkpoint_removal_sender
-            .send(CheckpointRemovalRequest::Remove(tmp_path))
+            .send(CheckpointRemovalRequest::Remove {
+                checkpoint: tmp_path,
+                manifest_file: self.manifest_file(height),
+            })
             .expect("failed to send checkpoint removal request");
         info!(
             self.log,
@@ -1190,6 +1297,7 @@ impl StateLayout {
 
         // Atomically removes the checkpoint by first renaming it into tmp_path, and then deleting tmp_path.
         // This way maintains the invariant that <root>/checkpoints/<height> are always internally consistent.
+        self.remove_manifest_file(height);
         self.rename_to_tmp_path(&cp_path, &tmp_path)
             .map_err(|err| LayoutError::IoError {
                 path: cp_path.clone(),
@@ -1308,6 +1416,7 @@ impl StateLayout {
 
         let dst_path = self.diverged_checkpoints().join(&cp_name);
 
+        self.remove_manifest_file(height);
         match std::fs::rename(&cp_path, dst_path) {
             Ok(()) => {
                 for path in [&self.checkpoints(), &self.diverged_checkpoints()] {
@@ -1451,6 +1560,7 @@ impl StateLayout {
             return self.force_remove_checkpoint(height);
         }
 
+        self.remove_manifest_file(height);
         std::fs::rename(&cp_path, &dst).map_err(|err| LayoutError::IoError {
             path: cp_path,
             message: format!("failed to archive checkpoint {height}"),
@@ -1511,6 +1621,18 @@ impl StateLayout {
         dst: &Path,
         thread_pool: Option<&mut scoped_threadpool::Pool>,
     ) -> std::io::Result<()> {
+        self.copy_checkpoint_atomically(name, src, dst, FSync::All, thread_pool)
+    }
+
+    /// `copy_and_sync_checkpoint`, syncing as `fsync` says.
+    fn copy_checkpoint_atomically(
+        &self,
+        name: &str,
+        src: &Path,
+        dst: &Path,
+        fsync: FSync,
+        thread_pool: Option<&mut scoped_threadpool::Pool>,
+    ) -> std::io::Result<()> {
         let scratch_name = format!("scratchpad_{name}");
         let scratchpad = self.fs_tmp().join(scratch_name);
         self.ensure_dir_exists(&scratchpad)?;
@@ -1525,7 +1647,7 @@ impl StateLayout {
                 &self.metrics,
                 src,
                 scratchpad.as_path(),
-                FSync::Yes,
+                fsync,
                 |_| CopyInstruction::ReadOnly,
                 thread_pool,
             )?;
@@ -1938,13 +2060,15 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
     ///
     /// This is the canonical method for determining checkpoint status.
     /// Other methods should use this function rather than checking markers directly.
+    ///
+    /// `ExecutionMode::checkpoint_status` in `ic-recovery` duplicates this logic
+    /// with shell commands, as it also checks checkpoints on remote nodes; keep
+    /// the two in sync.
     pub fn checkpoint_status(&self) -> CheckpointStatus {
         if self.state_sync_checkpoint_marker().exists() {
-            // Checkpoints with state sync marker are always unverified. Therefore both markers should be present.
-            // For defensive programming, we treat it as unverified even if the unverified marker
-            // is accidentally missing, since the presence of a state sync marker alone indicates
-            // the checkpoint should never be considered verified.
-            debug_assert!(self.unverified_checkpoint_marker().exists());
+            // The state sync marker alone makes the checkpoint unverified. The unverified marker is
+            // normally present too, but is removed first, so a concurrent reader could observe only the
+            // state sync marker: let's thus not check that the unverified marker also exists.
             return CheckpointStatus::UnverifiedStateSync;
         }
         if self.unverified_checkpoint_marker().exists() {
@@ -1997,7 +2121,7 @@ impl<Permissions: AccessPolicy> CheckpointLayout<Permissions> {
 
         let files_traversed = paths.len();
 
-        let results = maybe_parallel_map(&mut thread_pool, paths.iter(), |p| {
+        let results = maybe_parallel_map(&mut thread_pool, paths.iter(), 1, |p| {
             match mark_readonly_if_file(p) {
                 Ok(was_made_readonly) => {
                     #[cfg(not(target_os = "linux"))]
@@ -2744,13 +2868,18 @@ where
         }
     }
 
-    fn deserialize_file(&self, f: std::fs::File) -> Result<T, LayoutError> {
-        let mmap = ScopedMmap::mmap_file_readonly(f).map_err(|io_err| LayoutError::IoError {
-            path: self.path.clone(),
-            message: "failed to mmap a file".to_string(),
-            io_err,
-        })?;
-        self.deserialize_buffer(mmap.as_slice())
+    fn deserialize_file(&self, mut f: std::fs::File) -> Result<T, LayoutError> {
+        // Read rather than map: unmapping flushes the mapping from the TLB of every
+        // CPU the replica's threads run on, which costs far more than copying a small
+        // file, and a checkpoint has several protobufs per canister.
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)
+            .map_err(|io_err| LayoutError::IoError {
+                path: self.path.clone(),
+                message: "failed to read a file".to_string(),
+                io_err,
+            })?;
+        self.deserialize_buffer(&buf)
     }
 
     fn deserialize_buffer(&self, buf: &[u8]) -> Result<T, LayoutError> {
@@ -2882,6 +3011,11 @@ impl<T> WasmFile<T>
 where
     T: WritePolicy,
 {
+    /// Writes `wasm` to the file, replacing any existing one, and marks it readonly.
+    ///
+    /// Does not sync the file to disk: as with protobufs, the checkpoint's sync in
+    /// `finalize_and_remove_unverified_marker` makes it durable before the checkpoint is
+    /// marked verified.
     pub fn serialize(&self, wasm: &CanisterModule) -> Result<(), LayoutError> {
         // If there already exists a wasm file, delete it first to avoid writing hardlinked/readonly files.
         self.try_delete_file()?;
@@ -2900,12 +3034,6 @@ where
             io_err: err,
         })?;
 
-        file.sync_all().map_err(|err| LayoutError::IoError {
-            path: self.path.clone(),
-            message: "failed to sync wasm binary to disk".to_string(),
-            io_err: err,
-        })?;
-
         mark_readonly_if_file(&self.path).map_err(|err| LayoutError::IoError {
             path: self.path.clone(),
             message: "failed to mark wasm binary as readonly".to_string(),
@@ -2917,6 +3045,28 @@ where
     /// Removes the file if it exists, else does nothing.
     pub fn try_delete_file(&self) -> Result<(), LayoutError> {
         try_remove_file(&self.path)
+    }
+}
+
+/// Removes the manifest file at `path`, if any. A failure is only logged and
+/// counted: the state manager never uses a manifest file without its
+/// checkpoint, and removes such files at startup.
+fn remove_manifest_file(log: &ReplicaLogger, metrics: &StateLayoutMetrics, path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            error!(
+                log,
+                "Failed to remove manifest file {}: {}",
+                path.display(),
+                err
+            );
+            metrics
+                .state_layout_error_count
+                .with_label_values(&["remove_manifest_file"])
+                .inc();
+        }
     }
 }
 
@@ -2992,6 +3142,7 @@ fn dir_list_recursive(
         let next_paths_to_iterate = maybe_parallel_map(
             thread_pool,
             paths_to_iterate.iter(),
+            1,
             |path| -> std::io::Result<Vec<PathBuf>> {
                 let metadata = path.metadata()?;
                 if metadata.is_dir() {
@@ -3014,15 +3165,29 @@ fn dir_list_recursive(
     Ok(result)
 }
 
+/// What `copy_recursively` syncs.
 #[derive(Copy, Clone)]
 enum FSync {
-    Yes,
-    No,
+    /// Every file and directory it creates.
+    All,
+    /// Every directory and copied file, but not hard links: their sources must
+    /// already be durable (e.g. a verified checkpoint's files). A hard link adds
+    /// a directory entry and bumps the file's link count in one journal
+    /// transaction, so syncing the directory makes both durable.
+    ExceptHardLinks,
+    /// Nothing.
+    None,
 }
+
+/// How many consecutive files of a copy plan (grouped by directory) each thread
+/// takes at a time. Threads linking into the same directory at once serialize on
+/// its lock; chunks this large keep them in different directories, yet are
+/// small enough that the last few don't leave the other threads idle for long.
+const HARDLINK_CHUNK_SIZE: usize = 256;
 
 /// Recursively copies `src` to `dst` using the given permission policy for
 /// files. If a thread-pool is provided then files are copied in parallel.
-/// Syncs the target files if `fsync` is set to true.
+/// Syncs the targets as `fsync` says.
 ///
 /// NOTE: If the function returns an error, the changes to the file
 /// system applied by this function are not undone.
@@ -3061,6 +3226,7 @@ where
     let results = maybe_parallel_map(
         &mut thread_pool,
         copy_plan.create_and_sync_dir.iter(),
+        1,
         |op| {
             // We keep directories writeable to make sure we can rename
             // them or delete the files.
@@ -3071,13 +3237,15 @@ where
     let results = maybe_parallel_map(
         &mut thread_pool,
         copy_plan.copy_and_sync_file.iter(),
+        HARDLINK_CHUNK_SIZE,
         |op| copy_checkpoint_file(log, metrics, &op.src, &op.dst, fsync),
     );
     results.into_iter().try_for_each(identity)?;
-    if let FSync::Yes = fsync {
+    if !matches!(fsync, FSync::None) {
         let results = maybe_parallel_map(
             &mut thread_pool,
             copy_plan.create_and_sync_dir.iter(),
+            1,
             |op| sync_path(&op.dst),
         );
         results.into_iter().try_for_each(identity)?;
@@ -3089,7 +3257,7 @@ where
 /// target file match the given permission.
 /// This function is used for files inside checkpoints, so the `src` file is intended to be
 /// marked readonly.
-/// Syncs the target file if `fsync` is true.
+/// Syncs the target file as `fsync` says.
 fn copy_checkpoint_file(
     log: &ReplicaLogger,
     metrics: &StateLayoutMetrics,
@@ -3107,19 +3275,28 @@ fn copy_checkpoint_file(
         debug_assert!(false);
     }
 
-    copy_file_and_set_permissions(log, src, dst)?;
+    let hard_linked = copy_file_and_set_permissions(log, src, dst)?;
 
     match fsync {
-        FSync::Yes => sync_path(dst),
-        FSync::No => Ok(()),
+        FSync::All => sync_path(dst),
+        FSync::ExceptHardLinks if !hard_linked => sync_path(dst),
+        FSync::ExceptHardLinks | FSync::None => Ok(()),
     }
 }
 
 /// Copies the given file and ensures that the `read/write` permission of the
 /// target file match the given permission.
-fn copy_file_and_set_permissions(log: &ReplicaLogger, src: &Path, dst: &Path) -> Result<(), Error> {
+///
+/// Returns whether `dst` is a hard link to `src` (a readonly `src`) rather than
+/// a copy.
+fn copy_file_and_set_permissions(
+    log: &ReplicaLogger,
+    src: &Path,
+    dst: &Path,
+) -> Result<bool, Error> {
     if src.metadata()?.permissions().readonly() {
-        std::fs::hard_link(src, dst)?
+        std::fs::hard_link(src, dst)?;
+        Ok(true)
     } else {
         do_copy(log, src, dst)?;
         let dst_metadata = dst.metadata()?;
@@ -3132,8 +3309,8 @@ fn copy_file_and_set_permissions(log: &ReplicaLogger, src: &Path, dst: &Path) ->
         let mut permissions = dst_metadata.permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(dst, permissions)?;
+        Ok(false)
     }
-    Ok(())
 }
 
 // Describes how to copy one directory to another.

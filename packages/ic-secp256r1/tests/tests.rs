@@ -1,6 +1,6 @@
 use hex_literal::hex;
 use ic_secp256r1::*;
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha20Rng;
 use sha2::Digest;
 
@@ -10,12 +10,60 @@ fn test_rng_with_seed(seed: [u8; 32]) -> ChaCha20Rng {
 }
 
 fn test_rng() -> ChaCha20Rng {
-    let seed = rand::thread_rng().r#gen::<[u8; 32]>();
+    let seed = rand::rng().random::<[u8; 32]>();
     // If a test ever fails, reproduce it using
     // let mut rng = test_rng_with_seed(hex!("SEED"));
     println!("RNG seed: {}", hex::encode(seed));
     test_rng_with_seed(seed)
 }
+
+/// The order n of the secp256r1 group, big-endian (SEC 2, section 2.4.2)
+const SECP256R1_ORDER: [u8; 32] =
+    hex!("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+
+/// Returns a - b, for 32-byte big-endian integers a >= b
+fn sub_be(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    use num_bigint::BigUint;
+    let diff = (BigUint::from_bytes_be(a) - BigUint::from_bytes_be(b)).to_bytes_be();
+    let mut result = [0_u8; 32];
+    result[32 - diff.len()..].copy_from_slice(&diff);
+    result
+}
+
+/// An RNG that hands out a fixed byte sequence through `fill_bytes` and
+/// counts the bytes handed out. Its other methods panic.
+struct ScriptedRng {
+    bytes: Vec<u8>,
+    consumed: usize,
+}
+
+impl ScriptedRng {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes, consumed: 0 }
+    }
+}
+
+impl rand::TryRng for ScriptedRng {
+    type Error = std::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        panic!("ScriptedRng hands out bytes only through fill_bytes")
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        panic!("ScriptedRng hands out bytes only through fill_bytes")
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
+        let end = self.consumed + dest.len();
+        assert!(end <= self.bytes.len(), "ScriptedRng ran out of bytes");
+        dest.copy_from_slice(&self.bytes[self.consumed..end]);
+        self.consumed = end;
+        Ok(())
+    }
+}
+
+impl rand::TryCryptoRng for ScriptedRng {}
 
 #[test]
 fn should_pass_wycheproof_ecdsa_secp256r1_verification_tests() -> Result<(), KeyDecodingError> {
@@ -69,6 +117,33 @@ fn should_use_rfc6979_nonces_for_ecdsa_signature_generation() {
 }
 
 #[test]
+fn should_sign_a_digest_of_at_least_the_group_order_like_its_reduction() {
+    // ECDSA uses the digest modulo the group order n, and RFC 6979 derives
+    // the nonce from bits2octets(digest), which reduces the digest modulo n
+    // too (RFC 6979, section 2.3.4). So a digest of at least n gets the same
+    // signature as its reduction.
+    let sk = PrivateKey::deserialize_sec1(&hex!(
+        "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+    ))
+    .expect("Valid key");
+    let pk = sk.public_key();
+
+    let digest = [0xff_u8; 32];
+    // n > 2^255, so subtracting n once reduces a 32-byte value modulo n
+    let reduced = sub_be(&digest, &SECP256R1_ORDER);
+
+    let sig = sk
+        .sign_digest(&digest)
+        .expect("a 32-byte digest can be signed");
+    let reduced_sig = sk
+        .sign_digest(&reduced)
+        .expect("a 32-byte digest can be signed");
+    assert_eq!(sig, reduced_sig);
+    assert!(pk.verify_signature_prehashed(&digest, &sig));
+    assert!(pk.verify_signature_prehashed(&reduced, &reduced_sig));
+}
+
+#[test]
 fn should_reject_short_x_when_deserializing_private_key() {
     for short_len in 0..31 {
         let short_x = vec![42; short_len];
@@ -86,7 +161,7 @@ fn should_reject_long_x_when_deserializing_private_key() {
 
 #[test]
 fn should_accept_signatures_that_we_generate() {
-    use rand::RngCore;
+    use rand::Rng;
 
     let rng = &mut test_rng();
 
@@ -110,7 +185,7 @@ fn should_accept_signatures_that_we_generate() {
 
 #[test]
 fn should_accept_der_encoded_signatures_that_we_generate() {
-    use rand::RngCore;
+    use rand::Rng;
 
     let rng = &mut test_rng();
 
@@ -174,6 +249,57 @@ fn test_sign_prehash_works_with_any_size_input_gte_16() {
         let buf = vec![0x42; i];
         let sig = sk.sign_digest(&buf).unwrap();
         assert!(pk.verify_signature_prehashed(&buf, &sig));
+    }
+}
+
+#[test]
+fn should_reject_digests_shorter_than_16_bytes() {
+    let rng = &mut test_rng();
+
+    let sk = PrivateKey::generate_using_rng(rng);
+    let pk = sk.public_key();
+
+    for len in (0..=17).chain([32]) {
+        let bytes = rng.random::<[u8; 32]>();
+        let digest = &bytes[..len];
+        let mut zero_prefixed = [0_u8; 32];
+        zero_prefixed[32 - len..].copy_from_slice(digest);
+
+        let sig = sk
+            .sign_digest(&zero_prefixed)
+            .expect("a 32-byte digest can be signed");
+        assert!(pk.verify_signature_prehashed(&zero_prefixed, &sig));
+
+        if len < 16 {
+            assert_eq!(sk.sign_digest(digest), None, "len = {len}");
+            assert!(!pk.verify_signature_prehashed(digest, &sig), "len = {len}");
+        } else {
+            assert_eq!(sk.sign_digest(digest), Some(sig), "len = {len}");
+            assert!(pk.verify_signature_prehashed(digest, &sig), "len = {len}");
+        }
+    }
+}
+
+#[test]
+fn should_use_only_the_leftmost_32_bytes_of_a_longer_digest() {
+    let rng = &mut test_rng();
+
+    let sk = PrivateKey::generate_using_rng(rng);
+    let pk = sk.public_key();
+
+    // 2^29 bytes is the shortest digest whose length in bits overflows a
+    // u32, on which the rfc6979 crate panics. vec! gets this zeroed 512 MiB
+    // digest from calloc, which takes fresh pages from the OS without
+    // writing them, so only the page written below takes memory.
+    for len in [64, 1 << 29] {
+        let mut digest = vec![0_u8; len];
+        rng.fill(&mut digest[..64]);
+
+        let sig = sk
+            .sign_digest(&digest)
+            .expect("a digest of at least 16 bytes can be signed");
+        assert_eq!(Some(sig), sk.sign_digest(&digest[..32]), "len = {len}");
+        assert!(pk.verify_signature_prehashed(&digest, &sig), "len = {len}");
     }
 }
 
@@ -275,6 +401,28 @@ fn should_insecure_keygen_for_testing_be_deterministic() {
 }
 
 #[test]
+fn generate_using_rng_draws_32_bytes_until_they_encode_a_scalar_in_range() {
+    // generate_using_rng draws 32 bytes at a time with fill_bytes until they
+    // encode a scalar in [1, n), where n is the group order. Zero and values
+    // of at least n are rejected, not reduced modulo n.
+    let n_minus_1 = hex!("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550");
+    let mut one = [0_u8; 32];
+    one[31] = 1;
+
+    for valid in [n_minus_1, one] {
+        // 0, n and 2^256 - 1 are rejected and `valid` is accepted, so the
+        // bytes after it are never drawn
+        let mut rng =
+            ScriptedRng::new([[0_u8; 32], SECP256R1_ORDER, [0xff; 32], valid, [0x42; 32]].concat());
+
+        let sk = PrivateKey::generate_using_rng(&mut rng);
+
+        assert_eq!(sk.serialize_sec1(), valid);
+        assert_eq!(rng.consumed, 128);
+    }
+}
+
+#[test]
 fn should_be_able_to_parse_openssl_generated_pkcs8_key() {
     pub const SAMPLE_SECP256R1_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgCONVBIjiyGluSnRK
@@ -321,8 +469,8 @@ fn private_derivation_is_compatible_with_public_derivation() {
     let rng = &mut test_rng();
 
     fn random_path<R: Rng>(rng: &mut R) -> DerivationPath {
-        let l = 1 + rng.r#gen::<usize>() % 9;
-        let path = (0..l).map(|_| rng.r#gen::<u32>()).collect::<Vec<u32>>();
+        let l = 1 + rng.random::<u64>() as usize % 9;
+        let path = (0..l).map(|_| rng.random::<u32>()).collect::<Vec<u32>>();
         DerivationPath::new_bip32(&path)
     }
 
@@ -332,7 +480,7 @@ fn private_derivation_is_compatible_with_public_derivation() {
 
         let path = random_path(rng);
 
-        let chain_code = rng.r#gen::<[u8; 32]>();
+        let chain_code = rng.random::<[u8; 32]>();
 
         let (derived_pk, cc_pk) = master_pk.derive_subkey_with_chain_code(&path, &chain_code);
 
@@ -345,7 +493,7 @@ fn private_derivation_is_compatible_with_public_derivation() {
 
         assert_eq!(hex::encode(cc_pk), hex::encode(cc_sk));
 
-        let msg = rng.r#gen::<[u8; 32]>();
+        let msg = rng.random::<[u8; 32]>();
         let derived_sig = derived_sk.sign_message(&msg);
 
         assert!(derived_pk.verify_signature(&msg, &derived_sig));
@@ -406,17 +554,65 @@ fn should_match_slip10_derivation_test_data() {
 }
 
 #[test]
+fn should_match_slip10_derivation_retry_test_data() {
+    // Test data from https://github.com/satoshilabs/slips/blob/master/slip-0010.md#test-derivation-retry-for-nist256p1
+    // Deriving index 33941 from m/28578' gives iL >= n, which forces the retry.
+    let chain_code = hex!("e94c8ebe30c2250a14713212f6449b20f3329105ea15b652ca5bdfc68f6c65c2");
+
+    let private_key = PrivateKey::deserialize_sec1(&hex!(
+        "06f0db126f023755d0b8d86d4591718a5210dd8d024e3e14b6159d63f53aa669"
+    ))
+    .expect("Test has valid key");
+
+    let public_key = PublicKey::deserialize_sec1(&hex!(
+        "02519b5554a4872e8c9c1c847115363051ec43e93400e030ba3c36b52a3e70a5b7"
+    ))
+    .expect("Test has valid key");
+
+    assert_eq!(
+        hex::encode(public_key.serialize_sec1(true)),
+        hex::encode(private_key.public_key().serialize_sec1(true))
+    );
+
+    let path = DerivationPath::new_bip32(&[33941]);
+
+    let (derived_secret_key, sk_chain_code) =
+        private_key.derive_subkey_with_chain_code(&path, &chain_code);
+
+    let (derived_public_key, pk_chain_code) =
+        public_key.derive_subkey_with_chain_code(&path, &chain_code);
+    assert_eq!(
+        hex::encode(sk_chain_code),
+        "9e87fe95031f14736774cd82f25fd885065cb7c358c1edf813c72af535e83071",
+    );
+    assert_eq!(
+        hex::encode(pk_chain_code),
+        "9e87fe95031f14736774cd82f25fd885065cb7c358c1edf813c72af535e83071",
+    );
+
+    assert_eq!(
+        hex::encode(derived_public_key.serialize_sec1(true)),
+        "0235bfee614c0d5b2cae260000bb1d0d84b270099ad790022c1ae0b2e782efe120",
+    );
+
+    assert_eq!(
+        hex::encode(derived_secret_key.serialize_sec1()),
+        "092154eed4af83e078ff9b84322015aefe5769e31270f62c3f66c33888335f3a",
+    );
+}
+
+#[test]
 fn private_derivation_also_works_for_derived_keys() {
     let rng = &mut test_rng();
-    use rand::Rng;
+    use rand::RngExt;
 
     for _ in 0..100 {
         let master_sk = PrivateKey::generate_using_rng(rng);
 
-        let chain_code = rng.r#gen::<[u8; 32]>();
-        let path_len = 2 + rng.r#gen::<usize>() % 32;
+        let chain_code = rng.random::<[u8; 32]>();
+        let path_len = 2 + rng.random::<u64>() as usize % 32;
         let path = (0..path_len)
-            .map(|_| rng.r#gen::<u32>())
+            .map(|_| rng.random::<u32>())
             .collect::<Vec<u32>>();
 
         // First derive directly from a normal key
@@ -425,7 +621,7 @@ fn private_derivation_also_works_for_derived_keys() {
 
         // Now derive with the path split in half
 
-        let split = rng.r#gen::<usize>() % (path_len - 1);
+        let split = rng.random::<u64>() as usize % (path_len - 1);
         let path1 = DerivationPath::new_bip32(&path[..split]);
         let path2 = DerivationPath::new_bip32(&path[split..]);
 
@@ -458,7 +654,7 @@ SRX0gAHGwZEgbRHaxgEPtpUyCnHhHL/VUmSB6GgerMzD6LzDY6qt
         Err(KeyDecodingError::InvalidKeyEncoding(e)) => {
             assert_eq!(
                 format!("{e:?}"),
-                "\"PublicKey(OidUnknown { oid: ObjectIdentifier(1.2.840.10045.3.1.7) })\""
+                "\"PublicKey(OidUnknown { oid: ObjectIdentifier(1.3.132.0.10) })\""
             );
         }
         Err(e) => panic!("Unexpected error {e:?}"),
@@ -477,7 +673,7 @@ KZh4l7SeYvLtL818ibSx/IXoUHNp4/gMp+x2sxwA/mtWO5PdPg7ksg==
         Err(KeyDecodingError::InvalidKeyEncoding(e)) => {
             assert_eq!(
                 format!("{e:?}"),
-                "\"OidUnknown { oid: ObjectIdentifier(1.2.840.10045.3.1.7) }\""
+                "\"OidUnknown { oid: ObjectIdentifier(1.3.132.0.10) }\""
             );
         }
         Err(e) => panic!("Unexpected error {e:?}"),
@@ -534,4 +730,169 @@ fn non_canonical_encodings_are_rejected() {
         assert!(PublicKey::deserialize_der(&nce).is_err());
         assert!(PublicKey::deserialize_canonical_der(&nce).is_err());
     }
+}
+
+#[test]
+fn mainnet_keys_round_trip() {
+    // The master public keys of `ecdsa:Secp256r1:key_1` and `ecdsa:Secp256r1:test_key_1`
+    // in the CUPs of subnets uzr34 and fuqsr.
+    assert_eq!(
+        hex::encode(PublicKey::mainnet_key(MasterPublicKeyId::EcdsaKey1).serialize_sec1(true)),
+        "03225c6e2c86eeb576f99a456692e11dd41e37382d117d4dbdad6dcc29703a2fe6",
+    );
+    assert_eq!(
+        hex::encode(PublicKey::mainnet_key(MasterPublicKeyId::EcdsaTestKey1).serialize_sec1(true)),
+        "021a3eee9d02e8d9cc32f19ca572615a1fa4712742b3a623228db9289c87e859c5",
+    );
+}
+
+#[test]
+fn pocketic_keys_are_derived_like_in_pocketic() {
+    // PocketIC derives each key from this seed and the key name.
+    let seed_key = PrivateKey::generate_insecure_key_for_testing(42);
+    for (key_id, name) in [
+        (PocketIcMasterPublicKeyId::EcdsaKey1, "key_1"),
+        (PocketIcMasterPublicKeyId::EcdsaTestKey1, "test_key_1"),
+        (PocketIcMasterPublicKeyId::EcdsaDfxTestKey, "dfx_test_key"),
+    ] {
+        let path = DerivationPath::new(vec![DerivationIndex(name.as_bytes().to_vec())]);
+        assert_eq!(
+            PublicKey::pocketic_key(key_id),
+            seed_key.derive_subkey(&path).0.public_key(),
+            "{name}",
+        );
+    }
+}
+
+fn derivation_path(parts: &[&str]) -> Vec<Vec<u8>> {
+    parts.iter().map(|part| part.as_bytes().to_vec()).collect()
+}
+
+// The expected keys in the following tests are what the replica's
+// `derive_threshold_public_key`, which answers `ecdsa_public_key`, returns for
+// the same master key, canister and derivation path.
+
+#[test]
+fn offline_key_derivation_matches_mainnet_for_key_1() {
+    use std::str::FromStr;
+
+    let canister_id = CanisterId::from_str("h5jwf-5iaaa-aaaan-qmvoa-cai").unwrap();
+    let dpk = PublicKey::derive_mainnet_key(
+        MasterPublicKeyId::EcdsaKey1,
+        &canister_id,
+        &derivation_path(&[
+            "Test",
+            "Derivation",
+            "For",
+            "Mainnet",
+            "ECDSA",
+            "secp256r1",
+            "key_1",
+        ]),
+    );
+
+    assert_eq!(
+        hex::encode(dpk.0.serialize_sec1(true)),
+        "02cda0a98456eaf736d750a6b3885433df81b9a5e76c2ee74e4552d9de1a3b38a5",
+    );
+}
+
+#[test]
+fn offline_key_derivation_matches_mainnet_for_test_key_1() {
+    use std::str::FromStr;
+
+    let canister_id = CanisterId::from_str("h5jwf-5iaaa-aaaan-qmvoa-cai").unwrap();
+    let dpk = PublicKey::derive_mainnet_key(
+        MasterPublicKeyId::EcdsaTestKey1,
+        &canister_id,
+        &derivation_path(&[
+            "Test",
+            "Derivation",
+            "For",
+            "Mainnet",
+            "ECDSA",
+            "secp256r1",
+            "test_key_1",
+        ]),
+    );
+
+    assert_eq!(
+        hex::encode(dpk.0.serialize_sec1(true)),
+        "038bee03c1155d5b11e08b90fbdebb584c84ba617b916498b9c3d7bdc7a3d32eb8",
+    );
+}
+
+#[test]
+fn offline_key_derivation_matches_pocketic_for_key_1() {
+    use std::str::FromStr;
+
+    let canister_id = CanisterId::from_str("uzt4z-lp777-77774-qaabq-cai").unwrap();
+    let dpk = PublicKey::derive_pocketic_key(
+        PocketIcMasterPublicKeyId::EcdsaKey1,
+        &canister_id,
+        &derivation_path(&[
+            "Test",
+            "Derivation",
+            "For",
+            "PocketIC",
+            "ECDSA",
+            "secp256r1",
+            "key_1",
+        ]),
+    );
+
+    assert_eq!(
+        hex::encode(dpk.0.serialize_sec1(true)),
+        "02d3536db48ecef1eb8249f04553046902fbe7d979140530e5294452b94f0e38ad",
+    );
+}
+
+#[test]
+fn offline_key_derivation_matches_pocketic_for_test_key_1() {
+    use std::str::FromStr;
+
+    let canister_id = CanisterId::from_str("uzt4z-lp777-77774-qaabq-cai").unwrap();
+    let dpk = PublicKey::derive_pocketic_key(
+        PocketIcMasterPublicKeyId::EcdsaTestKey1,
+        &canister_id,
+        &derivation_path(&[
+            "Test",
+            "Derivation",
+            "For",
+            "PocketIC",
+            "ECDSA",
+            "secp256r1",
+            "test_key_1",
+        ]),
+    );
+
+    assert_eq!(
+        hex::encode(dpk.0.serialize_sec1(true)),
+        "03080d5850ca18f277d7f39c3cfd37635b6527a73ba63b774d26d4cdf725e1ce39",
+    );
+}
+
+#[test]
+fn offline_key_derivation_matches_pocketic_for_dfx_test_key() {
+    use std::str::FromStr;
+
+    let canister_id = CanisterId::from_str("uzt4z-lp777-77774-qaabq-cai").unwrap();
+    let dpk = PublicKey::derive_pocketic_key(
+        PocketIcMasterPublicKeyId::EcdsaDfxTestKey,
+        &canister_id,
+        &derivation_path(&[
+            "Test",
+            "Derivation",
+            "For",
+            "PocketIC",
+            "ECDSA",
+            "secp256r1",
+            "dfx_test_key",
+        ]),
+    );
+
+    assert_eq!(
+        hex::encode(dpk.0.serialize_sec1(true)),
+        "036cd2e52401b60ec8b86041f9c624438eb69ab271def9c9a439bd9fb49fa88ac7",
+    );
 }

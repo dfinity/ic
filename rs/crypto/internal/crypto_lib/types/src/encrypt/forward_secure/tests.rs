@@ -86,7 +86,7 @@ mod proto_to_csp_fs_enc_pop_conversions_tests {
             algorithm: AlgorithmIdProto::Groth20Bls12381 as i32,
             key_value: [42; groth20_bls12_381::FsEncryptionPublicKey::SIZE].to_vec(),
             version: 0,
-            proof_data: Some(serde_cbor::to_vec(&csp_pop).unwrap()),
+            proof_data: Some(serde_cbor_2::to_vec(&csp_pop).unwrap()),
             timestamp: None,
         };
 
@@ -120,7 +120,7 @@ mod proto_to_csp_fs_enc_pop_conversions_tests {
             algorithm: unknown_algorithm,
             key_value: [42; groth20_bls12_381::FsEncryptionPublicKey::SIZE].to_vec(),
             version: 0,
-            proof_data: Some(serde_cbor::to_vec(&dummy_csp_pop()).unwrap()),
+            proof_data: Some(serde_cbor_2::to_vec(&dummy_csp_pop()).unwrap()),
             timestamp: None,
         };
 

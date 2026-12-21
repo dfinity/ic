@@ -268,10 +268,6 @@ fn wat_id<'a>(wat: &QuoteWat<'a>) -> Option<Id<'a>> {
     }
 }
 
-// False positive clippy lint.
-// Issue: https://github.com/rust-lang/rust-clippy/issues/12856
-// Fixed in: https://github.com/rust-lang/rust-clippy/pull/12892
-#[allow(clippy::needless_borrows_for_generic_args)]
 /// The tests seem to assume there is an existing `spectest` which provides
 /// these exports.
 fn define_spectest_exports(linker: &mut Linker<()>, mut store: &mut Store<()>) {
@@ -334,7 +330,7 @@ fn define_spectest_exports(linker: &mut Linker<()>, mut store: &mut Store<()>) {
 
     let table = Table::new(
         &mut store,
-        TableType::new(RefType::FUNCREF, 10, Some(20)),
+        TableType::new(RefType::FUNCREF, 10, Some(20)).unwrap(),
         Ref::Func(None),
     )
     .unwrap();
@@ -342,7 +338,7 @@ fn define_spectest_exports(linker: &mut Linker<()>, mut store: &mut Store<()>) {
         .define(&mut store, "spectest", "table", table)
         .unwrap();
 
-    let memory = Memory::new(&mut store, MemoryType::new(1, Some(2))).unwrap();
+    let memory = Memory::new(&mut store, MemoryType::new(1, Some(2)).unwrap()).unwrap();
     linker
         .define(&mut store, "spectest", "memory", memory)
         .unwrap();

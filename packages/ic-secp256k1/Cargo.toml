@@ -25,10 +25,12 @@ simple_asn1 = { workspace = true }
 sha2 = { workspace = true }
 zeroize = { workspace = true }
 
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+rand = { workspace = true, features = ["thread_rng"] }
+
 [dev-dependencies]
 bip32 = { workspace = true }
 bitcoin = { workspace = true }
 hex = { workspace = true }
 ic_principal = { version = "0.1.1", default-features = false, features = ["convert"] }
-secp256k1 = { workspace = true, features = ["global-context", "std", "rand"] }
 wycheproof = { workspace = true, features = ["ecdsa"] }

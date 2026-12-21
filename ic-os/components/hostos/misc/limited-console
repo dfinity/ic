@@ -8,6 +8,16 @@ source /opt/ic/bin/config.sh
 # instead of /bin/bash, preventing shell escape. Standard commands still work via /bin.
 RESTRICTED_PATH="/opt/ic/bin/rbash:/opt/ic/bin:/bin:/usr/bin"
 
+run_hardened() {
+    env -i \
+        TERM="$TERM" \
+        LESSSECURE=1 \
+        SYSTEMD_PAGER=/usr/bin/less \
+        SYSTEMD_PAGERSECURE=1 \
+        PATH="$RESTRICTED_PATH" \
+        "$@"
+}
+
 # Show available commands
 show_menu() {
     echo "=== HostOS Limited Console ==="
@@ -16,7 +26,7 @@ show_menu() {
     echo "  service-status          - Show service status (usage: service-status <service-name>)" 
     echo "  view-logs               - View service logs (usage: view-logs <service-name>)"
     echo "  config-json             - Show /boot/config/config.json"
-    echo "  guestos-console-logs    - Show GuestOS Serial Console Logs"
+    echo "  guestos-console-logs    - Show GuestOS Serial Console Logs (usage: guestos-console-logs [slot])"
     echo "  network-config-settings - Show network settings from config"
     echo "  network-interfaces      - Show network interface status"
     echo "  ip-addresses            - Show all IP addresses"
@@ -81,7 +91,7 @@ execute_command() {
             if [ -n "${2:-}" ]; then
                 # Only allow sane unit names, e.g. letters, digits, `-_.@`
                 if [[ "$2" =~ ^[a-zA-Z0-9_.@-]+$ ]]; then
-                    systemctl status "$2"
+                    run_hardened /usr/bin/systemctl status "$2"
                 else
                     echo "Invalid service name"
                 fi
@@ -94,7 +104,7 @@ execute_command() {
             if [ -n "${2:-}" ]; then
                 # Only allow sane unit names, e.g. letters, digits, `-_.@`
                 if [[ "$2" =~ ^[a-zA-Z0-9_.@-]+$ ]]; then
-                    journalctl -u "$2" --no-pager -n 50
+                    run_hardened /usr/bin/journalctl -u "$2" -e
                 else
                     echo "Invalid service name"
                 fi
@@ -105,19 +115,25 @@ execute_command() {
             ;;
         "config-json")
             echo "=== /boot/config/config.json ==="
-            env -i \
-                TERM="$TERM" \
-                LESSSECURE=1 \
-                PATH="$RESTRICTED_PATH" \
-                /usr/bin/less /boot/config/config.json
+            run_hardened /usr/bin/less /boot/config/config.json
             ;;
         "guestos-console-logs")
             echo "=== GuestOS Serial Console Logs ==="
-            env -i \
-                TERM="$TERM" \
-                LESSSECURE=1 \
-                PATH="$RESTRICTED_PATH" \
-                /usr/bin/less -f /var/log/libvirt/qemu/guestos-serial.log
+            local count slot
+            if ! count=$(get_guest_vm_count); then
+                echo "Could not determine the GuestOS VM count."
+                return
+            fi
+            slot="${2:-1}"
+            # 10#, or bash reads a zero-padded slot as octal.
+            if [[ "$slot" =~ ^[0-9]{1,3}$ ]]; then
+                slot=$((10#$slot))
+            fi
+            if [[ ! "$slot" =~ ^[0-9]{1,3}$ ]] || ((slot < 1 || slot > count)); then
+                echo "Usage: guestos-console-logs [slot] (1-${count})"
+            else
+                run_hardened /usr/bin/less -f "/var/log/libvirt/qemu/guestos-serial$(get_guest_vm_suffix "$slot" "$count").log"
+            fi
             ;;
         "network-config-settings")
             echo "=== Network Settings from Config ==="
@@ -184,7 +200,7 @@ execute_command() {
             echo "Type 'exit' to return to the limited console menu."
             echo ""
             # Start rbash with restricted environment and PATH
-            PATH="$RESTRICTED_PATH" /bin/rbash
+            run_hardened /bin/rbash
             ;;
         "clear")
             clear

@@ -94,7 +94,7 @@ impl TryFrom<&PublicKeyProto> for CspFsEncryptionPop {
             .proof_data
             .as_ref()
             .ok_or(CspFsEncryptionPopFromPublicKeyProtoError::MissingProofData)?;
-        serde_cbor::from_slice::<CspFsEncryptionPop>(proof_bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<CspFsEncryptionPop>(proof_bytes).map_err(|e| {
             CspFsEncryptionPopFromPublicKeyProtoError::MalformedPop {
                 pop_bytes: proof_bytes.clone(),
                 internal_error: format!("{e}"),
@@ -190,7 +190,7 @@ pub mod groth20_bls12_381 {
         pub fn is_empty(&self) -> bool {
             self.ciphertext_chunks.is_empty()
         }
-        pub fn iter(&self) -> impl Iterator<Item = (NodeIndex, &[G1Bytes; NUM_CHUNKS])> + '_ {
+        pub fn iter(&self) -> impl Iterator<Item = (NodeIndex, &[G1Bytes; NUM_CHUNKS])> {
             (0_u32..).zip(&self.ciphertext_chunks)
         }
         pub fn get(&self, node_index: NodeIndex) -> Option<&[G1Bytes; NUM_CHUNKS]> {

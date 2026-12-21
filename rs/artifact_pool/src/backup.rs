@@ -602,13 +602,6 @@ impl BackupArtifact {
     /// Each artifact will be stored separately used the following path:
     ///
     /// <subnet_id>/<replica_version>/<(height / N) * N>/height/<artifact_specific_name>.bin
-    ///
-    /// Note that the artifact specific name must contain all parameters to be
-    /// differentiated not only across other artifacts of the same replica, but also
-    /// across artifacts from all replicas. E.g., since we use multi-signatures for
-    /// notarizations and finalizations, these artifacts can be created in different
-    /// ways on different replicas, so we need to put their hashes into the artifact
-    /// name.
     pub fn file_location(&self, path: &Path) -> (PathBuf, String) {
         // Create a subdirectory for the height
         let (height, file_name) = match self {
@@ -661,7 +654,7 @@ mod tests {
     fn test_finalization_conversion() {
         let artifact = Finalization::fake(FinalizationContent::new(
             Height::from(22),
-            CryptoHashOf::from(CryptoHash(vec![1, 2, 3])),
+            CryptoHashOf::from(CryptoHash::for_test()),
             test_replica_version(),
         ));
         let mut buf = Vec::new();
@@ -678,7 +671,7 @@ mod tests {
     fn test_notarization_conversion() {
         let artifact = Notarization::fake(NotarizationContent::new(
             Height::from(22),
-            CryptoHashOf::from(CryptoHash(vec![1, 2, 3])),
+            CryptoHashOf::from(CryptoHash::for_test()),
             test_replica_version(),
         ));
         let mut buf = Vec::new();
@@ -695,7 +688,7 @@ mod tests {
     fn test_block_proposal_conversion() {
         let artifact = BlockProposal::fake(
             Block::new(
-                CryptoHashOf::from(CryptoHash(Vec::new())),
+                CryptoHashOf::from(CryptoHash::for_test()),
                 Payload::new(
                     ic_types::crypto::crypto_hash,
                     BlockPayload::Summary(SummaryPayload::fake()),

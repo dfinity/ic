@@ -1,0 +1,33 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPENDENCIES = [
+    # Keep sorted.
+    "//rs/crypto/sha2",
+    "//rs/protobuf",
+    "//rs/types/types",
+    "//rs/utils",
+    "@crate_index//:hex",
+    "@crate_index//:prost",
+    "@crate_index//:serde",
+]
+
+rust_library(
+    name = "manifest",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "ic_state_manifest",
+    version = "0.9.0",
+    deps = DEPENDENCIES,
+)
+
+rust_test(
+    name = "manifest_test",
+    crate = ":manifest",
+    deps = [
+        # Keep sorted.
+        "//rs/state_layout",
+        "//rs/types/base_types",
+        "@crate_index//:assert_matches",
+    ],
+)

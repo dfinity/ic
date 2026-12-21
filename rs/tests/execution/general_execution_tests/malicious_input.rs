@@ -13,7 +13,7 @@ use ic_system_test_driver::driver::{
 use ic_types::messages::{
     Blob, HttpCallContent, HttpCanisterUpdate, HttpQueryContent, HttpRequestEnvelope, HttpUserQuery,
 };
-use rand::RngCore;
+use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use reqwest::StatusCode;
 use std::time::{Duration, SystemTime};
@@ -117,7 +117,7 @@ fn test_valid_query_followed_by_garbage(env: TestEnv) {
         sender_pubkey: None,
         sender_sig: None,
     };
-    let mut body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let mut body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
     // Append some garbage to the valid request.
     let garbage_payload = {
@@ -160,7 +160,7 @@ fn test_valid_update_followed_by_garbage(env: TestEnv) {
         sender_pubkey: None,
         sender_sig: None,
     };
-    let mut body = serde_cbor::ser::to_vec(&envelope).unwrap();
+    let mut body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
     // Append some garbage to the valid request.
     let garbage_payload = {

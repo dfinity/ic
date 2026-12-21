@@ -3,7 +3,7 @@ use ic_canonical_state::lazy_tree_conversion::{
 };
 use ic_canonical_state_tree_hash::hash_tree::hash_lazy_tree;
 use ic_crypto_sha2::Sha256;
-use ic_crypto_tree_hash::{Digest, LabeledTree, MatchPatternPath, MixedHashTree, Witness};
+use ic_crypto_tree_hash::{LabeledTree, MatchPatternPath, MixedHashTree, Witness};
 use ic_interfaces_certified_stream_store::{
     CertifiedStreamStore, DecodeStreamError, EncodeStreamError,
 };
@@ -81,9 +81,8 @@ impl Default for FakeStateManager {
 impl FakeStateManager {
     pub fn new() -> Self {
         let height = Height::new(0);
-        let fake_hash = CryptoHashOf::from(CryptoHash(
-            Sha256::hash(&height.get().to_le_bytes()).to_vec(),
-        ));
+        let fake_hash =
+            CryptoHashOf::from(CryptoHash::from(Sha256::hash(&height.get().to_le_bytes())));
         let state = initial_state().take();
         let (height_witness, partial_hash) =
             Self::state_height_witness_and_partial_hash(&state, height);
@@ -128,7 +127,7 @@ impl FakeStateManager {
         let hash_tree = hash_lazy_tree(&lazy_tree, None).unwrap();
         let height_witness = compute_state_height_witness(&lazy_tree, &hash_tree);
         let partial_hash =
-            CryptoHashOfPartialState::from(CryptoHash(hash_tree.root_hash().0.to_vec()));
+            CryptoHashOfPartialState::from(CryptoHash::from(hash_tree.root_hash().0));
 
         (height_witness, partial_hash)
     }
@@ -285,9 +284,8 @@ impl StateManager for FakeStateManager {
             *h = h.increment();
             *h
         };
-        let fake_hash = CryptoHashOf::from(CryptoHash(
-            Sha256::hash(&height.get().to_le_bytes()).to_vec(),
-        ));
+        let fake_hash =
+            CryptoHashOf::from(CryptoHash::from(Sha256::hash(&height.get().to_le_bytes())));
         let (height_witness, partial_hash) =
             Self::state_height_witness_and_partial_hash(&state, height);
         self.states.write().unwrap().push(Snapshot {
@@ -331,7 +329,6 @@ impl StateReader for FakeStateManager {
         }
     }
 
-    // No certification support in FakeStateManager
     fn latest_certified_height(&self) -> Height {
         let real = self
             .states
@@ -351,9 +348,8 @@ impl StateReader for FakeStateManager {
             .expect("latest state is always available in FakeStateManager")
     }
 
-    // No certification support in FakeStateManager
     fn get_latest_certified_state(&self) -> Option<Labeled<Arc<Self::State>>> {
-        None
+        self.get_state_at(self.latest_certified_height()).ok()
     }
 
     fn get_state_at(&self, height: Height) -> StateManagerResult<Labeled<Arc<Self::State>>> {
@@ -650,7 +646,6 @@ impl CertifiedStreamStore for FakeStateManager {
 
         Ok(encode_certified_stream_slice(
             stream.slice(begin_index, msg_limit),
-            state.height(),
         ))
     }
 
@@ -667,7 +662,7 @@ impl CertifiedStreamStore for FakeStateManager {
         &self,
         certified_slice: &CertifiedStreamSlice,
     ) -> Result<StreamSlice, DecodeStreamError> {
-        serde_cbor::from_slice(&certified_slice.payload[..])
+        serde_cbor_2::from_slice(&certified_slice.payload[..])
             .map_err(|err| DecodeStreamError::SerializationError(err.to_string()))
             .map(|slice: SerializableStreamSlice| slice.into())
     }
@@ -684,10 +679,7 @@ impl CertifiedStreamStore for FakeStateManager {
 ///
 /// This is useful for generating a `CertifiedStreamSlice` where
 /// `slice.header().begin() != `slice.messages().begin()` for use in tests.
-pub fn encode_certified_stream_slice(
-    slice: StreamSlice,
-    state_height: Height,
-) -> CertifiedStreamSlice {
+pub fn encode_certified_stream_slice(slice: StreamSlice) -> CertifiedStreamSlice {
     use ic_types::{
         consensus::certification::CertificationContent,
         crypto::{CombinedThresholdSig, CombinedThresholdSigOf, Signed},
@@ -697,25 +689,21 @@ pub fn encode_certified_stream_slice(
     let slice: SerializableStreamSlice = slice.into();
 
     CertifiedStreamSlice {
-        payload: serde_cbor::to_vec(&slice).expect("failed to serialize stream slice"),
+        payload: serde_cbor_2::to_vec(&slice).expect("failed to serialize stream slice"),
         merkle_proof: vec![],
-        certification: Certification {
-            height: state_height,
-            height_witness: Some(Witness::new_for_testing(Digest([0; 32]))),
-            signed: Signed {
-                signature: ThresholdSignature {
-                    signer: NiDkgId {
-                        start_block_height: Height::from(0),
-                        dealer_subnet: subnet_test_id(0),
-                        dkg_tag: NiDkgTag::HighThreshold,
-                        target_subnet: NiDkgTargetSubnet::Local,
-                    },
-                    signature: CombinedThresholdSigOf::new(CombinedThresholdSig(vec![])),
+        certification: Signed {
+            signature: ThresholdSignature {
+                signer: NiDkgId {
+                    start_block_height: Height::from(0),
+                    dealer_subnet: subnet_test_id(0),
+                    dkg_tag: NiDkgTag::HighThreshold,
+                    target_subnet: NiDkgTargetSubnet::Local,
                 },
-                content: CertificationContent::new(CryptoHashOfPartialState::from(CryptoHash(
-                    vec![],
-                ))),
+                signature: CombinedThresholdSigOf::new(CombinedThresholdSig(vec![])),
             },
+            content: CertificationContent::new(CryptoHashOfPartialState::from(
+                CryptoHash::for_test(),
+            )),
         },
     }
 }

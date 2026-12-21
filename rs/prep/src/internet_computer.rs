@@ -153,14 +153,26 @@ impl TopologyConfig {
     /// `RoutingTable`
     fn get_routing_table(&self, nns_subnet_index: Option<&u64>) -> RoutingTable {
         let mut routing_table = RoutingTable::default();
+        // At genesis, no subnet has been deleted, so canister IDs are allocated
+        // starting from 0.
+        let mut next_unallocated_canister_index = 0;
         // make sure nns subnet is inserted first
         if let Some(subnet_index) = nns_subnet_index {
-            routing_table_insert_subnet(&mut routing_table, self.subnet_ids[subnet_index]).unwrap();
+            next_unallocated_canister_index = routing_table_insert_subnet(
+                &mut routing_table,
+                self.subnet_ids[subnet_index],
+                next_unallocated_canister_index,
+            )
+            .unwrap();
         }
         for subnet_index in self.subnets.keys() {
             if Some(subnet_index) != nns_subnet_index {
-                routing_table_insert_subnet(&mut routing_table, self.subnet_ids[subnet_index])
-                    .unwrap();
+                next_unallocated_canister_index = routing_table_insert_subnet(
+                    &mut routing_table,
+                    self.subnet_ids[subnet_index],
+                    next_unallocated_canister_index,
+                )
+                .unwrap();
             }
         }
         routing_table
@@ -647,7 +659,7 @@ impl IcConfig {
         }
 
         let replica_version_record = ReplicaVersionRecord {
-            replica_version_id: Some(self.initial_replica_version_id.to_string()),
+            replica_version_id: self.initial_replica_version_id.to_string(),
             release_package_sha256_hex: self.initial_release_package_sha256_hex.unwrap_or_default(),
             release_package_urls: opturl_to_string_vec(self.initial_release_package_url),
             guest_launch_measurements: self.guest_launch_measurements,
@@ -656,7 +668,7 @@ impl IcConfig {
         write_registry_entry(
             &data_provider,
             self.target_dir.as_path(),
-            make_replica_version_key(self.initial_replica_version_id.clone()).as_ref(),
+            make_replica_version_key(&replica_version_record.replica_version_id).as_ref(),
             version,
             replica_version_record,
         );

@@ -414,7 +414,7 @@ impl PocketIcHttpQuery for ManagedCanistersAssert {
 
 macro_rules! assert_ledger {
     ($name:expr_2021, $ty:ty) => {
-        paste::paste! {
+        pastey::paste! {
             pub fn [<call_ledger_$name:snake >](env: &pocket_ic::PocketIc, ledger_canister_id: candid::Principal) -> $ty {
                 candid::Decode!(
                     &env

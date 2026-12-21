@@ -6,7 +6,6 @@ use crate::performance_based_algorithm::test_utils::{
 };
 use crate::performance_based_algorithm::v1::RewardsCalculationV1;
 use crate::types::{NodeMetricsDailyRaw, RewardableNode};
-use chrono::NaiveDate;
 use ic_base_types::{NodeId, PrincipalId, SubnetId};
 use ic_protobuf::registry::node::v1::NodeRewardType;
 use ic_protobuf::registry::node_rewards::v2::{NodeRewardRate, NodeRewardRates, NodeRewardsTable};
@@ -14,6 +13,7 @@ use lazy_static::lazy_static;
 use maplit::btreemap;
 use rust_decimal_macros::dec;
 use std::collections::{BTreeMap, HashMap};
+use time::{Date, Month};
 
 // Predefined rewards table used in tests
 // Note: Values for 'xdr_permyriad_per_node_per_month' have been chosen to be give good daily
@@ -80,9 +80,9 @@ lazy_static! {
 
 #[derive(Default, Clone)]
 pub struct FakeInputProvider {
-    rewards_tables: BTreeMap<NaiveDate, NodeRewardsTable>,
-    daily_metrics: BTreeMap<NaiveDate, BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>>,
-    rewardable_nodes: BTreeMap<NaiveDate, BTreeMap<PrincipalId, Vec<RewardableNode>>>,
+    rewards_tables: BTreeMap<Date, NodeRewardsTable>,
+    daily_metrics: BTreeMap<Date, BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>>,
+    rewardable_nodes: BTreeMap<Date, BTreeMap<PrincipalId, Vec<RewardableNode>>>,
 }
 
 impl FakeInputProvider {
@@ -90,14 +90,14 @@ impl FakeInputProvider {
         Self::default()
     }
 
-    pub fn add_rewards_table(mut self, day: NaiveDate, table: NodeRewardsTable) -> Self {
+    pub fn add_rewards_table(mut self, day: Date, table: NodeRewardsTable) -> Self {
         self.rewards_tables.insert(day, table);
         self
     }
 
     pub fn add_daily_metrics(
         mut self,
-        day: NaiveDate,
+        day: Date,
         subnet_id: SubnetId,
         metrics: Vec<NodeMetricsDailyRaw>,
     ) -> Self {
@@ -110,7 +110,7 @@ impl FakeInputProvider {
 
     pub fn add_rewardable_nodes(
         mut self,
-        day: NaiveDate,
+        day: Date,
         provider_id: PrincipalId,
         nodes: Vec<RewardableNode>,
     ) -> Self {
@@ -181,7 +181,7 @@ impl FakeInputProvider {
 }
 
 impl PerformanceBasedAlgorithmInputProvider for FakeInputProvider {
-    fn get_rewards_table(&self, day: &NaiveDate) -> Result<NodeRewardsTable, String> {
+    fn get_rewards_table(&self, day: &Date) -> Result<NodeRewardsTable, String> {
         self.rewards_tables
             .get(day)
             .cloned()
@@ -190,7 +190,7 @@ impl PerformanceBasedAlgorithmInputProvider for FakeInputProvider {
 
     fn get_daily_metrics_by_subnet(
         &self,
-        day: &NaiveDate,
+        day: &Date,
     ) -> Result<BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>, String> {
         self.daily_metrics
             .get(day)
@@ -200,7 +200,7 @@ impl PerformanceBasedAlgorithmInputProvider for FakeInputProvider {
 
     fn get_rewardable_nodes(
         &self,
-        day: &NaiveDate,
+        day: &Date,
     ) -> Result<BTreeMap<PrincipalId, Vec<RewardableNode>>, String> {
         self.rewardable_nodes
             .get(day)
@@ -218,7 +218,7 @@ impl PerformanceBasedAlgorithmInputProvider for FakeInputProvider {
 /// **Key Test**: 75th percentile calculation and relative failure rate logic
 #[test]
 fn test_failure_rate_calculation_various_performance() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 
@@ -346,7 +346,7 @@ fn test_failure_rate_calculation_various_performance() {
 /// **Key Test**: Type3 special logic with reduction coefficients
 #[test]
 fn test_type3_reduction_coefficient_logic() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 
@@ -533,8 +533,8 @@ fn test_type3_reduction_coefficient_logic() {
 
 #[test]
 fn test_invalid_date_range() {
-    let day1 = NaiveDate::from_ymd_opt(2025, 1, 2).unwrap();
-    let day2 = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap(); // Before day1
+    let day1 = Date::from_calendar_date(2025, Month::January, 2).unwrap();
+    let day2 = Date::from_calendar_date(2025, Month::January, 1).unwrap(); // Before day1
 
     let fake_input_provider = FakeInputProvider::new();
 
@@ -548,7 +548,7 @@ fn test_invalid_date_range() {
 
 #[test]
 fn test_missing_rewards_table() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let fake_input_provider = FakeInputProvider::new(); // No rewards table added
 
     let result = RewardsCalculationV1::calculate_rewards(day, day, fake_input_provider);
@@ -560,7 +560,7 @@ fn test_missing_rewards_table() {
 
 #[test]
 fn test_missing_metrics() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let fake_input_provider =
         FakeInputProvider::new().add_rewards_table(day, FakeInputProvider::create_rewards_table());
 
@@ -574,7 +574,7 @@ fn test_missing_metrics() {
 
 #[test]
 fn test_missing_rewardable_nodes() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let subnet_id = test_subnet_id(1);
 
     let fake_input_provider = FakeInputProvider::new()
@@ -606,7 +606,7 @@ fn test_missing_rewardable_nodes() {
 /// **Key Test**: Single node subnet behavior and 75th percentile with n=1
 #[test]
 fn test_single_node_subnet() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 
@@ -651,7 +651,7 @@ fn test_single_node_subnet() {
 
 #[test]
 fn test_empty_subnet_metrics() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 
@@ -689,7 +689,7 @@ fn test_empty_subnet_metrics() {
 /// **Key Test**: Empty rewardable nodes handling
 #[test]
 fn test_empty_rewardable_nodes() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 
@@ -723,7 +723,7 @@ fn test_empty_rewardable_nodes() {
 /// **Key Test**: Zero blocks edge case handling
 #[test]
 fn test_zero_blocks_edge_cases() {
-    let day = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day = Date::from_calendar_date(2025, Month::January, 1).unwrap();
     let provider_id = test_provider_id(1);
     let subnet_id = test_subnet_id(1);
 

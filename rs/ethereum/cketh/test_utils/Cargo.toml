@@ -27,6 +27,7 @@ ic-management-canister-types = { workspace = true }
 ic-metrics-assert = { path = "../../../../packages/ic-metrics-assert", features = ["pocket_ic"] }
 ic-test-utilities-load-wasm = { path = "../../../test_utilities/load_wasm" }
 icrc-ledger-types = { path = "../../../../packages/icrc-ledger-types" }
+k256 = { workspace = true }
 num-traits = { workspace = true }
 pocket-ic = { path = "../../../../packages/pocket-ic" }
 reqwest = { workspace = true }

@@ -13,7 +13,7 @@ ic-crypto-utils-threshold-sig = { path = "../crypto/utils/threshold_sig" }
 ic-crypto-utils-threshold-sig-der = { path = "../crypto/utils/threshold_sig_der" }
 ic-types = { path = "../types/types" }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tree-deserializer = { path = "../tree_deserializer" }
 
 [dev-dependencies]
@@ -24,7 +24,7 @@ ic-certification-test-utils = { path = "test-utils" }
 ic-crypto-internal-types = { path = "../crypto/internal/crypto_lib/types" }
 ic-crypto-test-utils-reproducible-rng = { path = "../crypto/test_utils//reproducible_rng" }
 leb128 = { workspace = true }
-rand = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 rstest = { workspace = true }
 
 

@@ -2,7 +2,7 @@ use crate::{
     storage::StorableIncident,
     types::{self, AddConfigError, IncidentId, Timestamp},
 };
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use rate_limits_api as api;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -112,7 +112,7 @@ impl<A: CanisterApi> AddsConfig for ConfigAdder<A> {
             let rule_id = if let Some(rule_idx) = existing_rule_idx {
                 current_config.rule_ids[rule_idx]
             } else {
-                let rule_id = RuleId(generate_random_uuid()?);
+                let rule_id = RuleId(generate_random_uuid());
                 // If the generated UUID already exists, return the error (practically this should never happen).
                 if self.canister_api.get_rule(&rule_id).is_some() {
                     return Err(AddConfigError::Internal(anyhow!(
@@ -183,13 +183,10 @@ impl<A: CanisterApi> AddsConfig for ConfigAdder<A> {
     }
 }
 
-fn generate_random_uuid() -> Result<Uuid, anyhow::Error> {
+fn generate_random_uuid() -> Uuid {
     let mut buf = [0_u8; 16];
-    getrandom::getrandom(&mut buf)
-        .map_err(|e| anyhow::anyhow!(e))
-        .context("Failed to generate random bytes")?;
-    let uuid = Uuid::from_slice(&buf).context("Failed to create UUID from bytes")?;
-    Ok(uuid)
+    crate::random::fill_bytes(&mut buf);
+    Uuid::from_bytes(buf)
 }
 
 fn commit_changes(

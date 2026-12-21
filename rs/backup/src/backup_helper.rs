@@ -1,19 +1,19 @@
 use crate::{
     notification_client::NotificationClient,
+    retention_policy::{ColdStoredState, RetentionPolicy},
     util::{block_on, sleep_secs},
 };
 use anyhow::{Context, anyhow, bail};
-use chrono::{DateTime, Utc};
 use ic_interfaces_registry::RegistryClient;
 use ic_recovery::{
     command_helper::exec_cmd, error::RecoveryError, file_sync_helper::download_binary,
 };
 use ic_registry_client_helpers::{node::NodeRegistry, subnet::SubnetRegistry};
 use ic_types::{ReplicaVersion, SubnetId};
-use rand::{seq::SliceRandom, thread_rng};
+use rand::seq::SliceRandom;
 use slog::{Logger, debug, error, info, warn};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs::{DirEntry, File, create_dir_all, read_dir, remove_dir_all},
     io::Write,
@@ -23,6 +23,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc2822};
 
 const SPOOL_RSYNC_RETRY_DELAY: Duration = Duration::from_mins(1);
 const RETRIES_RSYNC_HOST: u64 = 5;
@@ -47,8 +48,10 @@ pub(crate) struct BackupHelper {
     pub(crate) cold_disk_resource_threshold_percentage: u32,
     pub(crate) cold_storage_dir: PathBuf,
     pub(crate) versions_hot: usize,
+    pub(crate) cold_storage_retention_policy: Option<RetentionPolicy>,
     pub(crate) max_logs_age_to_keep: Option<Duration>,
     pub(crate) artifacts_guard: Mutex<bool>,
+    pub(crate) cold_storage_guard: Mutex<bool>,
     pub(crate) logs_dir: Arc<Mutex<PathBuf>>,
     pub(crate) daily_replays: usize,
     pub(crate) do_cold_storage: bool,
@@ -118,6 +121,10 @@ impl BackupHelper {
         create_if_not_exists(self.root_dir.join(format!("work_dir/{}", self.subnet_id)))
     }
 
+    fn trash_dir(&self) -> PathBuf {
+        create_if_not_exists(self.root_dir.join("trash"))
+    }
+
     fn cold_storage_artifacts_dir(&self) -> PathBuf {
         create_if_not_exists(
             self.cold_storage_dir
@@ -132,8 +139,18 @@ impl BackupHelper {
         )
     }
 
-    fn trash_dir(&self) -> PathBuf {
-        create_if_not_exists(self.root_dir.join("trash"))
+    fn cold_storage_staging_dir(&self) -> PathBuf {
+        create_if_not_exists(
+            self.cold_storage_dir
+                .join(format!("{}/staging", self.subnet_id)),
+        )
+    }
+
+    fn cold_storage_trash_dir(&self) -> PathBuf {
+        create_if_not_exists(
+            self.cold_storage_dir
+                .join(format!("{}/trash", self.subnet_id)),
+        )
     }
 
     fn username(&self) -> String {
@@ -246,7 +263,7 @@ impl BackupHelper {
             match self.rsync_remote_cmd(
                 remote_dir.clone(),
                 &self.spool_dir().into_os_string(),
-                &["-qam", "--ignore-existing", "--exclude='*.tmp'"],
+                &["-qam", "--ignore-existing", "--exclude=*.tmp"],
             ) {
                 Ok(_) => return true,
                 Err(e) => warn!(
@@ -345,7 +362,7 @@ impl BackupHelper {
 
     pub(crate) fn collect_nodes(&self, num_nodes: usize) -> Result<Vec<IpAddr>, String> {
         let mut shuf_nodes = self.collect_all_subnet_nodes()?;
-        shuf_nodes.shuffle(&mut thread_rng());
+        shuf_nodes.shuffle(&mut rand::rng());
         Ok(shuf_nodes
             .iter()
             .filter(|ip| !self.blacklisted_nodes.contains(ip))
@@ -439,10 +456,49 @@ impl BackupHelper {
         match self.maybe_cold_store_states() {
             Ok(false) => info!(self.log, "No need to move any states to the cold storage"),
             Ok(true) => info!(self.log, "Moved some states to the cold storage"),
-            Err(err) => warn!(
-                self.log,
-                "Failed moving some states to the cold storage: {}", err
-            ),
+            Err(err) => {
+                warn!(
+                    self.log,
+                    "Failed moving some states to the cold storage: {}", err
+                );
+                self.notification_client.report_warning_slack(
+                    "Failed moving some states to the cold storage!".to_string(),
+                );
+
+                return;
+            }
+        }
+
+        match self.apply_cold_storage_retention_policy() {
+            Ok(heights_to_delete) => {
+                if let (Some(first), Some(last)) =
+                    (heights_to_delete.first(), heights_to_delete.last())
+                {
+                    let dry_run = self
+                        .cold_storage_retention_policy
+                        .as_ref()
+                        .is_some_and(|policy| policy.dry_run);
+                    let deleted = if dry_run {
+                        "Would have deleted"
+                    } else {
+                        "Deleted"
+                    };
+                    self.notification_client.message_slack(format!(
+                        "🧹 {deleted} {} states with heights between {first} and {last} from the \
+                        cold storage",
+                        heights_to_delete.len()
+                    ));
+                }
+            }
+            Err(err) => {
+                warn!(
+                    self.log,
+                    "Failed applying the cold storage retention policy: {}", err
+                );
+                self.notification_client.report_warning_slack(format!(
+                    "Failed applying the cold storage retention policy: {err}"
+                ));
+            }
         }
     }
 
@@ -521,11 +577,8 @@ impl BackupHelper {
     }
 
     fn dump_log_file(&self, start_height: u64, stdout: &String) -> anyhow::Result<()> {
-        let timestamp = Utc::now().timestamp();
-        let log_file_name = format!(
-            "{}_{:010}_{:012}.log",
-            self.subnet_id, timestamp, start_height
-        );
+        let log_file_name =
+            replay_log_file_name(&self.subnet_id, OffsetDateTime::now_utc(), start_height);
         let logs_dir = self.logs_dir();
         let file_name = logs_dir.join(log_file_name);
         debug!(self.log, "Write replay log to: {file_name:?}");
@@ -699,8 +752,8 @@ impl BackupHelper {
         };
         debug!(self.log, "[#{}] State archived!", self.thread_id);
 
-        let now: DateTime<Utc> = Utc::now();
-        write_timestamp(&archive_last_dir, now).map_err(|err| err.to_string())?;
+        write_timestamp(&archive_last_dir, OffsetDateTime::now_utc())
+            .map_err(|err| err.to_string())?;
         self.log_disk_stats(true)
     }
 
@@ -724,12 +777,15 @@ impl BackupHelper {
                 DiskStats::Space,
                 notify_if_exceeds_threshold,
             )?;
-            let inodes = self.get_disk_stats(
-                dir,
-                threshold,
-                DiskStats::Inodes,
-                notify_if_exceeds_threshold,
-            )?;
+            // Some filesystems (e.g. btrfs) don't report inode usage.
+            let inodes = self
+                .get_disk_stats(
+                    dir,
+                    threshold,
+                    DiskStats::Inodes,
+                    notify_if_exceeds_threshold,
+                )
+                .ok();
             stats.push((dir.as_path(), space, inodes, storage_type));
         }
         self.notification_client
@@ -813,10 +869,11 @@ impl BackupHelper {
                     .into_string()
                     .expect("replica version entry in work directory is missing or invalid");
                 debug!(self.log, "Packing artifacts of {}", replica_version);
-                let timestamp = Utc::now().timestamp();
+                let now = OffsetDateTime::now_utc();
                 let (top_height, _) = fetch_top_height(&pack_dir);
                 let packed_file = format!(
-                    "{work_dir_str}/{timestamp:010}_{top_height:012}_{replica_version}.txz"
+                    "{work_dir_str}/{}",
+                    packed_artifacts_file_name(now, top_height, &replica_version)
                 );
                 let mut cmd = Command::new("tar");
                 cmd.arg("cJvf");
@@ -884,6 +941,10 @@ impl BackupHelper {
     }
 
     fn cold_store_states(&self, max_height: u64) -> Result<(), String> {
+        let _guard = self
+            .cold_storage_guard
+            .lock()
+            .expect("cold storage mutex lock failed");
         info!(
             self.log,
             "Moving states with height up to: {:?} from the archive to the cold storage",
@@ -903,11 +964,23 @@ impl BackupHelper {
         for dir in old_state_dirs.values() {
             if self.should_cold_store(dir) {
                 info!(self.log, "Will copy to cold storage: {:?}", dir);
+                // Copy the state to a staging directory first, and only move it to the states
+                // directory once it is complete.
+                let staging_dir = self.cold_storage_staging_dir();
                 let mut cmd = Command::new("rsync");
                 cmd.arg("-a");
-                cmd.arg(dir).arg(self.cold_storage_states_dir());
+                cmd.arg(dir).arg(&staging_dir);
                 debug!(self.log, "Will execute: {:?}", cmd);
                 exec_cmd(&mut cmd).map_err(|err| format!("Error copying states: {err:?}"))?;
+
+                let dir_name = dir
+                    .file_name()
+                    .ok_or_else(|| format!("Invalid state directory: {dir:?}"))?;
+                std::fs::rename(
+                    staging_dir.join(dir_name),
+                    self.cold_storage_states_dir().join(dir_name),
+                )
+                .map_err(|err| format!("Error moving {dir:?} out of staging: {err:?}"))?;
             }
         }
 
@@ -960,13 +1033,54 @@ impl BackupHelper {
 
         // Cold store if the timestamp of the state is at least one day newer than the newest state
         // in the cold storage.
-        hot_storage_timestamp
-            .signed_duration_since(cold_storage_timestamp)
-            .num_days()
-            >= 1
+        hot_storage_timestamp - cold_storage_timestamp >= time::Duration::hours(24)
     }
 
-    fn cold_storage_newest_state_timestamp(&self) -> anyhow::Result<DateTime<Utc>> {
+    /// Deletes the states from the cold storage which are not retained by the retention policy of
+    /// the subnet. Returns the heights of the deleted states, or of the states which would have
+    /// been deleted if the policy is a dry run.
+    fn apply_cold_storage_retention_policy(&self) -> Result<BTreeSet<u64>, String> {
+        let Some(policy) = &self.cold_storage_retention_policy else {
+            return Ok(BTreeSet::new());
+        };
+        if !self.do_cold_storage {
+            return Ok(BTreeSet::new());
+        }
+
+        let states_dir = self.cold_storage_states_dir();
+        let states = collect_cold_stored_states(&self.log, &states_dir)?;
+        let heights_to_delete = policy.heights_to_delete(&states);
+        info!(
+            self.log,
+            "{}: {} {} out of {} states from the cold storage: {:?}",
+            policy,
+            if policy.dry_run {
+                "would delete"
+            } else {
+                "deleting"
+            },
+            heights_to_delete.len(),
+            states.len(),
+            heights_to_delete
+        );
+        if policy.dry_run {
+            return Ok(heights_to_delete);
+        }
+
+        // Move the states to a trash directory on the same disk first, so that a partially
+        // deleted state never looks like a complete one.
+        let trash_dir = self.cold_storage_trash_dir();
+        for height in &heights_to_delete {
+            let dir_name = height.to_string();
+            std::fs::rename(states_dir.join(&dir_name), trash_dir.join(&dir_name))
+                .map_err(|err| format!("Error moving state {height} to the trash: {err:?}"))?;
+        }
+        remove_dir_all(trash_dir).map_err(|err| format!("Error deleting trash dir: {err:?}"))?;
+
+        Ok(heights_to_delete)
+    }
+
+    fn cold_storage_newest_state_timestamp(&self) -> anyhow::Result<OffsetDateTime> {
         let last_height = last_dir_height(&self.cold_storage_states_dir(), 10);
 
         state_dir_timestamp(&self.cold_storage_states_dir().join(last_height.to_string()))
@@ -998,7 +1112,7 @@ fn into_replica_version(log: &Logger, spool_dir: &DirEntry) -> Option<ReplicaVer
     Some(replica_version)
 }
 
-fn collect_only_dirs(path: &PathBuf) -> Result<Vec<DirEntry>, String> {
+fn collect_only_dirs(path: &Path) -> Result<Vec<DirEntry>, String> {
     Ok(read_dir(path)
         .map_err(|e| format!("Error reading directory {path:?}: {e}"))?
         .flatten()
@@ -1100,18 +1214,80 @@ pub(crate) fn retrieve_replica_version_last_replayed(
     current_replica_version
 }
 
-fn state_dir_timestamp(dir: &Path) -> anyhow::Result<DateTime<Utc>> {
+/// Lists the states in the given cold storage directory, sorted by height. Entries whose name is
+/// not a height are skipped.
+pub(crate) fn collect_cold_stored_states(
+    log: &Logger,
+    states_dir: &Path,
+) -> Result<Vec<ColdStoredState>, String> {
+    let mut states = Vec::new();
+    for entry in collect_only_dirs(states_dir)? {
+        let dir_name = entry.file_name();
+        let Some(height) = dir_name.to_str().and_then(|dir_name| {
+            dir_name
+                .parse::<u64>()
+                .ok()
+                // `dir_name.parse::<u64>()` also accepts a string like "042"/"+42". Ensure the
+                // parsed number serializes back to the same string to delete the correct directory.
+                .filter(|height| height.to_string() == dir_name)
+        }) else {
+            warn!(log, "Skipping {:?}: not a state directory", entry.path());
+            continue;
+        };
+        let timestamp = match state_dir_timestamp(&entry.path()) {
+            Ok(timestamp) => Some(timestamp),
+            Err(err) => {
+                warn!(
+                    log,
+                    "Failed to read the timestamp of {:?}, the state will be kept: {:#}",
+                    entry.path(),
+                    err
+                );
+                None
+            }
+        };
+        states.push(ColdStoredState { height, timestamp });
+    }
+    states.sort_by_key(|state| state.height);
+    Ok(states)
+}
+
+fn state_dir_timestamp(dir: &Path) -> anyhow::Result<OffsetDateTime> {
     let path = dir.join(TIMESTAMP_FILE_NAME);
     let timestamp_str =
         std::fs::read_to_string(&path).context("Failed to read the timestamp file")?;
-    let timestamp = DateTime::parse_from_rfc2822(timestamp_str.trim())
+    let timestamp = OffsetDateTime::parse(timestamp_str.trim(), &Rfc2822)
         .context("Failed to parse the timestamp")?;
 
-    Ok(timestamp.into())
+    Ok(timestamp)
 }
 
-fn write_timestamp(dir: &Path, timestamp: DateTime<Utc>) -> anyhow::Result<()> {
-    let timestamp_str = format!("{}\n", timestamp.to_rfc2822());
+fn replay_log_file_name(subnet_id: &SubnetId, now: OffsetDateTime, start_height: u64) -> String {
+    format!(
+        "{}_{:010}_{:012}.log",
+        subnet_id,
+        now.unix_timestamp(),
+        start_height
+    )
+}
+
+fn packed_artifacts_file_name(
+    now: OffsetDateTime,
+    top_height: u64,
+    replica_version: &str,
+) -> String {
+    format!(
+        "{:010}_{top_height:012}_{replica_version}.txz",
+        now.unix_timestamp()
+    )
+}
+
+/// Writes `timestamp` in UTC in RFC 2822 format, e.g. `Thu, 01 Jan 1970 00:00:00 +0000`.
+pub(crate) fn write_timestamp(dir: &Path, timestamp: OffsetDateTime) -> anyhow::Result<()> {
+    let timestamp_str = format!(
+        "{}\n",
+        timestamp.to_offset(UtcOffset::UTC).format(&Rfc2822)?
+    );
     let mut file =
         File::create(dir.join(TIMESTAMP_FILE_NAME)).context("Error creating timestamp file")?;
     file.write_all(timestamp_str.as_bytes())
@@ -1132,8 +1308,78 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::retention_policy::RetentionRule;
 
     const FAKE_SUBNET_ID: &str = "gpvux-2ejnk-3hgmh-cegwf-iekfc-b7rzs-hrvep-5euo2-3ywz3-k3hcb-cqe";
+
+    #[test]
+    fn timestamped_file_names_test() {
+        let subnet_id = SubnetId::from(PrincipalId::from_str(FAKE_SUBNET_ID).unwrap());
+        let now = OffsetDateTime::from_unix_timestamp_nanos(1_709_164_800_999_999_999).unwrap();
+        assert_eq!(
+            replay_log_file_name(&subnet_id, now, 4_000),
+            format!("{FAKE_SUBNET_ID}_1709164800_000000004000.log")
+        );
+        assert_eq!(
+            packed_artifacts_file_name(now, 4_000, "replica_version_1"),
+            "1709164800_000000004000_replica_version_1.txz"
+        );
+
+        let now = OffsetDateTime::from_unix_timestamp(12_345).unwrap();
+        assert_eq!(
+            replay_log_file_name(&subnet_id, now, 1),
+            format!("{FAKE_SUBNET_ID}_0000012345_000000000001.log")
+        );
+        assert_eq!(
+            packed_artifacts_file_name(now, 1, "v"),
+            "0000012345_000000000001_v.txz"
+        );
+    }
+
+    #[test]
+    fn archiving_timestamp_file_test() {
+        let dir = tmpdir("test_dir");
+        for (seconds, content) in [
+            (0, "Thu, 01 Jan 1970 00:00:00 +0000\n"),
+            (43_200, "Thu, 01 Jan 1970 12:00:00 +0000\n"),
+            (1_709_164_800, "Thu, 29 Feb 2024 00:00:00 +0000\n"),
+            (1_767_225_599, "Wed, 31 Dec 2025 23:59:59 +0000\n"),
+        ] {
+            let timestamp = OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+                + time::Duration::nanoseconds(999_999_999);
+            write_timestamp(dir.as_ref(), timestamp).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.as_ref().join(TIMESTAMP_FILE_NAME)).unwrap(),
+                content
+            );
+            assert_eq!(
+                state_dir_timestamp(dir.as_ref()).unwrap(),
+                OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+            );
+        }
+
+        for (content, seconds) in [
+            // Some earlier versions didn't pad the day.
+            ("Thu, 1 Jan 1970 00:00:00 +0000\n", 0),
+            ("Thu, 29 Feb 2024 02:00:00 +0200\n", 1_709_164_800),
+            ("Thu, 29 Feb 2024 00:00:00 GMT", 1_709_164_800),
+            ("Thu, 29 Feb 2024 00:00:00 -0000", 1_709_164_800),
+            ("29 Feb 2024 00:00:00 +0000", 1_709_164_800),
+            ("Thu, 01 Feb 2024 00:00 +0000", 1_706_745_600),
+        ] {
+            std::fs::write(dir.as_ref().join(TIMESTAMP_FILE_NAME), content).unwrap();
+            assert_eq!(
+                state_dir_timestamp(dir.as_ref()).unwrap(),
+                OffsetDateTime::from_unix_timestamp(seconds).unwrap(),
+                "{content}"
+            );
+        }
+
+        for content in ["2024-02-29T00:00:00Z", ""] {
+            std::fs::write(dir.as_ref().join(TIMESTAMP_FILE_NAME), content).unwrap();
+            assert!(state_dir_timestamp(dir.as_ref()).is_err(), "{content}");
+        }
+    }
 
     #[test]
     fn need_cold_storage_move_test() {
@@ -1235,7 +1481,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = DateTime::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
 
         for height in [0, 10, 20, 30, 40, 50] {
             let dir = backup_helper.archive_dir().join(height.to_string());
@@ -1259,6 +1505,7 @@ mod tests {
         assert_eq!(cold_storage_dirs.len(), 2);
         assert!(cold_storage_dirs.contains(&"0".to_string()));
         assert!(cold_storage_dirs.contains(&"20".to_string()));
+        assert!(collect_and_sort_dir_entries(&backup_helper.cold_storage_staging_dir()).is_empty());
 
         let archives_dirs = collect_and_sort_dir_entries(&backup_helper.archive_dir());
 
@@ -1266,6 +1513,39 @@ mod tests {
         assert_eq!(archives_dirs.len(), 2);
         assert!(archives_dirs.contains(&"40".to_string()));
         assert!(archives_dirs.contains(&"50".to_string()));
+    }
+
+    #[test]
+    fn cold_store_states_completes_failed_copy_test() {
+        let dir = tmpdir("test_dir");
+        let backup_helper = fake_backup_helper(
+            dir.as_ref(),
+            /*versions_hot=*/ 2,
+            /*daily_replays=*/ 2,
+        );
+        let archived_state_dir = backup_helper.archive_dir().join("10");
+        create_dir_all(archived_state_dir.join("ic_state")).unwrap();
+        File::create(archived_state_dir.join("ic_state/state_file")).unwrap();
+        write_timestamp(&archived_state_dir, OffsetDateTime::UNIX_EPOCH).unwrap();
+        // A previous copy failed after copying the timestamp, but before copying the state.
+        let staged_state_dir = backup_helper.cold_storage_staging_dir().join("10");
+        create_dir_all(&staged_state_dir).unwrap();
+        write_timestamp(&staged_state_dir, OffsetDateTime::UNIX_EPOCH).unwrap();
+        let states_dir = backup_helper.cold_storage_states_dir();
+
+        // The incomplete copy is not a cold stored state.
+        assert!(
+            collect_cold_stored_states(&backup_helper.log, &states_dir)
+                .unwrap()
+                .is_empty()
+        );
+
+        backup_helper
+            .cold_store_states(10)
+            .expect("should execute successfully");
+
+        assert!(states_dir.join("10/ic_state/state_file").exists());
+        assert!(collect_and_sort_dir_entries(&backup_helper.cold_storage_staging_dir()).is_empty());
     }
 
     #[test]
@@ -1278,7 +1558,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = DateTime::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
         for height in [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] {
             let dir = backup_helper.archive_dir().join(height.to_string());
             create_dir_all(&dir).unwrap();
@@ -1327,7 +1607,7 @@ mod tests {
             /*daily_replays=*/ 2,
         );
 
-        let mut fake_timestamp = DateTime::UNIX_EPOCH;
+        let mut fake_timestamp = OffsetDateTime::UNIX_EPOCH;
         for height in [0, 10] {
             let dir = backup_helper.archive_dir().join(height.to_string());
             create_dir_all(&dir).unwrap();
@@ -1346,6 +1626,132 @@ mod tests {
         assert_eq!(
             collect_and_sort_dir_entries(&backup_helper.archive_dir()),
             vec!["0".to_string(), "10".to_string()]
+        );
+    }
+
+    #[test]
+    fn apply_cold_storage_retention_policy_test() {
+        let dir = tmpdir("test_dir");
+        let mut backup_helper = fake_backup_helper(
+            dir.as_ref(),
+            /*versions_hot=*/ 2,
+            /*daily_replays=*/ 2,
+        );
+        backup_helper.cold_storage_retention_policy = Some(fake_retention_policy());
+        create_cold_stored_states(&backup_helper, 0..=100);
+        let states_dir = backup_helper.cold_storage_states_dir();
+        // A state without a timestamp, and a directory which is not a state.
+        create_dir_all(states_dir.join("1000")).unwrap();
+        create_dir_all(states_dir.join("lost+found")).unwrap();
+
+        let deleted_heights = backup_helper
+            .apply_cold_storage_retention_policy()
+            .expect("should execute successfully");
+
+        assert_eq!(
+            deleted_heights,
+            (0..=69)
+                .chain(71..=79)
+                .chain(81..=89)
+                .chain(91..=99)
+                .collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            collect_and_sort_dir_entries(&states_dir),
+            vec!["100", "1000", "70", "80", "90", "lost+found"]
+        );
+        assert!(
+            !backup_helper
+                .cold_storage_dir
+                .join(FAKE_SUBNET_ID)
+                .join("trash")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn apply_cold_storage_retention_policy_dry_run_test() {
+        let dir = tmpdir("test_dir");
+        let mut backup_helper = fake_backup_helper(
+            dir.as_ref(),
+            /*versions_hot=*/ 2,
+            /*daily_replays=*/ 2,
+        );
+        backup_helper.cold_storage_retention_policy = Some(RetentionPolicy {
+            dry_run: true,
+            ..fake_retention_policy()
+        });
+        create_cold_stored_states(&backup_helper, 0..=100);
+        let trashed_state_dir = backup_helper.cold_storage_trash_dir().join("42");
+        create_dir_all(&trashed_state_dir).unwrap();
+
+        let heights_to_delete = backup_helper
+            .apply_cold_storage_retention_policy()
+            .expect("should execute successfully");
+
+        assert_eq!(
+            heights_to_delete,
+            (0..=69)
+                .chain(71..=79)
+                .chain(81..=89)
+                .chain(91..=99)
+                .collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            collect_and_sort_dir_entries(&backup_helper.cold_storage_states_dir()).len(),
+            101
+        );
+
+        // Dry-run does not empty an existing state in the trash.
+        assert!(trashed_state_dir.exists());
+    }
+
+    #[test]
+    fn apply_cold_storage_retention_policy_empties_trash_test() {
+        let dir = tmpdir("test_dir");
+        let mut backup_helper = fake_backup_helper(
+            dir.as_ref(),
+            /*versions_hot=*/ 2,
+            /*daily_replays=*/ 2,
+        );
+        backup_helper.cold_storage_retention_policy = Some(fake_retention_policy());
+        // A state left in the trash by an interrupted run, while no state is to be deleted.
+        let trash_dir = backup_helper.cold_storage_trash_dir();
+        create_dir_all(trash_dir.join("42")).unwrap();
+
+        let heights_to_delete = backup_helper
+            .apply_cold_storage_retention_policy()
+            .expect("should execute successfully");
+
+        assert!(heights_to_delete.is_empty());
+        assert!(!trash_dir.exists());
+    }
+
+    #[rstest]
+    #[case::no_retention_policy(None, true)]
+    #[case::cold_storage_disabled(Some(fake_retention_policy()), false)]
+    fn apply_cold_storage_retention_policy_does_not_delete_test(
+        #[case] cold_storage_retention_policy: Option<RetentionPolicy>,
+        #[case] do_cold_storage: bool,
+    ) {
+        let dir = tmpdir("test_dir");
+        let mut backup_helper = fake_backup_helper(
+            dir.as_ref(),
+            /*versions_hot=*/ 2,
+            /*daily_replays=*/ 2,
+        );
+        backup_helper.cold_storage_retention_policy = cold_storage_retention_policy;
+        backup_helper.do_cold_storage = do_cold_storage;
+        create_cold_stored_states(&backup_helper, 0..=100);
+
+        let deleted_heights = backup_helper
+            .apply_cold_storage_retention_policy()
+            .expect("should execute successfully");
+
+        assert!(deleted_heights.is_empty());
+        assert_eq!(
+            collect_and_sort_dir_entries(&backup_helper.cold_storage_states_dir()).len(),
+            101
         );
     }
 
@@ -1417,6 +1823,33 @@ mod tests {
 
     // Utility functions below
 
+    /// Keeps one state every 10 days, for 30 days.
+    fn fake_retention_policy() -> RetentionPolicy {
+        RetentionPolicy {
+            rules: vec![RetentionRule {
+                period_days: 10,
+                time_to_live_days: 30,
+            }],
+            dry_run: false,
+        }
+    }
+
+    /// Creates a cold stored state for each day, archived at that number of days after the Unix
+    /// epoch, at a height equal to the number of days.
+    fn create_cold_stored_states(backup_helper: &BackupHelper, days: impl Iterator<Item = u64>) {
+        for day in days {
+            let dir = backup_helper
+                .cold_storage_states_dir()
+                .join(day.to_string());
+            create_dir_all(&dir).unwrap();
+            write_timestamp(
+                &dir,
+                OffsetDateTime::UNIX_EPOCH + time::Duration::days(day as i64),
+            )
+            .unwrap();
+        }
+    }
+
     fn create_artifacts_dir_with_heights(replica_version_dir: &Path, heights: Vec<u64>) {
         for height in heights {
             let shard = 100 * (height / 100);
@@ -1469,7 +1902,9 @@ mod tests {
             cold_disk_resource_threshold_percentage: 95,
             cold_storage_dir: temp_dir.join("cold_storage"),
             versions_hot,
+            cold_storage_retention_policy: None,
             artifacts_guard: Mutex::new(true),
+            cold_storage_guard: Mutex::new(true),
             daily_replays,
             do_cold_storage: true,
             thread_id: 1,

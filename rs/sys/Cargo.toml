@@ -17,10 +17,9 @@ prost = { workspace = true }
 tokio = { workspace = true }
 
 [target.'cfg(target_family = "unix")'.dependencies]
-rand = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-cvt = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

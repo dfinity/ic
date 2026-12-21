@@ -41,6 +41,7 @@ use crate::{
     topics::topic_descriptions,
 };
 use async_trait::async_trait;
+use base64::prelude::*;
 use candid::{Decode, Encode};
 use ic_base_types::CanisterId;
 use ic_canister_log::log;
@@ -1689,7 +1690,7 @@ impl SnsMetadata {
                 "SnsMetadata.logo must be a base64 encoded PNG, but the provided string does't begin with `{PREFIX}`."
             ));
         }
-        if base64::decode(&logo[PREFIX.len()..]).is_err() {
+        if BASE64_STANDARD.decode(&logo[PREFIX.len()..]).is_err() {
             return Err("Couldn't decode base64 in SnsMetadata.logo".to_string());
         }
         Ok(())
@@ -1954,7 +1955,7 @@ fn summarize_blob_field(blob: &[u8]) -> Vec<u8> {
              - Trailing 32 Bytes (in hex): {}",
             blob.len(),
             format_u8_slice(&Sha256::hash(blob)),
-            format_u8_slice(blob.chunks_exact(32).next().unwrap_or(&[])),
+            format_u8_slice(blob.get(..32).unwrap_or(&[])),
             format_u8_slice(blob.rchunks_exact(32).next().unwrap_or(&[])),
         )
         .as_bytes(),
@@ -3099,9 +3100,10 @@ impl TryFrom<SnsVersion> for Version {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod test_helpers {
     use super::*;
-    use rand::Rng;
+    use rand::RngExt;
     use std::{
         borrow::BorrowMut,
         collections::HashMap,
@@ -3246,7 +3248,7 @@ pub mod test_helpers {
         }
 
         fn insecure_random_u64(&mut self) -> u64 {
-            rand::thread_rng().r#gen()
+            rand::rng().random()
         }
 
         async fn call_canister(

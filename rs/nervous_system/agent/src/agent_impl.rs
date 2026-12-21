@@ -5,7 +5,7 @@ use candid::Principal;
 use ic_agent::agent::{RejectCode, RejectResponse};
 use ic_agent::{Agent, AgentError};
 use itertools::{Either, Itertools};
-use serde_cbor::Value;
+use serde_cbor_2::Value;
 use std::collections::BTreeSet;
 use std::time::Duration;
 use thiserror::Error;
@@ -96,7 +96,7 @@ impl CallCanisters for Agent {
             .await
             .map_err(AgentCallError::Agent)?;
 
-        let cbor: Value = serde_cbor::from_slice(&controllers_blob).map_err(|err| {
+        let cbor: Value = serde_cbor_2::from_slice(&controllers_blob).map_err(|err| {
             Self::Error::CanisterControllers(format!("Failed decoding CBOR data: {err:?}"))
         })?;
 

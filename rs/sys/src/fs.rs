@@ -10,6 +10,29 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(target_os = "linux")]
 use thiserror::Error;
 
+/// Converts the return value of a libc call that signals failure by returning
+/// `-1` into an `io::Result`, capturing `errno` on failure (like the `cvt`
+/// helper in `libstd`).
+#[cfg(target_family = "unix")]
+pub fn cvt<T: Copy + PartialEq + From<i8>>(ret: T) -> io::Result<T> {
+    if ret == T::from(-1) {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ret)
+    }
+}
+
+/// Like [`cvt`], but retries the call as long as it fails with `EINTR`.
+#[cfg(target_family = "unix")]
+pub fn cvt_r<T: Copy + PartialEq + From<i8>>(mut f: impl FnMut() -> T) -> io::Result<T> {
+    loop {
+        match cvt(f()) {
+            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
+            other => return other,
+        }
+    }
+}
+
 /// Represents an action that should be run when this objects runs out of scope,
 /// unless it's explicitly deactivated.
 ///
@@ -163,7 +186,6 @@ pub fn copy_file_sparse(from: &Path, to: &Path) -> io::Result<u64> {
         return copy_file_sparse_portable(from, to);
     }
 
-    use cvt::*;
     use fs::OpenOptions;
     use io::{ErrorKind, Read};
     use libc::{ftruncate64, lseek64};
@@ -591,14 +613,76 @@ fn tmp_name() -> String {
     /// The character length of the random string used for temporary file names.
     const TMP_NAME_LEN: usize = 7;
 
-    use rand::{Rng, distributions::Alphanumeric};
+    use rand::{RngExt, distr::Alphanumeric};
 
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     std::iter::repeat(())
         .map(|_| rng.sample(Alphanumeric))
         .map(char::from)
         .take(TMP_NAME_LEN)
         .collect()
+}
+
+/// Reads exactly `buf.len()` bytes of `file` at `offset`, like
+/// [`std::os::unix::fs::FileExt::read_exact_at`], without keeping the pages it
+/// reads from disk in the page cache (`RWF_DONTCACHE`); pages already cached are
+/// read from the cache and stay there. Reads through the page cache where the
+/// kernel or the file system doesn't support that (before Linux 6.14, or e.g. on
+/// tmpfs).
+///
+/// Meant for bulk reads of data that nothing else on this node is likely to need
+/// soon, which would otherwise evict data that it does need.
+///
+/// Returns an `ErrorKind::UnexpectedEof` error if the file ends before `buf` is
+/// filled; the contents of `buf` are then unspecified.
+#[cfg(target_os = "linux")]
+pub fn read_exact_at_uncached(file: &fs::File, mut buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::{fs::FileExt, io::AsRawFd};
+
+    let mut offset =
+        libc::off_t::try_from(offset).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    while !buf.is_empty() {
+        let iov = libc::iovec {
+            iov_base: buf.as_mut_ptr().cast(),
+            iov_len: buf.len(),
+        };
+        // SAFETY: `iov` describes `buf`, which outlives the call.
+        let read = cvt_r(|| unsafe {
+            libc::preadv2(file.as_raw_fd(), &iov, 1, offset, libc::RWF_DONTCACHE)
+        });
+        match read {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                ));
+            }
+            Ok(read) => {
+                buf = &mut buf[read as usize..];
+                offset += read as libc::off_t;
+            }
+            // `RWF_DONTCACHE` (or `preadv2`) is not supported here.
+            Err(err)
+                if matches!(
+                    err.raw_os_error(),
+                    Some(libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS)
+                ) =>
+            {
+                return file.read_exact_at(buf, offset as u64);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Reads exactly `buf.len()` bytes of `file` at `offset`, through the page cache
+/// (see the Linux version for reads that bypass it).
+#[cfg(all(target_family = "unix", not(target_os = "linux")))]
+pub fn read_exact_at_uncached(file: &fs::File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    file.read_exact_at(buf, offset)
 }
 
 #[cfg(target_os = "linux")]
@@ -781,6 +865,51 @@ mod tests {
     use std::fs;
     use std::io::{ErrorKind, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[cfg(target_family = "unix")]
+    #[test]
+    fn cvt_captures_errno_and_cvt_r_retries_on_eintr() {
+        use super::{cvt, cvt_r};
+        use nix::errno::Errno;
+
+        assert_eq!(cvt(42_i64).unwrap(), 42);
+        Errno::EBADF.set();
+        assert_eq!(cvt(-1_i32).unwrap_err().raw_os_error(), Some(libc::EBADF));
+
+        let mut calls = 0;
+        let result = cvt_r(|| {
+            calls += 1;
+            if calls < 3 {
+                Errno::EINTR.set();
+                -1_i32
+            } else {
+                5
+            }
+        });
+        assert_eq!((result.unwrap(), calls), (5, 3));
+    }
+
+    #[cfg(target_family = "unix")]
+    #[test]
+    fn read_exact_at_uncached_reads_the_range_or_fails_at_eof() {
+        use super::read_exact_at_uncached;
+
+        let tmp_dir = tempfile::TempDir::new().unwrap();
+        let path = tmp_dir.path().join("data");
+        let data: Vec<u8> = (0..3 * 4096 + 100).map(|i| (i % 251) as u8).collect();
+        fs::write(&path, &data).unwrap();
+        let file = fs::File::open(&path).unwrap();
+
+        // Deliberately unaligned offset and length: unlike `O_DIRECT` reads, these must
+        // succeed for any range.
+        let mut buf = vec![0; 5000];
+        read_exact_at_uncached(&file, &mut buf, 1000).unwrap();
+        assert_eq!(buf, data[1000..6000]);
+
+        let mut buf = vec![0; 200];
+        let err = read_exact_at_uncached(&file, &mut buf, data.len() as u64 - 100).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+    }
 
     #[test]
     fn test_write_success() {

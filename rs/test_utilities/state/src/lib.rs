@@ -81,6 +81,7 @@ pub struct ReplicatedStateBuilder {
     subnet_features: SubnetFeatures,
     bitcoin_adapter_requests: Vec<BitcoinAdapterRequestWrapper>,
     query_stats: RawQueryStats,
+    subnet_public_key: Vec<u8>,
 }
 
 impl ReplicatedStateBuilder {
@@ -131,6 +132,11 @@ impl ReplicatedStateBuilder {
         self
     }
 
+    pub fn with_subnet_public_key(mut self, subnet_public_key: Vec<u8>) -> Self {
+        self.subnet_public_key = subnet_public_key;
+        self
+    }
+
     pub fn build(self) -> ReplicatedState {
         let mut state = ReplicatedState::new(self.subnet_id, self.subnet_type);
 
@@ -153,7 +159,7 @@ impl ReplicatedStateBuilder {
             network_topology.subnets_mut().insert(
                 self.subnet_id,
                 SubnetTopology {
-                    public_key: vec![],
+                    public_key: self.subnet_public_key,
                     nodes: self.node_ids.into_iter().collect(),
                     subnet_type: self.subnet_type,
                     subnet_features: self.subnet_features,
@@ -211,6 +217,7 @@ impl Default for ReplicatedStateBuilder {
             subnet_features: SubnetFeatures::default(),
             bitcoin_adapter_requests: Vec::new(),
             query_stats: RawQueryStats::default(),
+            subnet_public_key: vec![],
         }
     }
 }
@@ -874,25 +881,20 @@ pub fn insert_dummy_canister(
     state.put_canister_state(canister_state);
 }
 
-/// Reject reasons encodable at `certification_version`. `EngineNotAllowed` is only encodable
-/// from V26.
+/// Reject reasons encodable at `certification_version`. All reject reasons are
+/// encodable at every supported certification version.
 pub fn reject_reasons_encodable_at(
-    certification_version: CertificationVersion,
+    _certification_version: CertificationVersion,
 ) -> Vec<RejectReason> {
     RejectReason::all()
-        .into_iter()
-        .filter(|reason| {
-            *reason != RejectReason::EngineNotAllowed
-                || certification_version >= CertificationVersion::V26
-        })
-        .collect()
 }
 
 prop_compose! {
     /// Produces a strategy that generates arbitrary stream signals.
     ///
-    /// Signals start at `signals_begin` from which there are `signal_count` signals.
-    /// Of these signals, `ceil(sqrt(signal_count))` are randomly distributed reject signals.
+    /// Signals start at the generated `signals_begin`, from which there are
+    /// `signal_count` signals. Of these signals, `ceil(sqrt(signal_count))` are
+    /// randomly distributed reject signals.
     ///
     /// `signals_end` comes after the signal range, i.e. `signals_begin + signal_count + 1`.
     pub fn arb_stream_signals(
@@ -913,13 +915,13 @@ prop_compose! {
                     ),
                 )
             })
-    ) -> (StreamIndex, StreamIndex, VecDeque<RejectSignal>) {
+    ) -> (StreamIndex, VecDeque<RejectSignal>) {
         let reject_signals = reject_signals_map
             .into_iter()
             .map(|(index, reason)| RejectSignal::new(reason, (index as u64 + signals_begin).into()))
             .collect::<VecDeque<RejectSignal>>();
         let signals_end = (signals_begin + signal_count as u64 + 1).into();
-        (signals_begin.into(), signals_end, reject_signals)
+        (signals_end, reject_signals)
     }
 }
 
@@ -940,7 +942,7 @@ prop_compose! {
             arbitrary::stream_message_with_config(true),
             size_range,
         ),
-        (signals_begin, signals_end, reject_signals) in arb_stream_signals(
+        (signals_end, reject_signals) in arb_stream_signals(
             signal_start_range,
             signal_count_range,
             with_reject_reasons,
@@ -952,7 +954,7 @@ prop_compose! {
             messages.push(m)
         }
 
-        let mut stream = Stream::with_signals(messages, signals_begin, signals_end, reject_signals);
+        let mut stream = Stream::with_signals(messages, signals_end, reject_signals);
         stream.set_reverse_stream_flags(StreamFlags {
             deprecated_responses_only: responses_only_flag,
         });
@@ -1016,7 +1018,7 @@ prop_compose! {
     )(
         msg_start in 0..10000_u64,
         msg_len in 0..10000_u64,
-        (_signals_begin, signals_end, reject_signals) in arb_stream_signals(
+        (signals_end, reject_signals) in arb_stream_signals(
             0..=10000,
             min_signal_count..=max_signal_count,
             with_reject_reasons,
@@ -1135,22 +1137,20 @@ prop_compose! {
     /// Returns an arbitrary [`SubnetMetrics`].
     pub fn arb_subnet_metrics()(
         consumed_cycles_by_deleted_canisters in arb_nominal_cycles(),
-        consumed_cycles_http_outcalls in arb_nominal_cycles(),
-        consumed_cycles_ecdsa_outcalls in arb_nominal_cycles(),
         num_canisters in any::<u64>(),
         canister_state_bytes in arb_num_bytes(),
         update_transactions_total in any::<u64>(),
+        round_instructions_total in any::<u64>(),
         consumed_cycles_by_use_case in proptest::collection::btree_map(arb_cycles_use_case(), arb_nominal_cycles(), 0..10),
         threshold_signature_agreements in proptest::collection::btree_map(arb_master_public_key_id(), any::<u64>(), 0..10),
     ) -> SubnetMetrics {
         let mut metrics = SubnetMetrics::default();
 
         metrics.observe_consumed_cycles_by_deleted_canisters(consumed_cycles_by_deleted_canisters);
-        metrics.observe_consumed_cycles_http_outcalls(consumed_cycles_http_outcalls);
-        metrics.observe_consumed_cycles_ecdsa_outcalls(consumed_cycles_ecdsa_outcalls);
         metrics.num_canisters = num_canisters;
         metrics.canister_state_bytes = canister_state_bytes;
         metrics.update_transactions_total = update_transactions_total;
+        metrics.round_instructions_total = round_instructions_total;
         metrics.threshold_signature_agreements = threshold_signature_agreements;
 
         for (use_case, cycles) in consumed_cycles_by_use_case {
@@ -1253,7 +1253,7 @@ prop_compose! {
         request_queues in prop::collection::vec(prop::collection::vec(arbitrary::request(), 0..=max_requests_per_canister), 0..=max_canisters),
         num_receivers in arb_num_receivers(max_receivers)
     ) -> (ReplicatedState, VecDeque<VecDeque<RequestOrResponse>>, usize) {
-        use rand::{Rng, SeedableRng};
+        use rand::{RngExt, SeedableRng};
         use rand_chacha::ChaChaRng;
 
         let (mut replicated_state, mut raw_requests, total_requests) = new_replicated_state_with_output_queues(own_subnet_id, request_queues, num_receivers);
@@ -1266,7 +1266,7 @@ prop_compose! {
 
         replicated_state.metadata.batch_time = Time::from_nanos_since_unix_epoch(time);
         let mut rng = ChaChaRng::seed_from_u64(time);
-        let rotation = rng.gen_range(0..raw_requests.len().max(1));
+        let rotation = rng.random_range(0..raw_requests.len().max(1));
         raw_requests.rotate_left(rotation);
 
         if let Some(requests) = subnet_queue_requests {

@@ -10,6 +10,7 @@ permanent_whitelist = [
     "//rs/canonical_state:__subpackages__",
     "//rs/consensus:__subpackages__",
     "//rs/crypto:__subpackages__",
+    "//rs/cup_explorer:__subpackages__",
     "//rs/cycles_account_manager:__subpackages__",
     "//rs/embedders:__subpackages__",
     "//rs/execution_environment:__subpackages__",
@@ -87,7 +88,7 @@ rust_library(
         "@crate_index//:num-traits",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:strum",
     ] + select({
         "//bazel:fuzzing_code_enabled": ["@crate_index//:arbitrary"],

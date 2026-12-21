@@ -29,7 +29,6 @@ use ic_logger::{ReplicaLogger, debug, error, fatal, info, new_logger, warn};
 use ic_management_canister_types_private::{CanisterStatusType, Method as Ic00Method};
 use ic_metrics::MetricsRegistry;
 use ic_registry_resource_limits::ResourceLimits;
-use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::SubnetSchedule;
 use ic_replicated_state::canister_state::NextExecution;
 use ic_replicated_state::canister_state::execution_state::NextScheduledMethod;
@@ -47,6 +46,7 @@ use ic_types::{
 };
 use ic_types_cycles::{CanisterCyclesCostSchedule, Cycles};
 use more_asserts::{debug_assert_ge, debug_assert_le, debug_assert_lt};
+use num_traits::SaturatingSub;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -223,7 +223,7 @@ impl SchedulerImpl {
                 .is_some_and(|canister| canister.has_paused_install_code());
 
             let round_instructions_executed =
-                as_num_instructions(instructions_before - round_limits.instructions);
+                as_num_instructions(instructions_before.saturating_sub(&round_limits.instructions));
 
             let messages = match execute_subnet_message_result_type {
                 ExecuteSubnetMessageResultType::Finished => NumMessages::new(1),
@@ -334,7 +334,7 @@ impl SchedulerImpl {
             round_limits,
         );
         let round_instructions_executed =
-            as_num_instructions(instructions_before - round_limits.instructions);
+            as_num_instructions(instructions_before.saturating_sub(&round_limits.instructions));
         let messages = match execute_subnet_message_result_type {
             ExecuteSubnetMessageResultType::Finished => NumMessages::new(1),
             ExecuteSubnetMessageResultType::Processing => NumMessages::new(0),
@@ -471,6 +471,22 @@ impl SchedulerImpl {
                 scheduler_round_limits.update_subnet_round_limits(&subnet_round_limits);
             }
 
+            // A cooling down subnet only drains its subnet queues: it executes no
+            // canister messages and no canister tasks, i.e. neither `Heartbeat` and
+            // `GlobalTimer` (which are not even enqueued, as they are enqueued right
+            // below) nor the on-low-wasm-memory hook (which, unlike the former two, is
+            // a persistent part of the canister's task queue and is thus simply left
+            // there until the subnet stops cooling down).
+            //
+            // It follows that a cooling down subnet also has no messages to induct on
+            // the same subnet.
+            if state.metadata.is_cooling_down() {
+                self.metrics
+                    .round_skipped_canister_execution_due_to_cooling_down
+                    .inc();
+                break state;
+            }
+
             let mut round_limits = scheduler_round_limits.canister_round_limits();
             if round_limits.instructions_reached() {
                 self.metrics
@@ -531,7 +547,8 @@ impl SchedulerImpl {
                 state.resource_limits(),
                 &measurement_scope,
             );
-            let instructions_consumed = instructions_before - round_limits.instructions;
+            let instructions_consumed =
+                instructions_before.saturating_sub(&round_limits.instructions);
             drop(execution_timer);
 
             let finalization_timer = self.metrics.round_inner_iteration_fin.start_timer();
@@ -569,11 +586,11 @@ impl SchedulerImpl {
                 current_round,
             );
 
-            round_limits.instructions -= as_round_instructions(
+            round_limits.deduct_instructions(as_round_instructions(
                 self.config
                     .instruction_overhead_per_canister_for_finalization
                     * state.num_canisters() as u64,
-            );
+            ));
             scheduler_round_limits.update_canister_round_limits(&round_limits);
             debug_assert_le!(
                 scheduler_round_limits.subnet_available_callbacks,
@@ -724,7 +741,9 @@ impl SchedulerImpl {
                 .extend(result.canisters_with_zero_instruction_executions);
             ingress_results.append(&mut result.ingress_results);
             let instructions_executed = as_num_instructions(
-                round_limits_per_thread.instructions - result.round_limits.instructions,
+                round_limits_per_thread
+                    .instructions
+                    .saturating_sub(&result.round_limits.instructions),
             );
             max_instructions_executed_per_thread =
                 max_instructions_executed_per_thread.max(instructions_executed);
@@ -755,7 +774,8 @@ impl SchedulerImpl {
 
         // Reduce the instruction limit by the maximum number of instructions executed
         // by any thread.
-        round_limits.instructions -= as_round_instructions(max_instructions_executed_per_thread);
+        round_limits
+            .deduct_instructions(as_round_instructions(max_instructions_executed_per_thread));
         // Deduct all created callbacks from the available callbacks limit. This is a
         // pessimistic estimate, as it ignores any closed callbacks.
         round_limits.subnet_available_callbacks -= callbacks_created;
@@ -1104,17 +1124,6 @@ impl SchedulerImpl {
     //
     // TODO(DSM-103): Consider only aborting actually scheduled canisters.
     fn finish_round(&self, state: &mut ReplicatedState, current_round_type: ExecutionRoundType) {
-        // Backfill the HTTP/ECDSA outcall cycles from the legacy scalar fields of
-        // `SubnetMetrics` into the corresponding entries of its by-use-case map.
-        // This must run regardless of subnet activity: the subnet-level use cases
-        // are only observed on outcalls, canister deletion and dropped messages,
-        // so tying the migration to an observation would leave the entries stale
-        // forever on a subnet that does none of these.
-        state
-            .metadata
-            .subnet_metrics
-            .migrate_outcalls_cycles_to_use_cases();
-
         let cost_schedule = state.get_own_cost_schedule();
         match current_round_type {
             ExecutionRoundType::CheckpointRound => {
@@ -1316,17 +1325,10 @@ impl Scheduler for SchedulerImpl {
             // does not exceed one half of the heap delta capacity.
             let subnet_heap_delta_capacity =
                 subnet_heap_delta_capacity(&self.config, state.resource_limits());
-            let heap_delta_initial_reserve = if state.metadata.own_subnet_type == SubnetType::System
-            {
-                // On system subnets, the initial reserve should not be overriden
-                // for backward-compatibility.
-                self.config.heap_delta_initial_reserve
-            } else {
-                std::cmp::min(
-                    self.config.heap_delta_initial_reserve,
-                    subnet_heap_delta_capacity / 2,
-                )
-            };
+            let heap_delta_initial_reserve = std::cmp::min(
+                self.config.heap_delta_initial_reserve,
+                subnet_heap_delta_capacity / 2,
+            );
             let scheduled_heap_delta_limit = scheduled_heap_delta_limit(
                 current_round,
                 round_summary,
@@ -1348,6 +1350,11 @@ impl Scheduler for SchedulerImpl {
                 self.metrics
                     .round_skipped_due_to_current_heap_delta_above_limit
                     .inc();
+                // The nested scope propagates into the root only on drop, so the root
+                // total is short by whatever was drained above until it is gone — and
+                // would silently stay so if anything ever cloned it.
+                drop(measurement_scope);
+                accumulate_round_subnet_metrics(&mut state, &root_measurement_scope);
                 return state;
             }
         }
@@ -1529,12 +1536,7 @@ impl Scheduler for SchedulerImpl {
                 );
             }
 
-            final_state
-                .metadata
-                .subnet_metrics
-                .update_transactions_total += root_measurement_scope.messages().get();
-            final_state.metadata.subnet_metrics.num_canisters =
-                final_state.canister_states().len() as u64;
+            accumulate_round_subnet_metrics(&mut final_state, &root_measurement_scope);
         }
 
         final_state
@@ -1543,6 +1545,21 @@ impl Scheduler for SchedulerImpl {
     fn checkpoint_round_with_no_execution(&self, state: &mut ReplicatedState) {
         self.finish_round(state, ExecutionRoundType::CheckpointRound);
     }
+}
+
+/// Accumulates the round's totals into the subnet metrics. Both exits of
+/// `execute_round` go through here, so a round's work cannot be missed.
+fn accumulate_round_subnet_metrics(
+    state: &mut ReplicatedState,
+    root_measurement_scope: &MeasurementScope,
+) {
+    let num_canisters = state.canister_states().len() as u64;
+    let subnet_metrics = &mut state.metadata.subnet_metrics;
+    subnet_metrics.update_transactions_total += root_measurement_scope.messages().get();
+    subnet_metrics.round_instructions_total = subnet_metrics
+        .round_instructions_total
+        .saturating_add(root_measurement_scope.instructions().get());
+    subnet_metrics.num_canisters = num_canisters;
 }
 
 fn observe_instructions_consumed_per_message(
@@ -1699,7 +1716,7 @@ fn execute_canisters_on_thread(
             );
             ingress_results.extend(ingress_status);
             let round_instructions_executed =
-                as_num_instructions(instructions_before - round_limits.instructions);
+                as_num_instructions(instructions_before.saturating_sub(&round_limits.instructions));
 
             // A message was executed iff a non-zero number of instructions was consumed.
             // A paused execution outputs `instructions_used == None` and it also counts as
@@ -1742,8 +1759,9 @@ fn execute_canisters_on_thread(
             total_slices_executed += slices;
             if slices.get() > 0 {
                 // A slice was actually executed, count the execution overhead toward the round limit.
-                round_limits.instructions -=
-                    as_round_instructions(config.instruction_overhead_per_execution);
+                round_limits.deduct_instructions(as_round_instructions(
+                    config.instruction_overhead_per_execution,
+                ));
             }
 
             canister_arc = new_canister;
@@ -1785,8 +1803,9 @@ fn execute_canisters_on_thread(
         canisters.push(canister_arc);
         // Skip per-canister overhead for canisters with not enough cycles.
         if total_instructions_used > 0.into() {
-            round_limits.instructions -=
-                as_round_instructions(config.instruction_overhead_per_canister);
+            round_limits.deduct_instructions(as_round_instructions(
+                config.instruction_overhead_per_canister,
+            ));
         }
     }
 

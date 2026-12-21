@@ -5,12 +5,12 @@ use crate::driver::{
     context::GroupContext,
     test_env::TestEnv,
 };
-use chrono::{DateTime, Utc};
 use slog::{debug, info, warn};
+use time::OffsetDateTime;
 
 pub(crate) const VECTOR_LOGGING_TASK_NAME: &str = "vector_logging";
 
-pub(crate) fn vector_logging_task(group_ctx: GroupContext, start_time: DateTime<Utc>) -> () {
+pub(crate) fn vector_logging_task(group_ctx: GroupContext, start_time: OffsetDateTime) -> () {
     let logger = group_ctx.logger().clone();
     debug!(logger, ">>> {VECTOR_LOGGING_TASK_NAME}");
     let setup_dir = group_ctx.group_dir.join(GROUP_SETUP_DIR);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::state_sync::types::{ChunkInfo, FileInfo};
 use assert_matches::assert_matches;
 use ic_base_types::{CanisterId, SnapshotId};
 use ic_registry_routing_table::{CanisterIdRange, CanisterIdRanges};
@@ -411,19 +412,19 @@ fn expected_subnet_1_system_metadata() -> (FileInfo, ChunkInfo) {
     (
         FileInfo {
             relative_path: PathBuf::from(SYSTEM_METADATA_FILE),
-            size_bytes: 77,
+            size_bytes: 78,
             hash: [
-                36, 90, 246, 163, 78, 136, 98, 202, 53, 243, 91, 188, 208, 212, 30, 38, 147, 56,
-                152, 200, 27, 121, 23, 74, 226, 36, 151, 172, 169, 201, 227, 250,
+                89, 146, 228, 76, 36, 224, 137, 48, 255, 83, 34, 247, 108, 202, 25, 28, 218, 49,
+                254, 104, 183, 48, 181, 30, 116, 168, 85, 89, 172, 82, 62, 149,
             ],
         },
         ChunkInfo {
-            file_index: 13,
-            size_bytes: 77,
+            file_index: 5,
+            size_bytes: 78,
             offset: 0,
             hash: [
-                189, 70, 108, 20, 213, 242, 63, 231, 92, 11, 153, 228, 106, 188, 196, 97, 196, 103,
-                101, 175, 198, 56, 53, 125, 175, 157, 156, 53, 53, 22, 193, 211,
+                173, 52, 219, 22, 101, 226, 139, 67, 90, 118, 156, 127, 152, 157, 197, 13, 71, 48,
+                155, 158, 245, 228, 107, 130, 8, 204, 53, 16, 37, 209, 201, 17,
             ],
         },
     )

@@ -10,10 +10,10 @@ use ic_system_test_driver::{
     util::runtime_from_url,
 };
 
+use base64::prelude::*;
 use ic_nns_constants::REGISTRY_CANISTER_ID;
 use ic_nns_governance_api::NnsFunction;
 use ic_types::{NodeId, SubnetId};
-use openssh_keys::PublicKey;
 use registry_canister::mutations::{
     do_set_subnet_operational_level::{NodeSshAccess, SetSubnetOperationalLevelPayload},
     do_update_ssh_readonly_access_for_all_unassigned_nodes::UpdateSshReadOnlyAccessForAllUnassignedNodesPayload,
@@ -35,30 +35,47 @@ const SSH_ACCESS_TIMEOUT: Duration = Duration::from_secs(30);
 const SSH_ACCESS_BACKOFF: Duration = Duration::from_secs(5);
 
 pub fn generate_key_strings() -> (String, String) {
+    use rsa::traits::PublicKeyParts;
+
     // Our keys are Ed25519, and not RSA. Once we figure out a direct way to encode
     // an Ed25519 private key the SSH way, we might consider switching to it.
-    let rsa = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).expect("RSA keygen failed");
-    use rsa::traits::PublicKeyParts;
-    let e = rsa.e();
-    let n = rsa.n();
+    let rsa = rsa::PrivateKey::new(&mut rand::rng(), 1024).expect("RSA keygen failed");
 
     let private_key = private_key_to_pem_string(&rsa);
-    let public_key = public_key_to_string(e.to_bytes_be(), n.to_bytes_be());
+    let public_key = public_key_to_string(rsa.e_bytes().into_vec(), rsa.n_bytes().into_vec());
 
     (private_key, public_key)
 }
 
-fn private_key_to_pem_string(rsa: &rsa::RsaPrivateKey) -> String {
+fn private_key_to_pem_string(rsa: &rsa::PrivateKey) -> String {
     use rsa::pkcs1::EncodeRsaPrivateKey;
     rsa.to_pkcs1_pem(rsa::pkcs1::LineEnding::CRLF)
         .unwrap()
         .to_string()
 }
 
+/// Renders an RSA public key (big-endian `e` and `n`) as an OpenSSH
+/// `authorized_keys` line, `ssh-rsa <base64(blob)> <comment>`, where the blob
+/// is the SSH wire encoding `string("ssh-rsa") || mpint(e) || mpint(n)`
+/// (RFC 4253, section 6.6).
 fn public_key_to_string(e: Vec<u8>, n: Vec<u8>) -> String {
-    let mut key = PublicKey::from_rsa(e, n);
-    key.set_comment("ci@ci.ci");
-    key.to_string()
+    fn write_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+        buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        buf.extend_from_slice(bytes);
+    }
+    // An SSH `mpint` is a big-endian two's-complement integer, so a positive
+    // value whose most significant bit is set needs a leading zero byte.
+    fn write_mpint(buf: &mut Vec<u8>, mut num: Vec<u8>) {
+        if num.first().is_some_and(|b| b & 0x80 != 0) {
+            num.insert(0, 0);
+        }
+        write_bytes(buf, &num);
+    }
+    let mut blob = Vec::new();
+    write_bytes(&mut blob, b"ssh-rsa");
+    write_mpint(&mut blob, e);
+    write_mpint(&mut blob, n);
+    format!("ssh-rsa {} ci@ci.ci", BASE64_STANDARD.encode(&blob))
 }
 
 pub enum AuthMean {
@@ -384,6 +401,14 @@ pub fn execute_bash_command(sess: &Session, command: String) -> Result<String, S
     channel
         .read_to_string(&mut out)
         .map_err(|e| format!("Failed to read from the channel: {e}"))?;
+    // The server may send the exit status after its EOF but always before closing the channel.
+    // Wait for the close, as otherwise exit_status() may return its default of 0.
+    // Unread stderr stays buffered, so the error branches below can still read it.
+    channel.wait_close().map_err(|e| {
+        format!(
+            "Error in: {command}\nFailed to wait for the channel to close: {e}\nstdout: \n{out}"
+        )
+    })?;
     let mut err_str = String::new();
     match channel.exit_status() {
         Ok(status) => match status {

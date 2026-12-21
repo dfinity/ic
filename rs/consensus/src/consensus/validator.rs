@@ -6,6 +6,7 @@ use crate::consensus::{
     metrics::ValidatorMetrics,
     status::{self, Status},
 };
+use ic_consensus_cup_utils::{CatchUpPackageVerificationError, verify_catch_up_package};
 use ic_consensus_dkg as dkg;
 use ic_consensus_idkg::{self as idkg};
 use ic_consensus_utils::{
@@ -36,10 +37,10 @@ use ic_types::{
     batch::ValidationContext,
     consensus::{
         Block, BlockMetadata, BlockPayload, BlockProposal, CatchUpContent, CatchUpPackage,
-        CatchUpShareContent, Committee, ConsensusMessage, ConsensusMessageHashable,
+        CatchUpShareContent, Committee, ConsensusMessage, ConsensusMessageHashable, DataPayload,
         EquivocationProof, FinalizationContent, HasBlockHash, HasCommittee, HasHash, HasHeight,
-        HasRank, HasVersion, Notarization, NotarizationContent, RandomBeacon, RandomBeaconShare,
-        RandomTape, RandomTapeShare, Rank,
+        HasRank, HasVersion, HashedBlock, Notarization, NotarizationContent, RandomBeacon,
+        RandomBeaconShare, RandomTape, RandomTapeShare, Rank,
         catchup::{CatchUpPackageParam, CatchUpPackageType},
         dkg::{
             DkgPayloadValidationFailure, InvalidDkgPayloadReason, PostSplitArgs,
@@ -88,7 +89,6 @@ enum ValidationFailure {
     DkgPayloadValidationFailed(DkgPayloadValidationFailure),
     IDkgPayloadValidationFailed(IDkgPayloadValidationFailure),
     DkgSummaryNotFound(Height),
-    TranscriptNotFound(Height, NiDkgTag),
     RandomBeaconNotFound(Height),
     StateHashError(StateHashError),
     StateManagerError(StateManagerError),
@@ -114,6 +114,7 @@ enum InvalidArtifactReason {
     MismatchedRank(Rank, Option<Rank>),
     MembershipError(MembershipError),
     InappropriateDkgId(NiDkgId),
+    TranscriptNotFound(Height, NiDkgTag),
     SignerNotInThresholdCommittee(NodeId),
     SignerNotInMultiSigCommittee(NodeId),
     InvalidPayload(InvalidPayloadReason),
@@ -121,7 +122,7 @@ enum InvalidArtifactReason {
     InvalidIDkgPayload(InvalidIDkgPayloadReason),
     InsufficientSignatures,
     CannotVerifyBlockHeightZero,
-    NonEmptyPayloadWhileHalting,
+    UnexpectedPayloadWhileHalting,
     NonStrictlyIncreasingValidationContext,
     CatchUpPackageParamNotStrictlyIncreasing {
         current: CatchUpPackageParam,
@@ -135,11 +136,6 @@ enum InvalidArtifactReason {
     InvalidHeightInSplittingCatchUpPackageShare {
         expected: Height,
         received: Height,
-    },
-    InvalidSubnetSplittingStatusInCatchUpPackage(SubnetSplittingStatus),
-    InvalidSubnetIdInSplittingCatchUpPackage {
-        expected: SubnetId,
-        received: SubnetId,
     },
     RepeatedSigner,
     ReplicaVersionMismatch,
@@ -325,7 +321,7 @@ impl SignatureVerify for Signed<CatchUpContent, ThresholdSignatureShare<CatchUpC
             &NiDkgTag::HighThreshold,
         )
         .ok_or_else(|| {
-            ValidationFailure::TranscriptNotFound(self.height(), NiDkgTag::HighThreshold)
+            InvalidArtifactReason::TranscriptNotFound(self.height(), NiDkgTag::HighThreshold)
         })?;
         if !high_threshold_transcript
             .committee
@@ -348,62 +344,108 @@ impl SignatureVerify for CatchUpPackage {
         &self,
         membership: &Membership,
         crypto: &dyn ConsensusCrypto,
-        _pool: &PoolReader<'_>,
+        pool: &PoolReader<'_>,
         cfg: &ReplicaConfig,
     ) -> ValidationResult<ValidatorError> {
-        let cup_registry_version = self.content.registry_version();
+        let subnet_id_to_validate_against =
+            get_maybe_different_subnet_id_due_to_split(self, membership, pool, cfg.node_id)?;
 
-        // During a subnet split, we will start receiving CUPs from both subnets. Only validate the
-        // ones for our subnet.
-        let subnet_id_to_validate_against = match self.subnet_splitting_status() {
-            SubnetSplittingStatus::NotScheduled => membership.subnet_id,
-            status @ SubnetSplittingStatus::Scheduled(_) => {
-                // There is no CUP on a `Scheduled` summary.
-                return Err(ValidationError::InvalidArtifact(
-                    InvalidArtifactReason::InvalidSubnetSplittingStatusInCatchUpPackage(status),
-                ));
-            }
-            SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id }) => {
-                let registry_subnet_id = match membership
-                    .registry_client
-                    .get_subnet_id_from_node_id(cfg.node_id, cup_registry_version)
-                {
-                    Ok(Some(subnet_id)) => subnet_id,
-                    Ok(None) => {
-                        // This should not happen: we are unassigned on a registry version of a
-                        // subnet split. Just in case, validate the CUP from the source subnet.
-                        // After doing so, the orchestrator will detect it and kill us.
-                        membership.subnet_id
-                    }
-                    Err(e) => {
-                        return Err(ValidationError::ValidationFailed(
-                            ValidationFailure::RegistryClientError(e),
-                        ));
-                    }
-                };
-
-                if registry_subnet_id != new_subnet_id {
-                    // This is a CUP from the other subnet
-                    return Err(ValidationError::InvalidArtifact(
-                        InvalidArtifactReason::InvalidSubnetIdInSplittingCatchUpPackage {
-                            expected: registry_subnet_id,
-                            received: new_subnet_id,
-                        },
-                    ));
+        // CUPs coming from a different subnet (like during a split) will be invalidated by this
+        // signature check
+        verify_catch_up_package(crypto, subnet_id_to_validate_against, self).map_err(
+            |err| match err {
+                CatchUpPackageVerificationError::HighThresholdTranscriptNotFound => {
+                    InvalidArtifactReason::TranscriptNotFound(
+                        self.height(),
+                        NiDkgTag::HighThreshold,
+                    )
+                    .into()
                 }
+                CatchUpPackageVerificationError::InappropriateDkgId { signer_dkg_id, .. } => {
+                    InvalidArtifactReason::InappropriateDkgId(signer_dkg_id).into()
+                }
+                CatchUpPackageVerificationError::SignatureVerificationFailed(err) => {
+                    ValidatorError::from(err)
+                }
+            },
+        )
+    }
+}
 
-                new_subnet_id
+/// Returns the subnet ID that the CUP must be validated against.
+/// During regular operation of a subnet, this will just be `membership.subnet_id`.
+///
+/// This function specifically handles subnet splits, whether scheduled (executing in the near
+/// future), or just executed. During subnet-splitting, we will start receiving CUPs from both
+/// subnets and validating the CUP from the wrong one would be catastrophic, as we would start
+/// state-syncing the other subnet and purge the state of our own subnet.
+fn get_maybe_different_subnet_id_due_to_split(
+    catch_up_package: &CatchUpPackage,
+    membership: &Membership,
+    pool: &PoolReader<'_>,
+    node_id: NodeId,
+) -> Result<SubnetId, ValidatorError> {
+    let summary_block = pool.get_highest_finalized_summary_block();
+
+    let current_subnet_id = match summary_block
+        .payload
+        .as_ref()
+        .as_summary()
+        .dkg
+        .subnet_splitting_status()
+    {
+        // Post-split summaries are the first blocks of the new chain. The `new_subnet_id` can be
+        // different from `membership.subnet_id` only if:
+        // 1. We were moved to the destination subnet
+        // 2. AND the orchestrator has not restarted the replica yet
+        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id }) => new_subnet_id,
+        SubnetSplittingStatus::NotScheduled | SubnetSplittingStatus::Scheduled(_) => {
+            membership.subnet_id
+        }
+    };
+
+    // Keep using whatever current subnet ID for CUP heights part of the finalized blockchain
+    if catch_up_package.height() <= summary_block.height() {
+        return Ok(current_subnet_id);
+    }
+
+    match subnet_splitting::get_status(
+        membership.registry_client.as_ref(),
+        current_subnet_id,
+        &summary_block,
+        catch_up_package.content.registry_version(),
+    )
+    .map_err(ValidationFailure::SubnetSplittingStatusError)?
+    {
+        // Happy path: no split (or split already executed)
+        subnet_splitting::Status::NotScheduled => Ok(current_subnet_id),
+        // We are precisely in the middle of split: either our highest summary is `Scheduled`, and
+        // we are expecting a post-split CUP, or we are lagging behind but we know that there is a
+        // split scheduled in the future
+        subnet_splitting::Status::Scheduled {
+            destination_subnet_id,
+            scheduled_at,
+        } => {
+            // The registry dictates the membership at the version the split was `scheduled_at`
+            let Some(post_split_subnet_id) = membership
+                .registry_client
+                .get_subnet_id_from_node_id(node_id, scheduled_at)
+                .map_err(ValidationFailure::RegistryClientError)?
+            else {
+                // Unassigned on a registry version of a subnet split. This should not happen. Just
+                // in case, validate the CUP from the source subnet and let the orchestrator detect
+                // it and kill us.
+                return Ok(current_subnet_id);
+            };
+
+            if post_split_subnet_id == destination_subnet_id {
+                Ok(destination_subnet_id)
+            } else {
+                // We stay on the source subnet. Being on neither subnet (unexpected) is handled
+                // like being unassigned, above.
+                Ok(current_subnet_id)
             }
-        };
-
-        crypto
-            .verify_combined_threshold_sig_by_public_key(
-                &self.signature.signature,
-                &self.content,
-                subnet_id_to_validate_against,
-                cup_registry_version,
-            )
-            .map_err(ValidatorError::from)
+        }
     }
 }
 
@@ -673,11 +715,10 @@ fn verify_threshold_committee(
 fn get_notarized_parent(
     pool: &PoolReader<'_>,
     proposal: &BlockProposal,
-) -> Result<Block, ValidatorError> {
+) -> Result<HashedBlock, ValidatorError> {
     let parent = &proposal.as_ref().parent;
     let height = proposal.height().decrement();
     pool.get_notarized_block(parent, height)
-        .map(|block| block.into_inner())
         .ok_or_else(|| ValidationFailure::BlockNotFound(parent.clone(), height).into())
 }
 
@@ -1183,7 +1224,7 @@ impl Validator {
                 self.registry_client.as_ref(),
                 self.replica_config.subnet_id,
                 pool_reader,
-                parent,
+                parent.into_inner(),
                 proposal.height(),
                 proposal.rank(),
                 self.time_source.as_ref(),
@@ -1288,9 +1329,10 @@ impl Validator {
             return Err(InvalidArtifactReason::CannotVerifyBlockHeightZero.into());
         }
 
-        let parent = get_notarized_parent(pool_reader, proposal)?;
+        let hashed_parent = get_notarized_parent(pool_reader, proposal)?;
+        let parent = hashed_parent.get_value();
         let last_summary_block = pool_reader
-            .dkg_summary_block(&parent)
+            .dkg_summary_block(parent)
             .ok_or(ValidationFailure::DkgSummaryNotFound(parent.height))?;
         let Some(status) = status::get_status(
             proposal.height(),
@@ -1328,7 +1370,7 @@ impl Validator {
         // proposal. Any heights after that point will have instants, so there will be no
         // further slowdown for other rounds.
         let parent_block_instant = pool_reader
-            .get_block_instant(&proposal.parent)
+            .get_block_instant(&hashed_parent)
             .unwrap_or(self.time_source.get_origin_instant());
         let duration_since_received_parent = self
             .time_source
@@ -1417,15 +1459,21 @@ impl Validator {
         // While halting or halted, data blocks must have an empty payload: skip the rest of the
         // validation if they do, and reject them otherwise. Summary blocks always carry a payload,
         // so they are validated normally.
-        if status == Status::Halting || status == Status::Halted {
-            let payload = proposal.payload.as_ref();
-            if !payload.is_summary() {
-                return if payload.is_empty() {
-                    Ok(())
-                } else {
-                    Err(InvalidArtifactReason::NonEmptyPayloadWhileHalting.into())
-                };
+        if (status == Status::Halting || status == Status::Halted)
+            && let BlockPayload::Data(data_payload) = proposal.payload.as_ref()
+        {
+            let last_dkg_summary = &last_summary_block.payload.as_ref().as_summary().dkg;
+            if last_dkg_summary.get_next_start_height() == proposal.height {
+                return Err(InvalidArtifactReason::InvalidDkgPayload(
+                    InvalidDkgPayloadReason::DkgDealingAtStartHeight(proposal.height),
+                )
+                .into());
             }
+            return if *data_payload == DataPayload::new_empty(last_summary_block.height) {
+                Ok(())
+            } else {
+                Err(InvalidArtifactReason::UnexpectedPayloadWhileHalting.into())
+            };
         }
 
         // Below are all the payload validations
@@ -1475,7 +1523,7 @@ impl Validator {
             pool_reader,
             self.state_manager.as_ref(),
             &proposal.context,
-            &parent,
+            parent,
             &last_summary_block,
             proposal.payload.as_ref(),
             self.metrics.idkg_validation_duration.clone(),
@@ -2167,16 +2215,17 @@ pub mod test {
     use ic_consensus_mocks::{Dependencies, DependenciesBuilder, RefMockPayloadBuilder};
     use ic_consensus_utils::{MAX_CONSENSUS_THREADS, build_thread_pool};
     use ic_crypto_test_utils_crypto_returning_ok::CryptoReturningOk;
+    use ic_crypto_test_utils_ni_dkg::dummy_transcript_for_tests_with_params;
     use ic_interfaces::{
         messaging::XNetPayloadValidationFailure, p2p::consensus::MutablePool,
         time_source::TimeSource,
     };
-    use ic_interfaces_mocks::messaging::RefMockMessageRouting;
+    use ic_interfaces_mocks::{crypto::MockCrypto, messaging::RefMockMessageRouting};
     use ic_logger::replica_logger::no_op_logger;
     use ic_metrics::MetricsRegistry;
     use ic_protobuf::registry::subnet::v1::{
-        CatchUpPackageContents, SubnetRecord, SubnetSplittingArgs as SubnetSplittingArgsProto,
-        catch_up_package_contents::CupType,
+        CatchUpPackageContents, InitialNiDkgTranscriptRecord, SubnetRecord,
+        SubnetSplittingArgs as SubnetSplittingArgsProto, catch_up_package_contents::CupType,
     };
     use ic_registry_client_fake::FakeRegistryClient;
     use ic_registry_client_helpers::subnet::SubnetRegistry;
@@ -2200,7 +2249,7 @@ pub mod test {
     };
     use ic_test_utilities_logger::with_test_replica_logger;
     use ic_test_utilities_registry::{
-        SubnetRecordBuilder, add_subnet_record, insert_initial_dkg_transcript,
+        SubnetRecordBuilder, add_single_subnet_record, add_subnet_list_record, add_subnet_record,
     };
     use ic_test_utilities_time::FastForwardTimeSource;
     use ic_test_utilities_types::{
@@ -2218,16 +2267,14 @@ pub mod test {
             idkg::PreSigId,
         },
         crypto::{
-            BasicSig, BasicSigOf, CombinedMultiSig, CombinedMultiSigOf, CombinedThresholdSig,
-            CombinedThresholdSigOf, CryptoHash,
+            AlgorithmId, BasicSig, BasicSigOf, CombinedMultiSig, CombinedMultiSigOf,
+            CombinedThresholdSig, CombinedThresholdSigOf, CryptoHash, CryptoResult,
         },
         replica_config::ReplicaConfig,
         signature::ThresholdSignature,
         subnet_id_into_protobuf,
     };
-    use ic_types_test_utils::ids::{
-        NODE_1, NODE_2, NODE_3, NODE_4, NODE_5, NODE_6, SUBNET_1, SUBNET_2,
-    };
+    use ic_types_test_utils::ids::{NODE_1, NODE_2, NODE_3, NODE_4, NODE_6, SUBNET_1, SUBNET_2};
     use rstest::rstest;
     use std::str::FromStr;
     use std::sync::{Arc, RwLock};
@@ -2259,7 +2306,6 @@ pub mod test {
         membership: Arc<Membership>,
         state_manager: Arc<RefMockStateManager>,
         message_routing: Arc<RefMockMessageRouting>,
-        crypto: Arc<CryptoReturningOk>,
         registry_data_provider: Arc<ProtoRegistryDataProvider>,
         registry: Arc<FakeRegistryClient>,
         pool: TestConsensusPool,
@@ -2269,6 +2315,10 @@ pub mod test {
 
     struct ValidatorAndDependenciesBuilder {
         deps_builder: DependenciesBuilder,
+        /// The crypto of the [`Validator`] only, not of the [`Dependencies`].
+        /// Turning [`Dependencies`]'s crypto generic (to make it possible to mock it) is a painful
+        /// battle against Rust's type system that is not worth fighting.
+        crypto: Option<Arc<dyn ConsensusCrypto>>,
     }
 
     impl ValidatorAndDependenciesBuilder {
@@ -2276,6 +2326,7 @@ pub mod test {
             Self {
                 deps_builder: DependenciesBuilder::new(pool_config, nodes)
                     .with_dkg_interval_length(DKG_INTERVAL_LENGTH),
+                crypto: None,
             }
         }
 
@@ -2290,16 +2341,13 @@ pub mod test {
                     subnet_id,
                     subnet_records,
                 ),
+                crypto: None,
             }
         }
 
-        fn multiple_subnets(
-            pool_config: ArtifactPoolConfig,
-            subnet_records: Vec<(u64, SubnetId, SubnetRecord)>,
-        ) -> Self {
-            Self {
-                deps_builder: DependenciesBuilder::multiple_subnets(pool_config, subnet_records),
-            }
+        fn with_crypto(mut self, crypto: Arc<dyn ConsensusCrypto>) -> Self {
+            self.crypto = Some(crypto);
+            self
         }
 
         fn with_replica_config(mut self, replica_config: ReplicaConfig) -> Self {
@@ -2332,12 +2380,15 @@ pub mod test {
                 replica_config,
                 ..
             } = self.deps_builder.build();
+            let crypto = self
+                .crypto
+                .unwrap_or_else(|| crypto.clone() as Arc<dyn ConsensusCrypto>);
 
             let validator = Validator::new(
                 replica_config.clone(),
                 membership.clone(),
                 registry.clone(),
-                crypto.clone(),
+                crypto,
                 payload_builder.clone(),
                 state_manager.clone(),
                 message_routing.clone(),
@@ -2354,7 +2405,6 @@ pub mod test {
                 membership,
                 state_manager,
                 message_routing,
-                crypto,
                 registry_data_provider,
                 registry,
                 pool,
@@ -2376,7 +2426,7 @@ pub mod test {
 
             // The state manager is mocked and the `StateHash` is completely arbitrary. It
             // must just be the same as in the `CatchUpPackageShare`.
-            let state_hash = CryptoHashOfState::from(CryptoHash(vec![1_u8; 32]));
+            let state_hash = CryptoHashOfState::from(CryptoHash::from([1_u8; 32]));
             state_manager
                 .get_mut()
                 .expect_get_state_hash_at()
@@ -2511,7 +2561,7 @@ pub mod test {
 
             // The state manager is mocked and the `StateHash` is completely arbitrary. It
             // must just be the same as in the `CatchUpPackageShare`.
-            let state_hash = CryptoHashOfState::from(CryptoHash(vec![1_u8; 32]));
+            let state_hash = CryptoHashOfState::from(CryptoHash::from([1_u8; 32]));
             state_manager
                 .get_mut()
                 .expect_get_state_hash_at()
@@ -2790,7 +2840,7 @@ pub mod test {
             state_manager
                 .get_mut()
                 .expect_get_state_hash_at()
-                .return_const(Ok(CryptoHashOfState::from(CryptoHash(Vec::new()))));
+                .return_const(Ok(CryptoHashOfState::from(CryptoHash::for_test())));
             let expected_batch_height = Arc::new(RwLock::new(Height::from(1)));
             let expected_batch_height_clone = expected_batch_height.clone();
             message_routing
@@ -3065,41 +3115,15 @@ pub mod test {
     #[test]
     fn test_summary_block_is_validated_while_halted() {
         ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
-            let committee: Vec<_> = (0..4).map(node_test_id).collect();
             let ValidatorAndDependencies {
                 validator,
-                payload_builder,
                 state_manager,
                 registry,
                 replica_config,
                 mut pool,
                 time_source,
                 ..
-            } = ValidatorAndDependenciesBuilder::single_subnet(
-                pool_config,
-                subnet_test_id(0),
-                vec![(
-                    1,
-                    SubnetRecordBuilder::from(&committee)
-                        .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                        .with_halt_at_cup_height(true)
-                        .build(),
-                )],
-            )
-            .build();
-
-            // Any payload validation fails, so we can observe whether validation was attempted.
-            payload_builder
-                .get_mut()
-                .expect_validate_payload()
-                .returning(|_, _, _, _| {
-                    Err(ValidationError::InvalidArtifact(
-                        InvalidPayloadReason::PayloadTooBig {
-                            expected: ic_types::NumBytes::new(0),
-                            received: ic_types::NumBytes::new(1),
-                        },
-                    ))
-                });
+            } = set_up_halted_subnet(pool_config);
 
             // Advance to the block right before the *next* summary height and build the summary
             // block proposal at the DKG boundary.
@@ -3140,6 +3164,148 @@ pub mod test {
                         InvalidPayloadReason::PayloadTooBig { .. }
                     )
                 ))
+            );
+        })
+    }
+
+    /// Sets up a validator of a subnet that halts from genesis on, whose payload builder rejects
+    /// every payload, so that we can observe whether payload validation was attempted.
+    fn set_up_halted_subnet(pool_config: ArtifactPoolConfig) -> ValidatorAndDependencies {
+        let committee: Vec<_> = (0..4).map(node_test_id).collect();
+        let deps = ValidatorAndDependenciesBuilder::single_subnet(
+            pool_config,
+            subnet_test_id(0),
+            vec![(
+                1,
+                SubnetRecordBuilder::from(&committee)
+                    .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
+                    .with_halt_at_cup_height(true)
+                    .build(),
+            )],
+        )
+        .build();
+        deps.payload_builder
+            .get_mut()
+            .expect_validate_payload()
+            .returning(|_, _, _, _| {
+                Err(ValidationError::InvalidArtifact(
+                    InvalidPayloadReason::PayloadTooBig {
+                        expected: ic_types::NumBytes::new(0),
+                        received: ic_types::NumBytes::new(1),
+                    },
+                ))
+            });
+        deps
+    }
+
+    /// Replaces the payload of the given proposal with an empty data payload carrying the given
+    /// DKG start height.
+    fn with_empty_data_payload(
+        mut proposal: BlockProposal,
+        dkg_start_height: Height,
+    ) -> BlockProposal {
+        proposal.content.as_mut().payload = Payload::new(
+            ic_types::crypto::crypto_hash,
+            BlockPayload::Data(DataPayload::new_empty(dkg_start_height)),
+        );
+        proposal.update_content();
+        proposal
+    }
+
+    /// While halting, an empty data block must still be in the DKG interval of its parent, as
+    /// later blocks rely on its start height to find their summary block.
+    #[rstest]
+    #[case::interval_start(Height::new(0), true)]
+    #[case::next_interval(Height::new(DKG_INTERVAL_LENGTH + 1), false)]
+    #[case::earlier_data_block(Height::new(2), false)]
+    #[case::own_height(Height::new(4), false)]
+    fn test_dkg_start_height_is_validated_while_halted(
+        #[case] dkg_start_height: Height,
+        #[case] is_valid: bool,
+    ) {
+        ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
+            let ValidatorAndDependencies {
+                validator,
+                state_manager,
+                registry,
+                replica_config,
+                mut pool,
+                time_source,
+                ..
+            } = set_up_halted_subnet(pool_config);
+
+            // Data blocks at heights 1 to 3 on top of the genesis summary block, followed by an
+            // empty data block at height 4.
+            pool.advance_round_normal_operation_n(3);
+            let block = with_empty_data_payload(pool.make_next_block(), dkg_start_height);
+
+            // Sanity check: the subnet is indeed halting/halted at this height.
+            assert_matches!(
+                status::get_status(
+                    block.height(),
+                    &PoolReader::new(&pool).get_highest_finalized_summary_block(),
+                    registry.as_ref(),
+                    replica_config.subnet_id,
+                    &PoolReader::new(&pool),
+                    replica_config.replica_version(),
+                    &no_op_logger()
+                ),
+                Some(Status::Halting | Status::Halted)
+            );
+
+            let context = block.content.as_ref().context.clone();
+            state_manager
+                .get_mut()
+                .expect_latest_certified_height()
+                .return_const(context.certified_height);
+            time_source.set_time(context.time).unwrap();
+
+            let result = validator.check_block_validity(&PoolReader::new(&pool), &block);
+            if is_valid {
+                assert_matches!(result, Ok(()));
+            } else {
+                assert_matches!(
+                    result,
+                    Err(ValidationError::InvalidArtifact(
+                        InvalidArtifactReason::UnexpectedPayloadWhileHalting
+                    ))
+                );
+            }
+        })
+    }
+
+    /// While halting, a data block at the start of a DKG interval, where a summary block is
+    /// expected, must be rejected.
+    #[test]
+    fn test_data_block_at_dkg_start_height_is_rejected_while_halted() {
+        ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
+            let ValidatorAndDependencies {
+                validator,
+                state_manager,
+                mut pool,
+                time_source,
+                ..
+            } = set_up_halted_subnet(pool_config);
+
+            pool.advance_round_normal_operation_n(DKG_INTERVAL_LENGTH);
+            let summary_proposal = pool.make_next_block();
+            assert!(summary_proposal.content.as_ref().payload.is_summary());
+            let block = with_empty_data_payload(summary_proposal, Height::new(0));
+
+            let context = block.content.as_ref().context.clone();
+            state_manager
+                .get_mut()
+                .expect_latest_certified_height()
+                .return_const(context.certified_height);
+            time_source.set_time(context.time).unwrap();
+
+            assert_matches!(
+                validator.check_block_validity(&PoolReader::new(&pool), &block),
+                Err(ValidationError::InvalidArtifact(
+                    InvalidArtifactReason::InvalidDkgPayload(
+                        InvalidDkgPayloadReason::DkgDealingAtStartHeight(height)
+                    )
+                )) if height == block.height()
             );
         })
     }
@@ -3276,7 +3442,7 @@ pub mod test {
                         summary.content.get_value().clone(),
                     ),
                     HashedRandomBeacon::new(ic_types::crypto::crypto_hash, summary_beacon.clone()),
-                    CryptoHashOf::from(CryptoHash(Vec::new())),
+                    CryptoHashOf::from(CryptoHash::for_test()),
                     None,
                 ),
                 signature: ThresholdSignature {
@@ -3405,31 +3571,51 @@ pub mod test {
     /// The registry version at which the subnet split is scheduled in the tests below.
     const SUBNET_SPLIT_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(3);
 
-    /// Schedules a subnet split at [`SUBNET_SPLIT_REGISTRY_VERSION`] by overwriting the subnet's
-    /// CUP contents record with one carrying a [`CupType::SubnetSplitting`], the way the NNS would.
+    /// Schedules a split of [`SOURCE_SUBNET_ID`] into itself and [`DESTINATION_SUBNET_ID`] at
+    /// [`SUBNET_SPLIT_REGISTRY_VERSION`], by writing CUPs for each subnet in the registry.
     fn schedule_subnet_split(
         registry_data_provider: &Arc<ProtoRegistryDataProvider>,
         registry: &FakeRegistryClient,
-        subnet_id: SubnetId,
     ) {
-        // Keep everything but the CUP type as it is at genesis, so that the scheduled split is the
-        // only difference between the two records.
-        let mut cup_contents = registry
-            .get_cup_contents(subnet_id, registry.get_latest_version())
-            .expect("Failed to get the CUP contents")
-            .value
-            .expect("The CUP contents should be in the registry");
-        cup_contents.cup_type = Some(CupType::SubnetSplitting(SubnetSplittingArgsProto {
-            destination_subnet_id: Some(subnet_id_into_protobuf(DESTINATION_SUBNET_ID)),
-        }));
+        let latest_version = registry.get_latest_version();
+        for subnet_id in [SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID] {
+            let Some(nodes) = registry
+                .get_node_ids_on_subnet(subnet_id, latest_version)
+                .expect("Failed to get the subnet's nodes")
+            else {
+                continue;
+            };
+            let initial_dkg_transcript = |tag: NiDkgTag| {
+                Some(InitialNiDkgTranscriptRecord::from(
+                    dummy_transcript_for_tests_with_params(
+                        nodes.clone(),
+                        tag.clone(),
+                        tag.threshold_for_subnet_of_size(nodes.len()) as u32,
+                        SUBNET_SPLIT_REGISTRY_VERSION.get(),
+                    ),
+                ))
+            };
+            let cup_contents = CatchUpPackageContents {
+                initial_ni_dkg_transcript_low_threshold: initial_dkg_transcript(
+                    NiDkgTag::LowThreshold,
+                ),
+                initial_ni_dkg_transcript_high_threshold: initial_dkg_transcript(
+                    NiDkgTag::HighThreshold,
+                ),
+                cup_type: Some(CupType::SubnetSplitting(SubnetSplittingArgsProto {
+                    destination_subnet_id: Some(subnet_id_into_protobuf(DESTINATION_SUBNET_ID)),
+                })),
+                ..Default::default()
+            };
 
-        registry_data_provider
-            .add(
-                &make_catch_up_package_contents_key(subnet_id),
-                SUBNET_SPLIT_REGISTRY_VERSION,
-                Some(cup_contents),
-            )
-            .expect("Failed to add the CUP contents");
+            registry_data_provider
+                .add(
+                    &make_catch_up_package_contents_key(subnet_id),
+                    SUBNET_SPLIT_REGISTRY_VERSION,
+                    Some(cup_contents),
+                )
+                .expect("Failed to add the CUP contents");
+        }
         registry.reload();
     }
 
@@ -3451,7 +3637,6 @@ pub mod test {
                 registry,
                 pool,
                 time_source,
-                replica_config,
                 ..
             } = ValidatorAndDependenciesBuilder::single_subnet(
                 pool_config,
@@ -3472,7 +3657,7 @@ pub mod test {
                 .get_mut()
                 .expect_validate_payload()
                 .returning(|_, _, _, _| Ok(()));
-            schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+            schedule_subnet_split(&registry_data_provider, &registry);
 
             let mut test_block = make_next_block(&pool);
             test_block.content.as_mut().context.registry_version = block_registry_version;
@@ -3525,7 +3710,6 @@ pub mod test {
                 registry,
                 mut pool,
                 time_source,
-                replica_config,
                 ..
             } = ValidatorAndDependenciesBuilder::single_subnet(
                 pool_config,
@@ -3553,7 +3737,7 @@ pub mod test {
             pool.advance_round_normal_operation_n(DKG_INTERVAL_LENGTH);
 
             if block_registry_version >= SUBNET_SPLIT_REGISTRY_VERSION {
-                schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+                schedule_subnet_split(&registry_data_provider, &registry);
             }
 
             // The proposal picks up the latest registry version, and its payload is built for that
@@ -3583,7 +3767,7 @@ pub mod test {
                     SubnetSplittingStatus::NotScheduled
                 } else {
                     SubnetSplittingStatus::Scheduled(SplittingArgs {
-                        source_subnet_id: replica_config.subnet_id,
+                        source_subnet_id: SOURCE_SUBNET_ID,
                         destination_subnet_id: DESTINATION_SUBNET_ID,
                     })
                 },
@@ -3595,7 +3779,7 @@ pub mod test {
             time_source.set_time(context.time).unwrap();
 
             if block_registry_version < SUBNET_SPLIT_REGISTRY_VERSION {
-                schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+                schedule_subnet_split(&registry_data_provider, &registry);
             }
 
             let result = validator.check_block_validity(&PoolReader::new(&pool), &summary_proposal);
@@ -3657,7 +3841,7 @@ pub mod test {
                 .get_mut()
                 .expect_validate_payload()
                 .returning(|_, _, _, _| Ok(()));
-            schedule_subnet_split(&registry_data_provider, &registry, replica_config.subnet_id);
+            schedule_subnet_split(&registry_data_provider, &registry);
 
             // Advance past the summary block starting the split. It adopts
             // `SUBNET_SPLIT_REGISTRY_VERSION` (the latest version) and gets `Scheduled` status.
@@ -3672,7 +3856,7 @@ pub mod test {
                     .dkg
                     .subnet_splitting_status(),
                 SubnetSplittingStatus::Scheduled(SplittingArgs {
-                    source_subnet_id: replica_config.subnet_id,
+                    source_subnet_id: SOURCE_SUBNET_ID,
                     destination_subnet_id: DESTINATION_SUBNET_ID,
                 }),
             );
@@ -3697,9 +3881,9 @@ pub mod test {
             let mut test_block = make_next_block(&pool);
             test_block.content.as_mut().context.registry_version = block_registry_version;
             test_block.update_content();
-            let payload = &test_block.content.as_ref().payload;
-            assert!(
-                !payload.is_summary() && payload.as_ref().is_empty(),
+            assert_eq!(
+                test_block.content.as_ref().payload.as_ref(),
+                &BlockPayload::Data(DataPayload::new_empty(scheduled_summary_block.height)),
                 "expected an empty data block on top of the summary block starting the split",
             );
 
@@ -4232,7 +4416,7 @@ pub mod test {
             pool.advance_round_normal_operation_no_cup_n(finalized_height.get());
 
             let fake_block = Block::new(
-                CryptoHashOf::from(CryptoHash(vec![])),
+                CryptoHashOf::from(CryptoHash::for_test()),
                 Payload::new(
                     ic_types::crypto::crypto_hash,
                     BlockPayload::Summary(SummaryPayload::fake()),
@@ -4249,7 +4433,7 @@ pub mod test {
             let fake_beacon = RandomBeacon::fake(RandomBeaconContent {
                 version: replica_config.replica_version().clone(),
                 height: cup_height,
-                parent: CryptoHashOf::from(CryptoHash(vec![])),
+                parent: CryptoHashOf::from(CryptoHash::for_test()),
             });
             let pool_reader = PoolReader::new(&pool);
 
@@ -4259,10 +4443,10 @@ pub mod test {
             let beacon = pool_reader
                 .get_random_beacon(cup_height)
                 .unwrap_or(fake_beacon);
-            let catch_up_package = CatchUpPackage::fake(CatchUpContent::new(
+            let catch_up_package = fake_catch_up_package(CatchUpContent::new(
                 HashedBlock::new(ic_types::crypto::crypto_hash, block),
                 HashedRandomBeacon::new(ic_types::crypto::crypto_hash, beacon),
-                CryptoHashOf::from(CryptoHash(vec![])),
+                CryptoHashOf::from(CryptoHash::for_test()),
                 None,
             ));
             pool.insert_unvalidated(catch_up_package.clone());
@@ -4270,7 +4454,7 @@ pub mod test {
             state_manager
                 .get_mut()
                 .expect_get_state_hash_at()
-                .return_const(Ok(CryptoHashOfState::from(CryptoHash(Vec::new()))));
+                .return_const(Ok(CryptoHashOfState::from(CryptoHash::for_test())));
             state_manager
                 .get_mut()
                 .expect_latest_state_height()
@@ -4316,7 +4500,7 @@ pub mod test {
             state_manager
                 .get_mut()
                 .expect_get_state_hash_at()
-                .return_const(Ok(CryptoHashOfState::from(CryptoHash(Vec::new()))));
+                .return_const(Ok(CryptoHashOfState::from(CryptoHash::for_test())));
             state_manager
                 .get_mut()
                 .expect_latest_state_height()
@@ -4330,6 +4514,43 @@ pub mod test {
                 Some(ChangeAction::RemoveFromUnvalidated(
                     ConsensusMessage::CatchUpPackage(catch_up_package)
                 ))
+            );
+        })
+    }
+
+    /// A CUP whose signer is not the high-threshold DKG id of its DKG summary must be handled as
+    /// invalid, even if the signature itself verifies (the fake crypto accepts every signature).
+    #[test]
+    fn test_should_not_validate_catch_up_package_with_inappropriate_signer() {
+        ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
+            let ValidatorAndDependencies {
+                validator,
+                state_manager,
+                mut pool,
+                ..
+            } = ValidatorAndDependenciesBuilder::new(pool_config, 4).build();
+
+            pool.advance_round_normal_operation_n(DKG_INTERVAL_LENGTH);
+            // Create, notarize, and finalize a block at the CUP height, but don't create a CUP.
+            pool.prepare_round().dont_add_catch_up_package().advance();
+
+            let finalization = pool.validated().finalization().get_highest().unwrap();
+            let mut catch_up_package = pool.make_catch_up_package(finalization.height());
+            catch_up_package.signature.signer.dealer_subnet = subnet_test_id(1337);
+            assert!(catch_up_package.check_integrity());
+            pool.insert_unvalidated(catch_up_package);
+
+            state_manager
+                .get_mut()
+                .expect_latest_state_height()
+                .return_const(Height::new(1));
+
+            let changeset = validator.validate_catch_up_packages(&PoolReader::new(&pool));
+            assert_eq!(changeset.len(), 1);
+            assert_matches!(
+                &changeset[0],
+                ChangeAction::HandleInvalid(ConsensusMessage::CatchUpPackage(_), reason)
+                    if reason.contains("InappropriateDkgId")
             );
         })
     }
@@ -4643,15 +4864,7 @@ pub mod test {
         block.signature.signer = correct_signer;
         block.update_content();
         let first = block.clone();
-        block.content.as_mut().payload = Payload::new(
-            ic_types::crypto::crypto_hash,
-            BlockPayload::Data(DataPayload {
-                batch: BatchPayload::default(),
-                dkg: DkgDataPayload::new_empty(Height::new(0)),
-                idkg: None,
-            }),
-        );
-        block.update_content();
+        block = with_empty_data_payload(block, Height::new(0));
         let second = block.clone();
 
         (
@@ -5365,6 +5578,196 @@ pub mod test {
     }
 
     const INITIAL_REGISTRY_VERSION: RegistryVersion = RegistryVersion::new(1);
+    /// In the tests below, LEAVING_AFTER_SPLIT leaves the destination subnet after the split
+    const LEAVE_REGISTRY_VERSION: RegistryVersion =
+        RegistryVersion::new(SUBNET_SPLIT_REGISTRY_VERSION.get() + 1);
+
+    /// The members of the source and destination subnets after the split in the tests below.
+    /// Before the split, the source subnet consists of all of them and of [`UNASSIGNED_MEMBER`].
+    const SOURCE_SUBNET_MEMBERS: [NodeId; 2] = [NODE_1, NODE_2];
+    const DESTINATION_SUBNET_MEMBERS: [NodeId; 2] = [NODE_3, NODE_4];
+    /// The member of the source subnet which the split in the tests below assigns to neither
+    /// subnet.
+    const UNASSIGNED_AT_SPLIT: NodeId = NODE_6;
+    /// The member of the destination subnet which leaves the destination subnet after the split in
+    /// the tests below
+    const LEAVING_AFTER_SPLIT: NodeId = NODE_3;
+
+    /// The subnet splitting statuses of the summary blocks of the split in the tests below.
+    const NOT_SCHEDULED: SubnetSplittingStatus = SubnetSplittingStatus::NotScheduled;
+    const SPLIT_SCHEDULED: SubnetSplittingStatus =
+        SubnetSplittingStatus::Scheduled(SplittingArgs {
+            source_subnet_id: SOURCE_SUBNET_ID,
+            destination_subnet_id: DESTINATION_SUBNET_ID,
+        });
+    const SOURCE_POST_SPLIT: SubnetSplittingStatus =
+        SubnetSplittingStatus::PostSplit(PostSplitArgs {
+            new_subnet_id: SOURCE_SUBNET_ID,
+        });
+    const DESTINATION_POST_SPLIT: SubnetSplittingStatus =
+        SubnetSplittingStatus::PostSplit(PostSplitArgs {
+            new_subnet_id: DESTINATION_SUBNET_ID,
+        });
+
+    /// The subnet to which a member of the source subnet belongs after the split.
+    fn post_split_subnet_id(node_id: NodeId) -> SubnetId {
+        if SOURCE_SUBNET_MEMBERS.contains(&node_id) {
+            SOURCE_SUBNET_ID
+        } else {
+            DESTINATION_SUBNET_ID
+        }
+    }
+
+    /// Returns `catch_up_package` with a fake signature by `subnet_id`, which
+    /// [`verify_fake_catch_up_package_signature`] accepts against the key of `subnet_id`.
+    fn sign_catch_up_package_as(
+        subnet_id: SubnetId,
+        mut catch_up_package: CatchUpPackage,
+    ) -> CatchUpPackage {
+        catch_up_package.signature.signature =
+            CombinedThresholdSigOf::new(CombinedThresholdSig(subnet_id.get().into_vec()));
+        catch_up_package
+    }
+
+    /// Verifies a fake signature of [`sign_catch_up_package_as`] against the key of `subnet_id`.
+    fn verify_fake_catch_up_package_signature(
+        signature: &CombinedThresholdSigOf<CatchUpContent>,
+        subnet_id: SubnetId,
+    ) -> CryptoResult<()> {
+        let public_key_bytes = subnet_id.get().into_vec();
+        let sig_bytes = signature.get_ref().0.clone();
+        if sig_bytes == public_key_bytes {
+            return Ok(());
+        }
+
+        Err(CryptoError::SignatureVerification {
+            algorithm: AlgorithmId::ThresBls12_381,
+            public_key_bytes,
+            sig_bytes,
+            internal_error: "The CUP is signed by another subnet".to_string(),
+        })
+    }
+
+    /// Builds a validator for `node_id`, running as the source subnet, and finalizes two summary
+    /// blocks without creating a CUP for them: a regular one, then one with the given subnet
+    /// splitting status. Returns the dependencies and that second summary block.
+    ///
+    /// The registry schedules the split at [`SUBNET_SPLIT_REGISTRY_VERSION`], and NODE_3 leaves the
+    /// destination subnet afterwards, at [`MEMBERSHIP_CHANGE_REGISTRY_VERSION`].
+    fn set_up_subnet_split(
+        pool_config: ArtifactPoolConfig,
+        node_id: NodeId,
+        summary_subnet_splitting_status: SubnetSplittingStatus,
+    ) -> (ValidatorAndDependencies, Block) {
+        let subnet_record = |members: &[NodeId]| {
+            SubnetRecordBuilder::from(members)
+                .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
+                .build()
+        };
+
+        let mut crypto = MockCrypto::new();
+        // Does not verify CUP shares signature
+        crypto
+            .expect_verify_threshold_sig_share_cup()
+            .return_const(Ok(()));
+        // Verifies the CUP was signed by the correct subnet
+        crypto.expect_verify_threshold_by_pk_cup().returning(
+            |signature, _catch_up_content, subnet_id, _registry_version| {
+                verify_fake_catch_up_package_signature(signature, subnet_id)
+            },
+        );
+        let mut dependencies = ValidatorAndDependenciesBuilder::single_subnet(
+            pool_config,
+            SOURCE_SUBNET_ID,
+            vec![(
+                INITIAL_REGISTRY_VERSION.get(),
+                subnet_record(
+                    &[
+                        &SOURCE_SUBNET_MEMBERS[..],
+                        &DESTINATION_SUBNET_MEMBERS[..],
+                        &[UNASSIGNED_AT_SPLIT],
+                    ]
+                    .concat(),
+                ),
+            )],
+        )
+        .with_replica_config(ReplicaConfig {
+            node_id,
+            subnet_id: SOURCE_SUBNET_ID,
+            platform_version: test_platform_version(),
+        })
+        .with_crypto(Arc::new(crypto))
+        .build();
+
+        let pool = &mut dependencies.pool;
+        pool.advance_round_normal_operation_no_cup_n(2 * (DKG_INTERVAL_LENGTH + 1) - 1);
+        // Insert the random beacon of the summary height, which a CUP for it refers to.
+        let beacon = pool.make_next_beacon();
+        pool.insert_beacon_chain(&beacon, beacon.content.height);
+
+        let mut proposal = pool.make_next_block();
+        let mut splitting_block = proposal.content.as_ref().clone();
+        splitting_block.context.registry_version = match summary_subnet_splitting_status {
+            SubnetSplittingStatus::NotScheduled => INITIAL_REGISTRY_VERSION,
+            SubnetSplittingStatus::Scheduled(_) | SubnetSplittingStatus::PostSplit(_) => {
+                SUBNET_SPLIT_REGISTRY_VERSION
+            }
+        };
+        // The CUP maker only creates a share for the summary block once its state is certified.
+        splitting_block.context.certified_height = splitting_block.height;
+        let mut payload = splitting_block.payload.as_ref().as_summary().clone();
+        payload.dkg.subnet_splitting_status = summary_subnet_splitting_status;
+        splitting_block.payload = Payload::new(
+            ic_types::crypto::crypto_hash,
+            BlockPayload::Summary(payload),
+        );
+        proposal.content = HashedBlock::new(ic_types::crypto::crypto_hash, splitting_block.clone());
+        pool.insert_validated(proposal.clone());
+        pool.notarize(&proposal);
+        pool.finalize(&proposal);
+
+        dependencies
+            .state_manager
+            .get_mut()
+            .expect_latest_state_height()
+            .return_const(splitting_block.height);
+
+        for (subnet_id, members) in [
+            (SOURCE_SUBNET_ID, SOURCE_SUBNET_MEMBERS),
+            (DESTINATION_SUBNET_ID, DESTINATION_SUBNET_MEMBERS),
+        ] {
+            add_single_subnet_record(
+                &dependencies.registry_data_provider,
+                SUBNET_SPLIT_REGISTRY_VERSION.get(),
+                subnet_id,
+                subnet_record(&members),
+            );
+        }
+        add_subnet_list_record(
+            &dependencies.registry_data_provider,
+            SUBNET_SPLIT_REGISTRY_VERSION.get(),
+            vec![SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID],
+        );
+        dependencies.registry.reload();
+        schedule_subnet_split(&dependencies.registry_data_provider, &dependencies.registry);
+
+        // LEAVING_AFTER_SPLIT leaves the destination subnet after the split.
+        add_single_subnet_record(
+            &dependencies.registry_data_provider,
+            LEAVE_REGISTRY_VERSION.get(),
+            DESTINATION_SUBNET_ID,
+            subnet_record(
+                &DESTINATION_SUBNET_MEMBERS
+                    .iter()
+                    .copied()
+                    .filter(|&node_id| node_id != LEAVING_AFTER_SPLIT)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        dependencies.registry.reload();
+
+        (dependencies, splitting_block)
+    }
 
     enum MalformShare {
         StateHash,
@@ -5372,15 +5775,6 @@ pub mod test {
         RegistryVersion,
         Height,
         Signer,
-    }
-
-    /// The subnet to which the node will belong after the subnet split.
-    fn post_split_subnet_id(node_id: NodeId) -> SubnetId {
-        if node_id == NODE_1 || node_id == NODE_2 {
-            SOURCE_SUBNET_ID
-        } else {
-            DESTINATION_SUBNET_ID
-        }
     }
 
     #[rstest]
@@ -5400,61 +5794,19 @@ pub mod test {
     ) {
         with_test_replica_logger(|log| {
             ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
-                let ValidatorAndDependencies {
-                    mut pool,
-                    membership,
-                    registry,
-                    registry_data_provider,
-                    crypto,
-                    validator,
-                    state_manager,
-                    ..
-                } = ValidatorAndDependenciesBuilder::multiple_subnets(
-                    pool_config,
-                    vec![
-                        (
-                            INITIAL_REGISTRY_VERSION.get(),
-                            SOURCE_SUBNET_ID,
-                            SubnetRecordBuilder::from(&[NODE_1, NODE_2, NODE_3, NODE_4])
-                                .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                                .build(),
-                        ),
-                        (
-                            SUBNET_SPLIT_REGISTRY_VERSION.get(),
-                            SOURCE_SUBNET_ID,
-                            SubnetRecordBuilder::from(&[NODE_1, NODE_2])
-                                .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                                .build(),
-                        ),
-                        (
-                            SUBNET_SPLIT_REGISTRY_VERSION.get(),
-                            DESTINATION_SUBNET_ID,
-                            SubnetRecordBuilder::from(&[NODE_3, NODE_4])
-                                .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                                .build(),
-                        ),
-                    ],
-                )
-                .with_replica_config(ReplicaConfig {
-                    node_id: validator_node_id,
-                    subnet_id: SOURCE_SUBNET_ID,
-                    platform_version: test_platform_version(),
-                })
-                .build();
-                // Manually insert DKG transcripts at the splitting version to simulate what the
-                // registry would do. The setup above only inserts the transcripts at the initial
-                // version.
-                insert_initial_dkg_transcript(
-                    SUBNET_SPLIT_REGISTRY_VERSION.get(),
-                    SOURCE_SUBNET_ID,
-                    &SubnetRecordBuilder::from(&[NODE_1, NODE_2])
-                        .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                        .build(),
-                    &registry_data_provider,
-                );
-                registry.reload();
+                let (
+                    ValidatorAndDependencies {
+                        mut pool,
+                        membership,
+                        registry,
+                        validator,
+                        state_manager,
+                        ..
+                    },
+                    summary_block,
+                ) = set_up_subnet_split(pool_config, validator_node_id, SPLIT_SCHEDULED);
 
-                let fake_state_hash = CryptoHashOfState::from(CryptoHash(vec![1, 2, 3]));
+                let fake_state_hash = CryptoHashOfState::from(CryptoHash::for_test());
                 state_manager
                     .get_mut()
                     .expect_get_state_hash_at()
@@ -5471,36 +5823,15 @@ pub mod test {
                         platform_version: test_platform_version(),
                     },
                     membership,
-                    crypto,
+                    Arc::new(CryptoReturningOk::default()),
                     state_manager,
                     message_routing,
                     registry,
                     log,
                 );
 
-                pool.advance_round_normal_operation_n(DKG_INTERVAL_LENGTH);
-
-                let subnet_splitting_status = SubnetSplittingStatus::Scheduled(SplittingArgs {
-                    source_subnet_id: SOURCE_SUBNET_ID,
-                    destination_subnet_id: DESTINATION_SUBNET_ID,
-                });
-                let mut proposal = pool.make_next_block();
-                let block = proposal.content.as_mut();
-                block.context.certified_height = block.height;
-                block.context.registry_version = SUBNET_SPLIT_REGISTRY_VERSION;
-                let mut payload = block.payload.as_ref().as_summary().clone();
-                payload.dkg.subnet_splitting_status = subnet_splitting_status;
-                block.payload = Payload::new(
-                    ic_types::crypto::crypto_hash,
-                    BlockPayload::Summary(payload),
-                );
-                proposal.content = HashedBlock::new(ic_types::crypto::crypto_hash, block.clone());
-                pool.insert_validated(proposal.clone());
-                pool.notarize(&proposal);
-                pool.finalize(&proposal);
-
                 let mut share = cup_maker
-                    .consider_block(&PoolReader::new(&pool), proposal.content.as_ref().clone())
+                    .consider_block(&PoolReader::new(&pool), summary_block.clone())
                     .expect("Should succeed with valid inputs");
 
                 // A node which is not in the validator's post-split high-threshold committee.
@@ -5514,7 +5845,7 @@ pub mod test {
                 match &malform_share {
                     Some(MalformShare::StateHash) => {
                         share.content.state_hash =
-                            CryptoHashOfState::from(CryptoHash(vec![3, 1, 4]));
+                            CryptoHashOfState::from(CryptoHash::from([3; 32]));
                     }
                     Some(MalformShare::RandomBeacon) => {
                         let mut invalid_beacon = share.content.random_beacon.into_inner();
@@ -5532,7 +5863,7 @@ pub mod test {
                     }
                     Some(MalformShare::Height) => {
                         let mut beacon = share.content.random_beacon.into_inner();
-                        beacon.content.height = proposal.height();
+                        beacon.content.height = summary_block.height;
 
                         share.content.random_beacon =
                             HashedRandomBeacon::new(ic_types::crypto::crypto_hash, beacon);
@@ -5556,8 +5887,8 @@ pub mod test {
                     // reported no matter which subnet the share was created for.
                     (Some(MalformShare::Height), _) => Err(
                         InvalidArtifactReason::InvalidHeightInSplittingCatchUpPackageShare {
-                            expected: Height::from(20),
-                            received: Height::from(10),
+                            expected: summary_block.height + Height::new(DKG_INTERVAL_LENGTH + 1),
+                            received: summary_block.height,
                         },
                     ),
                     // A share created by a node which moves to the other subnet after the split
@@ -5599,154 +5930,230 @@ pub mod test {
         })
     }
 
-    /// Tests the checks performed when validating a full CUP during a subnet split: after the
-    /// split, both new subnets produce CUPs, and a node must only validate the one of the subnet
-    /// the registry assigns it to at the CUP's registry version.
-    #[rstest]
-    // CUPs unrelated to a subnet split are validated against the subnet we are running on.
-    #[case::split_not_scheduled(NODE_1, SubnetSplittingStatus::NotScheduled, Ok(()))]
-    // NODE_1 stays on the source subnet, so it validates the source subnet's CUP, but not the
-    // destination subnet's one.
-    #[case::source_node_and_source_cup(
-        NODE_1,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: SOURCE_SUBNET_ID }),
-        Ok(())
-    )]
-    #[case::source_node_and_destination_cup(
-        NODE_1,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: DESTINATION_SUBNET_ID }),
-        Err(InvalidArtifactReason::InvalidSubnetIdInSplittingCatchUpPackage {
-            expected: SOURCE_SUBNET_ID,
-            received: DESTINATION_SUBNET_ID,
-        })
-    )]
-    // NODE_5 moves to the destination subnet, so for it it's the other way around.
-    #[case::destination_node_and_destination_cup(
-        NODE_5,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: DESTINATION_SUBNET_ID }),
-        Ok(())
-    )]
-    #[case::destination_node_and_source_cup(
-        NODE_5,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: SOURCE_SUBNET_ID }),
-        Err(InvalidArtifactReason::InvalidSubnetIdInSplittingCatchUpPackage {
-            expected: DESTINATION_SUBNET_ID,
-            received: SOURCE_SUBNET_ID,
-        })
-    )]
-    // A node which the registry doesn't assign to any subnet keeps validating the CUP of the
-    // subnet it is currently running on, i.e. the source subnet.
-    #[case::unassigned_node_and_source_cup(
-        NODE_6,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: SOURCE_SUBNET_ID }),
-        Ok(())
-    )]
-    #[case::unassigned_node_and_destination_cup(
-        NODE_6,
-        SubnetSplittingStatus::PostSplit(PostSplitArgs { new_subnet_id: DESTINATION_SUBNET_ID }),
-        Err(InvalidArtifactReason::InvalidSubnetIdInSplittingCatchUpPackage {
-            expected: SOURCE_SUBNET_ID,
-            received: DESTINATION_SUBNET_ID,
-        })
-    )]
-    // A summary block which only schedules the split never has a CUP.
-    #[case::split_scheduled(
-        NODE_1,
-        SubnetSplittingStatus::Scheduled(SplittingArgs {
-            source_subnet_id: SOURCE_SUBNET_ID,
-            destination_subnet_id: DESTINATION_SUBNET_ID,
-        }),
-        Err(InvalidArtifactReason::InvalidSubnetSplittingStatusInCatchUpPackage(
-            SubnetSplittingStatus::Scheduled(SplittingArgs {
-                source_subnet_id: SOURCE_SUBNET_ID,
-                destination_subnet_id: DESTINATION_SUBNET_ID,
-            })
+    /// Returns a CUP at the summary height following `summary_block`, with the given registry
+    /// version. This is used to simulate a node receiving a CUP of higher height, either because of
+    /// the skipped interval during a split or just because it is lagging behind
+    fn make_catch_up_package_above(
+        summary_block: &Block,
+        registry_version: RegistryVersion,
+    ) -> CatchUpPackage {
+        let height = summary_block.height + Height::new(DKG_INTERVAL_LENGTH + 1);
+        let mut block = summary_block.clone();
+        block.height = height;
+        let mut payload = block.payload.as_ref().as_summary().clone();
+        payload.dkg.subnet_splitting_status = SubnetSplittingStatus::NotScheduled;
+        payload.dkg.registry_version = registry_version;
+        block.payload = Payload::new(
+            ic_types::crypto::crypto_hash,
+            BlockPayload::Summary(payload),
+        );
+
+        let random_beacon = RandomBeacon::fake(RandomBeaconContent {
+            version: block.version.clone(),
+            height,
+            parent: CryptoHashOf::from(CryptoHash::for_test()),
+        });
+
+        fake_catch_up_package(CatchUpContent::new(
+            HashedBlock::new(ic_types::crypto::crypto_hash, block),
+            HashedRandomBeacon::new(ic_types::crypto::crypto_hash, random_beacon),
+            CryptoHashOf::from(CryptoHash::for_test()),
+            None,
         ))
+    }
+
+    /// Returns the post-split CUP of `subnet_id`, following the `Scheduled` `splitting_block`.
+    fn make_post_split_catch_up_package(
+        splitting_block: &Block,
+        subnet_id: SubnetId,
+        registry: &dyn RegistryClient,
+    ) -> CatchUpPackage {
+        let block = catchup_package_maker::create_post_split_summary_block(
+            splitting_block,
+            subnet_id,
+            registry,
+        )
+        .expect("Failed to create the post-split summary block");
+        let random_beacon = catchup_package_maker::create_post_split_random_beacon(&block)
+            .expect("Failed to create the post-split random beacon");
+
+        fake_catch_up_package(CatchUpContent::new(
+            HashedBlock::new(ic_types::crypto::crypto_hash, block),
+            HashedRandomBeacon::new(ic_types::crypto::crypto_hash, random_beacon),
+            CryptoHashOf::from(CryptoHash::for_test()),
+            None,
+        ))
+    }
+
+    /// Where, in the test below, the CUP lies relative to the validating node's highest finalized
+    /// summary block.
+    #[derive(Copy, Clone, Debug)]
+    enum CatchUpPackagePosition {
+        /// At the previous summary height.
+        BelowSummary,
+        /// At the next summary height, with the given registry version.
+        AboveSummary(RegistryVersion),
+        /// At the next summary height: the post-split CUP of the subnet signing it.
+        PostSplit,
+    }
+
+    /// Tests which subnet a node validates a CUP against, given its highest finalized summary
+    /// block, and that it only validates the CUP when it is signed by that subnet. The node runs as
+    /// the source subnet throughout.
+    #[rstest]
+    // A node which didn't reach the `Scheduled` summary block of the split recognizes the split from
+    // the registry.
+    #[case::lagging_source_node(
+        NODE_1,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        SOURCE_SUBNET_ID
+    )]
+    #[case::lagging_destination_node(
+        NODE_3,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        DESTINATION_SUBNET_ID
+    )]
+    // A node on neither subnet after the split sticks to the source subnet.
+    #[case::lagging_unassigned_node(
+        UNASSIGNED_AT_SPLIT,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        SOURCE_SUBNET_ID
+    )]
+    // The membership at the split's registry version decides, even for a CUP at a later registry
+    // version, at which the node is no longer on the destination subnet.
+    #[case::lagging_destination_node_and_later_leaves(
+        NODE_3,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(LEAVE_REGISTRY_VERSION),
+        DESTINATION_SUBNET_ID
+    )]
+    // A node which reached the `Scheduled` summary block expects the post-split CUP of the subnet
+    // the split assigns it to.
+    #[case::source_node_at_split(
+        NODE_1,
+        SPLIT_SCHEDULED,
+        CatchUpPackagePosition::PostSplit,
+        SOURCE_SUBNET_ID
+    )]
+    #[case::destination_node_at_split(
+        NODE_3,
+        SPLIT_SCHEDULED,
+        CatchUpPackagePosition::PostSplit,
+        DESTINATION_SUBNET_ID
+    )]
+    // A node which reached the `Scheduled` summary block, but is on neither subnet after the split,
+    // sticks to the source subnet.
+    #[case::unassigned_node_at_split(
+        UNASSIGNED_AT_SPLIT,
+        SPLIT_SCHEDULED,
+        CatchUpPackagePosition::PostSplit,
+        SOURCE_SUBNET_ID
+    )]
+    // CUPs below the split's registry version, or below the `Scheduled` summary block, were signed
+    // before the split.
+    #[case::lagging_destination_node_and_pre_split_cup(
+        NODE_3,
+        NOT_SCHEDULED,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION.decrement()),
+        SOURCE_SUBNET_ID
+    )]
+    #[case::destination_node_at_split_and_pre_split_cup(
+        NODE_3,
+        SPLIT_SCHEDULED,
+        CatchUpPackagePosition::BelowSummary,
+        SOURCE_SUBNET_ID
+    )]
+    // A node holding the post-split CUP of its new subnet follows that subnet, even while it still
+    // runs as the source subnet.
+    #[case::source_node_after_split(
+        NODE_1,
+        SOURCE_POST_SPLIT,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        SOURCE_SUBNET_ID
+    )]
+    #[case::destination_node_after_split(
+        NODE_3,
+        DESTINATION_POST_SPLIT,
+        CatchUpPackagePosition::AboveSummary(SUBNET_SPLIT_REGISTRY_VERSION),
+        DESTINATION_SUBNET_ID
     )]
     #[trace]
     fn validate_catch_up_package_during_subnet_splitting_test(
-        #[case] validator_node_id: NodeId,
-        #[case] cup_subnet_splitting_status: SubnetSplittingStatus,
-        #[case] expected_validation_result: Result<(), InvalidArtifactReason>,
+        #[case] node_id: NodeId,
+        #[case] summary_subnet_splitting_status: SubnetSplittingStatus,
+        #[case] catch_up_package_position: CatchUpPackagePosition,
+        #[case] expected_subnet_id: SubnetId,
     ) {
         ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
-            let ValidatorAndDependencies {
-                validator,
-                state_manager,
-                mut pool,
-                ..
-            } = ValidatorAndDependenciesBuilder::multiple_subnets(
-                pool_config,
-                vec![
-                    (
-                        INITIAL_REGISTRY_VERSION.get(),
-                        SOURCE_SUBNET_ID,
-                        SubnetRecordBuilder::from(&[NODE_1, NODE_2, NODE_3, NODE_4])
-                            .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                            .build(),
+            let (
+                ValidatorAndDependencies {
+                    membership,
+                    validator,
+                    registry,
+                    mut pool,
+                    ..
+                },
+                splitting_block,
+            ) = set_up_subnet_split(pool_config, node_id, summary_subnet_splitting_status);
+
+            for signing_subnet_id in [SOURCE_SUBNET_ID, DESTINATION_SUBNET_ID] {
+                let catch_up_package = match catch_up_package_position {
+                    CatchUpPackagePosition::BelowSummary => pool.make_catch_up_package(
+                        splitting_block.height - Height::new(DKG_INTERVAL_LENGTH + 1),
                     ),
-                    (
-                        INITIAL_REGISTRY_VERSION.get(),
-                        DESTINATION_SUBNET_ID,
-                        SubnetRecordBuilder::from(&[NODE_5])
-                            .with_dkg_interval_length(DKG_INTERVAL_LENGTH)
-                            .build(),
+                    CatchUpPackagePosition::AboveSummary(registry_version) => {
+                        make_catch_up_package_above(&splitting_block, registry_version)
+                    }
+                    CatchUpPackagePosition::PostSplit => make_post_split_catch_up_package(
+                        &splitting_block,
+                        signing_subnet_id,
+                        registry.as_ref(),
                     ),
-                ],
-            )
-            .with_replica_config(ReplicaConfig {
-                node_id: validator_node_id,
-                subnet_id: SOURCE_SUBNET_ID,
-                platform_version: test_platform_version(),
-            })
-            .build();
+                };
+                let catch_up_package =
+                    sign_catch_up_package_as(signing_subnet_id, catch_up_package);
 
-            // Report a state height above the CUP height, so that the CUP is not held
-            // back waiting for the state to catch up.
-            state_manager
-                .get_mut()
-                .expect_latest_state_height()
-                .return_const(Height::new(1000));
+                let subnet_id = get_maybe_different_subnet_id_due_to_split(
+                    &catch_up_package,
+                    &membership,
+                    &PoolReader::new(&pool),
+                    node_id,
+                )
+                .expect("Failed to get the subnet ID");
+                assert_eq!(
+                    subnet_id, expected_subnet_id,
+                    "CUP signed by {signing_subnet_id}"
+                );
 
-            // Advance to just below the summary height, without creating any CUP.
-            pool.advance_round_normal_operation_no_cup_n(DKG_INTERVAL_LENGTH);
+                pool.insert_unvalidated(catch_up_package.clone());
 
-            // Insert the random beacon of the summary height, which the CUP refers to.
-            let beacon = pool.make_next_beacon();
-            pool.insert_beacon_chain(&beacon, beacon.content.height);
+                let change_set = validator.validate_catch_up_packages(&PoolReader::new(&pool));
 
-            // Notarize and finalize the summary block, carrying the subnet splitting status under
-            // test, but don't create a CUP for it.
-            let mut proposal = pool.make_next_block();
-            let block = proposal.content.as_mut();
-            let mut payload = block.payload.as_ref().as_summary().clone();
-            payload.dkg.subnet_splitting_status = cup_subnet_splitting_status;
-            block.payload = Payload::new(
-                ic_types::crypto::crypto_hash,
-                BlockPayload::Summary(payload),
-            );
-            proposal.content = HashedBlock::new(ic_types::crypto::crypto_hash, block.clone());
-            pool.insert_validated(proposal.clone());
-            pool.notarize(&proposal);
-            pool.finalize(&proposal);
+                let message = ConsensusMessage::CatchUpPackage(catch_up_package.clone());
+                let expected_change_action = if signing_subnet_id == expected_subnet_id {
+                    ChangeAction::MoveToValidated(message)
+                } else {
+                    let err = verify_fake_catch_up_package_signature(
+                        &catch_up_package.signature.signature,
+                        expected_subnet_id,
+                    )
+                    .expect_err("The signature of another subnet should not verify");
+                    ChangeAction::HandleInvalid(
+                        message,
+                        format!("{:?}", InvalidArtifactReason::CryptoError(err)),
+                    )
+                };
+                assert_eq!(
+                    change_set,
+                    vec![expected_change_action],
+                    "CUP signed by {signing_subnet_id}"
+                );
 
-            let catch_up_package = pool.make_catch_up_package(proposal.height());
-            pool.insert_unvalidated(catch_up_package.clone());
-
-            let pool_reader = PoolReader::new(&pool);
-            let change_set = validator.validate_catch_up_packages(&pool_reader);
-
-            let expected_change_action = match expected_validation_result {
-                Ok(()) => ChangeAction::MoveToValidated(ConsensusMessage::CatchUpPackage(
-                    catch_up_package,
-                )),
-                Err(err) => ChangeAction::HandleInvalid(
-                    ConsensusMessage::CatchUpPackage(catch_up_package),
-                    format!("{err:?}"),
-                ),
-            };
-
-            assert_eq!(change_set, vec![expected_change_action]);
+                pool.remove_unvalidated(catch_up_package);
+            }
         })
     }
 }

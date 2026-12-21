@@ -68,7 +68,7 @@ async fn cup(
     if body.is_empty() {
         protobuf_response(&cup_proto)
     } else {
-        match serde_cbor::from_slice::<CatchUpPackageParam>(&body) {
+        match serde_cbor_2::from_slice::<CatchUpPackageParam>(&body) {
             Ok(param) => {
                 let cup: CatchUpPackage =
                     (&cup_proto).try_into().expect("deserializing CUP failed");

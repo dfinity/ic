@@ -592,6 +592,14 @@ pub struct CkBtcMinterState {
     /// Rather than panicking, which makes debugging difficult,
     /// we track the size of that set via a metric and have alerts in place.
     pub duplicated_outpoints: BTreeSet<OutPoint>,
+
+    /// OutPoints that `update_balance` found at a different height than the one recorded by
+    /// the minter. This happens when a Bitcoin reorg moves the transaction to another block.
+    ///
+    /// The minter keeps using the record it already has, so this is not a bug in itself,
+    /// but on mainnet it indicates a reorg at least `min_confirmations` blocks deep.
+    /// Like `duplicated_outpoints`, it is not persisted and resets on upgrade.
+    pub height_changed_outpoints: BTreeSet<OutPoint>,
 }
 
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Serialize, serde::Deserialize)]
@@ -1345,20 +1353,77 @@ impl CkBtcMinterState {
         }
     }
 
+    /// Replaces each UTXO in `utxos` whose outpoint the minter already knows for `account`
+    /// (unspent, recently finalized, suspended, or checked but not yet minted) by the record
+    /// the minter already has.
+    ///
+    /// UTXOs must be matched by outpoint: after a Bitcoin reorg, the Bitcoin canister can
+    /// report a known outpoint at a different height, and the minter's records are keyed by
+    /// the full `Utxo` (outpoint, value and height).
+    ///
+    /// Returns the UTXOs to process and, for each replaced UTXO, the pair (known, reported).
+    pub fn replace_with_known_utxos(
+        &self,
+        utxos: Vec<Utxo>,
+        account: &Account,
+    ) -> (Vec<Utxo>, Vec<(Utxo, Utxo)>) {
+        let mut height_changed = vec![];
+        let utxos = utxos
+            .into_iter()
+            .map(
+                |utxo| match self.find_known_utxo_by_outpoint(&utxo.outpoint, account) {
+                    Some(known) if known != &utxo => {
+                        height_changed.push((known.clone(), utxo));
+                        known.clone()
+                    }
+                    _ => utxo,
+                },
+            )
+            .collect();
+        (utxos, height_changed)
+    }
+
+    /// Returns the record the minter has for the given outpoint, if any.
+    ///
+    /// State built before UTXOs were matched by outpoint can hold several records for one
+    /// outpoint (e.g. a deposit checked or suspended again at its new height after a reorg).
+    /// The lookup order then prefers the record that is the most restrictive to process.
+    fn find_known_utxo_by_outpoint(&self, outpoint: &OutPoint, account: &Account) -> Option<&Utxo> {
+        // `checked_utxos` is not keyed by account. That is fine, since an outpoint pays to
+        // a single address, hence belongs to a single account.
+        let checked_utxos = || self.checked_utxos.range(outpoint_range(outpoint));
+        self.utxos_state_addresses
+            .get(account)
+            .and_then(|utxos| find_by_outpoint(utxos, outpoint))
+            .or_else(|| {
+                self.finalized_utxos
+                    .get(account)
+                    .and_then(|utxos| find_by_outpoint(utxos, outpoint))
+            })
+            // A UTXO whose mint status is unknown must never be minted again, even if another
+            // record for the same outpoint would allow it.
+            .or_else(|| {
+                checked_utxos()
+                    .find(|(_utxo, checked)| checked.status == UtxoCheckStatus::CleanButMintUnknown)
+                    .map(|(utxo, _checked)| utxo)
+            })
+            .or_else(|| self.suspended_utxos.find_by_outpoint(outpoint, account))
+            .or_else(|| checked_utxos().next().map(|(utxo, _checked)| utxo))
+    }
+
     /// Returns the UTXOs that can be processed for the given account.
     ///
     /// The returned UTXOs include:
     /// * new UTXOs that are not known to the minter,
     /// * UTXOs that were previously ignored and that can be re-evaluated,
-    /// * UTXOs that were previously quarantined and that can be re-evaluated.
+    /// * UTXOs that were previously quarantined and that can be re-evaluated,
+    /// * UTXOs that previously could not be checked and that can be re-evaluated.
     pub fn processable_utxos_for_account<I: IntoIterator<Item = Utxo>>(
         &self,
         all_utxos_for_account: I,
         account: &Account,
         now: &Timestamp,
     ) -> (ProcessableUtxos, Vec<SuspendedUtxo>) {
-        const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
         let is_known = |utxo: &Utxo| {
             self.utxos_state_addresses
                 .get(account)
@@ -1376,15 +1441,16 @@ impl CkBtcMinterState {
         for utxo in all_utxos_for_account.into_iter() {
             match self.suspended_utxos.contains_utxo(&utxo, account) {
                 (Some(last_time_checked), Some(reason)) => {
+                    let retry_delay = reason.retry_delay();
                     match now.checked_duration_since(*last_time_checked) {
-                        Some(elapsed) if elapsed >= DAY => {
+                        Some(elapsed) if elapsed >= retry_delay => {
                             processable_utxos.insert_once_suspended_utxo(utxo, reason);
                         }
                         _ => suspended_utxos.push(SuspendedUtxo {
                             utxo,
                             reason: *reason,
                             earliest_retry: last_time_checked
-                                .saturating_add(DAY)
+                                .saturating_add(retry_delay)
                                 .as_nanos_since_unix_epoch(),
                         }),
                     }
@@ -1428,7 +1494,7 @@ impl CkBtcMinterState {
             SuspendedReason::ValueTooSmall => {
                 assert!(utxo.value < self.deposit_btc_min_amount || utxo.value <= self.check_fee);
             }
-            SuspendedReason::Quarantined => {}
+            SuspendedReason::Quarantined | SuspendedReason::Unchecked => {}
         }
     }
 
@@ -1738,17 +1804,21 @@ impl CkBtcMinterState {
     }
 
     pub fn ignored_utxos(&self) -> impl Iterator<Item = &Utxo> {
-        self.suspended_utxos.iter().filter_map(|(u, r)| match r {
-            SuspendedReason::ValueTooSmall => Some(u),
-            SuspendedReason::Quarantined => None,
-        })
+        self.suspended_utxos_with_reason(SuspendedReason::ValueTooSmall)
     }
 
     pub fn quarantined_utxos(&self) -> impl Iterator<Item = &Utxo> {
-        self.suspended_utxos.iter().filter_map(|(u, r)| match r {
-            SuspendedReason::ValueTooSmall => None,
-            SuspendedReason::Quarantined => Some(u),
-        })
+        self.suspended_utxos_with_reason(SuspendedReason::Quarantined)
+    }
+
+    pub fn unchecked_utxos(&self) -> impl Iterator<Item = &Utxo> {
+        self.suspended_utxos_with_reason(SuspendedReason::Unchecked)
+    }
+
+    fn suspended_utxos_with_reason(&self, reason: SuspendedReason) -> impl Iterator<Item = &Utxo> {
+        self.suspended_utxos
+            .iter()
+            .filter_map(move |(u, r)| (*r == reason).then_some(u))
     }
 
     pub fn mint_status_unknown_utxos(&self) -> impl Iterator<Item = &Utxo> {
@@ -1835,6 +1905,7 @@ pub struct ProcessableUtxos {
     new_utxos: BTreeSet<Utxo>,
     previously_ignored_utxos: BTreeSet<Utxo>,
     previously_quarantined_utxos: BTreeSet<Utxo>,
+    previously_unchecked_utxos: BTreeSet<Utxo>,
 }
 
 impl ProcessableUtxos {
@@ -1843,13 +1914,17 @@ impl ProcessableUtxos {
             .iter()
             .chain(&self.previously_ignored_utxos)
             .chain(&self.previously_quarantined_utxos)
+            .chain(&self.previously_unchecked_utxos)
     }
 }
 
 impl IntoIterator for ProcessableUtxos {
     type Item = Utxo;
     type IntoIter = Chain<
-        Chain<btree_set::IntoIter<Utxo>, btree_set::IntoIter<Utxo>>,
+        Chain<
+            Chain<btree_set::IntoIter<Utxo>, btree_set::IntoIter<Utxo>>,
+            btree_set::IntoIter<Utxo>,
+        >,
         btree_set::IntoIter<Utxo>,
     >;
 
@@ -1858,6 +1933,7 @@ impl IntoIterator for ProcessableUtxos {
             .into_iter()
             .chain(self.previously_ignored_utxos)
             .chain(self.previously_quarantined_utxos)
+            .chain(self.previously_unchecked_utxos)
     }
 }
 
@@ -1867,6 +1943,7 @@ impl ProcessableUtxos {
         match reason {
             SuspendedReason::ValueTooSmall => self.previously_ignored_utxos.insert(utxo),
             SuspendedReason::Quarantined => self.previously_quarantined_utxos.insert(utxo),
+            SuspendedReason::Unchecked => self.previously_unchecked_utxos.insert(utxo),
         };
     }
 
@@ -1888,6 +1965,10 @@ impl ProcessableUtxos {
             !self.previously_ignored_utxos.contains(utxo),
             "BUG: UTXO is already known in previously_ignored_utxos"
         );
+        assert!(
+            !self.previously_unchecked_utxos.contains(utxo),
+            "BUG: UTXO is already known in previously_unchecked_utxos"
+        );
     }
 }
 
@@ -1908,9 +1989,64 @@ pub enum SuspendedReason {
     ValueTooSmall,
     /// UTXO that the Bitcoin checker considered tainted.
     Quarantined,
+    /// UTXO for which the Bitcoin checker returned an error.
+    Unchecked,
+}
+
+impl SuspendedReason {
+    /// Minimum time between two evaluations of a UTXO suspended for this reason.
+    pub fn retry_delay(&self) -> Duration {
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        const DAY: Duration = Duration::from_secs(24 * HOUR.as_secs());
+        match self {
+            SuspendedReason::ValueTooSmall | SuspendedReason::Quarantined => DAY,
+            // A checker error may go away when the checker is upgraded or uses another
+            // provider, so the UTXO is retried sooner.
+            SuspendedReason::Unchecked => HOUR,
+        }
+    }
+}
+
+/// Range bounds covering every `Utxo` with the given outpoint.
+///
+/// Relies on `Utxo`'s derived `Ord` comparing `outpoint` first.
+fn outpoint_range(outpoint: &OutPoint) -> std::ops::RangeInclusive<Utxo> {
+    Utxo {
+        outpoint: outpoint.clone(),
+        value: u64::MIN,
+        height: u32::MIN,
+    }..=Utxo {
+        outpoint: outpoint.clone(),
+        value: u64::MAX,
+        height: u32::MAX,
+    }
+}
+
+fn find_by_outpoint<'a>(utxos: &'a BTreeSet<Utxo>, outpoint: &OutPoint) -> Option<&'a Utxo> {
+    utxos.range(outpoint_range(outpoint)).next()
 }
 
 impl SuspendedUtxos {
+    /// Returns the suspended UTXO with the given outpoint, for the given account
+    /// or without account, if any.
+    ///
+    /// If there are several records for that outpoint, returns the one with the latest
+    /// retry deadline, so that no retry delay is cut short. Retry delays depend on the
+    /// suspension reason, so the record checked last is not necessarily that one.
+    pub fn find_by_outpoint(&self, outpoint: &OutPoint, account: &Account) -> Option<&Utxo> {
+        self.utxos
+            .get(account)
+            .into_iter()
+            .flat_map(|utxos| utxos.range(outpoint_range(outpoint)))
+            .chain(self.utxos_without_account.range(outpoint_range(outpoint)))
+            .max_by_key(|(utxo, reason)| {
+                self.last_time_checked_cache
+                    .get(*utxo)
+                    .map(|last_time_checked| last_time_checked.saturating_add(reason.retry_delay()))
+            })
+            .map(|(utxo, _reason)| utxo)
+    }
+
     pub fn insert(
         &mut self,
         account: Account,
@@ -2072,6 +2208,7 @@ impl From<InitArgs> for CkBtcMinterState {
             reimbursed_withdrawals: Default::default(),
             minted_outpoints: Default::default(),
             duplicated_outpoints: Default::default(),
+            height_changed_outpoints: Default::default(),
         }
     }
 }

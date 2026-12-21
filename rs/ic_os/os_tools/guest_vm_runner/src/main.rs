@@ -77,9 +77,45 @@ const STUCK_STATE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 #[cfg(test)]
 const STUCK_STATE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// With SEV enabled, QEMU needs several minutes after the GuestOS powered off to release the
+/// encrypted guest RAM.
+const SEV_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
 /// The GuestOS will log one of these marker texts on the serial output.
 const GUESTOS_BOOT_SUCCESS_MARKER: &str = "GUESTOS BOOT SUCCESS";
 const GUESTOS_BOOT_FAILURE_MARKER: &str = "GUESTOS BOOT FAILURE";
+
+/// Returns true if `needle` occurs anywhere in `haystack` (an empty needle always matches).
+///
+/// A naive search is sufficient here: it runs on individual serial console lines.
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+#[cfg(test)]
+mod contains_subslice_tests {
+    use super::*;
+
+    #[test]
+    fn finds_markers_in_serial_lines() {
+        let line = b"[  12.345] \xff\xfeGUESTOS BOOT SUCCESS\r";
+        assert!(contains_subslice(
+            line,
+            GUESTOS_BOOT_SUCCESS_MARKER.as_bytes()
+        ));
+        assert!(!contains_subslice(
+            line,
+            GUESTOS_BOOT_FAILURE_MARKER.as_bytes()
+        ));
+        assert!(contains_subslice(b"abc", b"abc"));
+        assert!(contains_subslice(b"abc", b""));
+        assert!(!contains_subslice(b"ab", b"abc"));
+        assert!(!contains_subslice(b"", b"a"));
+    }
+}
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, ValueEnum, AsRefStr)]
 #[strum(serialize_all = "snake_case")]
@@ -313,9 +349,9 @@ impl VirtualMachine {
     }
 
     /// Sends an ACPI power-off signal to the GuestOS and waits for it to stop cleanly.
-    /// If the GuestOS does not stop within `GRACEFUL_SHUTDOWN_TIMEOUT`, this returns and the
+    /// If the GuestOS does not stop within the given timeout, this returns and the
     /// `Drop` impl will force-destroy the domain as a fallback.
-    async fn shutdown_gracefully(&self) {
+    async fn shutdown_gracefully(&self, graceful_shutdown_timeout: Duration) {
         match self.get_domain() {
             Ok(domain) => {
                 if let Err(e) = domain.shutdown() {
@@ -330,11 +366,11 @@ impl VirtualMachine {
             }
         }
 
-        match tokio::time::timeout(GRACEFUL_SHUTDOWN_TIMEOUT, self.wait_for_shutdown()).await {
+        match tokio::time::timeout(graceful_shutdown_timeout, self.wait_for_shutdown()).await {
             Ok(()) => info!("GuestOS shut down gracefully"),
             Err(_) => warn!(
                 "GuestOS did not shut down within {:?}, proceeding with force shutdown",
-                GRACEFUL_SHUTDOWN_TIMEOUT
+                graceful_shutdown_timeout
             ),
         }
     }
@@ -782,18 +818,15 @@ impl GuestVmService {
         // cannot use the String type.
         let mut lines = reader.split(b'\n');
 
-        let success = memchr::memmem::Finder::new(GUESTOS_BOOT_SUCCESS_MARKER);
-        let fail = memchr::memmem::Finder::new(GUESTOS_BOOT_FAILURE_MARKER);
-
         loop {
             let Some(line) = lines.next_segment().await? else {
                 sleep(Duration::from_secs(1)).await;
                 continue;
             };
-            if success.find(&line).is_some() {
+            if contains_subslice(&line, GUESTOS_BOOT_SUCCESS_MARKER.as_bytes()) {
                 return Ok(true);
             }
-            if fail.find(&line).is_some() {
+            if contains_subslice(&line, GUESTOS_BOOT_FAILURE_MARKER.as_bytes()) {
                 return Ok(false);
             }
         }
@@ -805,12 +838,22 @@ impl GuestVmService {
         vm: &VirtualMachine,
         termination_token: CancellationToken,
     ) -> Result<(), GuestVmServiceError> {
+        let graceful_shutdown_timeout = if self
+            .hostos_config
+            .icos_settings
+            .enable_trusted_execution_environment
+        {
+            SEV_GRACEFUL_SHUTDOWN_TIMEOUT
+        } else {
+            GRACEFUL_SHUTDOWN_TIMEOUT
+        };
+
         tokio::select! {
             biased;
             // Wait for either VM shutdown event or stop signal
             _ = termination_token.cancelled() => {
                 info!("Shutting down VM gracefully");
-                vm.shutdown_gracefully().await;
+                vm.shutdown_gracefully(graceful_shutdown_timeout).await;
                 Ok(())
             },
             _ = vm.wait_for_shutdown() => {

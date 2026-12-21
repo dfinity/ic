@@ -44,6 +44,7 @@ pub(crate) enum BatchPayloadSectionBuilder {
     CanisterHttp(Arc<dyn BatchPayloadBuilder>),
     QueryStats(Arc<dyn BatchPayloadBuilder>),
     ChainKey(Arc<dyn BatchPayloadBuilder>),
+    Upgrade(Arc<dyn BatchPayloadBuilder>),
 }
 
 impl BatchPayloadSectionBuilder {
@@ -94,6 +95,7 @@ impl BatchPayloadSectionBuilder {
             Self::CanisterHttp(_) => "canister_http",
             Self::QueryStats(_) => "query_stats",
             Self::ChainKey(_) => "chain_key",
+            Self::Upgrade(_) => "upgrade",
         }
     }
 
@@ -254,7 +256,6 @@ impl BatchPayloadSectionBuilder {
                     &past_payloads,
                     proposal_context.validation_context,
                 );
-                let size = NumBytes::new(canister_http.len() as u64);
 
                 // Check validation as safety measure
                 match builder.validate_payload(
@@ -263,7 +264,7 @@ impl BatchPayloadSectionBuilder {
                     &canister_http,
                     &past_payloads,
                 ) {
-                    Ok(()) => {
+                    Ok(size) => {
                         payload.canister_http = canister_http;
                         size
                     }
@@ -297,8 +298,6 @@ impl BatchPayloadSectionBuilder {
                     &past_payloads,
                     proposal_context.validation_context,
                 );
-                let size = NumBytes::new(query_stats.len() as u64);
-
                 // Check validation as safety measure
                 match builder.validate_payload(
                     height,
@@ -306,7 +305,7 @@ impl BatchPayloadSectionBuilder {
                     &query_stats,
                     &past_payloads,
                 ) {
-                    Ok(()) => {
+                    Ok(size) => {
                         payload.query_stats = query_stats;
                         size
                     }
@@ -340,12 +339,10 @@ impl BatchPayloadSectionBuilder {
                     &past_payloads,
                     proposal_context.validation_context,
                 );
-                let size = NumBytes::new(chain_key.len() as u64);
-
                 // Check validation as safety measure
                 match builder.validate_payload(height, proposal_context, &chain_key, &past_payloads)
                 {
-                    Ok(()) => {
+                    Ok(size) => {
                         payload.chain_key = chain_key;
                         size
                     }
@@ -359,6 +356,42 @@ impl BatchPayloadSectionBuilder {
 
                         metrics.critical_error_validation_not_passed.inc();
                         payload.chain_key = vec![];
+                        NumBytes::new(0)
+                    }
+                }
+            }
+            Self::Upgrade(builder) => {
+                let past_payloads: Vec<PastPayload> =
+                    filter_past_payloads(past_payloads, |_, _, payload| {
+                        if payload.is_summary() {
+                            None
+                        } else {
+                            Some(&payload.as_ref().as_data().batch.upgrade)
+                        }
+                    });
+
+                let upgrade = builder.build_payload(
+                    height,
+                    max_size,
+                    &past_payloads,
+                    proposal_context.validation_context,
+                );
+                // Check validation as safety measure
+                match builder.validate_payload(height, proposal_context, &upgrade, &past_payloads) {
+                    Ok(size) => {
+                        payload.upgrade = upgrade;
+                        size
+                    }
+                    Err(err) => {
+                        error!(
+                            logger,
+                            "upgrade payload did not pass validation, this is a bug, {:?} @{}",
+                            err,
+                            CRITICAL_ERROR_VALIDATION_NOT_PASSED
+                        );
+
+                        metrics.critical_error_validation_not_passed.inc();
+                        payload.upgrade = vec![];
                         NumBytes::new(0)
                     }
                 }
@@ -430,9 +463,7 @@ impl BatchPayloadSectionBuilder {
                     proposal_context,
                     &payload.canister_http,
                     &past_payloads,
-                )?;
-
-                Ok(NumBytes::new(payload.canister_http.len() as u64))
+                )
             }
             Self::QueryStats(builder) => {
                 let past_payloads: Vec<PastPayload> =
@@ -449,9 +480,7 @@ impl BatchPayloadSectionBuilder {
                     proposal_context,
                     &payload.query_stats,
                     &past_payloads,
-                )?;
-
-                Ok(NumBytes::new(payload.query_stats.len() as u64))
+                )
             }
             Self::ChainKey(builder) => {
                 let past_payloads: Vec<PastPayload> =
@@ -468,9 +497,19 @@ impl BatchPayloadSectionBuilder {
                     proposal_context,
                     &payload.chain_key,
                     &past_payloads,
-                )?;
+                )
+            }
+            Self::Upgrade(builder) => {
+                let past_payloads: Vec<PastPayload> =
+                    filter_past_payloads(past_payloads, |_, _, payload| {
+                        if payload.is_summary() {
+                            None
+                        } else {
+                            Some(&payload.as_ref().as_data().batch.upgrade)
+                        }
+                    });
 
-                Ok(NumBytes::new(payload.chain_key.len() as u64))
+                builder.validate_payload(height, proposal_context, &payload.upgrade, &past_payloads)
             }
         }
     }

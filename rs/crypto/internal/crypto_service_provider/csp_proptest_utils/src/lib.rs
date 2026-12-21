@@ -1,6 +1,6 @@
 use ic_crypto_internal_csp::key_id::KeyId;
 use ic_types::crypto::AlgorithmId;
-use paste::paste;
+use pastey::paste;
 use proptest::array::uniform32;
 use proptest::collection::vec;
 use proptest::prelude::any;
@@ -119,7 +119,7 @@ mod common {
     use proptest::prelude::{Strategy, prop};
     use strum::IntoEnumIterator;
 
-    pub(crate) const MAX_ALGORITHM_ID_INDEX: i32 = 20;
+    pub(crate) const MAX_ALGORITHM_ID_INDEX: i32 = 21;
 
     prop_compose! {
         pub fn arb_key_id()(id in uniform32(any::<u8>())) -> KeyId {
@@ -156,7 +156,7 @@ mod common {
     }
 
     prop_compose! {
-        pub fn arb_algorithm_id()(id in 0..MAX_ALGORITHM_ID_INDEX) -> AlgorithmId {
+        pub fn arb_algorithm_id()(id in 0..=MAX_ALGORITHM_ID_INDEX) -> AlgorithmId {
             AlgorithmId::from(id)
         }
     }

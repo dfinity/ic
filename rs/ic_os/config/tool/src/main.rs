@@ -2,13 +2,14 @@ use anyhow::{Context, Error, Result, bail};
 use clap::{Parser, Subcommand};
 use config_tool::guestos::bootstrap_ic_node::{bootstrap_ic_node, populate_nns_public_key};
 use config_tool::guestos::generate_ic_config;
+use config_tool::hostos::metrics_proxy_config::generate_metrics_proxy_config;
 use config_tool::serialize_and_write_config;
 use config_tool::setupos::config_ini::{ConfigIniSettings, get_config_ini_settings};
 use config_tool::setupos::deployment_json::{VmResources, get_deployment_settings};
+use config_tool::validation::validate_node_reward_type;
 use config_types::*;
 use macaddr::MacAddr6;
 use network::resolve_mgmt_mac;
-use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -49,18 +50,6 @@ pub enum Commands {
         #[arg(long, default_value = config_tool::DEFAULT_IC_JSON5_OUTPUT_PATH, value_name = "ic.json5")]
         output_path: PathBuf,
     },
-    /// Updates the HostOS config by reading the node operator private key from
-    /// disk and injecting it into the config struct
-    UpdateConfig {
-        #[arg(long, default_value = config_tool::DEFAULT_HOSTOS_CONFIG_OBJECT_PATH, value_name = "config.json")]
-        hostos_config_json_path: PathBuf,
-        #[arg(
-            long,
-            default_value = "/boot/config/node_operator_private_key.pem",
-            value_name = "node_operator_private_key.pem"
-        )]
-        node_operator_private_key_path: PathBuf,
-    },
     PopulateNnsPublicKey {
         #[arg(long, default_value = config_tool::DEFAULT_GUESTOS_CONFIG_OBJECT_PATH, value_name = "config-guestos.json")]
         guestos_config_json_path: PathBuf,
@@ -70,6 +59,18 @@ pub enum Commands {
         /// Type of the operating system to select the right config
         #[arg(long)]
         os_type: OsType,
+    },
+    /// Prints the number of GuestOS VMs a node of this reward type runs
+    GuestVmCount {
+        #[arg(long)]
+        node_reward_type: String,
+    },
+    /// Generate the HostOS metrics-proxy configuration, one proxy pair per GuestOS VM
+    GenerateMetricsProxyConfig {
+        #[arg(long, default_value = config_tool::DEFAULT_HOSTOS_CONFIG_OBJECT_PATH, value_name = "config.json")]
+        hostos_config_json_path: PathBuf,
+        #[arg(long, default_value = config_tool::DEFAULT_HOSTOS_METRICS_PROXY_OUTPUT_PATH, value_name = "metrics-proxy.yaml")]
+        output_path: PathBuf,
     },
 }
 
@@ -140,13 +141,7 @@ pub fn main() -> Result<()> {
                 resolve_mgmt_mac(deployment_json_settings.deployment.mgmt_mac.as_deref())?;
 
             if let Some(ref node_reward_type) = node_reward_type {
-                let node_reward_type_pattern = Regex::new(r"^type[0-9]+(\.[0-9])?$")?;
-                if !node_reward_type_pattern.is_match(node_reward_type) {
-                    anyhow::bail!(
-                        "Invalid node_reward_type '{}'. It must match the pattern ^type[0-9]+(\\.[0-9])?$",
-                        node_reward_type
-                    );
-                }
+                validate_node_reward_type(node_reward_type)?;
             } else {
                 println!("Node reward type is not set. Skipping validation.");
             }
@@ -255,48 +250,6 @@ pub fn main() -> Result<()> {
 
             generate_ic_config::generate_ic_config(&guestos_config, &output_path)
         }
-        Some(Commands::UpdateConfig {
-            hostos_config_json_path,
-            node_operator_private_key_path,
-        }) => {
-            println!("Updating HostOS configuration");
-
-            let mut hostos_config: HostOSConfig =
-                config_tool::deserialize_config(&hostos_config_json_path)?;
-
-            if hostos_config.config_version == CONFIG_VERSION {
-                println!("Config already up to date. Skipping update.");
-
-                return Ok(());
-            }
-
-            // Fill the NO key from the old keyfile, only if missing.
-            if hostos_config
-                .icos_settings
-                .node_operator_private_key
-                .is_none()
-            {
-                hostos_config.icos_settings.node_operator_private_key =
-                    fs::read_to_string(&node_operator_private_key_path)
-                        .map_err(|_| {
-                            println!(
-                                "Node operator private key file not found at {}.",
-                                node_operator_private_key_path.display()
-                            )
-                        })
-                        .ok();
-            }
-
-            hostos_config.config_version = CONFIG_VERSION.to_string();
-            serialize_and_write_config(&hostos_config_json_path, &hostos_config)?;
-
-            println!(
-                "HostOS config updated and written to {}",
-                hostos_config_json_path.display()
-            );
-
-            Ok(())
-        }
         Some(Commands::DumpOSConfig { os_type }) => {
             println!("Dumping OS configuration");
 
@@ -321,6 +274,21 @@ pub fn main() -> Result<()> {
             }
 
             Ok(())
+        }
+
+        Some(Commands::GuestVmCount { node_reward_type }) => {
+            println!("{}", guest_vm_count(&node_reward_type));
+            Ok(())
+        }
+
+        Some(Commands::GenerateMetricsProxyConfig {
+            hostos_config_json_path,
+            output_path,
+        }) => {
+            let hostos_config: HostOSConfig =
+                config_tool::deserialize_config(&hostos_config_json_path)?;
+
+            generate_metrics_proxy_config(&hostos_config, &output_path)
         }
 
         None => {

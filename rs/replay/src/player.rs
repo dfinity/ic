@@ -13,6 +13,7 @@ use ic_artifact_pool::{
 use ic_config::{Config, artifact_pool::ArtifactPoolConfig, subnet_config::SubnetConfig};
 use ic_consensus::consensus::batch_delivery::deliver_batches_for_ic_replay;
 use ic_consensus_certification::VerifierImpl;
+use ic_consensus_cup_utils::verify_catch_up_package_proto;
 use ic_consensus_utils::{lookup_replica_version, membership::Membership, pool_reader::PoolReader};
 use ic_crypto_for_verification_only::CryptoComponentForVerificationOnly;
 use ic_crypto_tree_hash::{Digest, Witness};
@@ -21,7 +22,8 @@ use ic_execution_environment::ExecutionServices;
 use ic_interfaces::{
     certification::CertificationPool,
     execution_environment::{
-        IngressHistoryReader, QueryExecutionError, QueryExecutionInput, QueryExecutionService,
+        IngressHistoryReader, NNSDelegationSnapshot, QueryExecutionError, QueryExecutionInput,
+        QueryExecutionService,
     },
     messaging::{MessageRouting, MessageRoutingError},
     time_source::SysTimeSource,
@@ -55,9 +57,9 @@ use ic_state_manager::StateManagerImpl;
 use ic_types::{
     CryptoHashOfPartialState, CryptoHashOfState, Height, NodeId, PlatformVersion, PrincipalId,
     Randomness, RegistryVersion, ReplicaVersion, SubnetId, Time, UserId,
-    batch::{Batch, BatchContent, BatchMessages, BlockmakerMetrics},
+    batch::{Batch, BatchContent, BatchMessages},
     consensus::{
-        CatchUpContentProtobufBytes, CatchUpPackage, HasHeight, HasVersion,
+        CatchUpPackage, HasHeight, HasVersion,
         certification::{Certification, CertificationContent, CertificationShare},
     },
     crypto::{
@@ -98,21 +100,36 @@ pub struct StateParams {
     pub invalid_artifacts: Vec<InvalidArtifact>,
 }
 
+/// The result of a successful replay.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ReplayOutput {
+    /// The params of the latest *checkpointed* state the replay ended up with.
+    pub state_params: StateParams,
+    /// Number of batches delivered on top of the replayed blocks, i.e. the batches
+    /// carrying the extra ingress messages and the one creating the checkpoint. Zero
+    /// if no extra batch was delivered, e.g. because the replayed blocks already
+    /// ended in a checkpoint.
+    ///
+    /// `ValidateReplayStep` in `ic-recovery` subtracts these from the height above
+    /// to compare the replayed blocks against the subnet's certification height.
+    pub extra_batches: u64,
+}
+
 #[derive(Clone, Debug)]
 pub enum ReplayError {
     /// Can't proceed because the state has diverged.
     StateDivergence(Height),
     /// Can't proceed because an upgrade was detected.
-    UpgradeDetected(StateParams),
-    /// Can't proceed because artifact validation failed after the given height.
+    UpgradeDetected(ReplayOutput),
+    /// Can't proceed because artifact validation failed at or after the given height.
     ValidationIncomplete(Height, Vec<InvalidArtifact>),
     /// Can't proceed because CUP verification failed at the given height.
     CUPVerificationFailed(Height),
     /// Replay was successful, but manual inspection is required to choose correct state.
-    ManualInspectionRequired(StateParams),
+    ManualInspectionRequired(ReplayOutput),
 }
 
-pub type ReplayResult = Result<StateParams, ReplayError>;
+pub type ReplayResult = Result<ReplayOutput, ReplayError>;
 
 /// The main ic-replay component that sets up consensus and execution
 /// environment to replay past blocks.
@@ -151,6 +168,7 @@ impl Player {
         registry_local_store_path: &Path,
         subnet_id: SubnetId,
         start_height: u64,
+        replay_target_height: Option<u64>,
     ) -> Self {
         let (log, _async_log_guard) = new_replica_logger_from_config(&cfg.logger);
 
@@ -208,6 +226,7 @@ impl Player {
             Some(pool),
             Some(backup_dir),
             platform_version,
+            replay_target_height,
             log,
             _async_log_guard,
         );
@@ -222,13 +241,18 @@ impl Player {
         subnet_id: SubnetId,
         replica_version: Option<ReplicaVersion>,
         guestos_version: Option<ReplicaVersion>,
+        replay_target_height: Option<u64>,
     ) -> Self {
         let (log, _async_log_guard) = new_replica_logger_from_config(&cfg.logger);
         let metrics_registry = MetricsRegistry::new();
         let registry = setup_registry(cfg.clone(), Some(&metrics_registry));
         let time_source = Arc::new(SysTimeSource::new());
 
-        let consensus_pool = if cfg.artifact_pool.consensus_pool_path.exists() {
+        // `consensus_pool_path` is only the root that the consensus and the
+        // certification store share, and the latter alone is enough to create it, so
+        // the consensus store itself is what decides whether there is a pool.
+        let consensus_store_path = cfg.artifact_pool.consensus_pool_path.join("consensus");
+        let consensus_pool = if consensus_store_path.exists() {
             let mut artifact_pool_config = ArtifactPoolConfig::from(cfg.artifact_pool.clone());
             // We don't want to modify the original consensus pool during the subnet
             // recovery.
@@ -249,12 +273,15 @@ impl Player {
             // Use the replica version from the finalized tip in the pool.
             PoolReader::new(pool).get_finalized_tip().version().clone()
         } else {
-            // Without a consensus pool, the replica version must be given.
+            // Without a consensus pool there is no finalized tip to take the version
+            // from, so the version the subnet is currently running must be given. It
+            // cannot be looked up in the registry: the subnet may well be stalled on
+            // a version older than the one the latest registry version assigns to it.
             replica_version.unwrap_or_else(|| {
                 panic!(
-                    "No consensus pool found at {:?} and no replica version was given; \
-                     one of the two is required.",
-                    cfg.artifact_pool.consensus_pool_path
+                    "No consensus pool found at {}, so the replica version the subnet is \
+                     running on has to be given with `--replica-version`.",
+                    consensus_store_path.display()
                 )
             })
         };
@@ -271,6 +298,7 @@ impl Player {
             consensus_pool,
             None,
             platform_version,
+            replay_target_height,
             log,
             _async_log_guard,
         )
@@ -284,6 +312,7 @@ impl Player {
         consensus_pool: Option<ConsensusPoolImpl>,
         backup_dir: Option<PathBuf>,
         platform_version: PlatformVersion,
+        replay_target_height: Option<u64>,
         log: ReplicaLogger,
         _async_log_guard: AsyncGuard,
     ) -> Self {
@@ -394,20 +423,17 @@ impl Player {
             log,
             _async_log_guard,
             tmp_dir: None,
-            replay_target_height: None,
+            replay_target_height,
             runtime,
         }
     }
 
-    /// Set the replay target height
-    pub fn with_replay_target_height(mut self, replay_target_height: Option<u64>) -> Self {
-        self.replay_target_height = replay_target_height;
-        self
-    }
-
     /// In case a consensus pool was supplied, replay past finalized but
-    /// un-executed blocks by delivering ingress messages for execution,
-    /// and make a full checkpoint of the latest state when they all finish.
+    /// un-executed blocks by delivering ingress messages for execution, and make a
+    /// full checkpoint of the latest state when they all finish. That checkpoint is
+    /// created by an extra batch, one height above the last replayed block, unless
+    /// the state is checkpointed already because the last replayed block was a CUP
+    /// height.
     ///
     /// It takes a function argument, which can be used to make extra ingress
     /// messages for execution, which are delivered after the last finalized
@@ -434,7 +460,7 @@ impl Player {
             Default::default()
         };
 
-        let (latest_context_time, extra_batch_delivery) = self.deliver_extra_batch(
+        let (latest_context_time, extra_batches, extra_batch_delivery) = self.deliver_extra_batch(
             self.message_routing.as_ref(),
             self.consensus_pool.as_ref(),
             extra,
@@ -468,11 +494,15 @@ impl Player {
         let state_params =
             self.get_latest_state_params(Some(latest_context_time), invalid_artifacts);
         println!("Latest registry version: {}", state_params.registry_version);
+        let replay_output = ReplayOutput {
+            state_params,
+            extra_batches,
+        };
 
         if inspection_required {
-            Err(ReplayError::ManualInspectionRequired(state_params))
+            Err(ReplayError::ManualInspectionRequired(replay_output))
         } else {
-            Ok(state_params)
+            Ok(replay_output)
         }
     }
 
@@ -674,16 +704,33 @@ impl Player {
         let (height, hash_raw) = {
             let height = self.state_manager.latest_state_height();
             self.wait_for_state(height);
-            if let Ok(hash_raw) = self.state_manager.get_state_hash_at(height) {
+            if let Some(hash_raw) = self.get_state_hash(height) {
                 (height, hash_raw)
-            } else {
-                // If the latest state height corresponds to an in-memory state only, we return the
-                // state hash of the latest CUP
+            } else if self.consensus_pool.is_some() {
+                // The latest state exists in memory only, so it has no hash. Report the
+                // latest CUP's state instead, which is checkpointed by construction.
                 let last_cup = self.get_latest_cup();
                 (last_cup.height(), last_cup.content.state_hash)
+            } else {
+                // Same, except that without a consensus pool there is no CUP to fall back
+                // on, so report the highest checkpoint: the latest state that was
+                // persisted, which is what the in-memory tip was computed on top of.
+                let height = self
+                    .state_manager
+                    .checkpoint_heights()
+                    .into_iter()
+                    .max()
+                    .expect(
+                        "Neither a consensus pool nor a checkpoint is available, so there \
+                         is no persisted state to report",
+                    );
+                let hash_raw = self
+                    .get_state_hash(height)
+                    .expect("Failed to get the hash of the highest checkpoint");
+                (height, hash_raw)
             }
         };
-        let hash = hex::encode(hash_raw.get().0);
+        let hash = hex::encode(hash_raw.get_ref());
 
         StateParams {
             height,
@@ -750,7 +797,7 @@ impl Player {
         message_routing: &dyn MessageRouting,
         pool: Option<&ConsensusPoolImpl>,
         mut extra: F,
-    ) -> (Time, Option<(Height, Vec<IngressWithPrinter>)>) {
+    ) -> (Time, u64, Option<(Height, Vec<IngressWithPrinter>)>) {
         let (registry_version, time, randomness, replica_version) = match pool {
             None => (
                 self.registry.get_latest_version(),
@@ -779,9 +826,35 @@ impl Player {
             }
         };
 
+        let mut nb_extra_delivered_batches = 0;
         let extra_msgs = extra(self, time);
-        if extra_msgs.is_empty() {
-            return (time, None);
+        let no_extra_msgs = extra_msgs.is_empty();
+
+        // `deliver_batches()` deliberately does not force a checkpoint at the replay
+        // target height: that height has to be executed exactly the way the subnet
+        // executed it, so that the resulting certified state is identical to the one
+        // the subnet certified at that height (see `redeliver_certifications`). The
+        // checkpoint is therefore created by an extra
+        // `BatchContent::CheckpointingWithoutExecution` batch, whose round creates it
+        // without executing anything.
+        //
+        // That batch occupies the height the next block would have been delivered at,
+        // so it may only be delivered where no further block will follow.
+        //
+        // Nothing needs to be persisted if the state that batch would checkpoint is
+        // already checkpointed: no blocks were replayed at all, or the last replayed
+        // block is a summary block, whose batch requires a full state hash anyway.
+        // Note that this compares against the height of the latest state and not
+        // against the replay target height: the two differ if the state was already
+        // ahead of the replayed blocks, in which case it is the latest state that the
+        // checkpointing batch would checkpoint.
+        let latest_state_checkpointed = self
+            .state_manager
+            .checkpoint_heights()
+            .contains(&self.state_manager.latest_state_height());
+        if no_extra_msgs && latest_state_checkpointed {
+            println!("No extra batch delivered: the replayed state is already checkpointed.");
+            return (time, nb_extra_delivered_batches, None);
         }
 
         let extra_ingresses = extra_msgs
@@ -792,34 +865,47 @@ impl Player {
         let mut extra_batch = Batch {
             batch_number: message_routing.expected_batch_height(),
             batch_summary: None,
-            content: BatchContent::Data {
-                batch_messages: BatchMessages {
-                    signed_ingress_msgs: extra_ingresses,
-                    ..BatchMessages::default()
-                },
-                chain_key_data: Default::default(),
-                consensus_responses: Vec::new(),
-                canister_http_spent: Default::default(),
-                requires_full_state_hash: false,
+            content: if no_extra_msgs {
+                BatchContent::CheckpointingWithoutExecution
+            } else {
+                BatchContent::Data {
+                    batch_messages: BatchMessages {
+                        signed_ingress_msgs: extra_ingresses,
+                        ..BatchMessages::default()
+                    },
+                    chain_key_data: Default::default(),
+                    consensus_responses: Vec::new(),
+                    canister_http_spent: Default::default(),
+                    requires_full_state_hash: false,
+                }
             },
             // Use a fake randomness here since we don't have random tape for extra messages
             randomness,
             registry_version,
             time,
-            blockmaker_metrics: BlockmakerMetrics::new_for_test(),
+            // No block was made for this batch, so no blockmaker is credited.
+            blockmaker_metrics: None,
             replica_version,
         };
 
-        println!("extra_batch created with new ingress");
+        if no_extra_msgs {
+            println!("extra_batch created to trigger checkpoint creation");
+        } else {
+            println!("extra_batch created with new ingress");
+        }
 
         loop {
             match message_routing.deliver_batch(extra_batch.clone()) {
                 Ok(()) => {
                     println!("Delivered batch {}", extra_batch.batch_number);
+                    nb_extra_delivered_batches += 1;
                     self.wait_for_state(extra_batch.batch_number);
 
-                    // We are done once we delivered a batch for a new checkpoint
-                    if extra_batch.requires_full_state_hash() {
+                    // We are done once we delivered the batch creating the checkpoint.
+                    if matches!(
+                        extra_batch.content,
+                        BatchContent::CheckpointingWithoutExecution
+                    ) {
                         break;
                     }
 
@@ -835,13 +921,16 @@ impl Player {
                                 IngressStatus::Known { state, .. } => !state.is_terminal(),
                             });
 
-                    extra_batch = extra_batch.clone();
-                    extra_batch.content = BatchContent::Data {
-                        batch_messages: BatchMessages::default(),
-                        chain_key_data: Default::default(),
-                        consensus_responses: Vec::new(),
-                        canister_http_spent: Default::default(),
-                        requires_full_state_hash: !have_incomplete_msgs,
+                    extra_batch.content = if have_incomplete_msgs {
+                        BatchContent::Data {
+                            batch_messages: BatchMessages::default(),
+                            chain_key_data: Default::default(),
+                            consensus_responses: Vec::new(),
+                            canister_http_spent: Default::default(),
+                            requires_full_state_hash: false,
+                        }
+                    } else {
+                        BatchContent::CheckpointingWithoutExecution
                     };
                     extra_batch.batch_number = message_routing.expected_batch_height();
                     extra_batch.time += Duration::from_nanos(1);
@@ -855,7 +944,11 @@ impl Player {
                 }
             }
         }
-        (time, Some((extra_batch.batch_number, extra_msgs)))
+        (
+            time,
+            nb_extra_delivered_batches,
+            Some((extra_batch.batch_number, extra_msgs)),
+        )
     }
 
     fn certify_state_with_dummy_certification(&self) {
@@ -881,7 +974,7 @@ impl Player {
         let combined_sig = CombinedThresholdSigOf::from(CombinedThresholdSig(vec![]));
         Certification {
             height: *height,
-            height_witness: Some(Witness::new_for_testing(Digest([0; 32]))),
+            height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
                 content: CertificationContent { hash: hash.clone() },
                 signature: ThresholdSignature {
@@ -916,7 +1009,7 @@ impl Player {
         self.certify_state_with_dummy_certification();
         let input = QueryExecutionInput {
             query,
-            certificate_delegation_with_metadata: None,
+            nns_delegation: NNSDelegationSnapshot::none(),
         };
         match self
             .runtime
@@ -930,9 +1023,7 @@ impl Player {
                 WasmResult::Reject(e) => Err(format!("Query rejected: {e}")),
             },
             Ok((Err(err), _)) => Err(format!("Query failed: {err:?}")),
-            Err(QueryExecutionError::CertifiedStateUnavailable) => {
-                panic!("Certified state unavailable for query call.")
-            }
+            Err(err) => panic!("Query failed: {err}"),
         }
     }
 
@@ -998,6 +1089,8 @@ impl Player {
             .unwrap()
             .new_key_manager(&PoolReader::new(self.consensus_pool.as_ref().unwrap()));
         let mut invalid_artifacts = Vec::new();
+        // The files of the artifacts that weren't validated yet.
+        let mut observed_files = HashMap::new();
         // We start with the specified height and restore heights until we run out of
         // heights on the backup spool or bump into a newer replica version.
         loop {
@@ -1010,6 +1103,7 @@ impl Player {
                 self.validator.as_ref().unwrap(),
                 &mut dkg_manager,
                 &mut invalid_artifacts,
+                &mut observed_files,
             );
 
             // We don't want to replay heights strictly above the next CUP.
@@ -1031,13 +1125,35 @@ impl Player {
                 && last_batch_height >= height
             {
                 println!("Target height {height} reached.");
-                return Ok(self.get_latest_state_params(None, invalid_artifacts));
+                // Reaching the target height ends the restore, so this is where we should deliver
+                // an extra batch to checkpoint the state.
+                let (_, extra_batches, _) = self.deliver_extra_batch(
+                    self.message_routing.as_ref(),
+                    self.consensus_pool.as_ref(),
+                    |_, _| Vec::new(),
+                );
+                return Ok(ReplayOutput {
+                    state_params: self.get_latest_state_params(None, invalid_artifacts),
+                    extra_batches,
+                });
             }
 
             match result {
                 // Since the pool cache assumes we always have at most one CUP inside the pool,
                 // we should deliver all batches before inserting a new CUP into the pool.
                 Err(backup::ExitPoint::CUPHeightWasFinalized(cup_height)) => {
+                    // If we did not manage to deliver up to the CUP height, abort: we can't
+                    // validate the CUP without the state hash
+                    if last_batch_height < cup_height {
+                        println!(
+                            "Only the batches up to height {last_batch_height} could be delivered \
+                            although the CUP at height {cup_height} was reported as finalized"
+                        );
+                        return Err(ReplayError::ValidationIncomplete(
+                            last_batch_height.increment(),
+                            invalid_artifacts,
+                        ));
+                    }
                     info!(
                         self.log,
                         "Loading the CUP at height {cup_height} from the disk, \
@@ -1072,12 +1188,10 @@ impl Player {
                     );
                     println!("Updated the registry.");
                 }
-                Err(backup::ExitPoint::ValidationIncomplete(last_validated_height)) => {
-                    println!(
-                        "Validation of artifacts at height {last_validated_height:?} is not complete"
-                    );
+                Err(backup::ExitPoint::ValidationIncomplete(failed_height)) => {
+                    println!("Validation of artifacts at height {failed_height:?} is not complete");
                     return Err(ReplayError::ValidationIncomplete(
-                        last_validated_height,
+                        failed_height,
                         invalid_artifacts,
                     ));
                 }
@@ -1086,7 +1200,12 @@ impl Player {
                         "Restored the state at the height {:?}",
                         self.state_manager.latest_state_height()
                     );
-                    return Ok(self.get_latest_state_params(None, invalid_artifacts));
+                    return Ok(ReplayOutput {
+                        state_params: self.get_latest_state_params(None, invalid_artifacts),
+                        // Without a target height to stop at, the restore checkpoints
+                        // nothing on top of the replayed blocks.
+                        extra_batches: 0,
+                    });
                 }
             }
         }
@@ -1140,16 +1259,10 @@ impl Player {
         }
 
         // Verify the CUP signature.
-        if let Err(err) = self.crypto.verify_combined_threshold_sig_by_public_key(
-            &CombinedThresholdSigOf::new(CombinedThresholdSig(protobuf.signature.clone())),
-            &CatchUpContentProtobufBytes::from(&protobuf),
-            self.subnet_id,
-            last_cup.content.block.get_value().context.registry_version,
-        ) {
-            error!(
-                self.log,
-                "Verification of the signature on the CUP failed: {:?}", err
-            );
+        if let Err(err) =
+            verify_catch_up_package_proto(self.crypto.as_ref(), self.subnet_id, &protobuf)
+        {
+            error!(self.log, "Verification of the CUP failed: {}", err);
             return Err(ReplayError::CUPVerificationFailed(last_cup.height()));
         }
 
@@ -1193,9 +1306,11 @@ impl Player {
                     replica_version,
                     last_cup.height()
                 );
-                return Err(ReplayError::UpgradeDetected(
-                    self.get_latest_state_params(None, Vec::new()),
-                ));
+                return Err(ReplayError::UpgradeDetected(ReplayOutput {
+                    state_params: self.get_latest_state_params(None, Vec::new()),
+                    // No extra batch has been delivered at this point.
+                    extra_batches: 0,
+                }));
             }
             _ => {}
         }
@@ -1227,7 +1342,7 @@ impl PerformQuery for Arc<Mutex<QueryExecutionService>> {
             .clone();
         let input = QueryExecutionInput {
             query,
-            certificate_delegation_with_metadata: None,
+            nns_delegation: NNSDelegationSnapshot::none(),
         };
         query_execution_service.oneshot(input).await
     }
@@ -1241,11 +1356,50 @@ pub async fn public_only_for_test_get_changes_since(
     get_changes_since(version, ingress_expiry, perform_query).await
 }
 
+/// Returns all registry records since `version` (exclusive), up to the latest version of the
+/// registry canister.
 async fn get_changes_since(
     version: u64,
     ingress_expiry: Time,
     perform_query: &(impl PerformQuery + Sync),
 ) -> Result<Vec<RegistryRecord>, String> {
+    let mut records = vec![];
+    let mut since = version;
+
+    // The registry canister caps the size of each `get_changes_since` response, so we keep querying
+    // until the latest version is reached.
+    loop {
+        let (page, latest_version) =
+            get_changes_since_page(since, ingress_expiry, perform_query).await?;
+        let Some(page_max_version) = page.iter().map(|r| r.version.get()).max() else {
+            break;
+        };
+
+        println!(
+            "Fetched {} registry records in versions ({since}, {page_max_version}] out of latest \
+            version {latest_version}",
+            page.len()
+        );
+        records.extend(page);
+
+        let is_page_max_in_window = since < page_max_version && page_max_version < latest_version;
+        if !is_page_max_in_window {
+            break;
+        }
+
+        since = page_max_version;
+    }
+
+    Ok(records)
+}
+
+/// Returns the registry records of a single `get_changes_since` response, along with the latest
+/// version of the registry canister reported in that response.
+async fn get_changes_since_page(
+    version: u64,
+    ingress_expiry: Time,
+    perform_query: &(impl PerformQuery + Sync),
+) -> Result<(Vec<RegistryRecord>, u64), String> {
     let payload = serialize_get_changes_since_request(version).unwrap();
     let query = Query {
         source: QuerySource::User {
@@ -1261,7 +1415,7 @@ async fn get_changes_since(
     match perform_query.perform_query(query).await.unwrap() {
         Ok((Ok(wasm_result), _time)) => match wasm_result {
             WasmResult::Reply(v) => {
-                let (high_capacity_deltas, _version) =
+                let (high_capacity_deltas, version) =
                     deserialize_get_changes_since_response(v).map_err(|err| format!("{err:?}"))?;
 
                 // Dechunkify deltas.
@@ -1276,16 +1430,15 @@ async fn get_changes_since(
                     inlined_deltas.push(delta);
                 }
 
-                registry_deltas_to_registry_records(inlined_deltas)
-                    .map_err(|err| format!("{err:?}"))
+                let records = registry_deltas_to_registry_records(inlined_deltas)
+                    .map_err(|err| format!("{err:?}"))?;
+                Ok((records, version))
             }
 
             WasmResult::Reject(e) => Err(format!("Query rejected: {e}")),
         },
         Ok((Err(err), _)) => Err(format!("Query failed: {err:?}")),
-        Err(QueryExecutionError::CertifiedStateUnavailable) => {
-            Err("Certified state unavailable for query call.".to_string())
-        }
+        Err(err) => Err(format!("Query failed: {err}")),
     }
 }
 
@@ -1324,10 +1477,9 @@ impl<PerformQueryImpl: PerformQuery + Sync> GetChunk for GetChunkImpl<'_, Perfor
         // Handle problems with sending.
         let result = match result {
             Ok((ok, _version)) => ok,
-            Err(QueryExecutionError::CertifiedStateUnavailable) => {
+            Err(err) => {
                 return Err(format!(
-                    "Certified state unavailable for Registry get_chunk query \
-                     call with key={:?}.",
+                    "Registry get_chunk query call with key={:?} failed: {err}.",
                     String::from_utf8_lossy(chunk_content_sha256),
                 ));
             }
@@ -1613,7 +1765,7 @@ fn setup_registry(
 }
 
 /// Returns the state hash for the given height once it is computed. For non-checkpoints heights
-/// [`None`] is returned.
+/// [`None`] is returned, including height 0, which is never a checkpoint.
 ///
 /// Panicks when a permanent error other than `StateNotFullyCertified` is returned.
 fn get_state_hash<T>(
@@ -1621,6 +1773,12 @@ fn get_state_hash<T>(
     log: &ReplicaLogger,
     height: Height,
 ) -> Option<CryptoHashOfState> {
+    // Without any state the state manager reports height 0 as not committed yet forever, so
+    // polling for it would never end.
+    if height == Height::from(0) {
+        return None;
+    }
+
     info!(log, "Polling the state manager for height: {height}.");
 
     loop {
@@ -1681,12 +1839,12 @@ mod tests {
 
     use super::*;
 
-    fn make_share(height: u64, hash: Vec<u8>, node_id: u64) -> CertificationMessage {
+    fn make_share(height: u64, hash: u8, node_id: u64) -> CertificationMessage {
         CertificationMessage::CertificationShare(CertificationShare {
             height: Height::from(height),
             height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
-                content: CertificationContent::new(CryptoHash(hash).into()),
+                content: CertificationContent::new(CryptoHash::from([hash; 32]).into()),
                 signature: ThresholdSignatureShare::fake(node_test_id(node_id)),
             },
         })
@@ -1708,29 +1866,29 @@ mod tests {
         let shares = vec![
             // Height 1:
             // 3 shares for hash "1"
-            make_share(1, vec![1], 1),
-            make_share(1, vec![1], 2),
-            make_share(1, vec![1], 3),
+            make_share(1, 1, 1),
+            make_share(1, 1, 2),
+            make_share(1, 1, 3),
             // 3 shares for hash "2", but one of them is from malicious node 7
             // (should be ignored)
-            make_share(1, vec![2], 4),
-            make_share(1, vec![2], 5),
-            make_share(1, vec![2], 7),
+            make_share(1, 2, 4),
+            make_share(1, 2, 5),
+            make_share(1, 2, 7),
             // Height 2:
             // 1 share for hash "2"
-            make_share(2, vec![2], 5),
+            make_share(2, 2, 5),
             // Height 3:
             // 3 shares for hash "1"
-            make_share(3, vec![1], 1),
-            make_share(3, vec![1], 2),
-            make_share(3, vec![1], 3),
+            make_share(3, 1, 1),
+            make_share(3, 1, 2),
+            make_share(3, 1, 3),
             // 4 shares for hash "2"
-            make_share(3, vec![2], 4),
-            make_share(3, vec![2], 5),
-            make_share(3, vec![2], 6),
-            make_share(3, vec![2], 7),
+            make_share(3, 2, 4),
+            make_share(3, 2, 5),
+            make_share(3, 2, 6),
+            make_share(3, 2, 7),
             // 1 share for hash "3" by malicious node 7
-            make_share(3, vec![3], 7),
+            make_share(3, 3, 7),
         ];
 
         shares.into_iter().for_each(|s| pool.validated.insert(s));
@@ -1741,19 +1899,19 @@ mod tests {
 
         let hashes = get_share_certified_hashes(Height::from(1), f, &pool, &malicious);
         assert_eq!(hashes.len(), 1);
-        assert_eq!(hashes[0].get_ref().0, vec![1]);
+        assert_eq!(hashes[0].get_ref().0, [1; 32]);
         assert!(!is_manual_share_investigation_required(
             &pool,
             &malicious,
             Height::from(1),
-            CryptoHash(vec![1]).into(),
+            CryptoHash::from([1; 32]).into(),
             f
         ));
         assert!(is_manual_share_investigation_required(
             &pool,
             &malicious,
             Height::from(1),
-            CryptoHash(vec![2]).into(),
+            CryptoHash::from([2; 32]).into(),
             f
         ));
 
@@ -1762,7 +1920,7 @@ mod tests {
             &pool,
             &malicious,
             Height::from(2),
-            CryptoHash(vec![1]).into(),
+            CryptoHash::from([1; 32]).into(),
             f
         ));
         assert!(hashes.is_empty());
@@ -1774,27 +1932,27 @@ mod tests {
             hashes
                 .into_iter()
                 .map(|h| h.get().0)
-                .all(|h| h == vec![1] || h == vec![2])
+                .all(|h| h == [1; 32] || h == [2; 32])
         );
         assert!(is_manual_share_investigation_required(
             &pool,
             &malicious,
             Height::from(3),
-            CryptoHash(vec![1]).into(),
+            CryptoHash::from([1; 32]).into(),
             f
         ));
         assert!(is_manual_share_investigation_required(
             &pool,
             &malicious,
             Height::from(3),
-            CryptoHash(vec![2]).into(),
+            CryptoHash::from([2; 32]).into(),
             f
         ));
         assert!(is_manual_share_investigation_required(
             &pool,
             &malicious,
             Height::from(3),
-            CryptoHash(vec![3]).into(),
+            CryptoHash::from([3; 32]).into(),
             f
         ));
     }
@@ -1835,6 +1993,30 @@ mod tests {
     }
 
     #[test]
+    fn get_state_hash_returns_none_for_a_not_fully_certified_state_test() {
+        let mut state_manager = MockStateManager::new();
+        state_manager.expect_get_state_hash_at().return_once(|_| {
+            Err(StateHashError::Permanent(
+                PermanentStateHashError::StateNotFullyCertified(Height::new(1)),
+            ))
+        });
+
+        let state_hash = get_state_hash(&state_manager, &no_op_logger(), Height::new(1));
+
+        assert_eq!(state_hash, None);
+    }
+
+    #[test]
+    fn get_state_hash_returns_none_for_height_0_test() {
+        // Without expectations the mock panics if the state manager is consulted at all.
+        let state_manager = MockStateManager::new();
+
+        let state_hash = get_state_hash(&state_manager, &no_op_logger(), Height::new(0));
+
+        assert_eq!(state_hash, None);
+    }
+
+    #[test]
     #[should_panic(expected = "State hash computation failed")]
     fn get_state_hash_panics_on_permanent_error_test() {
         let mut state_manager = MockStateManager::new();
@@ -1848,7 +2030,7 @@ mod tests {
     }
 
     fn fake_state_hash() -> CryptoHashOfState {
-        CryptoHashOfState::from(CryptoHash(vec![1, 2, 3]))
+        CryptoHashOfState::from(CryptoHash::for_test())
     }
 
     // This test is maybe a bit of a mockery. Realistic testing is hard...
@@ -2057,6 +2239,100 @@ mod tests {
                     value: Some(b"derp".to_vec()),
                     version: RegistryVersion::from(50),
                 },
+            ]),
+        );
+    }
+
+    /// Tests that `get_changes_since` keeps querying the registry canister when a response does
+    /// not reach the latest version, e.g. because the canister capped the size of the response,
+    /// whereas `get_changes_since_page` only returns the records of a single response.
+    #[tokio::test]
+    async fn test_get_changes_since_pages_until_latest_version() {
+        const LATEST_VERSION: u64 = 45;
+
+        fn inline_value(version: u64, value: &[u8]) -> HighCapacityRegistryValue {
+            HighCapacityRegistryValue {
+                version,
+                content: Some(high_capacity_registry_value::Content::Value(value.to_vec())),
+                timestamp_nanoseconds: 0,
+            }
+        }
+
+        // Each page is (version requested, deltas replied).
+        let pages = [
+            (
+                42,
+                vec![HighCapacityRegistryDelta {
+                    key: b"a".to_vec(),
+                    values: vec![inline_value(43, b"a43")],
+                }],
+            ),
+            (
+                43,
+                vec![
+                    HighCapacityRegistryDelta {
+                        key: b"a".to_vec(),
+                        values: vec![inline_value(45, b"a45")],
+                    },
+                    HighCapacityRegistryDelta {
+                        key: b"b".to_vec(),
+                        values: vec![inline_value(44, b"b44")],
+                    },
+                ],
+            ),
+        ];
+
+        let mut perform_query = MockPerformQuery::new();
+        for (requested_version, deltas) in pages {
+            let reply = HighCapacityRegistryGetChangesSinceResponse {
+                version: LATEST_VERSION,
+                deltas,
+                error: None,
+            }
+            .encode_to_vec();
+            perform_query
+                .expect_perform_query()
+                .withf(move |query| {
+                    query.method_name == "get_changes_since"
+                        && query.method_payload
+                            == serialize_get_changes_since_request(requested_version).unwrap()
+                })
+                // Once by `get_changes_since_page` and once by `get_changes_since`.
+                .times(2)
+                .returning(move |_query| {
+                    Ok(Ok((
+                        Ok(WasmResult::Reply(reply.clone())),
+                        Time::try_from(SystemTime::now()).unwrap(),
+                    )))
+                });
+        }
+
+        let record = |key: &str, value: &[u8], version: u64| RegistryRecord {
+            key: key.to_string(),
+            value: Some(value.to_vec()),
+            version: RegistryVersion::from(version),
+        };
+
+        // A single page stops short of the latest version, which is reported alongside it.
+        assert_eq!(
+            get_changes_since_page(42, expiry_time_from_now(), &perform_query).await,
+            Ok((vec![record("a", b"a43", 43)], LATEST_VERSION)),
+        );
+        assert_eq!(
+            get_changes_since_page(43, expiry_time_from_now(), &perform_query).await,
+            Ok((
+                vec![record("b", b"b44", 44), record("a", b"a45", 45)],
+                LATEST_VERSION
+            )),
+        );
+
+        // All pages together reach the latest version.
+        assert_eq!(
+            get_changes_since(42, expiry_time_from_now(), &perform_query).await,
+            Ok(vec![
+                record("a", b"a43", 43),
+                record("b", b"b44", 44),
+                record("a", b"a45", 45),
             ]),
         );
     }

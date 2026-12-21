@@ -67,7 +67,7 @@ use ic_utils::interfaces::ManagementCanister;
 use ic_utils::interfaces::management_canister::builders::CanisterInstallMode;
 use maplit::btreemap;
 use reqwest::{Response, StatusCode};
-use serde_cbor::Value;
+use serde_cbor_2::Value;
 use slog::{Logger, info};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -170,7 +170,7 @@ fn read_state_valid_succeeds(env: TestEnv, version: read_state::Version) {
 
     block_on(async {
         // Test that well formed read state requests work
-        let response = CanisterReadState::new(
+        let response = ReadState::new(
             vec![Path::from(vec![
                 Label::from("canister"),
                 Label::from(primary),
@@ -195,7 +195,7 @@ fn read_state_malformed_rejected(env: TestEnv, version: read_state::Version) {
     block_on(async {
         // Test that malformed read_state requests are rejected
         for effective_canister_id in test_ids {
-            let response = CanisterReadState::new(
+            let response = ReadState::new(
                 vec![Path::from(vec![
                     Label::from("canister"),
                     Label::from(primary),
@@ -222,7 +222,7 @@ fn read_time(env: TestEnv, version: read_state::Version) {
     block_on(async {
         // Test that requesting the "time" path on an existing canister id works.
         let read_state = |effective_canister_id: CanisterId, url: Url| {
-            CanisterReadState::new(
+            ReadState::new(
                 vec![Path::from(Label::from("time"))],
                 effective_canister_id.into(),
                 version,
@@ -313,7 +313,7 @@ fn malformed_http_request(env: TestEnv) {
                         btreemap! {Value::Text("content".to_string()) => Value::Map(content) },
                     )
                 };
-                let bytes = serde_cbor::to_vec(&envelope(valid_content.clone())).unwrap();
+                let bytes = serde_cbor_2::to_vec(&envelope(valid_content.clone())).unwrap();
                 let client = reqwest::Client::builder()
                     .danger_accept_invalid_certs(true)
                     .build()
@@ -336,7 +336,7 @@ fn malformed_http_request(env: TestEnv) {
                             .danger_accept_invalid_certs(true)
                             .build()
                             .unwrap();
-                        let bytes = serde_cbor::to_vec(&envelope(content)).unwrap();
+                        let bytes = serde_cbor_2::to_vec(&envelope(content)).unwrap();
                         let resp = client
                             .post(url)
                             .header("Content-Type", "application/cbor")
@@ -552,8 +552,10 @@ fn method_name_edge_cases(env: TestEnv) {
                                 .call_and_wait()
                                 .await
                                 .unwrap_err();
+                            // The update call is rejected by the ingress filter
+                            // since the canister does not export the method.
                             assert!(
-                                matches!(err, AgentError::CertifiedReject { .. }),
+                                matches!(err, AgentError::UncertifiedReject { .. }),
                                 "update: {} ({}) got error: {}",
                                 short_method_name,
                                 method_name.len(),
@@ -597,9 +599,10 @@ fn method_name_edge_cases(env: TestEnv) {
                         err
                     );
                 } else {
-                    // When bypassing the API BN, the replica responds with a reject.
+                    // When bypassing the API BN, the replica responds with a reject
+                    // from the ingress filter since the canister does not export the method.
                     assert!(
-                        matches!(err, AgentError::CertifiedReject { .. }),
+                        matches!(err, AgentError::UncertifiedReject { .. }),
                         "direct replica update for 'x' * 2**20: got error {}",
                         err
                     );

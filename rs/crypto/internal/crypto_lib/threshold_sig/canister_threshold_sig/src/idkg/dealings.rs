@@ -493,7 +493,7 @@ impl IDkgDealingInternal {
     }
 
     pub fn serialize(&self) -> CanisterThresholdSerializationResult<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|e| {
+        serde_cbor_2::to_vec(self).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to serialize IDkgDealingInternal: {e}"
             ))
@@ -501,7 +501,7 @@ impl IDkgDealingInternal {
     }
 
     pub fn deserialize(bytes: &[u8]) -> CanisterThresholdSerializationResult<Self> {
-        serde_cbor::from_slice::<Self>(bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<Self>(bytes).map_err(|e| {
             CanisterThresholdSerializationError(format!(
                 "failed to deserialize IDkgDealingInternal: {e}"
             ))

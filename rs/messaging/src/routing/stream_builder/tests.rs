@@ -5,7 +5,7 @@ use ic_base_types::NumSeconds;
 use ic_config::message_routing::{MAX_STREAM_MESSAGES, TARGET_STREAM_SIZE_BYTES};
 use ic_error_types::RejectCode;
 use ic_limits::SYSTEM_SUBNET_STREAM_MSG_LIMIT;
-use ic_management_canister_types_private::Method;
+use ic_management_canister_types_private::{CanisterIdRecord, Method, Payload as _};
 use ic_registry_routing_table::{CanisterIdRange, CanisterMigrations, RoutingTable};
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
@@ -25,20 +25,20 @@ use ic_test_utilities_state::new_canister_state;
 use ic_test_utilities_types::ids::{
     SUBNET_3, SUBNET_4, SUBNET_5, SUBNET_27, SUBNET_42, canister_test_id, user_test_id,
 };
-use ic_test_utilities_types::messages::RequestBuilder;
+use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::messages::{
     CallbackId, MAX_INTER_CANISTER_PAYLOAD_IN_BYTES_U64, NO_DEADLINE, Payload, Refund,
     RejectContext, Request, RequestOrResponse, Response, StreamMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
-use ic_types::xnet::{StreamIndex, StreamIndexedQueue};
+use ic_types::xnet::{RejectReason, RejectSignal, StreamIndex, StreamIndexedQueue};
 use ic_types::{CanisterId, SubnetId, Time};
 use ic_types_cycles::Cycles;
 use lazy_static::lazy_static;
 use maplit::btreemap;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaChaRng;
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::TryFrom;
@@ -61,9 +61,14 @@ fn test_signals_metrics_exported() {
     with_test_replica_logger(|log| {
         let (stream_builder, mut state, metrics_registry) = new_fixture(&log);
 
-        let stream = Stream::new(
+        // `signals_end` at 42 and 2 reject signals.
+        let stream = Stream::with_signals(
             StreamIndexedQueue::with_begin(StreamIndex::new(0)),
             StreamIndex::new(42),
+            VecDeque::from(vec![
+                RejectSignal::new(RejectReason::CanisterMigrating, StreamIndex::new(39)),
+                RejectSignal::new(RejectReason::CanisterNotFound, StreamIndex::new(41)),
+            ]),
         );
 
         state.with_streams(btreemap![LOCAL_SUBNET => stream]);
@@ -71,7 +76,7 @@ fn test_signals_metrics_exported() {
         stream_builder.build_streams(state);
 
         assert_eq!(
-            metric_vec(&[(&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 42)]),
+            metric_vec(&[(&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 2)]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_SIGNALS)
         );
         assert_eq!(
@@ -262,6 +267,73 @@ fn build_streams_success() {
             )]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_SIGNALS_END)
         );
+    });
+}
+
+// Tests that the effective canister ID of a request to the management canister
+// is cached when it is routed into the loopback stream.
+#[test]
+fn build_streams_caches_effective_canister_id_of_loopback_subnet_request() {
+    with_test_replica_logger(|log| {
+        let (stream_builder, mut state, _) = new_fixture(&log);
+        state.metadata.modify_network_topology(|network_topology| {
+            network_topology
+                .subnets_mut()
+                .insert(LOCAL_SUBNET, Default::default());
+        });
+
+        let sender = canister_test_id(3);
+        let target = canister_test_id(13);
+        let mut canister_state = new_canister_state(
+            sender,
+            sender.get(),
+            *INITIAL_CYCLES,
+            NumSeconds::from(100_000),
+        );
+        // A request to the management canister, plus one without an effective canister ID.
+        for (method, payload) in [
+            (
+                Method::StartCanister,
+                CanisterIdRecord::from(target).encode(),
+            ),
+            (Method::StartCanister, vec![1, 2, 3]),
+        ] {
+            canister_state
+                .push_output_request(
+                    OutputRequestBuilder::default()
+                        .sender(sender)
+                        .receiver(CanisterId::unchecked_from_principal(LOCAL_SUBNET.get()))
+                        .method_name(method)
+                        .method_payload(payload)
+                        .build(),
+                    UNIX_EPOCH,
+                )
+                .unwrap();
+        }
+        state.put_canister_state(canister_state);
+
+        // Keep only the address: cloning the Arc would itself force a copy when caching.
+        let request_ptr = match state.output_into_iter().peek().unwrap() {
+            RequestOrResponse::Request(request) => Arc::as_ptr(request),
+            msg => panic!("Expected a request, got {msg:?}"),
+        };
+
+        let state = stream_builder.build_streams(state);
+
+        let messages: Vec<_> = state
+            .get_stream(&LOCAL_SUBNET)
+            .unwrap()
+            .messages()
+            .iter()
+            .map(|(_, msg)| match msg {
+                StreamMessage::Request(request) => request.clone(),
+                msg => panic!("Expected a request, got {msg:?}"),
+            })
+            .collect();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(Arc::as_ptr(&messages[0]), request_ptr);
+        assert_eq!(messages[0].effective_canister_id, Some(Box::new(target)));
+        assert_eq!(messages[1].effective_canister_id, None);
     });
 }
 
@@ -1707,73 +1779,26 @@ mod cooling_down {
     }
 
     /// Tests that a refund to a canister hosted by a cooling down subnet is retained
-    /// in the refund pool -- rather than routed or dropped -- and that it is routed as
-    /// soon as the destination subnet stops cooling down.
+    /// in the refund pool -- rather than routed or dropped -- while `LOCAL_SUBNET` is
+    /// not cooling down; and that it is routed as soon as the destination subnet stops
+    /// cooling down.
     ///
-    /// Exercised twice: with a remote subnet cooling down; and with `LOCAL_SUBNET`
-    /// itself cooling down, i.e. the loopback stream is not exempt either (which also
-    /// covers a cooling down source subnet, the source and the destination subnet
-    /// being one and the same for a loopback refund).
+    /// Contrast with `build_streams_routes_refunds_while_cooling_down()`, where
+    /// `LOCAL_SUBNET` is cooling down and the refund is routed regardless.
     #[test]
     fn build_streams_retains_refunds_to_cooling_down_subnet() {
-        for cooling_down_subnet in [COOLING_DOWN_SUBNET, LOCAL_SUBNET] {
-            with_test_replica_logger(|log| {
-                let (stream_builder, mut provided_state, metrics_registry) =
-                    if cooling_down_subnet == LOCAL_SUBNET {
-                        new_local_cooling_down_fixture(&log)
-                    } else {
-                        new_cooling_down_fixture(&log)
-                    };
-                provided_state.add_refund(COOLING_DOWN_CANISTER, ONE_TRILLION_CYCLES);
-
-                let mut result_state = stream_builder.build_streams(provided_state);
-
-                // Nothing was routed into the stream to the cooling down subnet and the
-                // refund is still in the refund pool.
-                assert_no_messages_routed(&result_state, cooling_down_subnet);
-                assert_eq!(
-                    vec![one_trillion_refund(COOLING_DOWN_CANISTER)],
-                    pooled_refunds(&result_state)
-                );
-
-                assert_routed_messages_eq(MetricVec::new(), &metrics_registry);
-                assert_eq!(1, fetch_cooling_down_skipped_refunds(&metrics_registry));
-                assert_eq_critical_errors(0, 0, 0, &metrics_registry);
-
-                // And it is routed as soon as the subnet stops cooling down.
-                clear_cooling_down(&mut result_state, cooling_down_subnet);
-                let result_state = stream_builder.build_streams(result_state);
-                assert_eq!(
-                    vec![StreamMessage::from(one_trillion_refund(
-                        COOLING_DOWN_CANISTER
-                    ))],
-                    routed_messages(&result_state, cooling_down_subnet)
-                );
-                assert!(result_state.refunds().is_empty());
-                // The refund was not skipped again in this round.
-                assert_eq!(1, fetch_cooling_down_skipped_refunds(&metrics_registry));
-            });
-        }
-    }
-
-    /// Tests that a refund to a canister hosted by a subnet that is not cooling down
-    /// is nevertheless retained in the refund pool while `LOCAL_SUBNET` (the source
-    /// subnet) is cooling down; and that it is routed as soon as `LOCAL_SUBNET` stops
-    /// cooling down.
-    #[test]
-    fn build_streams_retains_refunds_from_cooling_down_subnet() {
         with_test_replica_logger(|log| {
             let (stream_builder, mut provided_state, metrics_registry) =
-                new_local_cooling_down_fixture(&log);
-            provided_state.add_refund(OTHER_CANISTER, ONE_TRILLION_CYCLES);
+                new_cooling_down_fixture(&log);
+            provided_state.add_refund(COOLING_DOWN_CANISTER, ONE_TRILLION_CYCLES);
 
             let mut result_state = stream_builder.build_streams(provided_state);
 
-            // Nothing was routed into the stream to `OTHER_SUBNET` and the refund is
-            // still in the refund pool.
-            assert_no_messages_routed(&result_state, OTHER_SUBNET);
+            // Nothing was routed into the stream to the cooling down subnet and the
+            // refund is still in the refund pool.
+            assert_no_messages_routed(&result_state, COOLING_DOWN_SUBNET);
             assert_eq!(
-                vec![one_trillion_refund(OTHER_CANISTER)],
+                vec![one_trillion_refund(COOLING_DOWN_CANISTER)],
                 pooled_refunds(&result_state)
             );
 
@@ -1781,17 +1806,68 @@ mod cooling_down {
             assert_eq!(1, fetch_cooling_down_skipped_refunds(&metrics_registry));
             assert_eq_critical_errors(0, 0, 0, &metrics_registry);
 
-            // And it is routed as soon as the source subnet stops cooling down.
-            clear_cooling_down(&mut result_state, LOCAL_SUBNET);
+            // And it is routed as soon as the destination subnet stops cooling down.
+            clear_cooling_down(&mut result_state, COOLING_DOWN_SUBNET);
             let result_state = stream_builder.build_streams(result_state);
             assert_eq!(
-                vec![StreamMessage::from(one_trillion_refund(OTHER_CANISTER))],
-                routed_messages(&result_state, OTHER_SUBNET)
+                vec![StreamMessage::from(one_trillion_refund(
+                    COOLING_DOWN_CANISTER
+                ))],
+                routed_messages(&result_state, COOLING_DOWN_SUBNET)
             );
             assert!(result_state.refunds().is_empty());
             // The refund was not skipped again in this round.
             assert_eq!(1, fetch_cooling_down_skipped_refunds(&metrics_registry));
         });
+    }
+
+    /// Tests that a refund is routed while `LOCAL_SUBNET` (the source subnet) is
+    /// cooling down -- so that a cooling down subnet can still hand back the cycles it
+    /// holds before it is deleted -- whether or not the destination subnet is cooling
+    /// down, the loopback stream included.
+    ///
+    /// I.e. refunds are routed under the same conditions as the responses in the
+    /// subnet's own output queues; see
+    /// `build_streams_routes_subnet_messages_while_cooling_down()`.
+    #[test]
+    fn build_streams_routes_refunds_while_cooling_down() {
+        for (recipient, dst_subnet) in [
+            // A canister hosted by `OTHER_SUBNET`, which is not cooling down.
+            (OTHER_CANISTER, OTHER_SUBNET),
+            // A canister hosted by the remote `COOLING_DOWN_SUBNET`.
+            (COOLING_DOWN_CANISTER, COOLING_DOWN_SUBNET),
+            // A canister hosted by `LOCAL_SUBNET` itself, i.e. the loopback stream;
+            // and `LOCAL_SUBNET` is cooling down.
+            (SENDER_CANISTER, LOCAL_SUBNET),
+        ] {
+            with_test_replica_logger(|log| {
+                let (stream_builder, mut provided_state, metrics_registry) =
+                    new_cooling_down_fixture(&log);
+                mark_cooling_down(&mut provided_state, LOCAL_SUBNET);
+                provided_state.add_refund(recipient, ONE_TRILLION_CYCLES);
+
+                let result_state = stream_builder.build_streams(provided_state);
+
+                assert_eq!(
+                    vec![StreamMessage::from(one_trillion_refund(recipient))],
+                    routed_messages(&result_state, dst_subnet)
+                );
+                assert!(result_state.refunds().is_empty());
+
+                assert_routed_messages_eq(
+                    metric_vec(&[(
+                        &[
+                            (LABEL_TYPE, LABEL_VALUE_TYPE_REFUND),
+                            (LABEL_STATUS, LABEL_VALUE_STATUS_SUCCESS),
+                        ],
+                        1,
+                    )]),
+                    &metrics_registry,
+                );
+                assert_eq!(0, fetch_cooling_down_skipped_refunds(&metrics_registry));
+                assert_eq_critical_errors(0, 0, 0, &metrics_registry);
+            });
+        }
     }
 
     /// Tests that only the refunds to the cooling down subnet are held back: refunds
@@ -2117,6 +2193,7 @@ fn build_streams_with_oversized_payloads() {
             method_payload: oversized_request_payload.clone(),
             metadata: Default::default(),
             deadline: NO_DEADLINE,
+            effective_canister_id: None,
         };
         assert!(local_request.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES);
 
@@ -2130,6 +2207,7 @@ fn build_streams_with_oversized_payloads() {
             method_payload: oversized_request_payload,
             metadata: Default::default(),
             deadline: NO_DEADLINE,
+            effective_canister_id: None,
         };
         assert!(remote_request.payload_size_bytes() > MAX_INTER_CANISTER_PAYLOAD_IN_BYTES);
         let remote_request_reject = Response {
@@ -2343,52 +2421,40 @@ fn test_observe_misrouted_messages_on_splitting_subnet() {
             );
         });
 
-        let message_to = |receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(local_canister)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-        let message = |sender: CanisterId, receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(sender)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-
         // Loopback stream, with messages to and from all canisters hosted by subnet A
-        // at any given time. The 3 messages to/from `migrated_canister` are misrouted.
-        let mut loopback_stream = Stream::default();
-        loopback_stream.push(message_to(local_canister));
-        loopback_stream.push(message_to(migrated_canister));
-        loopback_stream.push(message_to(migrating_canister));
-        loopback_stream.push(message(migrated_canister, local_canister));
-        loopback_stream.push(message(migrated_canister, migrated_canister));
-        loopback_stream.push(message(migrating_canister, local_canister));
-        loopback_stream.push(message(migrating_canister, migrating_canister));
+        // at any given time. The 6 messages to/from `migrated_canister` are misrouted.
+        let loopback_stream = stream_with_requests_and_responses(&[
+            (local_canister, local_canister),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+            (migrated_canister, local_canister),
+            (migrated_canister, migrated_canister),
+            (migrating_canister, local_canister),
+            (migrating_canister, migrating_canister),
+        ]);
 
         // Stream to subnet B, with messages to all canisters potentially hosted by
         // subnet B at any given time.
         //
-        // The 2 messages from the migrated canister and the 2 messages to the migrating
+        // The 4 messages from the migrated canister and the 4 messages to the migrating
         // canister are misrouted.
-        let mut stream_to_subnet_b = Stream::default();
-        stream_to_subnet_b.push(message_to(canister_on_b));
-        stream_to_subnet_b.push(message_to(migrated_canister));
-        stream_to_subnet_b.push(message_to(migrating_canister));
-        stream_to_subnet_b.push(message(migrated_canister, canister_on_b));
-        stream_to_subnet_b.push(message(migrated_canister, migrated_canister));
-        stream_to_subnet_b.push(message(migrating_canister, canister_on_b));
-        stream_to_subnet_b.push(message(migrating_canister, migrating_canister));
+        let stream_to_subnet_b = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_b),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+            (migrated_canister, canister_on_b),
+            (migrated_canister, migrated_canister),
+            (migrating_canister, canister_on_b),
+            (migrating_canister, migrating_canister),
+        ]);
 
-        // Stream to subnet Z: one message from each currently or previously hosted
-        // canister. The message from `migrated_canister` is misrouted.
-        let mut stream_to_subnet_z = Stream::default();
-        stream_to_subnet_z.push(message_to(canister_on_z));
-        stream_to_subnet_z.push(message(migrated_canister, canister_on_z));
-        stream_to_subnet_z.push(message(migrating_canister, canister_on_z));
+        // Stream to subnet Z: messages from each currently or previously hosted
+        // canister. The 2 messages from `migrated_canister` are misrouted.
+        let stream_to_subnet_z = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_z),
+            (migrated_canister, canister_on_z),
+            (migrating_canister, canister_on_z),
+        ]);
 
         state.modify_streams(|streams| {
             *streams = btreemap! {
@@ -2404,9 +2470,9 @@ fn test_observe_misrouted_messages_on_splitting_subnet() {
         // Assert.
         assert_eq!(
             metric_vec(&[
-                (&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 3),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 4),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_Z.to_string())], 1)
+                (&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 6),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 8),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_Z.to_string())], 2)
             ]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_MISROUTED_MESSAGES)
         );
@@ -2456,33 +2522,26 @@ fn test_observe_misrouted_messages_on_third_party_subnet() {
             );
         });
 
-        let message_to = |receiver: CanisterId| {
-            RequestBuilder::default()
-                .sender(local_canister)
-                .receiver(receiver)
-                .build()
-                .into()
-        };
-
         // Stream to subnet A with messages to all the canisters it hosted at one time
-        // or another. Only the message to `migrated_canister` is misrouted.
-        let mut stream_to_subnet_a = Stream::default();
-        stream_to_subnet_a.push(message_to(canister_on_a));
-        stream_to_subnet_a.push(message_to(migrated_canister));
-        stream_to_subnet_a.push(message_to(migrating_canister));
+        // or another. Only the 2 messages to `migrated_canister` are misrouted.
+        let stream_to_subnet_a = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_a),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+        ]);
 
         // Stream to subnet B with messages to all the canisters it could potentially
-        // have hosted. Only the message to `migrating_canister` is misrouted.
-        let mut stream_to_subnet_b = Stream::default();
-        stream_to_subnet_b.push(message_to(canister_on_b));
-        stream_to_subnet_b.push(message_to(migrated_canister));
-        stream_to_subnet_b.push(message_to(migrating_canister));
+        // have hosted. Only the 2 messages to `migrating_canister` are misrouted.
+        let stream_to_subnet_b = stream_with_requests_and_responses(&[
+            (local_canister, canister_on_b),
+            (local_canister, migrated_canister),
+            (local_canister, migrating_canister),
+        ]);
 
         // Contents of both the loopback stream and the stream to subnet Z. It enqueues
-        // one misrouted message (e.g. due to a manual canister migration). Not counted
+        // 2 misrouted messages (e.g. due to a manual canister migration). Not counted
         // because neither the local subnet nor Z are on any migration trace.
-        let mut other_stream = Stream::default();
-        other_stream.push(message_to(canister_on_a));
+        let other_stream = stream_with_requests_and_responses(&[(local_canister, canister_on_a)]);
 
         state.modify_streams(|streams| {
             *streams = btreemap! {
@@ -2499,8 +2558,91 @@ fn test_observe_misrouted_messages_on_third_party_subnet() {
         // Assert.
         assert_eq!(
             metric_vec(&[
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_A.to_string())], 1),
-                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 1)
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_A.to_string())], 2),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET_B.to_string())], 2)
+            ]),
+            fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_MISROUTED_MESSAGES)
+        );
+    });
+}
+
+/// Returns a stream holding, for each `(sender, receiver)` pair, a request from
+/// `sender` to `receiver` and a response from `sender` to `receiver`.
+fn stream_with_requests_and_responses(messages: &[(CanisterId, CanisterId)]) -> Stream {
+    let mut stream = Stream::default();
+    for &(sender, receiver) in messages {
+        stream.push(
+            RequestBuilder::default()
+                .sender(sender)
+                .receiver(receiver)
+                .build()
+                .into(),
+        );
+        stream.push(
+            ResponseBuilder::default()
+                .respondent(sender)
+                .originator(receiver)
+                .build()
+                .into(),
+        );
+    }
+    stream
+}
+
+/// Tests that `build_streams()` exports the misrouted messages metric for the
+/// streams it returns.
+#[test]
+fn test_misrouted_messages_metric_exported() {
+    with_test_replica_logger(|log| {
+        let (stream_builder, mut state, metrics_registry) = new_fixture(&log);
+
+        let local_canister = canister_test_id(100);
+        // Already migrated from the local subnet to `REMOTE_SUBNET`.
+        let migrated_canister = canister_test_id(200);
+
+        state.metadata.modify_network_topology(|network_topology| {
+            network_topology.set_routing_table(
+                RoutingTable::try_from(btreemap! {
+                    CanisterIdRange{ start: local_canister, end: local_canister } => LOCAL_SUBNET,
+                    CanisterIdRange{ start: migrated_canister, end: migrated_canister } => REMOTE_SUBNET,
+                })
+                .unwrap(),
+            );
+            network_topology.canister_migrations = Arc::new(
+                CanisterMigrations::try_from(btreemap! {
+                    CanisterIdRange{ start: migrated_canister, end: migrated_canister } => vec![LOCAL_SUBNET, REMOTE_SUBNET],
+                })
+                .unwrap(),
+            );
+        });
+
+        let message_to = |receiver: CanisterId| {
+            RequestBuilder::default()
+                .sender(local_canister)
+                .receiver(receiver)
+                .build()
+                .into()
+        };
+
+        // The message to `migrated_canister` in the loopback stream is misrouted; the
+        // one in the stream to `REMOTE_SUBNET` is not.
+        let mut loopback_stream = Stream::default();
+        loopback_stream.push(message_to(local_canister));
+        loopback_stream.push(message_to(migrated_canister));
+        let mut stream_to_remote_subnet = Stream::default();
+        stream_to_remote_subnet.push(message_to(migrated_canister));
+
+        state.with_streams(btreemap! {
+            LOCAL_SUBNET => loopback_stream,
+            REMOTE_SUBNET => stream_to_remote_subnet,
+        });
+
+        stream_builder.build_streams(state);
+
+        assert_eq!(
+            metric_vec(&[
+                (&[(LABEL_REMOTE, &LOCAL_SUBNET.to_string())], 1),
+                (&[(LABEL_REMOTE, &REMOTE_SUBNET.to_string())], 0)
             ]),
             fetch_int_gauge_vec(&metrics_registry, METRIC_STREAM_MISROUTED_MESSAGES)
         );
@@ -2577,7 +2719,7 @@ fn requests_into_queue_round_robin(
         .collect();
 
     let mut rng = ChaChaRng::seed_from_u64(time.as_nanos_since_unix_epoch());
-    let rotation = rng.gen_range(0..request_ring.len().max(1));
+    let rotation = rng.random_range(0..request_ring.len().max(1));
     request_ring.rotate_left(rotation);
 
     let mut bytes_routed = 0;

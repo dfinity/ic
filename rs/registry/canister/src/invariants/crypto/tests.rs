@@ -1,5 +1,6 @@
 use super::*;
 use assert_matches::assert_matches;
+use ic_base_types::subnet_id_into_protobuf;
 use ic_config::crypto::CryptoConfig;
 use ic_crypto_node_key_generation::generate_node_keys_once;
 use ic_crypto_node_key_validation::ValidNodePublicKeys;
@@ -9,17 +10,19 @@ use ic_crypto_utils_ni_dkg::extract_threshold_sig_public_key;
 use ic_nns_test_utils::registry::new_current_node_crypto_keys_mutations;
 use ic_protobuf::registry::node::v1::NodeRecord;
 use ic_protobuf::registry::subnet::v1::{
-    CatchUpPackageContents, InitialNiDkgTranscriptRecord, SubnetListRecord,
+    CatchUpPackageContents, GenesisArgs, InitialNiDkgTranscriptRecord, RecoveryArgs,
+    SubnetListRecord, SubnetSplittingArgs, catch_up_package_contents::CupType,
 };
+use ic_protobuf::types::v1::SubnetId as SubnetIdProto;
 use ic_registry_keys::make_catch_up_package_contents_key;
 use ic_registry_keys::{make_node_record_key, make_subnet_list_record_key};
 use ic_registry_transport::insert;
 use ic_types::RegistryVersion;
 use ic_types::crypto::CurrentNodePublicKeys;
 use ic_types::crypto::threshold_sig::ni_dkg::{NiDkgTag, NiDkgTargetId, NiDkgTranscript};
-use ic_types_test_utils::ids::{SUBNET_1, SUBNET_2};
+use ic_types_test_utils::ids::{SUBNET_1, SUBNET_2, SUBNET_3};
 use prost::Message;
-use rand::RngCore;
+use rand::Rng;
 use std::collections::BTreeSet;
 
 fn insert_node_crypto_keys(
@@ -337,7 +340,7 @@ fn high_threshold_public_key_invariant_valid_snapshot() {
         setup.receiver_subnet,
     );
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_ok());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_ok());
 }
 
 #[test]
@@ -350,7 +353,7 @@ fn high_threshold_public_key_invariant_public_key_mismatch() {
         setup.receiver_subnet,
     );
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -362,7 +365,7 @@ fn high_threshold_public_key_invariant_missing_public_key() {
         setup.receiver_subnet,
     );
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -374,7 +377,7 @@ fn high_threshold_public_key_invariant_missing_cup() {
         setup.receiver_subnet,
     );
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -390,7 +393,7 @@ fn high_threshold_public_key_invariant_public_key_and_cup_both_missing() {
     let mut snapshot = RegistrySnapshot::new();
     snapshot.insert(subnet_mutation.key, subnet_mutation.value);
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -407,7 +410,7 @@ fn high_threshold_public_key_invariant_unable_to_parse_key() {
     let pubkey_mutation = insert(pubkey_key.into_bytes(), pubkey_value);
     snapshot.insert(pubkey_mutation.key, pubkey_mutation.value);
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -423,7 +426,7 @@ fn high_threshold_public_key_invariant_unable_to_parse_cup() {
     let cup_mutation = insert(cup_contents_key, bad_cup_contents_bytes.encode_to_vec());
     snapshot.insert(cup_mutation.key, cup_mutation.value);
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
 }
 
 #[test]
@@ -446,7 +449,65 @@ fn high_threshold_public_key_invariant_unable_to_parse_initial_ni_dkg_transcript
     let cup_mutation = insert(cup_contents_key, setup.cup_contents.encode_to_vec());
     snapshot.insert(cup_mutation.key, cup_mutation.value);
 
-    assert!(check_high_threshold_public_key_matches_the_one_in_cup(&snapshot).is_err());
+    assert!(check_high_threshold_public_key_and_cup_contents(&snapshot).is_err());
+}
+
+#[test]
+fn high_threshold_public_key_invariant_decodable_cup_type() {
+    for (case_name, cup_type, expected_is_ok) in [
+        (
+            "valid genesis",
+            Some(CupType::Genesis(GenesisArgs {})),
+            true,
+        ),
+        (
+            "valid recovery",
+            Some(CupType::Recovery(RecoveryArgs {
+                height: 54321,
+                time: 1_000,
+                state_hash: vec![1; 32],
+            })),
+            true,
+        ),
+        (
+            "valid splitting",
+            Some(CupType::SubnetSplitting(SubnetSplittingArgs {
+                destination_subnet_id: Some(subnet_id_into_protobuf(SUBNET_3)),
+            })),
+            true,
+        ),
+        ("missing cup_type", None, false),
+        (
+            "splitting missing destination_subnet_id",
+            Some(CupType::SubnetSplitting(SubnetSplittingArgs {
+                destination_subnet_id: None,
+            })),
+            false,
+        ),
+        (
+            "splitting missing destination principal_id",
+            Some(CupType::SubnetSplitting(SubnetSplittingArgs {
+                destination_subnet_id: Some(SubnetIdProto { principal_id: None }),
+            })),
+            false,
+        ),
+    ] {
+        let mut setup = HighThresholdPublicKeySetup::new();
+        setup.cup_contents.cup_type = cup_type;
+        let snapshot = registry_snapshot_from_threshold_sig_pk_and_cup(
+            Some(setup.threshold_sig_pk),
+            Some(setup.cup_contents),
+            setup.receiver_subnet,
+        );
+
+        let observed_result = check_high_threshold_public_key_and_cup_contents(&snapshot);
+
+        assert_eq!(
+            observed_result.is_ok(),
+            expected_is_ok,
+            "{case_name}: {observed_result:?}",
+        );
+    }
 }
 
 struct HighThresholdPublicKeySetup {
@@ -555,6 +616,7 @@ fn subnet_threshold_sig_pubkey_and_cup_from_transcript(
         initial_ni_dkg_transcript_high_threshold: Some(InitialNiDkgTranscriptRecord::from(
             transcript,
         )),
+        cup_type: Some(CupType::Genesis(GenesisArgs {})),
         ..Default::default()
     };
     (threshold_sig_pk, cup_contents)
@@ -614,7 +676,7 @@ mod chain_key_enabled_subnet_lists {
     use ic_test_utilities_types::ids::{node_test_id, subnet_test_id};
     use ic_types::PrincipalId;
     use prost::Message;
-    use rand::Rng;
+    use rand::RngExt;
 
     fn invariant_compliant_chain_key_config() -> ChainKeyConfigPb {
         ChainKeyConfigPb {
@@ -740,12 +802,12 @@ mod chain_key_enabled_subnet_lists {
     }
 
     #[test]
-    #[should_panic(expected = "Unable to convert 2 to an EcdsaCurve")]
+    #[should_panic(expected = "Unable to convert 3 to an EcdsaCurve")]
     fn should_fail_if_unkown_ecdsa_curve() {
         let mut config = invariant_compliant_chain_key_config();
         config.key_configs[1].key_id = Some(MasterPublicKeyIdPb {
             key_id: Some(master_public_key_id::KeyId::Ecdsa(pb::EcdsaKeyId {
-                curve: 2,
+                curve: 3,
                 name: "ecdsa_key".to_string(),
             })),
         });
@@ -842,9 +904,9 @@ mod chain_key_enabled_subnet_lists {
         const NUM_KEY_IDS: usize = 100;
         let rng = &mut ic_crypto_test_utils_reproducible_rng::reproducible_rng();
         for _ in 0..NUM_KEY_IDS {
-            let len = rng.gen_range(1..100);
+            let len = rng.random_range(1..100);
             let key_id: String = rng
-                .sample_iter::<char, _>(rand::distributions::Standard)
+                .sample_iter::<char, _>(rand::distr::StandardUniform)
                 .take(len)
                 .collect();
             let ecdsa_key_id = format!("ecdsa:{:?}:{:?}", EcdsaCurve::Secp256k1, key_id);

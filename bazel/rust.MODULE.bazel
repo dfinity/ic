@@ -2,27 +2,58 @@
 # Run `./bin/bazel-pin.sh` from the top-level directory of the working tree after changing this file
 # to regenerate Cargo Bazel lockfiles.
 
-bazel_dep(name = "rules_rust", version = "0.71.3")
-archive_override(
+bazel_dep(name = "rules_rust", version = "0.75.0")
+single_version_override(
     module_name = "rules_rust",
-    integrity = "sha256-5GXwZtp5VlNxMI+dolYYxhyhG5f5ReZ5qz30gAbPsrg=",
     patch_strip = 1,
     patches = ["//bazel:rules_rust_static_runtime.patch"],
-    strip_prefix = "rules_rust-f8f382c7e351a797242ce4a92262342f8994e265",
-    type = "tar.gz",
-    urls = ["https://codeload.github.com/dfinity/rules_rust/tar.gz/f8f382c7e351a797242ce4a92262342f8994e265"],
 )
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2024",
-    versions = ["1.97.1"],
+    # rules_rust has no checksums for Rust 1.100.1 (see its rust/private/known_shas.bzl),
+    # so it downloads any 1.100.1 archive missing from this dict without verifying it.
+    # The dict covers the 1.100.1 archives that our builds fetch on the supported hosts:
+    # * rustc, cargo, clippy, llvm-tools and rust-analyzer for the hosts:
+    #   aarch64-apple-darwin, aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu,
+    # * rust-std for the five `supported_platform_triples` of `crate.from_specs` below:
+    #   the hosts, wasm32-unknown-unknown, and x86_64-apple-darwin, which
+    #   aarch64-apple-darwin cross-compiles to (//:macos-intel),
+    # * rust-src.
+    # A new host needs its rustc, cargo, clippy, llvm-tools, rust-analyzer and rust-std
+    # archives, a new target its rust-std. The checksums are the `xz_hash`es from
+    # https://static.rust-lang.org/dist/channel-rust-1.100.1.toml. When changing
+    # `versions`, update the dict, or delete it if rules_rust has the checksums for the
+    # new version.
+    sha256s = {
+        "cargo-1.100.1-aarch64-apple-darwin.tar.xz": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
+        "cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+        "cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+        "clippy-1.100.1-aarch64-apple-darwin.tar.xz": "0eb73a6b5b7c6cbf44da39f0da017b23442a500b4ba565ea880af48df10bde82",
+        "clippy-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "36a39a923464d01444ec50b61704abbeefff2f226ad1b0b12e3081f6852aad9c",
+        "clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+        "llvm-tools-1.100.1-aarch64-apple-darwin.tar.xz": "82033b7ab7a1dfbf4a34e7520cc8d1c743561db5ddd26b0c555bf624dc30790f",
+        "llvm-tools-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+        "llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd",
+        "rust-analyzer-1.100.1-aarch64-apple-darwin.tar.xz": "3eef9372cecdb02994e1b9f423b1862f802bbb61d2a5536770d96c6c3e4ce972",
+        "rust-analyzer-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "4b2544b54a61c6922679291cdd202db72fb671bbd45c2fc369b8670a8ace2cd7",
+        "rust-analyzer-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "ccabb1ce7b77e7522f8ff857182630d3c2a459405b31a01dcb2541e8042d41b5",
+        "rust-src-1.100.1.tar.xz": "7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128",
+        "rust-std-1.100.1-aarch64-apple-darwin.tar.xz": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+        "rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+        "rust-std-1.100.1-wasm32-unknown-unknown.tar.xz": "8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1",
+        "rust-std-1.100.1-x86_64-apple-darwin.tar.xz": "c3e882195d02fc6af0444a67e2929431f041d867ca1018a853acb61052108c4c",
+        "rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+        "rustc-1.100.1-aarch64-apple-darwin.tar.xz": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+        "rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40",
+        "rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+    },
+    versions = ["1.100.1"],
 )
 
 # Repin with `CARGO_BAZEL_REPIN=true bazel build @crate_index//...`
-ICRC_1_REV = "26a80d777e079644cd69e883e18dad1a201f5b1a"
-
-BUILD_INFO_REV = "27ba16a68aa312de66f2ebd0f16665f1429eee36"
+BUILD_INFO_REV = "b96be92274ec232fedba53a0c9c4b807b96ff17e"
 
 # Fork of `comparable` migrated to syn 2 (upstream still uses syn 1).
 COMPARABLE_REV = "8338f595496454f9e770389e2edc0d96e137a4e9"
@@ -38,20 +69,21 @@ crate.spec(
     version = "^2.10.0",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "macros",
+        "compress-brotli",
+        "compress-gzip",
+        "compress-zstd",
+        "unicode",
+        "compat",
+    ],
     package = "actix-web",
     version = "^4.9.0",
 )
 crate.spec(
     package = "actix-web-prom",
     version = "0.10.0",
-)
-crate.spec(
-    default_features = False,
-    features = [
-        "idna",
-    ],
-    package = "addr",
-    version = "^0.15.6",
 )
 crate.spec(
     features = [
@@ -62,34 +94,39 @@ crate.spec(
     version = "^0.14.2",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-consensus",
-    version = "^1.8.3",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-eips",
-    version = "^1.8.3",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     features = [
-        "k256",
         "serde",
     ],
     package = "alloy-primitives",
     version = "^1.6.0",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "serde",
+    ],
     package = "alloy-rpc-types-eth",
-    version = "^1.8.3",
+    version = "^2.7.0",
 )
 crate.spec(
+    default_features = False,
     package = "alloy-sol-types",
     version = "^1.6.0",
 )
@@ -120,31 +157,22 @@ crate.spec(
     version = "^1.0.93",
 )
 crate.spec(
-    package = "arrayvec",
-    version = "^0.7.4",
-)
-crate.spec(
+    default_features = False,
     features = [
+        "derive",
         "serde_json",
+        "std",
     ],
     package = "askama",
-    version = "0.15",
-)
-crate.spec(
-    package = "assert-json-diff",
-    version = "^2.0.1",
+    version = "^0.16.1",
 )
 crate.spec(
     package = "assert_cmd",
-    version = "^2.0.16",
+    version = "^2.2.2",
 )
 crate.spec(
     package = "assert_matches",
     version = "^1.5.0",
-)
-crate.spec(
-    package = "async-recursion",
-    version = "^1.0.5",
 )
 crate.spec(
     package = "async-stream",
@@ -155,14 +183,21 @@ crate.spec(
     version = "^0.1.89",
 )
 crate.spec(
+    package = "aws-lc-rs",
+    version = "^1.19.0",
+)
+crate.spec(
     features = ["ws"],
     package = "axum",
     version = "^0.8.4",
 )
 crate.spec(
-    features = ["typed-header"],
+    features = [
+        "middleware",
+        "typed-header",
+    ],
     package = "axum-extra",
-    version = "^0.10.1",
+    version = "^0.12",
 )
 crate.spec(
     package = "axum-otel-metrics",
@@ -173,49 +208,38 @@ crate.spec(
         "tls-rustls-no-provider",
     ],
     package = "axum-server",
-    version = "^0.7.3",
+    version = "^0.9.2",
 )
 crate.spec(
     default_features = False,
     features = [
         "std",
-        "std-blocking-sleep",
     ],
     package = "backon",
     version = "^1.6.0",
 )
 crate.spec(
-    package = "base32",
-    version = "^0.4.0",
-)
-crate.spec(
     package = "base64",
-    version = "^0.13.1",
+    version = "^0.23.1",
 )
 crate.spec(
     package = "bech32",
-    version = "^0.9.0",
+    version = "^0.12.0",
 )
 crate.spec(
     package = "bincode",
     version = "^1.3.3",
 )
 crate.spec(
-    default_features = False,
-    features = ["runtime"],
-    package = "bindgen",
-    version = "^0.65.1",
-)
-crate.spec(
     features = [
         "secp256k1",
     ],
     package = "bip32",
-    version = "^0.5.0",
+    version = "^0.6.0",
 )
 crate.spec(
     package = "bit-vec",
-    version = "^0.6.3",
+    version = "^0.10.2",
 )
 crate.spec(
     features = [
@@ -259,20 +283,8 @@ crate.spec(
     rev = BUILD_INFO_REV,
 )
 crate.spec(
-    package = "by_address",
-    version = "^1.1.0",
-)
-crate.spec(
-    package = "byte-unit",
-    version = "^4.0.14",
-)
-crate.spec(
-    package = "byteorder",
-    version = "^1.3.4",
-)
-crate.spec(
     package = "bytes",
-    version = "^1.11.1",
+    version = "^1.12.1",
 )
 crate.spec(
     package = "canbench-rs",
@@ -280,56 +292,26 @@ crate.spec(
 )
 crate.spec(
     package = "candid",
-    version = "^0.10.35",
+    version = "^0.10.37",
 )
 crate.spec(
     package = "cargo_metadata",
-    version = "^0.14.2",
+    version = "0.23",
 )
 crate.spec(
     package = "candid_parser",
-    version = "^0.1.2",
+    version = "^0.4.2",
 )
 crate.spec(
     package = "cc",
-    version = "=1.2.48",
+    version = "1.11",
 )
 crate.spec(
     package = "cfg-if",
     version = "^1.0.0",
 )
 crate.spec(
-    package = "chacha20poly1305",
-    version = "^0.10.0",
-)
-crate.spec(
-    default_features = False,
-    features = [
-        "alloc",
-        "clock",
-        "serde",
-    ],
-    package = "chrono",
-    version = "^0.4.42",
-)
-
-# Required because chrono uses canisters incompatible features
-crate.spec(
-    default_features = False,
-    features = [
-        "alloc",
-    ],
-    git = "https://github.com/chronotope/chrono.git",
-    package = "chrono",
-    package_alias = "chrono_canisters",
-    tag = "v0.4.41",
-)
-crate.spec(
     package = "ciborium",
-    version = "^0.2.2",
-)
-crate.spec(
-    package = "cidr",
     version = "^0.2.2",
 )
 crate.spec(
@@ -342,7 +324,7 @@ crate.spec(
 )
 crate.spec(
     package = "colored",
-    version = "^2.0.0",
+    version = "^3.1.1",
 )
 crate.spec(
     features = [
@@ -353,12 +335,8 @@ crate.spec(
     rev = COMPARABLE_REV,
 )
 crate.spec(
-    package = "console",
-    version = "^0.11",
-)
-crate.spec(
-    package = "convert_case",
-    version = "^0.6.0",
+    package = "configparser",
+    version = "^3.3.0",
 )
 crate.spec(
     package = "crc32fast",
@@ -370,15 +348,19 @@ crate.spec(
         "async_tokio",
     ],
     package = "criterion",
-    version = "^0.5.1",
-)
-crate.spec(
-    package = "crossbeam",
-    version = "^0.8.4",
+    version = "^0.8.2",
 )
 crate.spec(
     package = "crossbeam-channel",
     version = "^0.5.15",
+)
+crate.spec(
+    package = "crossbeam-utils",
+    version = "^0.8.21",
+)
+crate.spec(
+    package = "crossterm",
+    version = "0.29.0",
 )
 crate.spec(
     package = "csv",
@@ -395,25 +377,21 @@ crate.spec(
         "precomputed-tables",
     ],
     package = "curve25519-dalek",
-    version = "^4.1.3",
-)
-crate.spec(
-    package = "cvt",
-    version = "^0.1.1",
+    version = "^5.1.0",
 )
 crate.spec(
     package = "darling",
-    version = "^0.20.11",
+    version = "^0.24.1",
 )
 crate.spec(
     package = "dashmap",
-    version = "^5.3.4",
+    version = "^6.2.1",
 )
 crate.spec(
     default_features = False,
     features = ["derive"],
     package = "der",
-    version = "0.7",
+    version = "^0.8.3",
 )
 crate.spec(
     package = "derive-new",
@@ -424,8 +402,13 @@ crate.spec(
     version = "0.34",
 )
 crate.spec(
+    features = ["serde"],
+    package = "duration-string",
+    version = "^0.5.3",
+)
+crate.spec(
     package = "dialoguer",
-    version = "^0.11.0",
+    version = "^0.12.0",
 )
 crate.spec(
     package = "directories-next",
@@ -433,53 +416,23 @@ crate.spec(
 )
 crate.spec(
     features = [
-        "serde",
-    ],
-    package = "duration-string",
-    version = "^0.3.0",
-)
-crate.spec(
-    package = "dyn-clone",
-    version = "^1.0.14",
-)
-crate.spec(
-    features = [
-        "std",
+        "alloc",
         "zeroize",
         "digest",
-        "batch",
         "pkcs8",
-        "pem",
         "hazmat",
     ],
     package = "ed25519-dalek",
-    version = "^2.2.0",
-)
-crate.spec(
-    package = "educe",
-    version = "^0.5",
-)
-
-# Not used directly; spec'd only to constrain the version resolved for `educe`'s
-# transitive `enum-ordinalize` -> `enum-ordinalize-derive` chain.
-# DO NOT upgrade to >=4.4.2 as it pulls in syn 3 whereas the rest of the
-# codebase uses syn 2.
-crate.spec(
-    package = "enum-ordinalize-derive",
-    version = "=4.4.1",
+    version = "^3.0.0",
 )
 crate.spec(
     package = "erased-serde",
     version = "^0.3.11",
 )
 crate.spec(
-    package = "exitcode",
-    version = "^1.1.2",
-)
-crate.spec(
     features = ["print"],
     package = "escargot",
-    version = "^0.5.7",
+    version = "^1.0.1",
 )
 crate.spec(
     features = ["serde"],
@@ -495,28 +448,8 @@ crate.spec(
     version = "^3.1.0",
 )
 crate.spec(
-    package = "exec",
-    version = "^0.3.1",
-)
-crate.spec(
-    package = "eyre",
-    version = "^0.6.8",
-)
-crate.spec(
-    default_features = False,
-    features = [
-        "std",
-    ],
-    package = "ff",
-    version = "^0.12.0",
-)
-crate.spec(
     package = "flate2",
-    version = "^1.0.31",
-)
-crate.spec(
-    package = "form_urlencoded",
-    version = "^1.0.0",
+    version = "^1.1.11",
 )
 crate.spec(
     package = "fqdn",
@@ -528,29 +461,20 @@ crate.spec(
 )
 crate.spec(
     package = "futures",
-    version = "^0.3.31",
+    version = "^0.3.33",
 )
 crate.spec(
     package = "futures-util",
-    version = "^0.3.31",
-)
-crate.spec(
-    package = "getifs",
-    version = "^0.4.0",
-)
-crate.spec(
-    features = [
-        "custom",
-    ],
-    package = "getrandom",
-    version = "^0.2",
+    version = "^0.3.33",
 )
 
-# ring 0.17.x declares `wasm32_unknown_unknown_js = ["getrandom/js"]`, which causes
-# cargo-bazel to enable wasm-bindgen in getrandom 0.2.x for wasm32-unknown-unknown —
-# even for canister targets that never depend on ring.  We override the getrandom lib
-# target with an identical copy that simply omits the wasm-bindgen deps/features on
-# wasm32, bypassing the lock-file feature resolution entirely.
+# Canisters depend on getrandom 0.2 through rand_core 0.6 (e.g. via digest 0.10 -> crypto-common 0.1).
+# Features are unified per platform, so on wasm32 that getrandom gets the `js` feature (wasm-bindgen),
+# which vrl and ring's `wasm32_unknown_unknown_js` (enabled by quinn-proto) turn on. We override the
+# getrandom 0.2 lib target with a copy that omits wasm-bindgen and enables `custom`, without which
+# getrandom 0.2 does not compile for wasm32-unknown-unknown. No canister defines `__getrandom_custom`, so
+# a canister that calls getrandom 0.2 fails to link.
+# The copy below pins getrandom 0.2.17: update it when getrandom 0.2 is repinned.
 crate.annotation(
     additive_build_file_content = """\
 load("@rules_rust//rust:defs.bzl", "rust_library")
@@ -577,13 +501,13 @@ rust_library(
     crate_name = "getrandom",
     crate_root = "src/lib.rs",
     deps = [
-        "@crate_index__cfg-if-1.0.0//:cfg_if",
+        "@crate_index//:cfg-if",
     ] + select({
-        "@rules_rust//rust/platform:aarch64-apple-darwin": ["@crate_index__libc-0.2.186//:libc"],
-        "@rules_rust//rust/platform:aarch64-unknown-linux-gnu": ["@crate_index__libc-0.2.186//:libc"],
+        "@rules_rust//rust/platform:aarch64-apple-darwin": ["@crate_index//:libc"],
+        "@rules_rust//rust/platform:aarch64-unknown-linux-gnu": ["@crate_index//:libc"],
         "@rules_rust//rust/platform:wasm32-unknown-unknown": [],
-        "@rules_rust//rust/platform:x86_64-apple-darwin": ["@crate_index__libc-0.2.186//:libc"],
-        "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": ["@crate_index__libc-0.2.186//:libc"],
+        "@rules_rust//rust/platform:x86_64-apple-darwin": ["@crate_index//:libc"],
+        "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": ["@crate_index//:libc"],
         "//conditions:default": [],
     }),
     edition = "2018",
@@ -598,29 +522,36 @@ rust_library(
         "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
-    version = "0.2.10",
+    version = "0.2.17",
     visibility = ["//visibility:public"],
 )
 """,
     crate = "getrandom",
-    override_target_lib = "@@rules_rust++crate+crate_index__getrandom-0.2.10//:getrandom_no_wasm_bindgen",
+    override_target_lib = "@@rules_rust++crate+crate_index__getrandom-0.2.17//:getrandom_no_wasm_bindgen",
     version = "^0.2",
+)
+
+# Canisters have no synchronous source of system randomness, so on wasm32 getrandom 0.4 uses its
+# `unsupported` backend, which returns `Error::UNSUPPORTED`. Without this cfg it would use its `wasm_js`
+# backend there, which ahash, quinn-proto and vrl enable for wasm32 (features are unified per platform),
+# and a canister calling getrandom would import wasm-bindgen functions, which the IC rejects.
+crate.annotation_select(
+    crate = "getrandom",
+    rustc_flags = ['--cfg=getrandom_backend="unsupported"'],
+    triples = ["wasm32-unknown-unknown"],
+    version = "^0.4",
 )
 crate.spec(
     package = "gpt",
     version = "4.1",
 )
 crate.spec(
-    package = "goldenfile",
-    version = "^1.8",
-)
-crate.spec(
     package = "group",
-    version = "^0.13",
+    version = "^0.14",
 )
 crate.spec(
     package = "hashlink",
-    version = "^0.8.0",
+    version = "^0.12.2",
 )
 crate.spec(
     features = [
@@ -631,19 +562,19 @@ crate.spec(
 )
 crate.spec(
     package = "hex-literal",
-    version = "^0.4.1",
+    version = "1.1",
 )
 crate.spec(
     package = "hickory-resolver",
-    version = "0.26.1",
+    version = "0.26.4",
 )
 crate.spec(
     package = "hkdf",
-    version = "^0.12",
+    version = "^0.13",
 )
 crate.spec(
     package = "http",
-    version = "^1.3.1",
+    version = "^1.5.0",
 )
 crate.spec(
     package = "http-body",
@@ -651,28 +582,21 @@ crate.spec(
 )
 crate.spec(
     package = "http-body-util",
-    version = "^0.1.3",
+    version = "^0.1.5",
 )
 crate.spec(
     package = "hmac",
-    version = "^0.12",
+    version = "^0.13",
 )
 crate.spec(
     default_features = False,
     features = [
-        "p384",
+        "nistp",
+        "aes",
         "alloc",
     ],
     package = "hpke",
-    version = "^0.13",
-)
-crate.spec(
-    package = "humantime",
-    version = "^2.2.0",
-)
-crate.spec(
-    package = "humantime-serde",
-    version = "^1.1.1",
+    version = "^0.15.1",
 )
 crate.spec(
     features = ["full"],
@@ -703,14 +627,14 @@ crate.spec(
 )
 crate.spec(
     package = "ic0",
-    version = "^1.0.0",
+    version = "^1.2.0",
 )
 crate.spec(
     features = [
         "pem",
     ],
     package = "ic-agent",
-    version = "^0.49.1",
+    version = "^0.50.0",
 )
 crate.spec(
     features = [
@@ -720,7 +644,7 @@ crate.spec(
         "pubsub",
     ],
     package = "ic-bn-lib",
-    version = "^0.7.0",
+    version = "^0.11",
 )
 crate.spec(
     package = "ic-btc-interface",
@@ -735,9 +659,8 @@ crate.spec(
     version = "^0.2.3",
 )
 crate.spec(
-    git = "https://github.com/dfinity/ic-canister-sig-creation.git",
     package = "ic-canister-sig-creation",
-    rev = "c790e58434be9bf30e656b418c14f7862353a476",
+    version = "^1.3.1",
 )
 crate.spec(
     package = "ic-cbor",
@@ -745,15 +668,11 @@ crate.spec(
 )
 crate.spec(
     package = "ic-cdk",
-    version = "^0.20.2",
+    version = "^0.20.3",
 )
 crate.spec(
     package = "ic-cdk-bitcoin-canister",
     version = "^0.2.0",
-)
-crate.spec(
-    package = "ic-cdk-executor",
-    version = "^2.0.0",
 )
 crate.spec(
     package = "ic-cdk-management-canister",
@@ -761,11 +680,11 @@ crate.spec(
 )
 crate.spec(
     package = "ic-cdk-timers",
-    version = "^1.0.0",
+    version = "^1.0.1",
 )
 crate.spec(
     package = "ic-certified-map",
-    version = "^0.3.1",
+    version = "^0.4.1",
 )
 crate.spec(
     package = "ic-certification",
@@ -783,15 +702,11 @@ crate.spec(
     features = ["acme"],
     git = "https://github.com/dfinity/ic-gateway",
     package = "ic-gateway",
-    tag = "v0.6.5",
-)
-crate.spec(
-    package = "ic-http-certification",
-    version = "3.0.3",
+    tag = "v0.7.6",
 )
 crate.spec(
     package = "ic-identity-hsm",
-    version = "^0.49.1",
+    version = "^0.50.0",
 )
 crate.spec(
     package = "ic-metrics-encoder",
@@ -799,16 +714,12 @@ crate.spec(
 )
 crate.spec(
     package = "ic-management-canister-types",
-    version = "^0.8.0",
+    version = "^0.11.0",
 )
 crate.spec(
     default_features = False,
     package = "ic_principal",
     version = "^0.1.5",
-)
-crate.spec(
-    package = "ic-response-verification",
-    version = "3.1.0",
 )
 crate.spec(
     package = "ic-sha3",
@@ -824,14 +735,12 @@ crate.spec(
     version = "^0.7.0",
 )
 crate.spec(
-    git = "https://github.com/dfinity/ICRC-1",
     package = "icrc1-test-env",
-    rev = ICRC_1_REV,
+    version = "^0.2.0",
 )
 crate.spec(
-    git = "https://github.com/dfinity/ICRC-1",
     package = "icrc1-test-suite",
-    rev = ICRC_1_REV,
+    version = "^0.2.0",
 )
 crate.spec(
     package = "ic-test-state-machine-client",
@@ -839,12 +748,12 @@ crate.spec(
 )
 crate.spec(
     package = "ic-transport-types",
-    version = "^0.49.1",
+    version = "^0.50.0",
 )
 crate.spec(
     features = ["raw"],
     package = "ic-utils",
-    version = "^0.49.1",
+    version = "^0.50.0",
 )
 crate.spec(
     default_features = False,
@@ -856,7 +765,7 @@ crate.spec(
 )
 crate.spec(
     package = "ic-vetkeys",
-    version = "^0.7.0",
+    version = "^0.9.0",
 )
 crate.spec(
     default_features = False,
@@ -865,8 +774,6 @@ crate.spec(
         "exe",
     ],
     package = "ic-wasm",
-    # 0.11.1 relaxed the `thiserror` requirement to "2"; anything older forces
-    # thiserror >=2.0.19, which pulls in syn 3. See the `thiserror` spec below.
     version = "^0.11.1",
 )
 crate.spec(
@@ -879,11 +786,11 @@ crate.spec(
 )
 crate.spec(
     package = "indexmap",
-    version = "^2.2.6",
+    version = "^2.10.0",
 )
 crate.spec(
     package = "indicatif",
-    version = "^0.17.3",
+    version = "^0.18.6",
 )
 crate.spec(
     package = "indoc",
@@ -901,12 +808,12 @@ crate.spec(
 )
 crate.spec(
     package = "insta",
-    version = "^1.31.0",
+    version = "^1.49.0",
 )
 crate.spec(
     features = ["serde"],
     package = "intmap",
-    version = "^1.1.0",
+    version = "^3.1.3",
 )
 crate.spec(
     features = ["serde"],
@@ -914,38 +821,29 @@ crate.spec(
     version = "^2.10.1",
 )
 crate.spec(
-    package = "isocountry",
-    version = "^0.3.2",
-)
-crate.spec(
     package = "itertools",
-    version = "^0.12.0",
+    version = "^0.15.0",
 )
 crate.spec(
     package = "jsonrpc",
-    version = "^0.18.0",
-)
-crate.spec(
-    package = "json-patch",
-    version = "^0.2.6",
+    version = "^0.21.1",
 )
 crate.spec(
     package = "json5",
-    version = "^0.4.1",
+    version = "^1.3.8",
 )
 crate.spec(
     default_features = False,
     features = [
+        "alloc",
         "arithmetic",
         "ecdsa",
         "pem",
         "pkcs8",
-        "precomputed-tables",
         "schnorr",
-        "std",
     ],
     package = "k256",
-    version = "^0.13.4",
+    version = "^0.14.0",
 )
 crate.spec(
     features = [
@@ -971,36 +869,24 @@ crate.spec(
     version = "^0.2.158",
 )
 crate.spec(
-    package = "log",
-    version = "^0.4",
-)
-crate.spec(
     features = [
         "mutex",
     ],
     package = "libcryptsetup-rs",
-    version = "0.15",
-)
-crate.spec(
-    package = "libflate",
-    version = "^2.3.1",
+    version = "0.16.1",
 )
 crate.spec(
     default_features = False,
     package = "libfuzzer-sys",
-    version = "^0.4.7",
+    version = "^0.4.13",
 )
 crate.spec(
     package = "libnss",
-    version = "^0.5.0",
+    version = "^0.9.0",
 )
 crate.spec(
     package = "libsystemd",
     version = "0.7.2",
-)
-crate.spec(
-    package = "little-loadshedder",
-    version = "^0.2.0",
 )
 crate.spec(
     git = "https://github.com/dfinity-lab/lmdb-rs",
@@ -1014,24 +900,13 @@ crate.spec(
     rev = "a244a247789fd9ece0fe1a406180c32e5bbc0c3f",
 )
 crate.spec(
-    package = "local-ip-address",
-    version = "^0.6.13",
-)
-crate.spec(
     package = "loopdev-3",
     version = "0.5",
 )
 crate.spec(
     default_features = False,
     package = "lru",
-    version = "^0.7.8",
-)
-crate.spec(
-    features = [
-        "static",  # By using the `static` feature the lzma-sys crate uses its embedded liblzma C library
-    ],
-    package = "lzma-sys",
-    version = "^0.1.20",
+    version = "^0.19",
 )
 crate.spec(
     package = "macaddr",
@@ -1047,11 +922,7 @@ crate.spec(
 )
 crate.spec(
     package = "maxminddb",
-    version = "^0.29",
-)
-crate.spec(
-    package = "memchr",
-    version = "2.7",
+    version = "^0.32",
 )
 crate.spec(
     features = [
@@ -1062,14 +933,11 @@ crate.spec(
     version = "^0.22.0",
 )
 crate.spec(
-    package = "minicbor-derive",
-    version = "^0.14.0",
-)
-crate.spec(
     package = "mockall",
     version = "^0.15.0",
 )
 crate.spec(
+    default_features = False,
     package = "mockito",
     version = "^1.6.1",
 )
@@ -1086,8 +954,12 @@ crate.spec(
     version = "^0.3.1",
 )
 crate.spec(
+    package = "netdev",
+    version = "^0.47.0",
+)
+crate.spec(
     package = "nftables",
-    version = "^0.4.1",
+    version = "^0.6.3",
 )
 crate.spec(
     features = [
@@ -1104,7 +976,7 @@ crate.spec(
         "zerocopy",  # used by ic-sys for fcntl::copy_file_range
     ],
     package = "nix",
-    version = "^0.31.3",
+    version = "^0.32.0",
 )
 crate.spec(
     package = "num-bigint",
@@ -1124,20 +996,8 @@ crate.spec(
     version = "^0.2.12",
 )
 crate.spec(
-    package = "num_cpus",
-    version = "^1.16.0",
-)
-crate.spec(
     package = "object",
-    version = "^0.37.3",
-)
-crate.spec(
-    package = "once_cell",
-    version = "^1.8",
-)
-crate.spec(
-    package = "openssh-keys",
-    version = "^0.5.0",
+    version = "^0.41.0",
 )
 crate.spec(
     features = [
@@ -1178,16 +1038,17 @@ crate.spec(
         "pkcs8",
     ],
     package = "p256",
-    version = "^0.13.2",
+    version = "^0.14.0",
 )
 crate.spec(
     default_features = False,
     features = [
+        "alloc",
         "ecdsa",
         "pem",
     ],
     package = "p384",
-    version = "0.13",
+    version = "^0.14.0",
 )
 crate.spec(
     package = "pairing",
@@ -1195,37 +1056,25 @@ crate.spec(
 )
 crate.spec(
     package = "parking_lot",
-    version = "^0.12.1",
+    version = "^0.12.3",
 )
 crate.spec(
-    package = "paste",
-    version = "^1.0.15",
-)
-crate.spec(
-    package = "pcre2",
-    version = "^0.2.6",
+    package = "pastey",
+    version = "^0.2.3",
 )
 crate.spec(
     default_features = False,
     features = ["std"],
     package = "pem",
-    version = "^3",
+    version = "^4.0.0",
 )
 crate.spec(
     package = "pin-project-lite",
-    version = "^0.2",
+    version = "^0.2.19",
 )
 crate.spec(
     package = "ping",
-    version = "^0.5.0",
-)
-crate.spec(
-    package = "pkcs8",
-    version = "^0.10.2",
-)
-crate.spec(
-    package = "pkg-config",
-    version = "^0.3",
+    version = "^0.10.0",
 )
 crate.spec(
     default_features = False,
@@ -1240,9 +1089,10 @@ crate.spec(
     # https://github.com/tikv/pprof-rs
     git = "https://github.com/dfinity/pprof-rs",
     package = "pprof",
-    rev = "9159b45ecc3540d7fc44c6a6e70a173676cfa771",
+    rev = "d153f32547d4a09085caf0987ac401183c53c446",
 )
 crate.spec(
+    default_features = False,
     package = "predicates",
     version = "^3.1.2",
 )
@@ -1251,20 +1101,13 @@ crate.spec(
     version = "^1.4.0",
 )
 crate.spec(
-    features = [
-        "serde",
-    ],
-    package = "priority-queue",
-    version = "^2.7.0",
-)
-crate.spec(
     package = "proc-macro2",
     version = "^1.0.89",
 )
 crate.spec(
     default_features = False,
     package = "procfs",
-    version = "^0.17.0",
+    version = "^0.18.0",
 )
 crate.spec(
     features = [
@@ -1275,7 +1118,7 @@ crate.spec(
 )
 crate.spec(
     package = "proptest",
-    version = "=1.6.0",
+    version = "^1.12.0",
 )
 crate.spec(
     package = "prometheus-parse",
@@ -1283,23 +1126,19 @@ crate.spec(
 )
 crate.spec(
     package = "proptest-derive",
-    version = "^0.5.0",
+    version = "^0.9.0",
 )
 crate.spec(
     package = "prost",
-    version = "^0.14.3",
+    version = "^0.14.4",
 )
 crate.spec(
     package = "prost-build",
-    version = "^0.14.3",
+    version = "^0.14.4",
 )
 crate.spec(
     package = "protobuf",
     version = "^3.7.2",
-)
-crate.spec(
-    package = "publicsuffix",
-    version = "^2.2.3",
 )
 crate.spec(
     package = "quickcheck",
@@ -1319,57 +1158,49 @@ crate.spec(
         "rustls-aws-lc-rs",
     ],
     package = "quinn",
-    version = "^0.11.11",
-)
-crate.spec(
-    package = "quinn-udp",
-    version = "^0.5.5",
+    version = "^0.11.12",
 )
 crate.spec(
     package = "quote",
     version = "^1.0.37",
 )
 crate.spec(
-    features = [
-        "small_rng",
-    ],
-    package = "rand",
-    version = "^0.8.6",
-)
-crate.spec(
     default_features = False,
     features = [
-        "os_rng",
+        "std",
+        "std_rng",
+        "sys_rng",
+        "thread_rng",
     ],
     package = "rand",
-    package_alias = "rand_0_9",
-    version = "^0.9.3",
+    version = "^0.10.4",
 )
 crate.spec(
     package = "rand_chacha",
-    version = "^0.3.1",
-)
-crate.spec(
-    default_features = False,
-    package = "rand_chacha",
-    package_alias = "rand_chacha_0_9",
-    version = "^0.9.0",
+    version = "^0.10.0",
 )
 crate.spec(
     package = "rand_distr",
-    version = "^0.4",
-)
-crate.spec(
-    package = "rand_pcg",
-    version = "^0.3.1",
+    version = "^0.6.0",
 )
 crate.spec(
     package = "ratelimit",
-    version = "^0.9.1",
+    version = "^0.10.1",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "all-widgets",
+        "crossterm",
+        "layout-cache",
+        "macros",
+    ],
     package = "ratatui",
-    version = "^0.29",
+    version = "^0.30.2",
+)
+crate.spec(
+    package = "ratatui-textarea",
+    version = "^0.9.4",
 )
 crate.spec(
     package = "rayon",
@@ -1377,11 +1208,10 @@ crate.spec(
 )
 crate.spec(
     features = [
-        "x509-parser",
         "zeroize",
     ],
     package = "rcgen",
-    version = "^0.13.1",
+    version = "^0.14.10",
 )
 crate.spec(
     package = "rgb",
@@ -1411,43 +1241,37 @@ crate.spec(
 )
 crate.spec(
     package = "rexpect",
-    version = "0.6",
-)
-crate.spec(
-    features = [
-        "std",
-    ],
-    package = "ring",
-    version = "^0.17.7",
+    version = "^0.7.1",
 )
 crate.spec(
     package = "ripemd",
-    version = "^0.1.1",
-)
-crate.spec(
-    package = "rlp",
-    version = "^0.5.2",
-)
-crate.spec(
-    default_features = False,
-    package = "rocksdb",
-    version = "^0.22.0",
-)
-crate.spec(
-    package = "rolling-file",
     version = "^0.2.0",
 )
 crate.spec(
-    features = [
-        "sha2",
-        "getrandom",
-    ],
-    package = "rsa",
-    version = "^0.9.10",
+    package = "rlp",
+    version = "^0.6.1",
 )
 crate.spec(
+    default_features = False,
+    features = [
+        "bindgen-runtime",
+    ],
+    package = "rocksdb",
+    version = "^0.25.0",
+)
+crate.spec(
+    default_features = False,
+    features = [
+        "encoding",
+        "pkcs1v15",
+    ],
+    package = "rsa",
+    version = "^0.10.0",
+)
+crate.spec(
+    default_features = False,
     package = "rstest",
-    version = "^0.19.0",
+    version = "^0.28.0",
 )
 crate.spec(
     # vendored: build the bundled libusb instead of linking the system one
@@ -1460,10 +1284,11 @@ crate.spec(
 crate.spec(
     features = [
         "bundled",
+        "fallible_uint",
         "hooks",
     ],
     package = "rusqlite",
-    version = "^0.37.0",
+    version = "^0.43.0",
 )
 crate.spec(
     default_features = False,
@@ -1480,13 +1305,20 @@ crate.spec(
     version = "^0.1.16",
 )
 crate.spec(
-    package = "rustc-hash",
-    version = "^1.1.0",
+    default_features = False,
+    features = [
+        "event",
+        "fs",
+        "process",
+        "stdio",
+        "termios",
+    ],
+    package = "rustix",
+    version = "1.1.4",
 )
-crate.spec(
-    package = "rust-ini",
-    version = "^0.21.1",
-)
+
+# Pinned exactly because 0.23.49 deprecates the config builders that use the
+# process-default crypto provider, e.g. `ClientConfig::builder()`.
 crate.spec(
     default_features = False,
     features = [
@@ -1496,15 +1328,7 @@ crate.spec(
         "tls12",
     ],
     package = "rustls",
-    version = "^0.23.18",
-)
-crate.spec(
-    package = "rustls-pemfile",
-    version = "^2.1.2",
-)
-crate.spec(
-    package = "rustversion",
-    version = "^1.0",
+    version = "=0.23.48",
 )
 crate.spec(
     package = "rusty-fork",
@@ -1523,29 +1347,17 @@ crate.spec(
 )
 crate.spec(
     package = "scopeguard",
-    version = "^1.1.0",
+    version = "^1.2.0",
 )
 crate.spec(
+    default_features = False,
     package = "scraper",
-    version = "^0.24.0",
+    version = "^0.29.0",
 )
 crate.spec(
     default_features = False,
     package = "scrypt",
     version = "^0.11.0",
-)
-crate.spec(
-    package = "securefmt",
-    version = "^0.1.5",
-)
-crate.spec(
-    features = [
-        "global-context",
-        "rand",
-        "std",
-    ],
-    package = "secp256k1",
-    version = "^0.29",
 )
 crate.spec(
     package = "security-framework",
@@ -1564,23 +1376,32 @@ crate.spec(
         "derive",
     ],
     package = "serde",
-    version = "^1.0.203",
+    version = "^1.0.230",
 )
 crate.spec(
     package = "serde-bytes-repr",
-    version = "^0.1.5",
+    version = "^0.3.0",
+)
+crate.spec(
+    default_features = False,
+    features = [
+        "deserialize",
+        "serialize",
+    ],
+    package = "serde-saphyr",
+    version = "^3.0.0",
 )
 crate.spec(
     package = "serde_bytes",
     version = "^0.11.15",
 )
 crate.spec(
-    package = "serde_cbor",
-    version = "^0.11.2",
+    package = "serde_cbor_2",
+    version = "^0.13.0",
 )
 crate.spec(
     package = "serde_json",
-    version = "^1.0.107",
+    version = "^1.0.157",
 )
 crate.spec(
     package = "serde_regex",
@@ -1591,20 +1412,24 @@ crate.spec(
     version = "^3.21.0",
 )
 crate.spec(
-    package = "serde_yaml",
-    version = "^0.9.33",
-)
-crate.spec(
     default_features = False,
     features = [
         "crypto_nossl",
         "snp",
     ],
+    # The head of https://github.com/virtee/sev/pull/418, which moves sev to rsa 0.10, p384 0.14 and
+    # x509-cert 0.3. TODO: switch back to sev from crates.io once a release includes that PR.
+    git = "https://github.com/DGonzalezVillal/virtee-sev",
     package = "sev",
-    version = "7.1",
+    rev = "2539202729be739909c80ff807245e2030302557",
 )
 crate.spec(
     package = "sha2",
+    version = "^0.11.1",
+)
+crate.spec(
+    package = "sha2",
+    package_alias = "sha2_0_10",
     version = "^0.10.9",
 )
 crate.spec(
@@ -1612,19 +1437,15 @@ crate.spec(
     version = "^0.10.8",
 )
 crate.spec(
-    package = "shell-escape",
-    version = "^0.1.5",
-)
-crate.spec(
     features = [
         "iterator",
     ],
     package = "signal-hook",
-    version = "^0.3.6",
+    version = "^0.4.6",
 )
 crate.spec(
     package = "signature",
-    version = "^2.2.0",
+    version = "^3.0.0",
 )
 crate.spec(
     package = "simple_asn1",
@@ -1642,10 +1463,6 @@ crate.spec(
     ],
     package = "slog",
     version = "^2.7.0",
-)
-crate.spec(
-    package = "simple_logger",
-    version = "^4.3.0",
 )
 crate.spec(
     features = [
@@ -1682,31 +1499,31 @@ crate.spec(
         "all",
     ],
     package = "socket2",
-    version = "^0.5.7",
+    version = "^0.6.5",
 )
 crate.spec(
     features = [
         "tokio",
     ],
     package = "socks5-impl",
-    version = "0.6",
+    version = "0.10.3",
 )
 crate.spec(
     package = "ssh2",
-    version = "0.9.4",
+    version = "0.9.7",
 )
 crate.spec(
     package = "static_assertions",
     version = "1.1.0",
 )
 crate.spec(
-    default_features = False,
+    features = ["derive"],
     package = "strum",
-    version = "^0.26.3",
+    version = "^0.28.0",
 )
 crate.spec(
     package = "strum_macros",
-    version = "^0.26.4",
+    version = "^0.28.0",
 )
 crate.spec(
     package = "stubborn-io",
@@ -1722,40 +1539,34 @@ crate.spec(
         "full",
     ],
     package = "syn",
-    version = "^2.0.110",
+    version = "^3.0.10",
 )
 crate.spec(
     package = "syscalls",
-    version = "^0.6.18",
-)
-crate.spec(
-    package = "sysinfo",
-    version = "0.37",
+    version = "^0.8.1",
 )
 crate.spec(
     package = "sys-mount",
     version = "3.0",
 )
 crate.spec(
-    package = "tabled",
-    version = "^0.20.0",
+    package = "tar",
+    version = "^0.4.39",
 )
 crate.spec(
-    package = "tar",
-    version = "^0.4.38",
+    package = "target-lexicon",
+    version = "^0.13.5",
 )
 crate.spec(
     features = [
         "full",
     ],
-    # Pinned to a fork because the published `tarpc` uses syn 3, while the rest of this repo (still) uses syn 2.
-    git = "https://github.com/dfinity/tarpc",
     package = "tarpc",
-    rev = "cddf1c64011d00f36016146e8447bef99531030c",
+    version = "^0.38.0",
 )
 crate.spec(
     package = "tempfile",
-    version = "3.20",
+    version = "3.27",
 )
 crate.spec(
     package = "test-strategy",
@@ -1766,15 +1577,8 @@ crate.spec(
     version = "^0.8",
 )
 crate.spec(
-    package = "tui-textarea",
-    version = "^0.7",
-)
-
-# DO NOT upgrade to >=2.0.19 as it pulls in syn 3 whereas the rest of the
-# codebase uses syn 2.
-crate.spec(
     package = "thiserror",
-    version = "=2.0.18",
+    version = "^2.0.21",
 )
 crate.spec(
     package = "threadpool",
@@ -1790,13 +1594,18 @@ crate.spec(
     version = "^0.7",
 )
 crate.spec(
+    features = [
+        "formatting",
+        "macros",
+        "parsing",
+    ],
     package = "time",
     version = "^0.3.47",
 )
 crate.spec(
     features = ["full"],
     package = "tokio",
-    version = "^1.42.0",
+    version = "^1.54.1",
 )
 crate.spec(
     package = "tokio-io-timeout",
@@ -1804,7 +1613,7 @@ crate.spec(
 )
 crate.spec(
     package = "tokio-metrics",
-    version = "^0.4.0",
+    version = "^0.5.2",
 )
 crate.spec(
     default_features = False,
@@ -1813,10 +1622,6 @@ crate.spec(
     ],
     package = "tokio-rustls",
     version = "^0.26.0",
-)
-crate.spec(
-    package = "tokio-stream",
-    version = "^0.1.17",
 )
 crate.spec(
     features = [
@@ -1836,11 +1641,11 @@ crate.spec(
 )
 crate.spec(
     package = "tokio-rusqlite",
-    version = "^0.7",
+    version = "^0.10",
 )
 crate.spec(
     package = "tokio-tungstenite",
-    version = "^0.29",
+    version = "^0.30",
 )
 crate.spec(
     features = [
@@ -1849,18 +1654,10 @@ crate.spec(
         "rt",
     ],
     package = "tokio-util",
-    version = "^0.7.13",
-)
-crate.spec(
-    package = "toml",
-    version = "^0.5.9",
+    version = "^0.7.20",
 )
 crate.spec(
     package = "tonic",
-    version = "^0.14.5",
-)
-crate.spec(
-    package = "tonic-build",
     version = "^0.14.5",
 )
 crate.spec(
@@ -1874,7 +1671,7 @@ crate.spec(
 crate.spec(
     features = ["full"],
     package = "tower",
-    version = "^0.5.2",
+    version = "^0.5.3",
 )
 crate.spec(
     features = [
@@ -1889,15 +1686,11 @@ crate.spec(
         "tracing",
     ],
     package = "tower-http",
-    version = "^0.6.4",
+    version = "^0.7.1",
 )
 crate.spec(
     package = "tower_governor",
     version = "^0.8.0",
-)
-crate.spec(
-    package = "tower-request-id",
-    version = "^0.3.0",
 )
 crate.spec(
     package = "tower-test",
@@ -1928,10 +1721,6 @@ crate.spec(
     version = "^0.2",
 )
 crate.spec(
-    package = "tracing-slog",
-    version = "^0.2",
-)
-crate.spec(
     features = [
         "env-filter",
         "fmt",
@@ -1942,12 +1731,8 @@ crate.spec(
     version = "^0.3.20",
 )
 crate.spec(
-    package = "trust-dns-resolver",
-    version = "^0.22.0",
-)
-crate.spec(
     package = "turmoil",
-    version = "^0.6.4",
+    version = "^0.7.2",
 )
 crate.spec(
     features = [
@@ -1957,16 +1742,17 @@ crate.spec(
     version = "^2.5.3",
 )
 
-# DO NOT upgrade to >=1.13 unless you are ready to deal with problems.
-# This breaks `wasm32-unknown-unknown` compatibility.
-# Read https://github.com/uuid-rs/uuid/releases/tag/1.13.0
+# Bazel builds uuid with these features for every crate, canisters included. On wasm32-unknown-unknown,
+# `v4` needs a source of randomness: `rng-getrandom` makes it getrandom 0.4, which canisters build with
+# the `unsupported` backend (see the getrandom 0.4 annotation), so `Uuid::new_v4()` panics in a canister.
 crate.spec(
     features = [
-        "v4",
+        "rng-getrandom",
         "serde",
+        "v4",
     ],
     package = "uuid",
-    version = "=1.12.1",
+    version = "^1.29.3",
 )
 crate.spec(
     package = "virt",
@@ -1974,22 +1760,26 @@ crate.spec(
 )
 crate.spec(
     package = "vsock",
-    version = "^0.4",
+    version = "^0.5.4",
+)
+crate.spec(
+    package = "tokio-vsock",
+    version = "0.7.2",
 )
 crate.spec(
     package = "walkdir",
-    version = "^2.3.1",
+    version = "^2.3.3",
 )
 crate.spec(
     package = "walrus",
-    version = "^0.26.4",
+    version = "^0.28.0",
 )
 crate.spec(
     features = [
         "wasmparser",
     ],
     package = "wasm-encoder",
-    version = "^0.252.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -1997,15 +1787,15 @@ crate.spec(
         "wasmparser",
     ],
     package = "wasm-smith",
-    version = "^0.252.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmparser",
-    version = "^0.252.0",
+    version = "^0.263.0",
 )
 crate.spec(
     package = "wasmprinter",
-    version = "^0.252.0",
+    version = "^0.263.0",
 )
 crate.spec(
     default_features = False,
@@ -2017,28 +1807,24 @@ crate.spec(
         "runtime",
     ],
     package = "wasmtime",
-    version = "^47.0.3",
+    version = "^51.0.1",
 )
 crate.spec(
     package = "wast",
-    version = "^252.0.0",
+    version = "^263.0.0",
 )
 crate.spec(
     package = "wat",
-    version = "~1.252.0",
+    version = "~1.263.0",
 )
 crate.spec(
     package = "webpki-roots",
     version = "1.0.6",
 )
 crate.spec(
-    package = "which",
-    version = "^4.2.2",
-)
-crate.spec(
     features = ["parallel"],
     package = "wirm",
-    version = "4.0.4",
+    version = "5.2.0",
 )
 crate.spec(
     default_features = False,
@@ -2047,37 +1833,22 @@ crate.spec(
         "eddsa",
         "hkdf",
         "mac",
+        "mldsa_verify",
         "rsa_sig",
     ],
     package = "wycheproof",
-    version = "^0.6",
+    version = "^0.7",
 )
 crate.spec(
     features = [
         "builder",
-        "hazmat",
     ],
     package = "x509-cert",
-    version = "^0.2.5",
+    version = "^0.3.0",
 )
 crate.spec(
     package = "x509-parser",
     version = "^0.18.1",
-)
-crate.spec(
-    features = [
-        # By using the `static` feature the x2 crate configures the lzma-sys crate to use its embedded liblzma C library
-        # instead of requiring liblzma to be installed in the environment.
-        # See: https://github.com/alexcrichton/xz2-rs/blob/main/Cargo.toml#L33
-        # See: https://github.com/alexcrichton/xz2-rs/blob/main/lzma-sys/build.rs
-        "static",
-    ],
-    package = "xz2",
-    version = "^0.1.7",
-)
-crate.spec(
-    package = "yansi",
-    version = "^0.5.0",
 )
 crate.spec(
     features = [
@@ -2088,7 +1859,7 @@ crate.spec(
 )
 crate.spec(
     package = "zstd",
-    version = "^0.13.2",
+    version = "^0.14.5",
 )
 
 # Crate annotations
@@ -2152,23 +1923,10 @@ crate.annotation(
     crate = "openssl-sys",
 )
 crate.annotation(
-    crate = "askama_derive",
-    patch_args = ["-p2"],
-    patches = ["@@//bazel:askama.patch"],
-)
-crate.annotation(
     build_script_data = [
         "@openssl//:gen_dir",
     ],
     crate = "libssh2-sys",
-    # Patch for determinism issues
-    patch_args = ["-p1"],
-    patches = ["@@//bazel:libssh2-sys.patch"],
-)
-crate.annotation(
-    crate = "libcryptsetup-rs",
-    patch_args = ["-p1"],
-    patches = ["@@//bazel:libcryptsetup-rs.patch"],
 )
 crate.annotation(
     crate = "libz-sys",
@@ -2216,17 +1974,6 @@ crate.annotation(
     patches = ["@@//bazel:lmdb_rkv_sys.patch"],
 )
 crate.annotation(
-    build_script_env = {"PCRE2_SYS_STATIC": "1"},
-    crate = "pcre2-sys",
-    # Patch for determinism issues: the build script enumerates the bundled
-    # PCRE2 C sources with an unsorted `read_dir`, so the archive member order
-    # depends on the build machine's filesystem and leaks into binaries that
-    # link it (the STT_FILE symbol order), making the GuestOS image
-    # non-reproducible across machines. The patch sorts the sources.
-    patch_args = ["-p1"],
-    patches = ["@@//bazel:pcre2-sys.patch"],
-)
-crate.annotation(
     # Disabling the libudev probe makes the vendored libusb fall back to its
     # netlink hotplug backend, dropping the libudev dependency entirely.
     build_script_env = {"LIBUDEV_NO_PKG_CONFIG": "1"},
@@ -2255,6 +2002,17 @@ crate.annotation(
         "-C",
         "opt-level=3",
     ],
+)
+
+# Build p384 0.14 with its formally verified fiat-crypto field and scalar
+# arithmetic instead of its default crypto-bigint backend. p384 depends on
+# fiat-crypto only under `cfg(p384_backend = "fiat")`, which crate_universe maps
+# to no platform, so the annotation adds that dependency too.
+crate.annotation(
+    crate = "p384",
+    rustc_flags = ["--cfg=p384_backend=\"fiat\""],
+    version = "^0.14",
+    deps = ["@@rules_rust++crate+crate_index__fiat-crypto-0.3.0//:fiat_crypto"],
 )
 crate.annotation_select(
     # Avoid building jemalloc from rust (in part bc it creates builder-specific config files)
@@ -2293,16 +2051,6 @@ crate.annotation(
     crate = "ring",
 )
 crate.annotation(
-    crate = "rustix",
-    # Patch for determinism issues: rustix's build script leaves a
-    # non-deterministic compiler-probe artifact (`rustix_test_can_compile`) in
-    # `OUT_DIR`, which rules_rust captures as a cacheable build output. This is
-    # the upstream fix: https://github.com/bytecodealliance/rustix/pull/1628
-    patch_args = ["-p1"],
-    patches = ["@@//bazel:rustix.patch"],
-    version = "1.1.4",
-)
-crate.annotation(
     crate = "ic-wasm",
     gen_binaries = ["ic-wasm"],
 )
@@ -2316,6 +2064,11 @@ crate.annotation(
         #
         # See IDX-2406.
         "NUM_JOBS": "8",
+        # RocksDB needs C++20. librocksdb-sys passes -std=c++20, but cc-rs
+        # puts CXXFLAGS after it, and on macOS those come from the Xcode
+        # toolchain, which adds -std=c++17. rules_rust appends this value to
+        # the toolchain's CXXFLAGS, so it is the last -std and wins.
+        "CXXFLAGS": "-std=c++20",
     },
     crate = "librocksdb-sys",
 )
@@ -2345,6 +2098,7 @@ crate.from_specs(
     name = "crate_index",
     cargo_lockfile = "//:Cargo.Bazel.toml.lock",
     lockfile = "//:Cargo.Bazel.json.lock",
+    # A triple added here also needs its rust-std checksum in `rust.toolchain`'s `sha256s` above.
     supported_platform_triples =
         [
             "aarch64-apple-darwin",

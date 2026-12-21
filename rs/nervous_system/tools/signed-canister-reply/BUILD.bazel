@@ -16,12 +16,11 @@ rust_library(
     crate_name = "ic_nervous_system_tools_signed_canister_reply",
     deps = [
         # Keep sorted.
-        "@crate_index//:base64",
         "@crate_index//:clap",
         "@crate_index//:ic-agent",
         "@crate_index//:ic-certification",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:tokio",
     ],
 )
@@ -65,7 +64,6 @@ rust_test(
         # Keep sorted.
         "//packages/pocket-ic",
         "//rs/rust_canisters/canister_test",
-        "@crate_index//:base64",
         "@crate_index//:candid",
         "@crate_index//:clap",
         "@crate_index//:hex",
@@ -73,7 +71,7 @@ rust_test(
         "@crate_index//:ic-certification",
         "@crate_index//:lazy_static",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:tempfile",
         "@crate_index//:tokio",
     ],

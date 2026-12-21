@@ -19,6 +19,8 @@ pub enum InvalidQueryStatsPayloadReason {
     },
     /// Stats for a [`CanisterId`] have been send twice
     DuplicateCanisterId(CanisterId),
+    /// Stats for a [`CanisterId`] that is not in the certified state
+    CanisterNotFound(CanisterId),
 }
 
 #[derive(Debug)]

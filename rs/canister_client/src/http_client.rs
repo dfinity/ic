@@ -17,7 +17,7 @@ use hyper_util::{
     rt::TokioExecutor,
 };
 use itertools::Either;
-use serde_cbor::Value;
+use serde_cbor_2::Value;
 use std::sync::Arc;
 use std::{
     borrow::Cow,
@@ -238,7 +238,7 @@ impl HttpClient {
         // update calls with a response code of 200 indicates an error occurred.
         if !status.is_success() || (is_update_call && status == StatusCode::OK) {
             let readable_response = if is_update_call {
-                format!("{:?}", serde_cbor::from_slice::<Value>(&parsed_body))
+                format!("{:?}", serde_cbor_2::from_slice::<Value>(&parsed_body))
             } else {
                 format!("{:?}", std::str::from_utf8(&parsed_body))
             };

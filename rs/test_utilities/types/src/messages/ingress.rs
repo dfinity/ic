@@ -5,11 +5,10 @@ use ic_types::{
     crypto::DOMAIN_IC_REQUEST,
     messages::{
         Blob, HttpCallContent, HttpCanisterUpdate, HttpRequestEnvelope, Ingress, MessageId,
-        RawSignedSenderInfo, SenderInfo, SignedIngress,
+        RawSignedSenderInfo, SenderInfo, SignedDelegation, SignedIngress,
     },
     time::expiry_time_from_now,
 };
-use rand::thread_rng;
 use std::convert::TryFrom;
 
 /// A simple ingress message builder.
@@ -99,6 +98,7 @@ pub struct SignedIngressBuilder {
     update: HttpCanisterUpdate,
     sender_pubkey: Option<Vec<u8>>,
     sender_sig: Option<Vec<u8>>,
+    sender_delegation: Option<Vec<SignedDelegation>>,
 }
 
 impl Default for SignedIngressBuilder {
@@ -116,6 +116,7 @@ impl Default for SignedIngressBuilder {
             update,
             sender_pubkey: None,
             sender_sig: None,
+            sender_delegation: None,
         }
     }
 }
@@ -167,6 +168,12 @@ impl SignedIngressBuilder {
         self
     }
 
+    /// Sets the `sender_delegation` field of the envelope.
+    pub fn sender_delegation(mut self, sender_delegation: Vec<SignedDelegation>) -> Self {
+        self.sender_delegation = Some(sender_delegation);
+        self
+    }
+
     pub fn sign_for_sender(mut self, sender: &Sender) -> Self {
         let pub_key = sender.sender_pubkey_der();
         self.sender_pubkey.clone_from(&pub_key);
@@ -187,7 +194,7 @@ impl SignedIngressBuilder {
 
     /// Create keypair, set sender and signature accordingly
     pub fn sign_for_randomly_generated_sender(mut self) -> Self {
-        let private_key = ic_ed25519::PrivateKey::generate_using_rng(&mut thread_rng());
+        let private_key = ic_ed25519::PrivateKey::generate_using_rng(&mut rand::rng());
         let sender_pubkey =
             ed25519_public_key_to_der(private_key.public_key().serialize_raw().to_vec());
         self.sender_pubkey = Some(sender_pubkey.clone());
@@ -220,7 +227,7 @@ impl SignedIngressBuilder {
             content,
             sender_pubkey,
             sender_sig,
-            sender_delegation: None,
+            sender_delegation: self.sender_delegation.clone(),
         };
 
         SignedIngress::try_from(envelope).unwrap()

@@ -1,8 +1,10 @@
 use crate::KeyRange;
-use crate::chrono_utils::{first_unix_timestamp_nanoseconds, last_unix_timestamp_nanoseconds};
+use crate::date_utils::{
+    date_from_unix_timestamp_nanoseconds, first_unix_timestamp_nanoseconds,
+    last_unix_timestamp_nanoseconds,
+};
 use crate::pb::v1::{SubnetIdKey, SubnetMetricsKey, SubnetMetricsValue};
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate};
 use ic_base_types::{NodeId, SubnetId};
 use ic_cdk::call::CallResult;
 use ic_cdk_management_canister::{NodeMetricsHistoryArgs, NodeMetricsHistoryRecord};
@@ -11,6 +13,7 @@ use itertools::Itertools;
 use rewards_calculation::types::{NodeMetricsDailyRaw, UnixTsNanos};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use time::Date;
 
 pub type RetryCount = u64;
 
@@ -105,10 +108,7 @@ where
     /// updating the local metrics with the fetched metrics.
     /// If all subnets metrics are fetched successfully, it returns the last date
     /// for which metrics were updated.
-    pub async fn update_subnets_metrics(
-        &self,
-        subnets: Vec<SubnetId>,
-    ) -> Result<NaiveDate, String> {
+    pub async fn update_subnets_metrics(&self, subnets: Vec<SubnetId>) -> Result<Date, String> {
         let mut failures: Vec<(SubnetId, String)> = Vec::new();
         let last_timestamp_per_subnet = self.last_timestamp_per_subnet(subnets.clone());
         let subnets_metrics = self.fetch_subnets_metrics(&last_timestamp_per_subnet).await;
@@ -141,8 +141,7 @@ where
                             );
                         }
 
-                        let date =
-                            DateTime::from_timestamp_nanos(last_timestamp as i64).date_naive();
+                        let date = date_from_unix_timestamp_nanoseconds(last_timestamp);
                         ic_cdk::println!(
                             "Successfully updated subnet {} metrics for date: {}",
                             subnet_id,
@@ -183,7 +182,7 @@ where
                 .into_values()
                 .max()
                 .unwrap_or_default();
-            let last_day_update = DateTime::from_timestamp_nanos(max_ts_update as i64).date_naive();
+            let last_day_update = date_from_unix_timestamp_nanoseconds(max_ts_update);
 
             Ok(last_day_update)
         } else {
@@ -195,13 +194,10 @@ where
     ///
     /// This is done by subtracting the total metrics of the
     /// previous date from those of the current date.
-    pub fn metrics_by_subnet(
-        &self,
-        date: &NaiveDate,
-    ) -> BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>> {
+    pub fn metrics_by_subnet(&self, date: &Date) -> BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>> {
         let mut metrics_by_subnet = BTreeMap::new();
         let first_key = SubnetMetricsKey {
-            timestamp_nanos: first_unix_timestamp_nanoseconds(&date.pred_opt().unwrap()),
+            timestamp_nanos: first_unix_timestamp_nanoseconds(&date.previous_day().unwrap()),
             ..SubnetMetricsKey::min_key()
         };
         let last_key = SubnetMetricsKey {
@@ -209,13 +205,12 @@ where
             ..SubnetMetricsKey::max_key()
         };
 
-        let mut subnets_metrics_by_date: BTreeMap<NaiveDate, _> = self
+        let mut subnets_metrics_by_date: BTreeMap<Date, _> = self
             .subnets_metrics
             .borrow()
             .range(first_key..=last_key)
-            .into_group_map_by(|(k, _)| {
-                DateTime::from_timestamp_nanos(k.timestamp_nanos as i64).date_naive()
-            })
+            .map(|entry| entry.into_pair())
+            .into_group_map_by(|(k, _)| date_from_unix_timestamp_nanoseconds(k.timestamp_nanos))
             .into_iter()
             .collect();
 
@@ -272,12 +267,13 @@ where
 
 #[cfg(feature = "test")]
 pub mod management_canister_client_test {
-    use crate::chrono_utils::last_unix_timestamp_nanoseconds;
+    use crate::date_utils::{
+        date_from_unix_timestamp_nanoseconds, days_from, last_unix_timestamp_nanoseconds,
+    };
     use crate::metrics::ManagementCanisterClient;
     use crate::storage::RegistryStoreStableMemoryBorrower;
     use async_trait::async_trait;
     use candid::Principal;
-    use chrono::DateTime;
     use ic_base_types::SubnetId;
     use ic_cdk::call::CallResult;
     use ic_cdk_management_canister::{NodeMetricsHistoryArgs, NodeMetricsHistoryRecord};
@@ -325,13 +321,11 @@ pub mod management_canister_client_test {
 
             let mut node_metrics_history = vec![];
 
-            let start_date =
-                DateTime::from_timestamp_nanos(args.start_at_timestamp_nanos as i64).date_naive();
+            let start_date = date_from_unix_timestamp_nanoseconds(args.start_at_timestamp_nanos);
             let end_date =
-                DateTime::from_timestamp_nanos(current_time().as_nanos_since_unix_epoch() as i64)
-                    .date_naive();
+                date_from_unix_timestamp_nanoseconds(current_time().as_nanos_since_unix_epoch());
 
-            for date in start_date.iter_days().take_while(|d| *d < end_date) {
+            for date in days_from(start_date).take_while(|d| *d < end_date) {
                 let target_timestamp_nanos = last_unix_timestamp_nanoseconds(&date);
                 let mut date_result = NodeMetricsHistoryRecord {
                     timestamp_nanos: target_timestamp_nanos,

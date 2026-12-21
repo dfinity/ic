@@ -19,7 +19,8 @@ use ic_protobuf::registry::{
     crypto::v1::ChainKeyEnabledSubnetList,
     subnet::v1::{
         CatchUpPackageContents, ChainKeyConfig as ChainKeyConfigPb, EcdsaInitialization,
-        KeyConfig as KeyConfigPb, SubnetListRecord, SubnetRecord,
+        KeyConfig as KeyConfigPb, RecoveryArgs, SubnetListRecord, SubnetRecord,
+        catch_up_package_contents::CupType,
     },
 };
 use ic_protobuf::types::v1::MasterPublicKeyId as MasterPublicKeyIdPb;
@@ -36,7 +37,7 @@ use ic_test_utilities_types::ids::subnet_test_id;
 use ic_types::{
     Height, RegistryVersion,
     crypto::{
-        AlgorithmId, BasicSig, BasicSigOf,
+        AlgorithmId, BasicSig, BasicSigOf, CryptoHash,
         canister_threshold_sig::idkg::{
             IDkgDealing, IDkgReceivers, IDkgTranscript, IDkgTranscriptId, IDkgTranscriptOperation,
             IDkgTranscriptParams, IDkgTranscriptType, IDkgUnmaskedTranscriptOrigin,
@@ -46,7 +47,7 @@ use ic_types::{
     signature::BasicSignature,
 };
 use prost::Message;
-use rand::{CryptoRng, Rng, RngCore};
+use rand::{CryptoRng, RngExt};
 use registry_canister::{
     init::RegistryCanisterInitPayloadBuilder,
     mutations::{
@@ -164,7 +165,7 @@ fn test_recover_subnet_with_replacement_nodes() {
                 initial_dkg_subnet_id: None,
                 height: 10,
                 time_ns: 1200,
-                state_hash: vec![10, 20, 30],
+                state_hash: CryptoHash::for_test().into_vec(),
                 replacement_nodes: Some(unassigned_node_ids.clone()),
                 registry_store_uri: None,
                 chain_key_config: None,
@@ -200,9 +201,14 @@ fn test_recover_subnet_with_replacement_nodes() {
                 get_value_or_panic(&registry, &cup_contents_key).await;
 
             // Assert that the CatchUpPackageContents was updated as expected
-            assert_eq!(payload.height, updated_cup_contents.height);
-            assert_eq!(payload.time_ns, updated_cup_contents.time);
-            assert_eq!(payload.state_hash, updated_cup_contents.state_hash);
+            assert_eq!(
+                updated_cup_contents.cup_type,
+                Some(CupType::Recovery(RecoveryArgs {
+                    height: payload.height,
+                    time: payload.time_ns,
+                    state_hash: payload.state_hash,
+                }))
+            );
 
             // DKG should have been changed
             assert_ne!(
@@ -376,7 +382,7 @@ fn test_recover_subnet_gets_chain_keys_when_needed(key_id: MasterPublicKeyId) {
             initial_dkg_subnet_id: Some(system_subnet_id),
             height: 10,
             time_ns: 1200,
-            state_hash: vec![10, 20, 30],
+            state_hash: CryptoHash::for_test().into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: Some(InitialChainKeyConfig {
@@ -633,7 +639,7 @@ fn test_recover_subnet_without_chain_key_removes_it_from_signing_list(key_id: Ma
             initial_dkg_subnet_id: None,
             height: 10,
             time_ns: 1200,
-            state_hash: vec![10, 20, 30],
+            state_hash: CryptoHash::for_test().into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: Some(InitialChainKeyConfig {
@@ -810,7 +816,7 @@ fn test_recover_subnet_resets_the_halt_at_cup_height_flag() {
             initial_dkg_subnet_id: None,
             height: 10,
             time_ns: 1200,
-            state_hash: vec![10, 20, 30],
+            state_hash: CryptoHash::for_test().into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: None,
@@ -836,7 +842,7 @@ fn test_recover_subnet_resets_the_halt_at_cup_height_flag() {
 // Code duplicated from rs/crypto/test_utils/canister_threshold_sigs/src/dummy_values.rs
 // This is used only in test_recover_subnet_resets_cup_contents; it makes sense to avoid adding
 // a dev crate dependency just for that.
-fn dummy_initial_idkg_dealing_for_tests<R: Rng + CryptoRng>(
+fn dummy_initial_idkg_dealing_for_tests<R: CryptoRng>(
     alg: AlgorithmId,
     rng: &mut R,
 ) -> InitialIDkgDealings {
@@ -847,10 +853,10 @@ fn dummy_initial_idkg_dealing_for_tests<R: Rng + CryptoRng>(
         }
         nodes
     }
-    fn random_transcript_id<R: RngCore + CryptoRng>(rng: &mut R) -> IDkgTranscriptId {
-        let id = rng.r#gen::<u64>();
-        let subnet = SubnetId::from(PrincipalId::new_subnet_test_id(rng.r#gen::<u64>()));
-        let height = Height::from(rng.r#gen::<u64>());
+    fn random_transcript_id<R: CryptoRng>(rng: &mut R) -> IDkgTranscriptId {
+        let id = rng.random::<u64>();
+        let subnet = SubnetId::from(PrincipalId::new_subnet_test_id(rng.random::<u64>()));
+        let height = Height::from(rng.random::<u64>());
 
         IDkgTranscriptId::new(subnet, id, height)
     }
@@ -1116,7 +1122,7 @@ fn test_recover_subnet_resets_cup_contents() {
             initial_dkg_subnet_id: None,
             height: 10,
             time_ns: 1200,
-            state_hash: vec![10, 20, 30],
+            state_hash: CryptoHash::for_test().into_vec(),
             replacement_nodes: None,
             registry_store_uri: None,
             chain_key_config: Some(InitialChainKeyConfig {

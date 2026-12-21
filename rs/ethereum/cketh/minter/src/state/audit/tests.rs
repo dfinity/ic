@@ -202,8 +202,7 @@ impl GetEventsFile {
                 .expect("BUG: failed to deserialize sent ETH transaction")
             {
                 TxEnvelope::Eip1559(signed) => {
-                    signed
-                        .recover_signer()
+                    ic_cketh_test_utils::response::recover_signer(&signed)
                         .expect("BUG: unrecoverable signature on sent ETH transaction");
                     (
                         map_eip_1559_transaction(signed.tx()),
@@ -563,14 +562,14 @@ impl GetEventsFile {
                 EventPayload::AcceptedSweepRequest {
                     sweep_id,
                     destination,
-                    token,
+                    asset,
                     items,
                     max_transaction_fee,
                     created_at,
                 } => ET::AcceptedSweepRequest(SweepRequest {
                     id: SweepId(sweep_id.0.to_u64().unwrap()),
                     destination: destination.parse().unwrap(),
-                    token: token.parse().unwrap(),
+                    asset: asset.try_into().unwrap(),
                     items: map_authorized_sweep_items(items),
                     max_transaction_fee: max_transaction_fee.try_into().unwrap(),
                     created_at,
@@ -719,7 +718,7 @@ impl GetEventsFile {
                         .map(|a| crate::state::event::DepositAddressRegistration {
                             owner: a.owner,
                             subaccount: a.subaccount,
-                            erc20_contract_address: a.erc20_contract_address.parse().unwrap(),
+                            asset: a.asset.try_into().unwrap(),
                             address: a.address.parse().unwrap(),
                             expires_at_nanos: Timestamp::from_nanos(a.expires_at_nanos),
                             last_scanned_block: None,
@@ -731,7 +730,7 @@ impl GetEventsFile {
                     owner,
                     subaccount,
                     address,
-                    erc20_contract_address,
+                    asset,
                     last_scanned_block,
                     scan_count,
                     scanned_balance,
@@ -739,7 +738,7 @@ impl GetEventsFile {
                     owner,
                     subaccount,
                     address: address.parse().unwrap(),
-                    erc20_contract_address: erc20_contract_address.parse().unwrap(),
+                    asset: asset.try_into().unwrap(),
                     last_scanned_block: last_scanned_block.try_into().unwrap(),
                     scan_count: scan_count.try_into().unwrap(),
                     scanned_balance: scanned_balance.try_into().unwrap(),

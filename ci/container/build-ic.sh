@@ -136,6 +136,7 @@ rm -rf "$DISK_DIR_FULL"
 if "$BUILD_BIN"; then BAZEL_TARGETS+=("//publish/binaries:bundle"); fi
 if "$BUILD_CAN"; then BAZEL_TARGETS+=("//publish/canisters:bundle"); fi
 if "$BUILD_IMG"; then BAZEL_TARGETS+=(
+    "//ic-os/guestos/envs/prod:bundle-disk"
     "//ic-os/guestos/envs/prod:bundle-update"
     "//ic-os/hostos/envs/prod:bundle-update"
     "//ic-os/setupos/envs/prod:bundle"
@@ -183,8 +184,6 @@ for artifact in $(bazel cquery "${BAZEL_COMMON_ARGS[@]}" --output=files "$query"
 
     mkdir -p "$target_dir"
 
-    # We use -L so that find dereferences symlinks (artifacts are not
-    # necessarily duplicated in the build)
     find -L "$artifact" -type f -exec cp {} "$target_dir" \;
 done
 
@@ -204,6 +203,9 @@ fi
 
 if "$BUILD_IMG"; then
     echo_green "##### GUESTOS SHA256SUMS #####"
+    pushd "$DISK_DIR_FULL/guestos/disk" >/dev/null
+    cat SHA256SUMS
+    popd >/dev/null
     pushd "$DISK_DIR_FULL/guestos/update" >/dev/null
     cat SHA256SUMS
     popd >/dev/null

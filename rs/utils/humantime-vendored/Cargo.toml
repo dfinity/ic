@@ -1,0 +1,12 @@
+[package]
+name = "humantime-vendored"
+# Tracks the upstream `humantime` release this crate was derived from, not the
+# workspace version, so the code can be diffed against that release.
+version = "2.4.0"
+authors.workspace = true
+edition.workspace = true
+description.workspace = true
+documentation.workspace = true
+
+[lib]
+path = "src/lib.rs"

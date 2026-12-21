@@ -18,22 +18,23 @@ mod keygen {
 
 mod serialization {
     use crate::public_key_from_der;
+    use base64::prelude::*;
 
     // Example DER-pk from https://tools.ietf.org/html/rfc8410#section-10.1
-    const PK_DER_BASE64: &str = "MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE";
+    const PK_DER_BASE64: &str = "MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=";
 
     // Example ECDSA DER-encoded key, for testing.
     const ECDSA_P256_PK_1_DER_HEX: &str = "3059301306072a8648ce3d020106082a8648ce3d03010703420004485c32997ce7c6d38ca82c821185c689d424fac7c9695bb97786c4248aab6428949bcd163e2bcf3eeeac4f200b38fbd053f82c4e1776dc9c6dc8db9b7c35e06f";
 
     #[test]
     fn should_correctly_parse_der_encoded_pk() {
-        let pk_der = base64::decode(PK_DER_BASE64).unwrap();
+        let pk_der = BASE64_STANDARD.decode(PK_DER_BASE64).unwrap();
         let _pk = public_key_from_der(&pk_der).unwrap();
     }
 
     #[test]
     fn should_fail_parsing_a_corrupted_der_encoded_pk() {
-        let mut pk_der = base64::decode(PK_DER_BASE64).unwrap();
+        let mut pk_der = BASE64_STANDARD.decode(PK_DER_BASE64).unwrap();
         pk_der[0] += 1;
         let pk_result = public_key_from_der(&pk_der);
         assert!(pk_result.is_err());
@@ -42,7 +43,7 @@ mod serialization {
 
     #[test]
     fn should_fail_parsing_der_encoded_pk_with_wrong_oid() {
-        let mut pk_der = base64::decode(PK_DER_BASE64).unwrap();
+        let mut pk_der = BASE64_STANDARD.decode(PK_DER_BASE64).unwrap();
         // OID starts at 7-th byte and is 3-bytes long.
         pk_der[6] += 1;
         let pk_result = public_key_from_der(&pk_der);
@@ -160,6 +161,12 @@ mod wycheproof {
     use crate::verify;
     use std::convert::TryInto;
 
+    /// Wycheproof Ed25519 test cases that are invalid under RFC 8032 but valid
+    /// under ZIP215, which ic-ed25519 (and so `verify`) follows. Test case 151
+    /// encodes R as y = 1 with the sign bit of x set, a non-canonical encoding
+    /// of the point (0, 1) that ZIP215 accepts.
+    const WYCHEPROOF_ED25519_VALID_UNDER_ZIP215: [usize; 1] = [151];
+
     #[test]
     fn should_pass_wycheproof_test_vectors() {
         let test_set = wycheproof::eddsa::TestSet::load(wycheproof::eddsa::TestName::Ed25519)
@@ -190,10 +197,20 @@ mod wycheproof {
                         .expect("Unexpected signature size"),
                 );
 
-                if test.result == wycheproof::TestResult::Valid {
-                    assert!(verify(&test_sig, &test.msg, &pk).is_ok());
+                if test.result == wycheproof::TestResult::Valid
+                    || WYCHEPROOF_ED25519_VALID_UNDER_ZIP215.contains(&test.tc_id)
+                {
+                    assert!(
+                        verify(&test_sig, &test.msg, &pk).is_ok(),
+                        "test case {} was rejected",
+                        test.tc_id
+                    );
                 } else {
-                    assert!(verify(&test_sig, &test.msg, &pk).is_err());
+                    assert!(
+                        verify(&test_sig, &test.msg, &pk).is_err(),
+                        "test case {} was accepted",
+                        test.tc_id
+                    );
                 }
             }
         }
@@ -381,16 +398,16 @@ mod non_malleability {
 
     #[test]
     fn should_fail_to_verify_malleable_signature() {
-        #[allow(deprecated)]
-        let basepoint = curve25519_dalek::constants::BASEPOINT_ORDER.as_bytes();
+        // The order L of the Ed25519 base point (RFC 8032, section 5.1)
+        let l: BigUint = (BigUint::from(1_u8) << 252_u32)
+            + BigUint::parse_bytes(b"27742317777372353535851937790883648493", 10).unwrap();
 
         for test_vec in Ed25519TestVector::iter() {
             let (_sk, pk, msg, mut sig) = crypto_lib_testvec(test_vec);
 
             // Add curve order (L) to the S-element of the valid signature (R || S)
             let s = BigUint::from_bytes_le(&sig[32..]); // little-endian according to RFC8032
-            let l = BigUint::from_bytes_le(basepoint);
-            sig[32..].copy_from_slice(&(s + l).to_bytes_le());
+            sig[32..].copy_from_slice(&(s + &l).to_bytes_le());
 
             let result = verify(&SignatureBytes(sig), &msg, &PublicKeyBytes(pk));
 

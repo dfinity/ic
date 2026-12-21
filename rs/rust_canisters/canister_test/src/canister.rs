@@ -442,9 +442,9 @@ impl RemoteTestRuntime {
     /// This will provide you with a random 8 byte nonce each time you call
     /// it
     fn get_nonce_vec(&self) -> Vec<u8> {
-        use rand::Rng;
-        let mut rng = rand::thread_rng();
-        (0..8).map(move |_| rng.r#gen::<u8>()).collect()
+        use rand::RngExt;
+        let mut rng = rand::rng();
+        (0..8).map(move |_| rng.random::<u8>()).collect()
     }
 }
 
@@ -766,9 +766,11 @@ impl<'a> Canister<'a> {
                         memory_allocation: None,
                         freezing_threshold: None,
                         reserved_cycles_limit: None,
+                        minimum_incoming_canister_call_cycles: None,
                         log_visibility: None,
                         log_memory_limit: None,
                         snapshot_visibility: None,
+                        status_visibility: None,
                         wasm_memory_limit: None,
                         wasm_memory_threshold: None,
                         environment_variables: None,

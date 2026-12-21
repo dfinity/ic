@@ -7,7 +7,8 @@ use crate::canister_http::{
 use crate::consensus::{
     Block, BlockMetadata, BlockPayload, CatchUpContent, CatchUpContentProtobufBytes,
     CatchUpShareContent, ConsensusMessage, EquivocationProof, FinalizationContent, HashedBlock,
-    NotarizationContent, RandomBeaconContent, RandomTapeContent,
+    NotarizationContent, RandomBeaconContent, RandomTapeContent, StrippedMessageIds,
+    UpgradeAuthorizationShare,
     certification::{
         Certification, CertificationContent, CertificationMessage, CertificationShare,
     },
@@ -17,16 +18,20 @@ use crate::consensus::{
         VetKdKeyShare,
     },
 };
+use crate::crypto::Signed;
 use crate::crypto::canister_threshold_sig::idkg::{
     IDkgDealing, IDkgDealingSupport, IDkgTranscript, SignedIDkgDealing,
 };
-use crate::crypto::{CryptoHash, CryptoHashOf, Signed};
 use crate::messages::{HttpCanisterUpdate, MessageId, SignedRequestBytes};
 use crate::signature::{
     BasicSignature, MultiSignature, MultiSignatureShare, ThresholdSignature,
     ThresholdSignatureShare,
 };
 use ic_crypto_sha2::{DomainSeparationContext, Sha256};
+use ic_protobuf::proxy::ProxyDecodeError;
+use phantom_newtype::Id;
+use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::hash::Hash;
 
 pub(crate) mod domain_separator;
@@ -99,6 +104,7 @@ mod private {
 
     impl CryptoHashDomainSeal for CatchUpContent {}
     impl CryptoHashDomainSeal for CatchUpContentProtobufBytes {}
+    impl CryptoHashDomainSeal for StrippedMessageIds {}
     impl CryptoHashDomainSeal for Signed<CatchUpContent, ThresholdSignature<CatchUpContent>> {}
 
     impl CryptoHashDomainSeal for CatchUpShareContent {}
@@ -128,6 +134,8 @@ mod private {
     impl CryptoHashDomainSeal for CanisterHttpResponse {}
     impl CryptoHashDomainSeal for CanisterHttpResponseMetadata {}
     impl CryptoHashDomainSeal for CanisterHttpResponseShare {}
+
+    impl CryptoHashDomainSeal for UpgradeAuthorizationShare {}
 
     impl CryptoHashDomainSeal for CryptoHashableTestDummy {}
 }
@@ -308,6 +316,12 @@ impl CryptoHashDomain for CatchUpContentProtobufBytes {
     }
 }
 
+impl CryptoHashDomain for StrippedMessageIds {
+    fn domain(&self) -> String {
+        DomainSeparator::StrippedMessageIds.to_string()
+    }
+}
+
 impl CryptoHashDomain for CatchUpShareContent {
     fn domain(&self) -> String {
         DomainSeparator::CatchUpShareContent.to_string()
@@ -410,6 +424,12 @@ impl CryptoHashDomain for Signed<IDkgOpeningContent, BasicSignature<IDkgOpeningC
     }
 }
 
+impl CryptoHashDomain for UpgradeAuthorizationShare {
+    fn domain(&self) -> String {
+        DomainSeparator::UpgradeAuthorizationShare.to_string()
+    }
+}
+
 impl CryptoHashDomain for CryptoHashableTestDummy {
     fn domain(&self) -> String {
         "test_struct_domain".to_string()
@@ -430,6 +450,66 @@ pub struct CryptoHashableTestDummy(pub Vec<u8>);
 pub trait CryptoHashable: CryptoHashDomain + Hash {}
 impl<T> CryptoHashable for T where T: CryptoHashDomain + Hash {}
 
+/// A cryptographic hash, as returned by [`crypto_hash`].
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Deserialize, Serialize)]
+pub struct CryptoHash(#[serde(with = "serde_bytes")] pub [u8; CryptoHash::LEN]);
+
+impl CryptoHash {
+    /// The length in bytes of a `CryptoHash`, which is the length of the hashes returned by
+    /// [`crypto_hash`].
+    pub const LEN: usize = Sha256::DIGEST_LEN;
+
+    /// Returns a fixed, arbitrary hash for tests.
+    pub const fn for_test() -> Self {
+        Self([
+            0x01, 0x32, 0x1a, 0x6d, 0x93, 0x20, 0x4d, 0x06, 0x01, 0x79, 0x46, 0x0f, 0x6c, 0x47,
+            0xf4, 0xae, 0xff, 0x5a, 0x65, 0xea, 0xe4, 0x79, 0x75, 0x7d, 0x88, 0xd5, 0xdd, 0x2c,
+            0xb1, 0xcf, 0xc1, 0xc6,
+        ])
+    }
+
+    /// Returns the bytes of the hash.
+    pub fn into_vec(self) -> Vec<u8> {
+        self.0.to_vec()
+    }
+}
+
+impl From<[u8; CryptoHash::LEN]> for CryptoHash {
+    fn from(bytes: [u8; CryptoHash::LEN]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl TryFrom<Vec<u8>> for CryptoHash {
+    type Error = ProxyDecodeError;
+
+    fn try_from(bytes: Vec<u8>) -> Result<Self, Self::Error> {
+        let actual = bytes.len();
+        bytes
+            .try_into()
+            .map(Self)
+            .map_err(|_| ProxyDecodeError::InvalidDigestLength {
+                expected: Self::LEN,
+                actual,
+            })
+    }
+}
+
+impl AsRef<[u8]> for CryptoHash {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for CryptoHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CryptoHash(0x{})", hex::encode(self.0))
+    }
+}
+
+/// A cryptographic hash for content of type `T`
+pub type CryptoHashOf<T> = Id<T, CryptoHash>;
+
 /// Creates a (typed) domain-separated cryptographic hash.
 ///
 /// The bytes that are hashed are a combination of
@@ -448,15 +528,11 @@ impl<T> CryptoHashable for T where T: CryptoHashDomain + Hash {}
 pub fn crypto_hash<T: CryptoHashable>(data: &T) -> CryptoHashOf<T> {
     let mut hash = Sha256::new_with_context(&DomainSeparationContext::new(data.domain()));
     data.hash(&mut hash);
-    CryptoHashOf::new(CryptoHash(hash.finish().to_vec()))
+    CryptoHashOf::new(CryptoHash::from(hash.finish()))
 }
 
 /// Convert a CryptoHashable into Randomness.
 pub fn randomness_from_crypto_hashable<T: CryptoHashable>(hashable: &T) -> Randomness {
-    let hash = crypto_hash(hashable);
-    let CryptoHash(hash_bytes) = hash.get();
-    let mut seed = [0_u8; 32];
-    let n = hash_bytes.len().min(32);
-    seed[0..n].copy_from_slice(&hash_bytes[0..n]);
-    Randomness::from(seed)
+    let CryptoHash(hash_bytes) = crypto_hash(hashable).get();
+    Randomness::from(hash_bytes)
 }

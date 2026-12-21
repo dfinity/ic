@@ -66,6 +66,9 @@ fn consensus_produces_expected_batches() {
         let chain_key_payload_builder = MockBatchPayloadBuilder::new().expect_noop();
         let chain_key_payload_builder = Arc::new(chain_key_payload_builder);
 
+        let upgrade_payload_builder = MockBatchPayloadBuilder::new().expect_noop();
+        let upgrade_payload_builder = Arc::new(upgrade_payload_builder);
+
         let mut state_manager = MockStateManager::new();
         state_manager.expect_remove_states_below().return_const(());
         state_manager
@@ -82,7 +85,7 @@ fn consensus_produces_expected_batches() {
             .return_const(Height::from(0));
         state_manager
             .expect_get_state_hash_at()
-            .return_const(Ok(CryptoHashOfState::from(CryptoHash(vec![]))));
+            .return_const(Ok(CryptoHashOfState::from(CryptoHash::for_test())));
         state_manager
             .expect_get_state_at()
             .return_const(Ok(Labeled::new(
@@ -142,6 +145,7 @@ fn consensus_produces_expected_batches() {
             .expect("Failed to retreive the DKG transcripts from registry");
         let summary = get_dkg_summary_from_cup_contents(
             cup_contents.value.expect("Missing CUP contents"),
+            Height::from(0),
             replica_config.subnet_id,
             &*registry_client,
             cup_contents.version,
@@ -183,6 +187,7 @@ fn consensus_produces_expected_batches() {
             Arc::clone(&canister_http_payload_builder) as Arc<_>,
             query_stats_payload_builder,
             chain_key_payload_builder,
+            upgrade_payload_builder,
             Arc::clone(&dkg_pool) as Arc<_>,
             Arc::clone(&idkg_pool) as Arc<_>,
             dkg_key_manager.clone(),
@@ -209,6 +214,7 @@ fn consensus_produces_expected_batches() {
         );
         let idkg = ic_consensus_idkg::IDkgImpl::new(
             replica_config.node_id,
+            replica_config.subnet_id,
             consensus_pool.read().unwrap().get_block_cache(),
             Arc::clone(&fake_crypto) as Arc<_>,
             Arc::clone(&state_manager) as Arc<_>,

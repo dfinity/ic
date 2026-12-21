@@ -35,7 +35,8 @@ pub enum StepType {
     /// Before we can start the recovery process, we need to prevent the subnet from attempting to
     /// finalize new blocks. There is no way of halting the NNS subnet like we do for application
     /// subnets (by issuing a proposal), so this is a requirement before starting the recovery. As a
-    /// fail-safe, this first step will stop the replica process on the given admin node.
+    /// fail-safe, this first step will stop the replica process and the crypto vault on the given
+    /// admin node.
     StopReplica,
     /// In order to determine whether we had a possible state divergence during the subnet failure,
     /// we need to pull the certification pools from as many nodes as possible.
@@ -66,7 +67,8 @@ pub enum StepType {
     /// This step will also add ingress messages to the registry canister to: (optionally) add
     /// an upgrade version, and update the NNS subnet record to point to this new version.
     /// ic-replay will stop at the given height (+ the added heights for the ingress messages) and
-    /// create a checkpoint, which will then be used to create the recovery CUP.
+    /// create a checkpoint, which will then be used to propose the recovery CUP. This checkpoint
+    /// requires an additional batch and will thus be created one height above the added heights.
     ICReplay,
     /// Now we want to verify that the height of the locally obtained execution state matches the
     /// highest finalized height which was agreed upon by the subnet (+ the added heights for the
@@ -139,7 +141,8 @@ pub struct NNSRecoverySameNodesArgs {
     pub add_upgrade_version: Option<bool>,
 
     #[clap(long)]
-    /// The replay will stop at this height and make a checkpoint.
+    /// The replay will stop at this height and create a checkpoint of the state sitting one height
+    /// above the last replayed height.
     pub replay_until_height: Option<u64>,
 
     /// IP address of the node to download the consensus pool from.
@@ -447,10 +450,10 @@ impl RecoveryIterator<StepType, StepTypeIter> for NNSRecoverySameNodes {
                     )))
                 }
             }
-            StepType::ValidateReplayOutput => Ok(Box::new(self.recovery.get_validate_replay_step(
-                self.params.subnet_id,
-                u64::from(self.params.upgrade_version.is_some()),
-            ))),
+            StepType::ValidateReplayOutput => Ok(Box::new(
+                self.recovery
+                    .get_validate_replay_step(self.params.subnet_id),
+            )),
 
             StepType::UpdateRegistryLocalStore => {
                 if self.params.upgrade_version.is_none() {

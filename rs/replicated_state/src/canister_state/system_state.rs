@@ -24,6 +24,7 @@ pub use call_context_manager::{CallContext, CallContextAction, CallContextManage
 use ic_base_types::{EnvironmentVariables, NumSeconds};
 use ic_error_types::RejectCode;
 use ic_interfaces::execution_environment::{HypervisorError, MessageMemoryUsage};
+use ic_limits::MAX_CANISTER_HISTORY_CHANGES;
 use ic_logger::{ReplicaLogger, error};
 use ic_management_canister_types_private::{
     CanisterChange, CanisterChangeDetails, CanisterChangeOrigin, CanisterStatusType,
@@ -66,9 +67,6 @@ lazy_static! {
     static ref DEFAULT_PRINCIPAL_ZERO_CONTROLLERS: PrincipalId =
         PrincipalId::from_str("zrl4w-cqaaa-nocon-troll-eraaa-d5qc").unwrap();
 }
-
-/// Maximum number of canister changes stored in the canister history.
-pub const MAX_CANISTER_HISTORY_CHANGES: u64 = 20;
 
 /// A bundle of outgoing inter-canister `Request` and matching `Callback`.
 ///
@@ -191,6 +189,7 @@ impl OutputRequest {
             method_payload: self.method_payload,
             metadata: self.metadata,
             deadline: self.deadline,
+            effective_canister_id: None,
         }
     }
 }
@@ -199,6 +198,71 @@ impl OutputRequest {
 enum ConsumingCycles {
     Prepayment,
     Refund,
+}
+
+/// Maximum number of per-sender entries kept in a canister's `LruConnectionMetrics`.
+pub(crate) const MAX_CONNECTION_METRICS_ENTRIES: usize = 100;
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct ConnectionMetrics {
+    pub last_access_timestamp: Time,
+    pub count: u64,
+}
+
+/// Keeps track of the number of requests received from each canister, and the last time a request
+/// was received from that canister.
+#[derive(Clone, Eq, PartialEq, Debug, Default)]
+pub struct LruConnectionMetrics {
+    /// Cheaply cloneable, underlying `BTreeMap` potentially cloned in `increment()`.
+    metrics_per_sender: Arc<BTreeMap<CanisterId, ConnectionMetrics>>,
+}
+
+impl LruConnectionMetrics {
+    /// Creates the metrics from the given map, evicting entries if it holds more than
+    /// `MAX_CONNECTION_METRICS_ENTRIES` of them.
+    pub fn new(mut metrics_per_sender: BTreeMap<CanisterId, ConnectionMetrics>) -> Self {
+        Self::evict(&mut metrics_per_sender);
+
+        Self {
+            metrics_per_sender: Arc::new(metrics_per_sender),
+        }
+    }
+
+    pub fn get(&self) -> &BTreeMap<CanisterId, ConnectionMetrics> {
+        &self.metrics_per_sender
+    }
+
+    /// Increments the message count for `sender` and updates its last access timestamp.
+    pub fn increment(&mut self, sender: CanisterId, access_timestamp: Time) {
+        let metrics_per_sender = Arc::make_mut(&mut self.metrics_per_sender);
+        let metrics_entry = metrics_per_sender
+            .entry(sender)
+            .or_insert_with(|| ConnectionMetrics {
+                last_access_timestamp: access_timestamp,
+                count: 0,
+            });
+        metrics_entry.last_access_timestamp = access_timestamp;
+        metrics_entry.count += 1;
+
+        Self::evict(metrics_per_sender);
+    }
+
+    /// Evicts entries until at most `MAX_CONNECTION_METRICS_ENTRIES` remain by:
+    /// 1. `last_access_timestamp`: least recently accessed entries are evicted first.
+    /// 2. `count`: among equally old entries, the one with the fewest messages is evicted first.
+    /// 3. sender: deterministic final tie-breaker.
+    fn evict(metrics_per_sender: &mut BTreeMap<CanisterId, ConnectionMetrics>) {
+        while metrics_per_sender.len() > MAX_CONNECTION_METRICS_ENTRIES
+            && let Some(sender) = metrics_per_sender
+                .iter()
+                .min_by_key(|(sender, metrics)| {
+                    (metrics.last_access_timestamp, metrics.count, **sender)
+                })
+                .map(|(sender, _)| *sender)
+        {
+            metrics_per_sender.remove(&sender);
+        }
+    }
 }
 
 /// Keeps track of the types of messages executed by the canister.
@@ -278,9 +342,8 @@ pub struct CanisterMetrics {
     interrupted_during_execution: u64,
     instructions_executed: NumInstructions,
     load_metrics: LoadMetrics,
-    consumed_cycles: NominalCycles,
+    connection_metrics: LruConnectionMetrics,
     consumed_cycles_monotonic: NominalCycles,
-    consumed_cycles_by_use_cases: BTreeMap<CyclesUseCase, NominalCycles>,
     consumed_cycles_by_use_cases_monotonic: BTreeMap<CyclesUseCase, NominalCycles>,
 }
 
@@ -290,24 +353,22 @@ impl CanisterMetrics {
         scheduled_as_first: u64,
         executed: u64,
         interrupted_during_execution: u64,
-        consumed_cycles: NominalCycles,
         consumed_cycles_monotonic: NominalCycles,
-        consumed_cycles_by_use_cases: BTreeMap<CyclesUseCase, NominalCycles>,
         consumed_cycles_by_use_cases_monotonic: BTreeMap<CyclesUseCase, NominalCycles>,
         instructions_executed: NumInstructions,
         load_metrics: LoadMetrics,
+        connection_metrics: BTreeMap<CanisterId, ConnectionMetrics>,
     ) -> Self {
         Self {
             rounds_scheduled,
             scheduled_as_first,
             executed,
             interrupted_during_execution,
-            consumed_cycles,
             consumed_cycles_monotonic,
-            consumed_cycles_by_use_cases,
             consumed_cycles_by_use_cases_monotonic,
             instructions_executed,
             load_metrics,
+            connection_metrics: LruConnectionMetrics::new(connection_metrics),
         }
     }
 
@@ -331,29 +392,25 @@ impl CanisterMetrics {
         self.interrupted_during_execution
     }
 
-    pub fn consumed_cycles(&self) -> NominalCycles {
-        self.consumed_cycles
-    }
-
-    /// The monotonic counterpart of [`Self::consumed_cycles`]: it is only ever
-    /// increased, by the actually consumed amount (prepayment minus refund) once the
-    /// refund is known; or right away, for a direct charge made without a prepayment
-    /// (e.g. for memory usage). The gauge above, in contrast, is raised by the
-    /// prepayment and lowered again by the refund.
+    /// The total cycles consumed by the canister. It is only ever increased, by the
+    /// actually consumed amount (prepayment minus refund) once the refund is known;
+    /// or right away, for a direct charge made without a prepayment (e.g. for
+    /// memory usage).
     ///
-    /// Exactly the scalar equivalent of
-    /// [`Self::consumed_cycles_by_use_cases_monotonic`], summed over the use cases
-    /// that [`Self::consumed_cycles`] covers, i.e. everything except HTTPS outcalls,
-    /// which are only tracked at the subnet level (and, for the canister, in the
-    /// by-use-case map).
+    /// The scalar counterpart of [`Self::consumed_cycles_by_use_cases_monotonic`],
+    /// covering everything except HTTPS outcalls. The two need not add up: this
+    /// metric and the by-use-case ones were introduced at different times.
     pub fn consumed_cycles_monotonic(&self) -> NominalCycles {
         self.consumed_cycles_monotonic
     }
 
-    pub fn consumed_cycles_by_use_cases(&self) -> &BTreeMap<CyclesUseCase, NominalCycles> {
-        &self.consumed_cycles_by_use_cases
-    }
-
+    /// The cycles consumed by the canister per use case. Each is only ever
+    /// increased, by the actually consumed amount (prepayment minus refund) once
+    /// the refund is known; or right away, for a direct charge made without a
+    /// prepayment (e.g. for memory usage).
+    ///
+    /// Includes an `HTTPOutcalls` entry (see
+    /// `SystemState::observe_consumed_cycles_for_https_outcall`).
     pub fn consumed_cycles_by_use_cases_monotonic(
         &self,
     ) -> &BTreeMap<CyclesUseCase, NominalCycles> {
@@ -383,6 +440,16 @@ impl CanisterMetrics {
 
     pub fn load_metrics_mut(&mut self) -> &mut LoadMetrics {
         &mut self.load_metrics
+    }
+
+    pub fn connection_metrics(&self) -> &LruConnectionMetrics {
+        &self.connection_metrics
+    }
+
+    pub fn load_and_connection_metrics_mut(
+        &mut self,
+    ) -> (&mut LoadMetrics, &mut LruConnectionMetrics) {
+        (&mut self.load_metrics, &mut self.connection_metrics)
     }
 }
 
@@ -2158,9 +2225,8 @@ impl SystemState {
         self.consume_cycles(CompoundCycles::<Uninstall>::new(balance, cost_schedule));
     }
 
-    /// Observes the consumed cycles for HTTPS outcalls. This should only be
-    /// called to update the counter metric on the canister level, as the gauge
-    /// metric for HTTPS outcalls is updated on the subnet level only.
+    /// Observes the consumed cycles for HTTPS outcalls in the canister's metrics.
+    /// They are additionally recorded at the subnet level when charged.
     pub fn observe_consumed_cycles_for_https_outcall(&mut self, amount: NominalCycles) {
         *self
             .canister_metrics
@@ -2198,29 +2264,20 @@ impl SystemState {
             ConsumingCycles::Refund => {}
         }
 
-        // Skip only if there is nothing to record at all. Note that a refund equal to
-        // its prepayment still has to lower the gauge by the refunded amount, even
-        // though it contributes nothing to the monotonic amounts.
+        // Skip if there is nothing to record at all.
         if prepayment == NominalCycles::zero() && refund == NominalCycles::zero() {
             return;
         }
 
         let metric: &mut BTreeMap<CyclesUseCase, NominalCycles> =
-            &mut self.canister_metrics.consumed_cycles_by_use_cases;
-        let use_case_consumption = metric.entry(use_case).or_insert_with(NominalCycles::zero);
-        let metric: &mut BTreeMap<CyclesUseCase, NominalCycles> =
             &mut self.canister_metrics.consumed_cycles_by_use_cases_monotonic;
-        let use_case_consumption_monotonic =
-            metric.entry(use_case).or_insert_with(NominalCycles::zero);
+        let use_case_consumption = metric.entry(use_case).or_insert_with(NominalCycles::zero);
 
         match consuming_cycles {
             ConsumingCycles::Prepayment => {
-                *use_case_consumption += prepayment;
-                self.canister_metrics.consumed_cycles += prepayment;
                 match use_case {
                     CyclesUseCase::Instructions | CyclesUseCase::RequestAndResponseTransmission => {
-                        // These use cases are accounted for during refund
-                        // for the monotonic metrics.
+                        // These use cases are accounted for during refund.
                     }
                     CyclesUseCase::Memory
                     | CyclesUseCase::ComputeAllocation
@@ -2228,7 +2285,7 @@ impl SystemState {
                     | CyclesUseCase::IngressInduction
                     | CyclesUseCase::CanisterCreation
                     | CyclesUseCase::BurnedCycles => {
-                        *use_case_consumption_monotonic += prepayment;
+                        *use_case_consumption += prepayment;
                         self.canister_metrics.consumed_cycles_monotonic += prepayment;
                     }
 
@@ -2243,9 +2300,7 @@ impl SystemState {
                 }
             }
             ConsumingCycles::Refund => {
-                *use_case_consumption -= refund;
-                self.canister_metrics.consumed_cycles -= refund;
-                *use_case_consumption_monotonic += prepayment - refund;
+                *use_case_consumption += prepayment - refund;
                 self.canister_metrics.consumed_cycles_monotonic += prepayment - refund;
             }
         }
@@ -2590,6 +2645,10 @@ pub mod testing {
             deadline: CoarseTime,
         ) -> (CallbackId, Arc<Callback>);
 
+        /// Testing only: Zeroes the `prepayment_for_call_transmission` of the given
+        /// callback, e.g. to simulate a callback created before April 2026.
+        fn reset_prepayment_for_call_transmission(&mut self, callback_id: CallbackId);
+
         /// Testing only: sets the canister status.
         fn set_status(&mut self, status: CanisterStatus);
 
@@ -2624,6 +2683,12 @@ pub mod testing {
 
         fn pop_input(&mut self) -> Option<CanisterMessage> {
             self.pop_input()
+        }
+
+        fn reset_prepayment_for_call_transmission(&mut self, callback_id: CallbackId) {
+            call_context_manager_mut(&mut self.status)
+                .unwrap()
+                .reset_prepayment_for_call_transmission(callback_id);
         }
 
         fn set_status(&mut self, status: CanisterStatus) {

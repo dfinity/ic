@@ -14,13 +14,13 @@ rust_library(
         "//rs/protobuf",
         "//rs/types/base_types",
         "@crate_index//:candid",
-        "@crate_index//:chrono_canisters",
         "@crate_index//:itertools",
         "@crate_index//:lazy_static",
         "@crate_index//:maplit",
         "@crate_index//:rust_decimal",
         "@crate_index//:serde",
         "@crate_index//:serde_json",
+        "@crate_index//:time",
     ],
 )
 
@@ -35,12 +35,12 @@ rust_test(
         "//rs/protobuf",
         "//rs/types/base_types",
         "@crate_index//:candid",
-        "@crate_index//:chrono_canisters",
         "@crate_index//:itertools",
         "@crate_index//:lazy_static",
         "@crate_index//:maplit",
         "@crate_index//:rust_decimal",
         "@crate_index//:serde",
         "@crate_index//:serde_json",
+        "@crate_index//:time",
     ],
 )

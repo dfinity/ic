@@ -3,6 +3,10 @@ set -xeuo pipefail
 
 cd "${CI_PROJECT_DIR:-$(git rev-parse --show-toplevel)}"
 
+# Make Cargo's own lints fail the build.
+# The `--deny warnings` passed to clippy below only reaches rustc and clippy.
+export CARGO_BUILD_WARNINGS=deny
+
 cargo fmt -- --check
 
 clippy_args=(
@@ -32,6 +36,8 @@ clippy_args=(
 
     # Allow format!("{}", x) instead of format!("{x}").
     --allow clippy::uninlined_format_args
+
+    --allow clippy::redundant_field_names
 )
 if ! cargo clippy "${clippy_args[@]}"; then
     # Don't just explode: provide a solution. Our job is to provide

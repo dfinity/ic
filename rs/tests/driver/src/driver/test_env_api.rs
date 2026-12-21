@@ -229,6 +229,7 @@ const SCP_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const SCP_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 const FW_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const FW_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+const METRICS_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(30);
 // Be mindful when modifying this constant, as the event can be consumed by other parties.
 const IC_TOPOLOGY_EVENT_NAME: &str = "ic_topology_created_event";
 const INFRA_GROUP_CREATED_EVENT_NAME: &str = "infra_group_name_created_event";
@@ -304,7 +305,7 @@ impl std::fmt::Display for TopologySnapshot {
                 "\tNode id={}, ipv6={:<width$}, domain_name={}, index={}",
                 n.node_id,
                 n.get_ip_addr(),
-                n.get_domain().map_or("n/a".to_string(), |domain| domain),
+                n.get_domain().unwrap_or_else(|| "n/a".to_string()),
                 idx,
                 width = max_length_ipv6,
             )
@@ -522,7 +523,7 @@ impl TopologySnapshot {
         )
     }
 
-    pub fn replica_version_records(&self) -> Result<Vec<(String, ReplicaVersionRecord)>> {
+    pub fn replica_version_records(&self) -> Result<Vec<ReplicaVersionRecord>> {
         self.local_registry
             .get_all_replica_version_records(self.registry_version)?
             .context("get_all_replica_version_records always returns Some (and it did not)")
@@ -1136,14 +1137,31 @@ impl IcNodeSnapshot {
                 metrics_to_check.keys().map(ToString::to_string).collect(),
                 port,
             );
-            let metrics = match metrics_fetcher.fetch::<u64>().await {
-                Ok(metrics) => metrics,
-                Err(e) => {
-                    info!(
-                        self.env.logger(),
-                        "Could not fetch replica metrics for node {}: {e:?}", self.node_id
-                    );
-                    return;
+            // The replica serves its metrics before it has registered the metrics to check, so
+            // a scrape right after the orchestrator (re)started it can contain none of them.
+            // Such a scrape is retried for a while.
+            let start = Instant::now();
+            let metrics = loop {
+                match metrics_fetcher.fetch::<u64>().await {
+                    Ok(metrics)
+                        if metrics.is_empty() && start.elapsed() < METRICS_REGISTRATION_TIMEOUT =>
+                    {
+                        info!(
+                            self.env.logger(),
+                            "None of the metrics to check is served by node {} on port {port} yet. \
+                            Retrying in {RETRY_BACKOFF:?}.",
+                            self.node_id
+                        );
+                        tokio::time::sleep(RETRY_BACKOFF).await;
+                    }
+                    Ok(metrics) => break metrics,
+                    Err(e) => {
+                        info!(
+                            self.env.logger(),
+                            "Could not fetch replica metrics for node {}: {e:?}", self.node_id
+                        );
+                        return;
+                    }
                 }
             };
             assert!(
@@ -1679,6 +1697,13 @@ pub fn execute_bash_script_from_session(session: &Session, script: &str) -> Resu
     channel.read_to_string(&mut out)?;
     let mut err = String::new();
     channel.stderr().read_to_string(&mut err)?;
+    // The server may send the exit status after its EOF but always before closing the channel.
+    // Wait for the close, as otherwise exit_status() may return its default of 0.
+    channel.wait_close().map_err(|e| {
+        anyhow!(
+            "block_on_bash_script: failed to wait for the channel to close: {e}. Output: {out} Err: {err}"
+        )
+    })?;
     let exit_status = channel.exit_status()?;
     if exit_status != 0 {
         bail!("block_on_bash_script: exit_status = {exit_status:?}. Output: {out} Err: {err}");
@@ -1854,7 +1879,7 @@ pub trait HasPublicApiUrl: HasTestEnv + Send + Sync {
         let body = response
             .bytes()
             .await
-            .expect("failed to convert a response to bytes")
+            .context("failed to read the body of the status response")?
             .to_vec();
         if status.is_client_error() || status.is_server_error() {
             bail!(
@@ -1863,11 +1888,10 @@ pub trait HasPublicApiUrl: HasTestEnv + Send + Sync {
             );
         }
 
-        let cbor_response = serde_cbor::from_slice(&body).expect("response is not encoded as cbor");
-        Ok(
-            serde_cbor::value::from_value::<HttpStatusResponse>(cbor_response)
-                .expect("failed to deserialize a response to HttpStatusResponse"),
-        )
+        let cbor_response = serde_cbor_2::from_slice(&body)
+            .context("the status response is not encoded as CBOR")?;
+        serde_cbor_2::value::from_value::<HttpStatusResponse>(cbor_response)
+            .context("failed to deserialize the status response to HttpStatusResponse")
     }
 
     /// The status-endpoint reports `healthy`.
@@ -2816,10 +2840,10 @@ pub async fn install_nns_canisters(
             builder.enable_swapping_feature_for_subnet(subnet);
         }
         if registry_canister_init_payload
-            .is_blank_replica_version_id_for_cloud_engines_enabled
+            .is_subnet_splitting_enabled
             .unwrap_or_default()
         {
-            builder.enable_blank_replica_version_id_for_cloud_engines();
+            builder.enable_subnet_splitting();
         }
 
         builder

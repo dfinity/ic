@@ -5,12 +5,13 @@ use ic_base_types::CanisterId;
 use ic_nervous_system_agent::nns::sns_wasm;
 use ic_nervous_system_string::clamp_string_len;
 use ic_nns_constants::{
-    BITCOIN_TESTNET_CANISTER_ID, CYCLES_LEDGER_CANISTER_ID, CYCLES_LEDGER_INDEX_CANISTER_ID,
-    CYCLES_MINTING_CANISTER_ID, DOGECOIN_CANISTER_ID, ENGINE_CONTROLLER_CANISTER_ID,
-    GENESIS_TOKEN_CANISTER_ID, GOVERNANCE_CANISTER_ID, IDENTITY_CANISTER_ID,
-    INTERNET_IDENTITY_FRONTEND_CANISTER_ID, LEDGER_CANISTER_ID, LIFELINE_CANISTER_ID,
-    MIGRATION_CANISTER_ID, NNS_UI_CANISTER_ID, NODE_REWARDS_CANISTER_ID, REGISTRY_CANISTER_ID,
-    ROOT_CANISTER_ID, SNS_AGGREGATOR_CANISTER_ID, SNS_WASM_CANISTER_ID, SUBNET_RENTAL_CANISTER_ID,
+    BITCOIN_MAINNET_CANISTER_ID, BITCOIN_TESTNET_CANISTER_ID, CYCLES_LEDGER_CANISTER_ID,
+    CYCLES_LEDGER_INDEX_CANISTER_ID, CYCLES_MINTING_CANISTER_ID, DOGECOIN_CANISTER_ID,
+    ENGINE_CONTROLLER_CANISTER_ID, GENESIS_TOKEN_CANISTER_ID, GOVERNANCE_CANISTER_ID,
+    IDENTITY_CANISTER_ID, INTERNET_IDENTITY_FRONTEND_CANISTER_ID, LEDGER_CANISTER_ID,
+    LIFELINE_CANISTER_ID, MIGRATION_CANISTER_ID, NNS_UI_CANISTER_ID, NODE_REWARDS_CANISTER_ID,
+    REGISTRY_CANISTER_ID, ROOT_CANISTER_ID, SNS_AGGREGATOR_CANISTER_ID, SNS_WASM_CANISTER_ID,
+    SUBNET_RENTAL_CANISTER_ID,
 };
 use reqwest::Client;
 use serde::Deserialize;
@@ -44,7 +45,7 @@ struct ExternalCanisterInfo<'a> {
     test_filename: Option<&'a str>,
 }
 
-const EXTERNAL_CANISTER_NAME_TO_INFO: [(&str, ExternalCanisterInfo); 8] = [
+const EXTERNAL_CANISTER_NAME_TO_INFO: [(&str, ExternalCanisterInfo); 9] = [
     (
         "cycles_ledger",
         ExternalCanisterInfo {
@@ -93,6 +94,16 @@ const EXTERNAL_CANISTER_NAME_TO_INFO: [(&str, ExternalCanisterInfo); 8] = [
             filename: "sns_aggregator.wasm.gz",
             test_filename: Some("sns_aggregator_dev.wasm.gz"),
             canister_id: SNS_AGGREGATOR_CANISTER_ID,
+        },
+    ),
+    (
+        "bitcoin_mainnet",
+        ExternalCanisterInfo {
+            repository: "dfinity/bitcoin-canister",
+            tag_name_prefix: Some("release/"),
+            filename: "ic-btc-canister.wasm.gz",
+            test_filename: None,
+            canister_id: BITCOIN_MAINNET_CANISTER_ID,
         },
     ),
     (

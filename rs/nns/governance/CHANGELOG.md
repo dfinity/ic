@@ -11,6 +11,81 @@ here were moved from the adjacent `unreleased_changelog.md` file.
 INSERT NEW RELEASES HERE
 
 
+# 2026-12-11: Proposal 145684
+
+http://dashboard.internetcomputer.org/proposal/145684
+
+## Changed
+
+* A refresh of a neuron by someone other than its controller fails, unless the
+  neuron's account balance is below its stake or exceeds it by at least the
+  minimum stake (1 ICP).
+
+## Fixed
+
+* Reduced contention when refreshing a neuron.
+
+
+# 2026-12-04: Proposal 145270
+
+http://dashboard.internetcomputer.org/proposal/145270
+
+## Added
+
+* If neuron C follows neuron B on the NeuronManagement topic, and B follows
+  neuron A, then the controller and hotkeys of A can now read the full neuron C
+  via `get_full_neuron`.
+
+
+# 2026-11-27: Proposal 145078
+
+http://dashboard.internetcomputer.org/proposal/145078
+
+## Added
+
+* Enabled `SplitSubnet` proposals (topic: Subnet Management). They were previously
+  rejected at submission time.
+
+
+# 2026-11-24: Proposal 144972
+
+http://dashboard.internetcomputer.org/proposal/144972
+
+## Added
+
+* A ManageNeuron proposal can now have the `MakeProposal` command again, but
+  only to make another ManageNeuron proposal, whose command is not
+  `MakeProposal`.
+
+* The action of a ManageNeuron proposal can be at most 10,000 bytes (protobuf
+  encoded). With the `MakeProposal` command, this limits the size of the
+  nested proposal.
+
+## Changed
+
+* Limit decoded `payload` of `ExecuteNnsFunction` proposals. If the result is
+  too large, the `self_describing_action.value` field is left blank. This never
+  stops proposal creation.
+
+* In `self_describing_action`, the `type_name` and `type_description` subfields
+  are now ALWAYS populated, even when there is a failure while trying to
+  populate the `value` field (e.g. due to not being able to fetch the callee's
+  Candid interface). Previously, the whole `self_describing_action` field was
+  left empty.
+
+
+# 2026-10-02: Proposal 144200
+
+http://dashboard.internetcomputer.org/proposal/144200
+
+## Added
+
+* Added a new `NnsFunction` variant `MergeSubnets`, which proposes to merge a
+  subnet into another subnet: in the routing table, reassigns all canister
+  ranges hosted by the source subnet to the destination subnet. The source
+  subnet is not deleted.
+
+
 # 2026-09-01: Proposal 143761
 
 http://dashboard.internetcomputer.org/proposal/143761

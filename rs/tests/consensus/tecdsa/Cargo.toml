@@ -9,7 +9,6 @@ documentation.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 canister-test = { path = "../../../rust_canisters/canister_test" }
-chrono = { workspace = true }
 futures = { workspace = true }
 ic-agent = { workspace = true }
 ic-base-types = { path = "../../../types/base_types" }
@@ -34,6 +33,7 @@ registry-canister = { path = "../../../registry/canister" }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
 
@@ -92,6 +92,10 @@ path = "tecdsa_two_signing_subnets_test.rs"
 [[bin]]
 name = "ic-systest-tecdsa-complaint-test"
 path = "tecdsa_complaint_test.rs"
+
+[[bin]]
+name = "ic-systest-tecdsa-xnet-complaint-test"
+path = "tecdsa_xnet_complaint_test.rs"
 
 [features]
 upload_perf_systest_results = []

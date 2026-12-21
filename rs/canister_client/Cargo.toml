@@ -23,7 +23,7 @@ ic-types = { path = "../types/types" }
 itertools = { workspace = true }
 prost = { workspace = true }
 rustls = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
 url = { workspace = true }

@@ -1,10 +1,11 @@
-use crate::chrono_utils::last_unix_timestamp_nanoseconds;
+use crate::date_utils::{
+    date_from_unix_timestamp_nanoseconds, date_from_ymd, days_from, last_unix_timestamp_nanoseconds,
+};
 use crate::metrics::MetricsManager;
 use crate::registry_querier::RegistryQuerier;
 use crate::storage::{NaiveDateStorable, VM};
 use crate::telemetry;
 use candid::Principal;
-use chrono::{DateTime, NaiveDate};
 use ic_base_types::{PrincipalId, SubnetId};
 use ic_node_rewards_canister_api::RewardsCalculationAlgorithmVersion;
 use ic_node_rewards_canister_api::monthly_rewards::{
@@ -45,6 +46,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::thread::LocalKey;
+use time::Date;
 
 #[cfg(test)]
 mod test;
@@ -100,15 +102,14 @@ impl NodeRewardsCanister {
             .map_err(|e| format!("Failed to get registry value: {:?}", e))
     }
 
-    pub fn get_last_day_synced(&self) -> Option<NaiveDate> {
+    pub fn get_last_day_synced(&self) -> Option<Date> {
         self.last_day_synced
             .with_borrow(|last_day_synced| last_day_synced.get().clone().map(|d| d.0))
     }
 
-    pub fn set_last_day_synced(&self, last_day_synced: NaiveDate) {
+    pub fn set_last_day_synced(&self, last_day_synced: Date) {
         self.last_day_synced.with_borrow_mut(|cell| {
-            cell.set(Some(NaiveDateStorable(last_day_synced)))
-                .expect("Could not set last day synced");
+            cell.set(Some(NaiveDateStorable(last_day_synced)));
         });
     }
 
@@ -147,8 +148,7 @@ impl NodeRewardsCanister {
                 },
             )
             .collect();
-        let last_day_synced: NaiveDate =
-            metrics_manager.update_subnets_metrics(subnets_list).await?;
+        let last_day_synced: Date = metrics_manager.update_subnets_metrics(subnets_list).await?;
         canister.with_borrow(|canister| {
             canister.set_last_day_synced(last_day_synced);
         });
@@ -156,11 +156,7 @@ impl NodeRewardsCanister {
         Ok(())
     }
 
-    fn validate_reward_period(
-        &self,
-        from_date: NaiveDate,
-        to_date: NaiveDate,
-    ) -> Result<(), String> {
+    fn validate_reward_period(&self, from_date: Date, to_date: Date) -> Result<(), String> {
         let last_day_synced = self
             .get_last_day_synced()
             .ok_or("Metrics and registry are not synced up")?;
@@ -174,8 +170,7 @@ impl NodeRewardsCanister {
         }
 
         let today =
-            DateTime::from_timestamp_nanos(current_time().as_nanos_since_unix_epoch() as i64)
-                .date_naive();
+            date_from_unix_timestamp_nanoseconds(current_time().as_nanos_since_unix_epoch());
 
         if to_date >= today {
             return Err("to_date must be earlier than today".to_string());
@@ -186,7 +181,7 @@ impl NodeRewardsCanister {
 
     fn calculate_rewards_for_date(
         &self,
-        date: &NaiveDate,
+        date: &Date,
         algorithm_version: Option<RewardsCalculationAlgorithmVersion>,
     ) -> Result<DailyResults, String> {
         // Default to currently used algorithm
@@ -344,10 +339,49 @@ const REWARD_REDUCTIONS: &[RewardReduction] = &[
             "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG
         ],
     },
+    // Third round: 50% for three months for the node providers that failed to respond within the
+    // 24h window in BOTH of the incident-response smoke tests of July 27 and October 2, 2026. A
+    // late (>24h) response counts as a failure. The window starts on 2026-10-15, the first day
+    // after the round 1 window, and the three-month clock restarts there. All providers in this
+    // round are also in the second round, whose window runs until 2026-11-01; on the overlapping
+    // days they are reduced to 50%, not 25%, so this entry only changes their rewards from
+    // 2026-11-01 on, and they are reduced continuously until 2027-01-15. Providers from the second
+    // round that responded in time on October 2 are absent here, so their reduction ends with that
+    // round's window on 2026-11-01.
+    RewardReduction {
+        start: (2026, 10, 15),
+        end: (2027, 1, 15),
+        multiplier: (5, 1), // 0.5
+        providers: &[
+            "i7dto-bgkj2-xo5dx-cyrb7-zkk5y-q46eh-gz6iq-qkgyc-w4qte-scgtb-6ae", // Iancu Aurel
+            "7ws2n-wqorv-vmo4m-5e222-n42c3-hk43s-ei3kp-4hpbn-xlkzo-jgv7i-tqe", // InfoObjects
+            "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae", // Starbase
+            "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG
+        ],
+    },
+    // Fourth round: 50% for three months for the node providers that failed to respond within the
+    // 24h window in BOTH of the incident-response smoke tests of October 2 and November 19, 2026.
+    // A late (>24h) response counts as a failure. The window starts on 2026-12-01, the first
+    // period boundary (1st or 15th) after the November 19 drill, and the three-month clock
+    // restarts there. All providers in this round are also in the third round, whose window runs
+    // until 2027-01-15; on the overlapping days they are reduced to 50%, not 25%, so this entry
+    // only changes their rewards from 2027-01-15 on, and they are reduced continuously until
+    // 2027-03-01.
+    RewardReduction {
+        start: (2026, 12, 1),
+        end: (2027, 3, 1),
+        multiplier: (5, 1), // 0.5
+        providers: &[
+            "i7dto-bgkj2-xo5dx-cyrb7-zkk5y-q46eh-gz6iq-qkgyc-w4qte-scgtb-6ae", // Iancu Aurel
+            "7ws2n-wqorv-vmo4m-5e222-n42c3-hk43s-ei3kp-4hpbn-xlkzo-jgv7i-tqe", // InfoObjects
+            "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae", // Starbase
+            "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG
+        ],
+    },
 ];
 
 /// One reduction window and the multiplier that applies within it.
-type ReductionWindow = (NaiveDate, NaiveDate, Decimal);
+type ReductionWindow = (Date, Date, Decimal);
 
 thread_local! {
     /// `REWARD_REDUCTIONS` indexed by node provider, parsed once and reused across calculations
@@ -362,7 +396,7 @@ fn parse_reward_reductions(
     reductions: &[RewardReduction],
 ) -> BTreeMap<PrincipalId, Vec<ReductionWindow>> {
     let to_date = |(y, m, d): (i32, u32, u32)| {
-        NaiveDate::from_ymd_opt(y, m, d).expect("invalid reward reduction date constant")
+        date_from_ymd(y, m, d).expect("invalid reward reduction date constant")
     };
 
     let mut by_provider: BTreeMap<PrincipalId, Vec<ReductionWindow>> = BTreeMap::new();
@@ -393,7 +427,7 @@ fn parse_reward_reductions(
 /// multiplier among the windows containing `date`, or `None` if none of them does.
 ///
 /// Overlapping reductions deliberately do not compound; see the design notes above.
-fn effective_multiplier(windows: &[ReductionWindow], date: &NaiveDate) -> Option<Decimal> {
+fn effective_multiplier(windows: &[ReductionWindow], date: &Date) -> Option<Decimal> {
     windows
         .iter()
         .filter(|(start, end, _)| date >= start && date < end)
@@ -402,7 +436,7 @@ fn effective_multiplier(windows: &[ReductionWindow], date: &NaiveDate) -> Option
 }
 
 /// Applies the temporary node provider reward reductions to `results` for `date`.
-fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &NaiveDate) {
+fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &Date) {
     REDUCTIONS_BY_NODE_PROVIDER.with(|reductions| {
         reduce_provider_results(&mut results.provider_results, date, reductions);
     });
@@ -416,7 +450,7 @@ fn apply_node_provider_reward_reduction(results: &mut DailyResults, date: &Naive
 /// the total. Base rewards are left untouched.
 fn reduce_provider_results(
     provider_results: &mut BTreeMap<PrincipalId, DailyNodeProviderRewards>,
-    date: &NaiveDate,
+    date: &Date,
     reductions_by_provider: &BTreeMap<PrincipalId, Vec<ReductionWindow>>,
 ) {
     for (provider_id, windows) in reductions_by_provider {
@@ -442,7 +476,7 @@ fn reduce_provider_results(
 impl rewards_calculation::performance_based_algorithm::PerformanceBasedAlgorithmInputProvider
     for &NodeRewardsCanister
 {
-    fn get_rewards_table(&self, date: &NaiveDate) -> Result<NodeRewardsTable, String> {
+    fn get_rewards_table(&self, date: &Date) -> Result<NodeRewardsTable, String> {
         let registry_querier = RegistryQuerier::new(self.registry_client.clone());
 
         let version = registry_querier
@@ -453,21 +487,18 @@ impl rewards_calculation::performance_based_algorithm::PerformanceBasedAlgorithm
 
     fn get_daily_metrics_by_subnet(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<SubnetId, Vec<NodeMetricsDailyRaw>>, String> {
         let metrics = self.metrics_manager.metrics_by_subnet(date);
         if metrics.is_empty() {
-            return Err(format!(
-                "No metrics found for day {}",
-                date.format("%Y-%m-%d")
-            ));
+            return Err(format!("No metrics found for day {date}"));
         }
         Ok(metrics)
     }
 
     fn get_rewardable_nodes(
         &self,
-        date: &NaiveDate,
+        date: &Date,
     ) -> Result<BTreeMap<PrincipalId, Vec<RewardableNode>>, String> {
         let registry_client = self.get_registry_client();
         let registry_querier = RegistryQuerier::new(registry_client.clone());
@@ -552,8 +583,8 @@ impl NodeRewardsCanister {
         canister: &'static LocalKey<RefCell<NodeRewardsCanister>>,
         request: GetNodeProvidersRewardsRequest,
     ) -> GetNodeProvidersRewardsResponse {
-        let from_date = NaiveDate::try_from(request.from_day)?;
-        let to_date = NaiveDate::try_from(request.to_day)?;
+        let from_date = Date::try_from(request.from_day)?;
+        let to_date = Date::try_from(request.to_day)?;
         canister.with_borrow(|c| c.validate_reward_period(from_date, to_date))?;
 
         let mut rewards_per_node_provider: BTreeMap<Principal, u64> = BTreeMap::new();
@@ -567,7 +598,7 @@ impl NodeRewardsCanister {
         let mut max_message_instructions = 0;
 
         let algorithm_version = request.algorithm_version.unwrap_or_default();
-        for day in from_date.iter_days().take_while(|d| *d <= to_date) {
+        for day in days_from(from_date).take_while(|d| *d <= to_date) {
             let result_for_day = canister
                 .with_borrow(|canister| {
                     canister.calculate_rewards_for_date(&day, request.algorithm_version)
@@ -614,7 +645,7 @@ impl NodeRewardsCanister {
         canister: &'static LocalKey<RefCell<NodeRewardsCanister>>,
         request: GetNodeProvidersRewardsCalculationRequest,
     ) -> GetNodeProvidersRewardsCalculationResponse {
-        let date = NaiveDate::try_from(request.day)?;
+        let date = Date::try_from(request.day)?;
         canister.with_borrow(|c| c.validate_reward_period(date, date))?;
         let daily_results = canister
             .with_borrow(|canister| {
@@ -688,14 +719,14 @@ mod reward_reduction_tests {
         }
     }
 
-    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    fn d(y: i32, m: u32, day: u32) -> Date {
+        date_from_ymd(y, m, day).unwrap()
     }
 
     /// Applies a single 0.5 reduction over 2026-07-15..2026-10-15 to `reduced`.
     fn reduce(
         results: &mut BTreeMap<PrincipalId, DailyNodeProviderRewards>,
-        on: NaiveDate,
+        on: Date,
         reduced: &[PrincipalId],
     ) {
         let windows = vec![(d(2026, 7, 15), d(2026, 10, 15), Decimal::new(5, 1))];
@@ -854,7 +885,7 @@ mod reward_reduction_tests {
     // Tests against the real, compiled-in `REWARD_REDUCTIONS` table.
     // ------------------------------------------------------------------------------------------
 
-    /// In both rounds: reduced continuously from 2026-07-15 to 2026-11-01.
+    /// In all four rounds: reduced continuously from 2026-07-15 to 2027-03-01.
     const CONTINUING_PROVIDER: &str =
         "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae"; // Zondax AG
     /// First round only: recovered, so rewarded in full again from 2026-10-15.
@@ -863,8 +894,11 @@ mod reward_reduction_tests {
     /// Second round only: newly added, reduced from 2026-08-01 to 2026-11-01.
     const NEWLY_ADDED_PROVIDER: &str =
         "kos24-5xact-6aror-uofg2-tnvt6-dq3bk-c2c5z-jtptt-jbqvc-lmegy-qae"; // Anonstake
+    /// Second, third and fourth rounds: reduced continuously from 2026-08-01 to 2027-03-01.
+    const SECOND_TO_FOURTH_ROUND_PROVIDER: &str =
+        "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae"; // Starbase
 
-    fn real_multiplier_on(provider: &str, date: NaiveDate) -> Option<Decimal> {
+    fn real_multiplier_on(provider: &str, date: Date) -> Option<Decimal> {
         let by_provider = parse_reward_reductions(REWARD_REDUCTIONS);
         let provider_id = PrincipalId::from_str(provider).unwrap();
         by_provider
@@ -881,15 +915,22 @@ mod reward_reduction_tests {
     }
 
     #[test]
-    fn continuing_provider_is_reduced_across_both_windows() {
+    fn continuing_provider_is_reduced_across_all_windows() {
         let half = Some(Decimal::new(5, 1));
         for day in [
             d(2026, 7, 15),
             d(2026, 7, 31),
             d(2026, 8, 1),
+            d(2026, 10, 3),
             d(2026, 10, 14),
             d(2026, 10, 15),
             d(2026, 10, 31),
+            d(2026, 11, 1),
+            d(2026, 11, 30),
+            d(2026, 12, 1),
+            d(2027, 1, 14),
+            d(2027, 1, 15),
+            d(2027, 2, 28),
         ] {
             assert_eq!(
                 real_multiplier_on(CONTINUING_PROVIDER, day),
@@ -901,10 +942,45 @@ mod reward_reduction_tests {
             real_multiplier_on(CONTINUING_PROVIDER, d(2026, 7, 14)),
             None
         );
+        assert_eq!(real_multiplier_on(CONTINUING_PROVIDER, d(2027, 3, 1)), None);
+    }
+
+    #[test]
+    fn second_to_fourth_round_provider_is_reduced_from_august_to_march() {
+        let half = Some(Decimal::new(5, 1));
         assert_eq!(
-            real_multiplier_on(CONTINUING_PROVIDER, d(2026, 11, 1)),
+            real_multiplier_on(SECOND_TO_FOURTH_ROUND_PROVIDER, d(2026, 7, 31)),
             None
         );
+        for day in [
+            d(2026, 8, 1),
+            d(2026, 10, 31),
+            d(2026, 11, 1),
+            d(2026, 12, 1),
+            d(2027, 1, 14),
+            d(2027, 1, 15),
+            d(2027, 2, 28),
+        ] {
+            assert_eq!(
+                real_multiplier_on(SECOND_TO_FOURTH_ROUND_PROVIDER, day),
+                half,
+                "expected a 0.5 reduction on {day}"
+            );
+        }
+        assert_eq!(
+            real_multiplier_on(SECOND_TO_FOURTH_ROUND_PROVIDER, d(2027, 3, 1)),
+            None
+        );
+    }
+
+    /// Every provider of the fourth round is still reduced by the third round when it starts, so
+    /// the multipliers above cannot show its start date. Pin its window directly.
+    #[test]
+    fn fourth_round_window_runs_from_december_to_march() {
+        let fourth = &REWARD_REDUCTIONS[3];
+        assert_eq!(fourth.start, (2026, 12, 1));
+        assert_eq!(fourth.end, (2027, 3, 1));
+        assert_eq!(fourth.multiplier, (5, 1));
     }
 
     #[test]
@@ -952,12 +1028,21 @@ mod reward_reduction_tests {
     fn reward_reduction_round_membership_is_as_intended() {
         let by_provider = parse_reward_reductions(REWARD_REDUCTIONS);
 
-        // 19 providers in the first round, 18 in the second, 13 in both.
-        assert_eq!(REWARD_REDUCTIONS.len(), 2);
+        // 19 providers in the first round, 18 in the second, 4 in the third, 4 in the fourth. 13
+        // are in the first and second, all 4 of the third are in the second, and 3 of those 4 are
+        // in the first as well. The fourth round is the third round's cohort again, so it adds a
+        // window to each of those 4 and no new provider.
+        assert_eq!(REWARD_REDUCTIONS.len(), 4);
         assert_eq!(REWARD_REDUCTIONS[0].providers.len(), 19);
         assert_eq!(REWARD_REDUCTIONS[1].providers.len(), 18);
-        let in_both = by_provider.values().filter(|w| w.len() == 2).count();
-        assert_eq!(in_both, 13);
+        assert_eq!(REWARD_REDUCTIONS[2].providers.len(), 4);
+        assert_eq!(REWARD_REDUCTIONS[3].providers.len(), 4);
+        let in_two = by_provider.values().filter(|w| w.len() == 2).count();
+        let in_three = by_provider.values().filter(|w| w.len() == 3).count();
+        let in_four = by_provider.values().filter(|w| w.len() == 4).count();
+        assert_eq!(in_four, 3);
+        assert_eq!(in_three, 4 - 3);
+        assert_eq!(in_two, 13 - 3);
         assert_eq!(by_provider.len(), 19 + 18 - 13);
 
         // No round lists a provider twice.
@@ -1044,11 +1129,27 @@ mod reward_reduction_tests {
         "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG (no reply / no reply)
     ];
 
+    /// Third round: missed the 24h window in BOTH the July 27 and October 2, 2026 drills.
+    const THIRD_ROUND_COHORT: [&str; 4] = [
+        "i7dto-bgkj2-xo5dx-cyrb7-zkk5y-q46eh-gz6iq-qkgyc-w4qte-scgtb-6ae", // Iancu Aurel
+        "7ws2n-wqorv-vmo4m-5e222-n42c3-hk43s-ei3kp-4hpbn-xlkzo-jgv7i-tqe", // InfoObjects
+        "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae", // Starbase
+        "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG
+    ];
+
+    /// Fourth round: missed the 24h window in BOTH the October 2 and November 19, 2026 drills.
+    const FOURTH_ROUND_COHORT: [&str; 4] = [
+        "i7dto-bgkj2-xo5dx-cyrb7-zkk5y-q46eh-gz6iq-qkgyc-w4qte-scgtb-6ae", // Iancu Aurel (no reply / no reply)
+        "7ws2n-wqorv-vmo4m-5e222-n42c3-hk43s-ei3kp-4hpbn-xlkzo-jgv7i-tqe", // InfoObjects (no reply / no reply)
+        "sixix-2nyqd-t2k2v-vlsyz-dssko-ls4hl-hyij4-y7mdp-ja6cj-nsmpf-yae", // Starbase (no reply / no reply)
+        "hzqcb-iiagd-4erjo-qn7rq-syqro-zztl6-cpble-atnkd-2c6bg-bxjoa-qae", // Zondax AG (no reply / no reply)
+    ];
+
     #[test]
     fn reward_reduction_cohorts_are_pinned() {
         assert_eq!(
             REWARD_REDUCTIONS.len(),
-            2,
+            4,
             "a new round needs a pinned cohort here"
         );
         for (round, expected, label) in [
@@ -1061,6 +1162,16 @@ mod reward_reduction_tests {
                 &REWARD_REDUCTIONS[1],
                 SECOND_ROUND_COHORT.as_slice(),
                 "second",
+            ),
+            (
+                &REWARD_REDUCTIONS[2],
+                THIRD_ROUND_COHORT.as_slice(),
+                "third",
+            ),
+            (
+                &REWARD_REDUCTIONS[3],
+                FOURTH_ROUND_COHORT.as_slice(),
+                "fourth",
             ),
         ] {
             let actual: BTreeSet<&str> = round.providers.iter().copied().collect();

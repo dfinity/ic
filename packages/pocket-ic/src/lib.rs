@@ -55,11 +55,11 @@
 ///
 use crate::{
     common::rest::{
-        AutoProgressConfig, BlobCompression, BlobId, CanisterHttpRequest, ExtendedSubnetConfigSet,
-        HttpsConfig, IcpConfig, IcpFeatures, InitialTime, InstanceHttpGatewayConfig, InstanceId,
-        MockCanisterHttpResponse, MockFlexibleCanisterHttpResponse, RawEffectivePrincipal,
-        RawMessageId, RawSenderInfo, RawSubnetBlockmakers, RawTickConfigs, RawTime, SubnetId,
-        SubnetKind, SubnetSpec, Topology,
+        AutoProgressConfig, BlobCompression, BlobId, CanisterCyclesCostSchedule,
+        CanisterHttpRequest, ExtendedSubnetConfigSet, HttpsConfig, IcpConfig, IcpFeatures,
+        InitialTime, InstanceHttpGatewayConfig, InstanceId, MockCanisterHttpResponse,
+        MockFlexibleCanisterHttpResponse, RawEffectivePrincipal, RawMessageId, RawSenderInfo,
+        RawSubnetBlockmakers, RawTickConfigs, RawTime, SubnetId, SubnetKind, SubnetSpec, Topology,
     },
     nonblocking::PocketIc as PocketIcAsync,
 };
@@ -97,8 +97,6 @@ use tempfile::{NamedTempFile, TempDir};
 use thiserror::Error;
 use tokio::runtime::Runtime;
 use tracing::{instrument, warn};
-#[cfg(windows)]
-use wslpath::windows_to_wsl;
 
 pub mod common;
 pub mod nonblocking;
@@ -109,7 +107,7 @@ const MIN_SERVER_VERSION: &str = "16.0.0";
 const MAX_SERVER_VERSION: &str = "17";
 
 /// Public to facilitate downloading the PocketIC server.
-pub const LATEST_SERVER_VERSION: &str = "16.0.0";
+pub const LATEST_SERVER_VERSION: &str = "16.1.0";
 
 // the default timeout of a PocketIC operation
 const DEFAULT_MAX_REQUEST_TIME_MS: u64 = 300_000;
@@ -435,6 +433,16 @@ impl PocketIcBuilder {
     pub fn with_verified_application_subnet(mut self) -> Self {
         let mut config = self.config.unwrap_or_default();
         config.verified_application.push(SubnetSpec::default());
+        self.config = Some(config);
+        self
+    }
+
+    /// Add an empty cloud engine subnet. Cloud engines use the "free" cost schedule.
+    pub fn with_cloud_engine_subnet(mut self) -> Self {
+        let mut config = self.config.unwrap_or_default();
+        config
+            .cloud_engine
+            .push(SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free));
         self.config = Some(config);
         self
     }
@@ -816,6 +824,23 @@ impl PocketIc {
     pub fn auto_progress(&self) -> Url {
         let runtime = self.runtime.clone();
         runtime.block_on(async { self.pocket_ic.auto_progress().await })
+    }
+
+    /// Configures the IC to make progress automatically (see `PocketIc::auto_progress`)
+    /// with an additional artificial delay between subsequent rounds
+    /// (the actual delay between subsequent rounds is at least 100ms).
+    /// Only returns after the certified time of the IC
+    /// has been updated for the first time.
+    /// Returns the URL at which `/api` requests
+    /// for this instance can be made.
+    #[instrument(skip(self), fields(instance_id=self.pocket_ic.instance_id))]
+    pub fn auto_progress_with_artificial_delay(&self, artificial_delay: Duration) -> Url {
+        let runtime = self.runtime.clone();
+        runtime.block_on(async {
+            self.pocket_ic
+                .auto_progress_with_artificial_delay(artificial_delay)
+                .await
+        })
     }
 
     /// Returns whether automatic progress is enabled on the PocketIC instance.
@@ -2194,6 +2219,32 @@ impl From<SubnetBlockmakers> for RawSubnetBlockmakers {
     }
 }
 
+/// Converts an absolute Windows path with a drive prefix (e.g. `C:\Users\x\y`)
+/// to the path under which WSL mounts it (e.g. `/mnt/c/Users/x/y`).
+///
+/// The drive letter is lower-cased and backslashes are replaced by forward slashes.
+/// A verbatim prefix (`\\?\`), as produced by `std::fs::canonicalize` on Windows,
+/// is stripped. Paths without a drive prefix (UNC paths, relative paths, ...) are
+/// rejected.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_to_wsl(path: &str) -> Result<String, String> {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let mut chars = path.chars();
+    let drive = match (chars.next(), chars.next()) {
+        (Some(drive), Some(':')) if drive.is_ascii_alphabetic() => drive.to_ascii_lowercase(),
+        _ => {
+            return Err(format!(
+                "`{path}` does not start with a drive prefix such as `C:`"
+            ));
+        }
+    };
+    let rest = chars.as_str();
+    if !rest.is_empty() && !rest.starts_with(['\\', '/']) {
+        return Err(format!("`{path}` is a drive-relative path"));
+    }
+    Ok(format!("/mnt/{drive}{}", rest.replace('\\', "/")))
+}
+
 #[cfg(windows)]
 fn wsl_path(path: &PathBuf, desc: &str) -> String {
     windows_to_wsl(
@@ -2292,13 +2343,17 @@ async fn download_pocketic_server(
     let binary = reqwest::get(server_url)
         .await
         .map_err(|e| format!("Failed to download PocketIC server: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Failed to download PocketIC server: {e}"))?
         .bytes()
         .await
         .map_err(|e| format!("Failed to download PocketIC server: {e}"))?
         .to_vec();
     let mut gz = GzDecoder::new(&binary[..]);
-    let _ = std::io::copy(&mut gz, &mut out)
-        .map_err(|e| format!("Failed to write PocketIC server binary: {e}"));
+    std::io::copy(&mut gz, &mut out)
+        .map_err(|e| format!("Failed to decompress PocketIC server binary: {e}"))?;
+    out.sync_all()
+        .map_err(|e| format!("Failed to write PocketIC server binary: {e}"))?;
     Ok(())
 }
 
@@ -2322,6 +2377,13 @@ pub struct StartServerParams {
     /// Note: The hard TTL might not be overridden if the same test process sets `reuse` to `true`
     /// and passes different values of `hard_ttl`.
     pub hard_ttl: Option<Duration>,
+    /// Append the logs of the PocketIC server (its stdout and stderr, including the replica
+    /// and canister logs of its instances) to this file (created if it does not exist).
+    /// If no `log_file` is specified here, then the PocketIC server logs to the stdout and stderr
+    /// of this process (unless muted by the `POCKET_IC_MUTE_SERVER` environment variable).
+    /// Note: The logs might not be redirected if the same test process sets `reuse` to `true`
+    /// and a PocketIC server spawned by this process is already running.
+    pub log_file: Option<PathBuf>,
 }
 
 /// Attempt to start a new PocketIC server.
@@ -2419,7 +2481,26 @@ pub async fn start_server(params: StartServerParams) -> (Child, Url) {
     cmd.arg(wsl_path(&port_file_path, "PocketIC port file"));
     #[cfg(not(windows))]
     cmd.arg(port_file_path.clone());
-    if let Ok(mute_server) = std::env::var("POCKET_IC_MUTE_SERVER")
+    if let Some(log_file) = params.log_file {
+        let stdout = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_file)
+            .unwrap_or_else(|e| {
+                panic!(
+                    "Failed to open PocketIC server log file ({}): {e}",
+                    log_file.display()
+                )
+            });
+        let stderr = stdout.try_clone().unwrap_or_else(|e| {
+            panic!(
+                "Failed to open PocketIC server log file ({}): {e}",
+                log_file.display()
+            )
+        });
+        cmd.stdout(stdout);
+        cmd.stderr(stderr);
+    } else if let Ok(mute_server) = std::env::var("POCKET_IC_MUTE_SERVER")
         && !mute_server.is_empty()
     {
         cmd.stdout(std::process::Stdio::null());
@@ -2586,5 +2667,37 @@ mod test {
                 .unwrap_err()
                 .contains("Incompatible PocketIC server version")
         );
+    }
+}
+
+#[cfg(test)]
+mod windows_to_wsl_tests {
+    use super::windows_to_wsl;
+
+    #[test]
+    fn converts_absolute_windows_paths() {
+        assert_eq!(windows_to_wsl(r"C:\Users\x\y").unwrap(), "/mnt/c/Users/x/y");
+        assert_eq!(
+            windows_to_wsl(r"d:\pocket-ic\pocket-ic.exe").unwrap(),
+            "/mnt/d/pocket-ic/pocket-ic.exe"
+        );
+        assert_eq!(windows_to_wsl("C:/Users/x/y").unwrap(), "/mnt/c/Users/x/y");
+        assert_eq!(windows_to_wsl(r"C:\").unwrap(), "/mnt/c/");
+        assert_eq!(windows_to_wsl("C:").unwrap(), "/mnt/c");
+        assert_eq!(
+            windows_to_wsl(r"\\?\C:\Users\x\y").unwrap(),
+            "/mnt/c/Users/x/y"
+        );
+    }
+
+    #[test]
+    fn rejects_paths_without_drive_prefix() {
+        assert!(windows_to_wsl("").is_err());
+        assert!(windows_to_wsl(r"Users\x\y").is_err());
+        assert!(windows_to_wsl(r"\Users\x\y").is_err());
+        assert!(windows_to_wsl("/mnt/c/Users/x/y").is_err());
+        assert!(windows_to_wsl(r"\\server\share\x").is_err());
+        assert!(windows_to_wsl(r"1:\x").is_err());
+        assert!(windows_to_wsl(r"C:Users\x").is_err());
     }
 }

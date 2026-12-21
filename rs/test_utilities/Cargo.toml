@@ -30,7 +30,7 @@ ic-universal-canister = { path = "../universal_canister/lib" }
 lazy_static = { workspace = true }
 nix = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 socket2 = { workspace = true }
 tempfile = { workspace = true }
 wat = { workspace = true }

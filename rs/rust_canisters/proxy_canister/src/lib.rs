@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use candid::{CandidType, Deserialize};
 use ic_management_canister_types_private::{
-    BoundedHttpHeaders, FlexibleCanisterHttpRequestArgs, HttpHeader, HttpMethod, Payload,
-    TransformContext,
+    BoundedHttpHeaders, HttpHeader, HttpMethod, TransformContext,
 };
 
 /// The reject code that this canister reports back to its callers.
@@ -64,7 +63,11 @@ pub struct RemoteHttpStressRequest {
 
 #[derive(Clone, Debug, CandidType, Deserialize)]
 pub struct FlexibleRemoteHttpRequest {
-    pub request: FlexibleCanisterHttpRequestArgs,
+    /// The Candid-encoded arguments of `flexible_http_request`, forwarded
+    /// unchanged. This canister does not decode them, so that tests can send
+    /// a URL or body exceeding the limit to the management canister.
+    #[serde(with = "serde_bytes")]
+    pub request: Vec<u8>,
     pub cycles: u64,
 }
 
@@ -82,8 +85,6 @@ pub struct UnvalidatedCanisterHttpRequestArgs {
     pub is_replicated: Option<bool>,
     pub pricing_version: Option<u32>,
 }
-impl Payload<'_> for UnvalidatedCanisterHttpRequestArgs {}
-
 impl From<UnvalidatedCanisterHttpRequestArgs>
     for ic_management_canister_types_private::CanisterHttpRequestArgs
 {
@@ -111,6 +112,16 @@ pub struct RemoteHttpResponse {
 #[derive(Clone, Debug, CandidType, Deserialize)]
 pub struct ResponseWithRefundedCycles {
     pub result: Result<RemoteHttpResponse, (RejectionCode, String)>,
+    pub refunded_cycles: u64,
+}
+
+/// The reply to a flexible outcall, with the cycles that came back on it.
+///
+/// `result` is the raw Candid encoding of a `flexible_http_request_result`, or the
+/// rejection the management canister answered with.
+#[derive(Clone, Debug, CandidType, Deserialize)]
+pub struct FlexibleResponseWithRefundedCycles {
+    pub result: Result<Vec<u8>, (RejectionCode, String)>,
     pub refunded_cycles: u64,
 }
 

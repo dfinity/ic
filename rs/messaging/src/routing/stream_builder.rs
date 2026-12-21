@@ -45,8 +45,8 @@ struct StreamBuilderMetrics {
     /// Output queues skipped because this subnet or their destination subnet was
     /// cooling down.
     pub cooling_down_skipped_queues: IntCounter,
-    /// Refunds skipped because this subnet or their destination subnet was cooling
-    /// down.
+    /// Refunds skipped because their destination subnet was cooling down while this
+    /// subnet was not.
     pub cooling_down_skipped_refunds: IntCounter,
     /// Critical error for payloads above the maximum supported size.
     pub critical_error_payload_too_large: IntCounter,
@@ -110,7 +110,7 @@ impl StreamBuilderMetrics {
         );
         let stream_signals = metrics_registry.int_gauge_vec(
             METRIC_STREAM_SIGNALS,
-            "Signals currently enqueued in streams, by remote subnet.",
+            "Reject signals currently enqueued in streams, by remote subnet.",
             &[LABEL_REMOTE],
         );
         let signals_end = metrics_registry.int_gauge_vec(
@@ -142,9 +142,10 @@ impl StreamBuilderMetrics {
         );
         let cooling_down_skipped_refunds = metrics_registry.int_counter(
             METRIC_COOLING_DOWN_SKIPPED_REFUNDS,
-            "Refunds skipped because this subnet or their destination subnet was cooling \
-            down. Counted once per refund per round, so the same refund is counted \
-            repeatedly for as long as either subnet keeps cooling down.",
+            "Refunds skipped because their destination subnet was cooling down while this \
+            subnet was not. Counted once per refund per round, so the same refund is counted \
+            repeatedly for as long as that remains the case, i.e. until the destination subnet \
+            stops cooling down or this subnet starts.",
         );
         let critical_error_payload_too_large =
             metrics_registry.error_counter(CRITICAL_ERROR_PAYLOAD_TOO_LARGE);
@@ -384,7 +385,7 @@ impl StreamBuilderImpl {
                         state.metadata.network_topology.route(req.sender.get())
                     }
                     StreamMessage::Response(resp) => {
-                        state.metadata.network_topology.route(resp.originator.get())
+                        state.metadata.network_topology.route(resp.respondent.get())
                     }
                     StreamMessage::Refund(_) => {
                         // Refunds don't have explicit senders. Always assume they are local.
@@ -413,10 +414,10 @@ impl StreamBuilderImpl {
         ///    peeked one.
         fn validated_next(
             iterator: &mut dyn PeekableOutputIterator,
-            expected_message: &RequestOrResponse,
+            expected_message: RequestOrResponse,
         ) -> RequestOrResponse {
             let message = iterator.next().unwrap();
-            debug_assert_eq!(&message, expected_message);
+            debug_assert_eq!(message, expected_message);
             message
         }
 
@@ -526,8 +527,10 @@ impl StreamBuilderImpl {
                         continue;
                     }
 
-                    // We will route (or reject) the message, pop it.
-                    let mut msg = validated_next(&mut output_iter, &msg);
+                    // We will route (or reject) the message, pop it. This consumes the peeked
+                    // clone, so that the popped message's `Arc` is (usually) not shared and
+                    // `Arc::make_mut()` below does not copy it.
+                    let mut msg = validated_next(&mut output_iter, msg);
 
                     let is_engine_dst =
                         !is_loopback_stream && dst_subnet_type == Some(SubnetType::CloudEngine);
@@ -662,6 +665,14 @@ impl StreamBuilderImpl {
                             // Route the message into the stream.
                             self.observe_message_status(&msg, LABEL_VALUE_STATUS_SUCCESS);
                             self.observe_payload_size(&msg);
+                            if is_loopback_stream
+                                && let RequestOrResponse::Request(req) = &mut msg
+                                && req.receiver.get() == self.subnet_id.get()
+                            {
+                                // Optimization: cache the effective canister ID of a request to the
+                                // local management canister now, while its `Arc` is not shared.
+                                Request::cache_effective_canister_id(req);
+                            }
                             dst_stream_entry.or_default().push(msg.into());
                         }
                     };
@@ -675,7 +686,7 @@ impl StreamBuilderImpl {
                 None => {
                     warn!(self.log, "No route to canister {}", msg.receiver());
                     self.observe_message_status(&msg, LABEL_VALUE_STATUS_CANISTER_NOT_FOUND);
-                    match validated_next(&mut output_iter, &msg) {
+                    match validated_next(&mut output_iter, msg) {
                         // A Request: generate a reject Response.
                         RequestOrResponse::Request(req) => {
                             requests_to_reject.push(req);
@@ -759,8 +770,14 @@ impl StreamBuilderImpl {
             ));
         }
 
+        // Put the updated CanisterStates (outgoing messages removed) and Streams
+        // (messages added) into the ReplicatedState to be returned.
+        state.put_streams(streams);
+
         // Export the total number of enqueued messages and byte size, per stream.
-        streams
+        state
+            .metadata
+            .streams()
             .iter()
             .map(|(subnet, stream)| {
                 (
@@ -768,12 +785,12 @@ impl StreamBuilderImpl {
                     stream.messages().len(),
                     stream.count_bytes(),
                     stream.messages_begin(),
-                    stream.signals_begin(),
+                    stream.reject_signals().len(),
                     stream.signals_end(),
                 )
             })
             .for_each(
-                |(subnet, len, size_bytes, begin, signals_begin, signals_end)| {
+                |(subnet, len, size_bytes, begin, reject_signal_count, signals_end)| {
                     self.metrics
                         .stream_messages
                         .with_label_values(&[&subnet])
@@ -789,7 +806,7 @@ impl StreamBuilderImpl {
                     self.metrics
                         .stream_signals
                         .with_label_values(&[&subnet])
-                        .set((signals_end - signals_begin).get() as i64);
+                        .set(reject_signal_count as i64);
                     self.metrics
                         .signals_end
                         .with_label_values(&[&subnet])
@@ -799,9 +816,9 @@ impl StreamBuilderImpl {
         self.observe_misrouted_messages(&state);
 
         {
-            // Record the enqueuing time of any messages newly enqueued into `streams`.
+            // Record the enqueuing time of any messages newly enqueued into the streams.
             let mut time_in_stream_metrics = self.time_in_stream_metrics.lock().unwrap();
-            for (subnet_id, stream) in streams.iter() {
+            for (subnet_id, stream) in state.metadata.streams().iter() {
                 if *subnet_id == self.subnet_id {
                     continue;
                 }
@@ -809,17 +826,14 @@ impl StreamBuilderImpl {
             }
         }
 
-        // Put the updated CanisterStates (outgoing messages removed) and Streams
-        // (messages added) into the ReplicatedState to be returned.
-        state.put_streams(streams);
         state
     }
 
     /// Routes up to `refund_limit` refunds per stream from `state` into `streams`.
     ///
     /// Refunds that could not be routed due to reaching the per stream limit, or
-    /// because this subnet or their destination subnet is cooling down, are retained
-    /// in `state`.
+    /// because their destination subnet is cooling down while this subnet is not, are
+    /// retained in `state`.
     fn route_refunds(
         &self,
         state: &mut ReplicatedState,
@@ -838,13 +852,18 @@ impl StreamBuilderImpl {
                     let dst_subnet_topology = network_topology.subnets().get(&dst_subnet_id);
                     let dst_subnet_type = dst_subnet_topology.map(|topology| topology.subnet_type);
 
-                    // No refunds are routed while either this subnet (the source) or the
-                    // destination subnet is cooling down; not even into the loopback stream.
-                    // Retain them in the refund pool until neither subnet is cooling down
-                    // anymore, rather than dropping them (which would lose their cycles).
+                    // Refunds are routed under the same conditions as subnet output
+                    // responses: always, unless this subnet (the source) is not cooling down
+                    // while the destination subnet is. This way a cooling down subnet can
+                    // still hand back the cycles it holds, while a subnet that is not cooling
+                    // down pushes no new cycles onto one that is.
+                    //
+                    // Retain the skipped refunds in the refund pool until this no longer holds
+                    // (the destination subnet stops cooling down, or this subnet starts),
+                    // rather than dropping them (which would lose their cycles).
                     let dst_subnet_is_cooling_down =
                         dst_subnet_topology.is_some_and(|topology| topology.cooling_down);
-                    if own_subnet_is_cooling_down || dst_subnet_is_cooling_down {
+                    if !own_subnet_is_cooling_down && dst_subnet_is_cooling_down {
                         self.metrics.cooling_down_skipped_refunds.inc();
                         return false;
                     }

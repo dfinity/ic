@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use assert_matches::assert_matches;
-use rand::{Rng, thread_rng};
+use rand::RngExt;
 
 use ic_base_types::{CanisterId, PrincipalId, SubnetId};
 use ic_certification_test_utils::{
@@ -647,7 +647,7 @@ fn should_fail_on_invalid_cbor() {
     let pk = CertificateBuilder::new_with_rng(CustomTree(LabeledTree::Leaf(b"".to_vec())), rng)
         .get_root_public_key();
     let mut garbled_data: [u8; 128] = [0; 128];
-    thread_rng().fill(&mut garbled_data);
+    rand::rng().fill(&mut garbled_data);
 
     let verification_result = verify_certified_data_with_and_without_cache(
         &garbled_data,
@@ -669,6 +669,32 @@ fn should_fail_on_unexpected_tree() {
         CustomTree(LabeledTree::SubTree(flatmap![
             Label::from("schubidu") => LabeledTree::Leaf(b"schubidu_data".to_vec()),
             Label::from("time") => LabeledTree::Leaf(b"some_data".to_vec())
+        ])),
+        rng,
+    )
+    .build();
+
+    let verification_result = verify_certified_data_with_and_without_cache(
+        &cbor,
+        &canister_id(1),
+        &pk,
+        Digest([1; 32]).as_bytes(),
+    );
+
+    assert_matches!(
+        verification_result,
+        Err(CertificateValidationError::DeserError { .. })
+    );
+}
+
+#[rstest]
+#[case::empty(vec![])]
+#[case::incomplete(vec![0x80])]
+fn should_fail_on_malformed_time_leaf(#[case] time_leaf: Vec<u8>) {
+    let rng = &mut reproducible_rng();
+    let (_cert, pk, cbor) = CertificateBuilder::new_with_rng(
+        CustomTree(LabeledTree::SubTree(flatmap![
+            Label::from("time") => LabeledTree::Leaf(time_leaf)
         ])),
         rng,
     )
@@ -1218,7 +1244,7 @@ fn should_accept_delegation_with_non_cloud_engine_type() {
 
 fn random_certified_data() -> Digest {
     let mut random_certified_data: [u8; 32] = [0; 32];
-    thread_rng().fill(&mut random_certified_data);
+    rand::rng().fill(&mut random_certified_data);
     Digest(random_certified_data)
 }
 

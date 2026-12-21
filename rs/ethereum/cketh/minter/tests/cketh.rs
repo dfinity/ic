@@ -1,7 +1,7 @@
 use alloy_consensus::TxEip1559;
 use alloy_primitives::U256;
 use assert_matches::assert_matches;
-use candid::{Nat, Principal};
+use candid::{Encode, Nat, Principal};
 use ic_base_types::PrincipalId;
 use ic_cketh_minter::blocklist::SAMPLE_BLOCKED_ADDRESS;
 use ic_cketh_minter::endpoints::CandidBlockTag::Finalized;
@@ -111,8 +111,18 @@ fn should_deposit_and_withdraw() {
         let gas_limit = Nat::from(21_000_u32);
         let max_priority_fee_per_gas = Nat::from(1_500_000_000_u32);
 
-        let cketh = cketh
-            .wait_and_validate_withdrawal(ProcessWithdrawalParams::default())
+        let finalized = cketh.wait_and_validate_withdrawal(ProcessWithdrawalParams::default());
+        finalized
+            .setup
+            .check_minter_metrics()
+            .assert_contains_metric_matching(
+                r#"cketh_minter_receipt_fetch_window\{pipeline="withdrawal"\} 20 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"cketh_minter_receipt_lookups_total\{pipeline="withdrawal",outcome="receipt"\} 1 \d+"#,
+            );
+
+        let cketh = finalized
             .expect_finalized_status(TxFinalizedStatus::Success {
                 transaction_hash: DEFAULT_WITHDRAWAL_TRANSACTION_HASH.to_string(),
                 effective_transaction_fee: Some((GAS_USED * EFFECTIVE_GAS_PRICE).into()),
@@ -391,7 +401,18 @@ fn should_not_finalize_transaction_when_receipts_do_not_match() {
         )
         .expect_status(RetrieveEthStatus::TxSent(EthTransaction {
             transaction_hash: DEFAULT_WITHDRAWAL_TRANSACTION_HASH.to_string(),
-        }));
+        }))
+        .setup
+        .check_minter_metrics()
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_window\{pipeline="withdrawal"\} 1 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="withdrawal",outcome="error"\} 1 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_abandoned_rounds_total\{pipeline="withdrawal"\} 0 \d+"#,
+        );
 }
 
 #[test]
@@ -1192,6 +1213,8 @@ fn should_derive_minter_address() {
 #[allow(deprecated)]
 #[test]
 fn should_retrieve_minter_info() {
+    const MINIMUM_ETH_DEPOSIT_WEI: u64 = 5_000_000_000_000_000;
+
     let cketh = CkEthSetup::default();
     let max_eth_logs_block_range = cketh.max_logs_block_range();
     let caller: Principal = cketh.caller.into();
@@ -1223,6 +1246,7 @@ fn should_retrieve_minter_info() {
             last_gas_fee_estimate: None,
             erc20_balances: None,
             minimum_deposit_amounts: None,
+            minimum_eth_deposit_amount: Some(Nat::from(MINIMUM_ETH_DEPOSIT_WEI)),
             last_eth_scraped_block_number: Some(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL.into()),
             last_erc20_scraped_block_number: Some(LAST_SCRAPED_BLOCK_NUMBER_AT_INSTALL.into()),
             last_deposit_with_subaccount_scraped_block_number: Some(
@@ -1342,6 +1366,210 @@ fn decode_ledger_memo_smoke() {
     );
 }
 
+/// Smoke-tests the ICRC-21 / ICRC-10 endpoints exposed by the minter:
+///
+/// * `icrc10_supported_standards` advertises both standards with the canonical
+///   `dfinity/ICRC` URLs.
+/// * `icrc21_canister_call_consent_message` produces both a GenericDisplay
+///   markdown message and a FieldsDisplay structured message for `withdraw_eth`,
+///   with the configured network's token symbols threaded through.
+/// * Unsupported methods return `Icrc21Error::UnsupportedCanisterCall`.
+///
+/// The ckERC20 case (`withdraw_erc20`) is covered in `tests/ckerc20.rs`.
+#[test]
+fn should_provide_icrc21_consent_message_for_withdraw_eth() {
+    use ic_cketh_minter::endpoints::WithdrawalArg;
+    use ic_cketh_minter::endpoints::ckerc20::WithdrawErc20Arg;
+    use icrc_ledger_types::icrc21::errors::Icrc21Error;
+    use icrc_ledger_types::icrc21::requests::{
+        ConsentMessageMetadata, ConsentMessageRequest, ConsentMessageSpec, DisplayMessageType,
+    };
+    use icrc_ledger_types::icrc21::responses::{ConsentMessage, Value};
+
+    let cketh = CkEthSetup::default(); // Mainnet minter: "ckETH" / "ETH" symbols.
+    let caller: Principal = cketh.caller.into();
+    let make_request = |method: &str,
+                        arg: Vec<u8>,
+                        device_spec: Option<DisplayMessageType>|
+     -> ConsentMessageRequest {
+        ConsentMessageRequest {
+            method: method.to_string(),
+            arg,
+            user_preferences: ConsentMessageSpec {
+                metadata: ConsentMessageMetadata {
+                    language: "en".to_string(),
+                    utc_offset_minutes: None,
+                },
+                device_spec,
+            },
+        }
+    };
+
+    // 1. icrc10_supported_standards advertises ICRC-10 and ICRC-21.
+    let standards = cketh.icrc10_supported_standards();
+    let names: Vec<_> = standards.iter().map(|s| s.name.as_str()).collect();
+    assert!(
+        names.contains(&"ICRC-10") && names.contains(&"ICRC-21"),
+        "expected ICRC-10 and ICRC-21 in supported standards, got {names:?}"
+    );
+    let icrc21 = standards
+        .iter()
+        .find(|s| s.name == "ICRC-21")
+        .expect("ICRC-21 entry missing");
+    assert_eq!(
+        icrc21.url,
+        "https://github.com/dfinity/ICRC/blob/main/ICRCs/ICRC-21/ICRC-21.md"
+    );
+
+    // 2a. withdraw_eth / GenericDisplay renders the expected Markdown sections, with the
+    // configured (mainnet) token symbols. The assertion is a full-string equality so any
+    // wording change has to be updated here consciously. The destination address is
+    // displayed in its EIP-55 checksummed form.
+    let args = WithdrawalArg {
+        amount: Nat::from(CKETH_WITHDRAWAL_AMOUNT),
+        recipient: DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_lowercase(),
+        from_subaccount: None,
+    };
+    let info = cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request(
+                "withdraw_eth",
+                Encode!(&args).unwrap(),
+                Some(DisplayMessageType::GenericDisplay),
+            ),
+        )
+        .expect("consent message should be produced for withdraw_eth");
+    let message = match info.consent_message {
+        ConsentMessage::GenericDisplayMessage(m) => m,
+        other => panic!("expected GenericDisplayMessage, got {other:?}"),
+    };
+    assert_eq!(
+        message,
+        format!(
+            "# Convert ckETH to ETH\n\n\
+             Authorize the ckETH minter to burn ckETH from your account and send the \
+             equivalent amount in ETH, minus the Ethereum transaction fee, to the Ethereum \
+             address below. The fee is estimated by the minter when it processes the \
+             withdrawal. Any unused part of the fee is not refunded.\n\n\
+             **Amount to convert:** `0.09999999999999999 ckETH`\n\n\
+             **Ethereum destination address:**\n`{DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS}`"
+        )
+    );
+
+    // 2b. withdraw_eth / FieldsDisplay renders the structured intent + (Amount, Ethereum
+    // address, Transaction fee) fields.
+    let info = cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request(
+                "withdraw_eth",
+                Encode!(&args).unwrap(),
+                Some(DisplayMessageType::FieldsDisplay),
+            ),
+        )
+        .expect("consent message should be produced for withdraw_eth");
+    let fields_display = match info.consent_message {
+        ConsentMessage::FieldsDisplayMessage(f) => f,
+        other => panic!("expected FieldsDisplayMessage, got {other:?}"),
+    };
+    assert_eq!(fields_display.intent, "ckETH to ETH");
+    assert_eq!(
+        fields_display.fields,
+        vec![
+            (
+                "Amount".to_string(),
+                Value::TokenAmount {
+                    decimals: 18,
+                    amount: CKETH_WITHDRAWAL_AMOUNT,
+                    symbol: "ckETH".to_string(),
+                }
+            ),
+            (
+                "Ethereum address".to_string(),
+                Value::Text {
+                    content: DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+                }
+            ),
+            (
+                "Transaction fee".to_string(),
+                Value::Text {
+                    content: "Deducted from the amount as estimated by the minter; any unused \
+                              part is not refunded"
+                        .to_string(),
+                }
+            ),
+        ]
+    );
+
+    // 3. A blocked destination address and an amount below the minimum withdrawal amount
+    // are rejected, as they are by withdraw_eth.
+    let blocked = WithdrawalArg {
+        recipient: SAMPLE_BLOCKED_ADDRESS.to_string(),
+        ..args
+    };
+    let err = cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request("withdraw_eth", Encode!(&blocked).unwrap(), None),
+        )
+        .expect_err("expected UnsupportedCanisterCall");
+    assert_matches!(
+        err,
+        Icrc21Error::UnsupportedCanisterCall(info) if info.description.contains("is blocked")
+    );
+    let too_small = WithdrawalArg {
+        amount: Nat::from(CKETH_MINIMUM_WITHDRAWAL_AMOUNT - 1),
+        recipient: DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+        from_subaccount: None,
+    };
+    let err = cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request("withdraw_eth", Encode!(&too_small).unwrap(), None),
+        )
+        .expect_err("expected UnsupportedCanisterCall");
+    assert_matches!(
+        err,
+        Icrc21Error::UnsupportedCanisterCall(info)
+        if info.description.contains("below the minimum withdrawal amount")
+    );
+
+    // 4. withdraw_erc20 is rejected for a ledger that is not a ckERC20 ledger known to the
+    // minter (here the ckERC20 feature is not even active).
+    let withdraw_erc20 = WithdrawErc20Arg {
+        amount: Nat::from(1_u8),
+        ckerc20_ledger_id: cketh.ledger_id,
+        recipient: DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+        from_cketh_subaccount: None,
+        from_ckerc20_subaccount: None,
+    };
+    let err = cketh
+        .icrc21_canister_call_consent_message(
+            caller,
+            &make_request("withdraw_erc20", Encode!(&withdraw_erc20).unwrap(), None),
+        )
+        .expect_err("expected UnsupportedCanisterCall");
+    assert_matches!(err, Icrc21Error::UnsupportedCanisterCall(_));
+
+    // 5. Unsupported methods return UnsupportedCanisterCall.
+    for method in [
+        "deposit_eth",
+        "deposit_erc20",
+        "retrieve_eth_status",
+        "minter_address",
+    ] {
+        let err = cketh
+            .icrc21_canister_call_consent_message(caller, &make_request(method, vec![], None))
+            .expect_err("expected UnsupportedCanisterCall");
+        assert_matches!(
+            err,
+            Icrc21Error::UnsupportedCanisterCall(_),
+            "method {method:?} should be rejected as unsupported"
+        );
+    }
+}
+
 #[test]
 fn should_export_the_sweeper_funding_metrics() {
     CkEthSetup::default()
@@ -1364,11 +1592,150 @@ fn should_export_the_sweeper_funding_metrics() {
 }
 
 #[test]
+fn should_export_the_sweep_pipeline_metrics() {
+    let cketh = CkEthSetup::default();
+    cketh.advance_time(Duration::from_secs(90));
+    cketh.env.tick();
+    cketh
+        .check_minter_metrics()
+        .assert_contains_metric_matching(r"cketh_minter_armed_deposits 0 \d+")
+        .assert_contains_metric_matching(r"cketh_minter_longest_armed_age_seconds 0 \d+")
+        .assert_contains_metric_matching(r"cketh_minter_queued_deposits 0 \d+")
+        .assert_contains_metric_matching(
+            r#"cketh_minter_sweeps_finalized_total\{status="success"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_sweeps_finalized_total\{status="failure"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(r"cketh_minter_unfinalized_sweep_age_seconds 0 \d+")
+        .assert_contains_metric_matching(r"cketh_minter_balance_scan_candidates_total 0 \d+")
+        .assert_contains_metric_matching(
+            r#"cketh_minter_balance_scan_chunks_total\{outcome="ok"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_balance_scan_chunks_total\{outcome="eth_call_error"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_balance_scan_chunks_total\{outcome="decode_error"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(r"cketh_minter_last_balance_scan_age_seconds 90 \d+")
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="sweeper",stage="queued"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="sweeper",stage="unsent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="sweeper",stage="sent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_transactions\{pipeline="sweeper"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_window\{pipeline="withdrawal"\} 10 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_window\{pipeline="sweeper"\} 10 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_rounds_since_chain_read\{pipeline="withdrawal"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_rounds_since_chain_read\{pipeline="sweeper"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="withdrawal",outcome="receipt"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="withdrawal",outcome="not_mined"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="withdrawal",outcome="error"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="sweeper",outcome="receipt"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="sweeper",outcome="not_mined"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_lookups_total\{pipeline="sweeper",outcome="error"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_abandoned_rounds_total\{pipeline="withdrawal"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_receipt_fetch_abandoned_rounds_total\{pipeline="sweeper"\} 0 \d+"#,
+        );
+}
+
+#[test]
+fn should_export_the_unfinalized_backlog_metrics() {
+    let cketh = CkEthSetup::default();
+    cketh
+        .check_minter_metrics()
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="queued"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="unsent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="sent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_transactions\{pipeline="withdrawal"\} 0 \d+"#,
+        );
+
+    let caller: Principal = cketh.caller.into();
+    let cketh = cketh
+        .deposit(DepositParams::default())
+        .expect_mint()
+        .call_ledger_approve_minter(caller, EXPECTED_BALANCE, None)
+        .expect_ok(1)
+        .call_minter_withdraw_eth(
+            caller,
+            Nat::from(CKETH_WITHDRAWAL_AMOUNT),
+            DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.to_string(),
+        )
+        .expect_withdrawal_request_accepted()
+        .wait_and_validate_withdrawal(
+            ProcessWithdrawalParams::default().with_inconsistent_transaction_receipt(),
+        )
+        .expect_status(RetrieveEthStatus::TxSent(EthTransaction {
+            transaction_hash: DEFAULT_WITHDRAWAL_TRANSACTION_HASH.to_string(),
+        }))
+        .setup;
+
+    cketh
+        .check_minter_metrics()
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="sent"\} 1 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_transactions\{pipeline="withdrawal"\} 1 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="queued"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="withdrawal",stage="unsent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_requests\{pipeline="sweeper",stage="sent"\} 0 \d+"#,
+        )
+        .assert_contains_metric_matching(
+            r#"cketh_minter_unfinalized_transactions\{pipeline="sweeper"\} 0 \d+"#,
+        );
+}
+
+#[test]
 fn should_export_the_stored_attestation_and_authorization_metrics() {
     CkEthSetup::default()
         .check_minter_metrics()
         .assert_contains_metric_matching(r"cketh_minter_stored_attestations 0 \d+")
-        .assert_contains_metric_matching(r"cketh_minter_stored_authorizations 0 \d+");
+        .assert_contains_metric_matching(r"cketh_minter_stored_authorizations 0 \d+")
+        .assert_contains_metric_matching(r"cketh_minter_delegated_deposit_addresses 0 \d+");
 }
 
 /// Tests with the EVM RPC canister

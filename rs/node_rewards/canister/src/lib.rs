@@ -7,22 +7,25 @@
 
 use crate::storage::NaiveDateStorable;
 use candid::Principal;
-use chrono::{Datelike, NaiveDate};
 use ic_base_types::{PrincipalId, SubnetId};
 use ic_cdk_management_canister::NodeMetrics;
 use ic_stable_structures::Storable;
 use ic_stable_structures::storable::Bound;
 use prost::Message;
 use std::borrow::Cow;
+use time::Date;
 
 pub mod canister;
-mod chrono_utils;
+mod date_utils;
 pub mod metrics;
 pub mod pb;
 pub mod registry_querier;
 pub mod storage;
 pub mod telemetry;
 pub mod timer_tasks;
+
+/// The Julian day number of 0000-12-31, the day before 0001-01-01.
+const JULIAN_DAY_OF_0000_12_31: i32 = 1_721_425;
 
 // Maximum sizes for the storable types chosen as result of test `max_bound_size`
 const MAX_BYTES_SUBNET_ID_STORED: u32 = 33;
@@ -59,18 +62,22 @@ impl KeyRange for pb::v1::SubnetMetricsKey {
 
 impl Storable for NaiveDateStorable {
     fn to_bytes(&self) -> Cow<'_, [u8]> {
-        // We'll store it as a 32-bit integer: number of days since a fixed epoch.
-        // NaiveDate stores dates internally as (year, ordinal_day), but we can easily
-        // reconstruct it from a serializable integer.
-        let days = self.0.num_days_from_ce();
+        // Stored as a big-endian 32-bit integer: the number of days since 0000-12-31, so
+        // 0001-01-01 is day 1.
+        let days = self.0.to_julian_day() - JULIAN_DAY_OF_0000_12_31;
         Cow::Owned(days.to_be_bytes().to_vec())
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().into_owned()
     }
 
     fn from_bytes(bytes: Cow<[u8]>) -> Self {
         let mut arr = [0_u8; 4];
         arr.copy_from_slice(&bytes);
         let days = i32::from_be_bytes(arr);
-        Self(NaiveDate::from_num_days_from_ce_opt(days).unwrap())
+        let julian_day = days.checked_add(JULIAN_DAY_OF_0000_12_31).unwrap();
+        Self(Date::from_julian_day(julian_day).unwrap())
     }
 
     const BOUND: Bound = Bound::Bounded {
@@ -82,6 +89,10 @@ impl Storable for NaiveDateStorable {
 impl Storable for pb::v1::SubnetIdKey {
     fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         Cow::Owned(self.encode_to_vec())
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().into_owned()
     }
 
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
@@ -99,6 +110,10 @@ impl Storable for pb::v1::SubnetMetricsKey {
         Cow::Owned(self.encode_to_vec())
     }
 
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().into_owned()
+    }
+
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
         Self::decode(bytes.as_ref()).unwrap()
     }
@@ -114,6 +129,10 @@ impl Storable for pb::v1::SubnetMetricsValue {
         Cow::Owned(self.encode_to_vec())
     }
 
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().into_owned()
+    }
+
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
         Self::decode(bytes.as_ref()).unwrap()
     }
@@ -124,6 +143,9 @@ impl Storable for pb::v1::SubnetMetricsValue {
 impl Storable for pb::v1::NodeMetrics {
     fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         Cow::Owned(self.encode_to_vec())
+    }
+    fn into_bytes(self) -> Vec<u8> {
+        self.to_bytes().into_owned()
     }
     fn from_bytes(bytes: std::borrow::Cow<[u8]>) -> Self {
         Self::decode(bytes.as_ref()).unwrap()
@@ -177,5 +199,23 @@ mod tests {
             max_subnet_metrics_stored_key.to_bytes().len(),
             MAX_BYTES_NODE_METRICS_STORED_KEY as usize
         );
+    }
+
+    // The encoding is persisted in stable memory, so it must not change.
+    #[test]
+    fn naive_date_storable_encoding() {
+        for ((year, month, day), bytes) in [
+            ((1970, 1, 1), [0x00, 0x0a, 0xf9, 0x3b]),
+            ((2024, 2, 29), [0x00, 0x0b, 0x46, 0x81]),
+            ((2025, 12, 31), [0x00, 0x0b, 0x49, 0x20]),
+            ((1, 1, 1), [0x00, 0x00, 0x00, 0x01]),
+            ((0, 12, 31), [0x00, 0x00, 0x00, 0x00]),
+            ((-1, 1, 1), [0xff, 0xff, 0xfd, 0x26]),
+            ((9999, 12, 31), [0x00, 0x37, 0xb9, 0xdb]),
+        ] {
+            let date = date_utils::date_from_ymd(year, month, day).unwrap();
+            assert_eq!(NaiveDateStorable(date).to_bytes().as_ref(), bytes, "{date}");
+            assert_eq!(NaiveDateStorable::from_bytes(Cow::Borrowed(&bytes)).0, date);
+        }
     }
 }

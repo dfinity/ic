@@ -2,12 +2,15 @@
 pub mod canister_metrics;
 pub mod cdiff;
 pub mod chash;
+pub mod check_invariants;
 pub mod convert_ids;
 pub mod copy;
 pub mod decode;
 pub mod import_state;
 pub mod list;
 pub mod manifest;
+pub mod merge;
+pub mod merge_manifest;
 pub mod parse_overlay;
 pub mod split;
 pub mod split_manifest;

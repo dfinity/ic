@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 mod metrics;
 #[cfg(test)]
 pub mod test_fixtures;
@@ -1260,7 +1262,7 @@ fn select_all<T>() -> impl Fn(&T) -> bool {
     |_| true
 }
 
-fn select_equal_to<T: PartialEq>(expected_value: &T) -> impl Fn(&T) -> bool + '_ {
+fn select_equal_to<T: PartialEq>(expected_value: &T) -> impl Fn(&T) -> bool {
     move |x| x == expected_value
 }
 

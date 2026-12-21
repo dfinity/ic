@@ -142,6 +142,27 @@ pub fn create_fake_registry_client(
     Vec<(NodeId, String)>,
     Vec<(SubnetId, CanisterIdRange)>,
 ) {
+    create_fake_registry_client_with_rangeless_subnets(
+        subnet_count,
+        nodes_per_subnet,
+        force_node_id,
+        0,
+    )
+}
+
+/// Like [create_fake_registry_client], but the last `rangeless_subnets` subnets
+/// host no canister ID range.
+#[allow(clippy::type_complexity)]
+pub fn create_fake_registry_client_with_rangeless_subnets(
+    subnet_count: usize,
+    nodes_per_subnet: usize,
+    force_node_id: Option<NodeId>,
+    rangeless_subnets: usize,
+) -> (
+    FakeRegistryClient,
+    Vec<(NodeId, String)>,
+    Vec<(SubnetId, CanisterIdRange)>,
+) {
     let mut subnets: Vec<Vec<u8>> = vec![];
     let data_provider = ProtoRegistryDataProvider::new();
     let reg_ver = RegistryVersion::new(1);
@@ -218,6 +239,10 @@ pub fn create_fake_registry_client(
                 Some(subnet_record),
             )
             .expect("could not add subnet");
+
+        if i >= subnet_count - rangeless_subnets {
+            continue;
+        }
 
         // Add subnet to routing table
         let canister_range = CanisterIdRange {
