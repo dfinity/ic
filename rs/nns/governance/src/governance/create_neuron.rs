@@ -71,11 +71,11 @@ impl Governance {
         }
 
         // Validate followees if present, and convert them to the form stored in the neuron.
-        let followees = followees
-            .map(|followees| {
+        let followees = match followees {
+            Some(followees) => {
                 let set_following = SetFollowing::from(followees);
                 set_following.validate_intrinsically()?;
-                governance.with_borrow(|governance| {
+                Some(governance.with_borrow(|governance| {
                     set_following.topic_following.into_iter().try_fold(
                         HashMap::new(),
                         |topic_to_followees, FolloweesForTopic { topic, followees }| {
@@ -88,9 +88,10 @@ impl Governance {
                             )
                         },
                     )
-                })
-            })
-            .transpose()?;
+                })?)
+            }
+            None => None,
+        };
 
         let dissolve_delay_seconds =
             dissolve_delay_seconds.unwrap_or(INITIAL_NEURON_DISSOLVE_DELAY);
