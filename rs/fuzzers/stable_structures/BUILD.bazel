@@ -15,7 +15,7 @@ rust_fuzz_test_binary_afl(
         "@crate_index//:libfuzzer-sys",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:tempfile",
     ],
 )

@@ -26,7 +26,7 @@ criterion = { workspace = true }
 ic-base-types-protobuf-generator = { path = "./protobuf_generator" }
 ic-test-utilities-compare-dirs = { path = "../../test_utilities/compare_dirs" }
 proptest = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tempfile = { workspace = true }
 
 [features]

@@ -213,7 +213,7 @@ pub async fn status(
     };
 
     // Serialize to CBOR
-    let mut ser = serde_cbor::Serializer::new(Vec::new());
+    let mut ser = serde_cbor_2::Serializer::new(Vec::new());
     // These should not really fail, better to panic if something in serde changes which would cause them to fail
     ser.self_describe().unwrap();
     status.serialize(&mut ser).unwrap();

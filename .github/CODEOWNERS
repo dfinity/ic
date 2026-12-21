@@ -51,7 +51,6 @@ go.sum                    @dfinity/infra
 /packages/ic-ledger-hash-of/                    @dfinity/defi
 /packages/pocket-ic/                            @dfinity/core-protocol
 /packages/ic-error-types/                       @dfinity/core-protocol
-/packages/ic-dummy-getrandom-for-wasm/          @dfinity/core-protocol
 /packages/ic-ed25519/                           @dfinity/core-protocol
 /packages/ic-ethereum-types/                    @dfinity/defi
 /packages/ic-heap-bytes/                        @dfinity/core-protocol

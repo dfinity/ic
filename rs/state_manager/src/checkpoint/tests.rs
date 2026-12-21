@@ -11,6 +11,7 @@ use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
     CallContextManager, CanisterStatus, ExecutionState, ExportedFunctions, NumWasmPages, PageIndex,
     canister_state::execution_state::{WasmBinary, WasmMetadata},
+    canister_state::system_state::log_memory_store::LogMemoryStore,
     page_map::{Buffer, TestPageAllocatorFileDescriptorImpl},
     testing::{ReplicatedStateTesting, SystemStateTesting},
 };
@@ -26,7 +27,7 @@ use ic_test_utilities_types::{
     messages::IngressBuilder,
 };
 use ic_types::{
-    CanisterId, Height, NumBytes,
+    CanisterId, CanisterLog, Height, NumBytes,
     malicious_flags::MaliciousFlags,
     messages::{StopCanisterCallId, StopCanisterContext},
     time::UNIX_EPOCH,
@@ -34,6 +35,7 @@ use ic_types::{
 use ic_types_cycles::Cycles;
 use ic_utils_thread::JoinOnDrop;
 use ic_wasm_types::CanisterModule;
+use prost::Message as _;
 use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
 
 const INITIAL_CYCLES: Cycles = Cycles::new(1 << 36);
@@ -312,6 +314,112 @@ fn can_recover_from_a_checkpoint() {
         );
         buf.read(&mut data[..], 0);
         assert_eq!(data, vec![1, 2, 3, 4]);
+    });
+}
+
+/// Makes a checkpoint at `height` of a canister with two log records and
+/// returns the canister's checkpointed log memory store.
+fn checkpoint_canister_with_logs(
+    canister_id: CanisterId,
+    height: Height,
+    tip_channel: &Sender<TipRequest>,
+    log: &ReplicaLogger,
+) -> LogMemoryStore {
+    let mut canister_state = new_canister_state(
+        canister_id,
+        user_test_id(24).get(),
+        INITIAL_CYCLES,
+        NumSeconds::from(100_000),
+    );
+    let log_store = &mut canister_state.system_state.log_memory_store;
+    log_store.resize(
+        8 * 1024,
+        Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+    );
+    let mut delta = CanisterLog::default_delta();
+    delta.add_record(1_000, b"first".to_vec());
+    delta.add_record(3_000, b"second".to_vec());
+    log_store.append_delta_log(&mut delta);
+    let log_store = log_store.clone();
+
+    let mut state = ReplicatedState::new(subnet_test_id(1), SubnetType::Application);
+    state.put_canister_state(canister_state);
+    make_checkpoint_and_get_state(&mut state, height, tip_channel, log);
+    log_store
+}
+
+#[test]
+fn checkpoint_persists_canister_log_metadata() {
+    with_test_replica_logger(|log| {
+        let tmp = tmpdir("checkpoint");
+        let (_tip_handler, tip_channel, layout, metrics) = init(tmp.path(), &log);
+
+        const HEIGHT: Height = Height::new(42);
+        let canister_id = canister_test_id(10);
+        let expected = checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
+
+        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
+        let canister_layout = checkpoint.canister(&canister_id).unwrap();
+        let bits =
+            CanisterStateBits::try_from(canister_layout.canister().deserialize().unwrap()).unwrap();
+        assert!(expected.checkpoint_metadata().is_some());
+        assert_eq!(
+            bits.log_memory_store_metadata,
+            expected.checkpoint_metadata()
+        );
+
+        // In debug builds, panics if the persisted metadata doesn't match the ring buffer.
+        let (canister_state, _) = load_canister_state(
+            &canister_layout,
+            &canister_id,
+            CanisterSnapshots::default(),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+            &metrics.checkpoint_metrics,
+        )
+        .unwrap();
+        assert_eq!(
+            canister_state.system_state.log_memory_store.records(None),
+            expected.records(None)
+        );
+    });
+}
+
+/// A broken soft invariant panics in debug builds.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "does not match the ring buffer")]
+fn loading_reports_mismatching_canister_log_metadata() {
+    with_test_replica_logger(|log| {
+        let tmp = tmpdir("checkpoint");
+        let (_tip_handler, tip_channel, layout, metrics) = init(tmp.path(), &log);
+
+        const HEIGHT: Height = Height::new(42);
+        let canister_id = canister_test_id(10);
+        checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
+
+        // Persist a different first timestamp.
+        let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
+        let canister_layout = checkpoint.canister(&canister_id).unwrap();
+        let canister_file = canister_layout.canister().raw_path().to_owned();
+        let mut bits = ic_protobuf::state::canister_state_bits::v1::CanisterStateBits::decode(
+            std::fs::read(&canister_file).unwrap().as_slice(),
+        )
+        .unwrap();
+        assert_eq!(bits.log_memory_store_first_timestamp, Some(1_000));
+        bits.log_memory_store_first_timestamp = Some(2_000);
+        let mut permissions = std::fs::metadata(&canister_file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&canister_file, permissions).unwrap();
+        std::fs::write(&canister_file, bits.encode_to_vec()).unwrap();
+
+        let _ = load_canister_state(
+            &canister_layout,
+            &canister_id,
+            CanisterSnapshots::default(),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+            &metrics.checkpoint_metrics,
+        );
     });
 }
 

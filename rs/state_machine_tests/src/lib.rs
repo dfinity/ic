@@ -77,7 +77,7 @@ use ic_management_canister_types_private::{
 };
 use ic_messaging::SyncMessageRouting;
 use ic_metrics::MetricsRegistry;
-use ic_nns_delegation_reader::{CanisterRangesFilter, NNSDelegationSnapshot};
+use ic_nns_delegation_reader::NNSDelegationSnapshot;
 use ic_protobuf::{
     registry::{
         crypto::v1::{ChainKeyEnabledSubnetList, PublicKey as PublicKeyProto, X509PublicKeyCert},
@@ -111,6 +111,7 @@ use ic_registry_provisional_whitelist::ProvisionalWhitelist;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_registry_routing_table::{
     CanisterIdRange, CanisterIdRanges, RoutingTable, routing_table_insert_subnet,
+    routing_table_split_subnet_or_panic,
 };
 use ic_registry_subnet_features::{
     ChainKeyConfig, DEFAULT_ECDSA_MAX_QUEUE_SIZE, KeyConfig, SubnetFeatures,
@@ -666,7 +667,7 @@ fn make_fresh_registry_cup(
 
 /// Convert an object into CBOR binary.
 fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
-    let mut ser = serde_cbor::Serializer::new(Vec::new());
+    let mut ser = serde_cbor_2::Serializer::new(Vec::new());
     ser.self_describe().expect("Could not write magic tag.");
     r.serialize(&mut ser).expect("Serialization failed.");
     ser.into_inner()
@@ -3740,17 +3741,15 @@ impl StateMachine {
             .expect("missing routing table");
 
         // This test registry does not track the canister ID allocation (unlike the
-        // registry canister), so the new subnet gets the canister IDs directly
+        // registry canister), so the fresh ranges of both subnets come directly
         // after the last range in the routing table.
-        routing_table_insert_subnet(
+        routing_table_split_subnet_or_panic(
             &mut routing_table,
+            self.get_subnet_id(),
             subnet_id,
+            ranges.clone(),
             /* next_unallocated_canister_index = */ 0,
-        )
-        .unwrap();
-        routing_table
-            .assign_ranges(ranges.clone(), subnet_id)
-            .expect("ranges are not well formed");
+        );
 
         let pb_routing_table = PbRoutingTable::from(routing_table);
         self.registry_data_provider
@@ -4705,7 +4704,7 @@ impl StateMachine {
     }
 
     /// Queries the canister with the specified ID, with sender info and the NNS delegation held by
-    /// `delegation_snapshot`, served in the flat format (as on the `/api/v2` query endpoint).
+    /// `delegation_snapshot`.
     pub fn query_as_with_delegation_and_sender_info(
         &self,
         sender: PrincipalId,
@@ -4730,8 +4729,7 @@ impl StateMachine {
         let query_svc = self.query_handler.lock().unwrap().clone();
         let input = QueryExecutionInput {
             query: user_query,
-            certificate_delegation_with_metadata: delegation_snapshot
-                .get_delegation_with_metadata(CanisterRangesFilter::Flat),
+            nns_delegation: delegation_snapshot,
         };
         if let Ok((result, _)) = self.runtime.block_on(query_svc.oneshot(input)).unwrap() {
             result

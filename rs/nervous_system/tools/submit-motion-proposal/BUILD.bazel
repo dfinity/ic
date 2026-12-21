@@ -17,8 +17,8 @@ rust_binary(
         "@crate_index//:ic-agent",
         "@crate_index//:ic-identity-hsm",
         "@crate_index//:serde",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:serde_json",
-        "@crate_index//:serde_yaml",
         "@crate_index//:tokio",
     ],
 )

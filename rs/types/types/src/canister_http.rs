@@ -1388,7 +1388,7 @@ impl CanisterHttpResponseReceipt {
 
 impl crate::crypto::SignedBytesWithoutDomainSeparator for CanisterHttpResponseReceipt {
     fn write_signed_bytes_without_domain_separator(&self, bytes: &mut Vec<u8>) {
-        serde_cbor::to_writer(bytes, &self).unwrap();
+        serde_cbor_2::to_writer(bytes, &self).unwrap();
     }
 }
 
@@ -1542,7 +1542,7 @@ mod tests {
             receipt.write_signed_bytes_without_domain_separator(&mut bytes);
             assert!(!bytes.is_empty());
 
-            let decoded: CanisterHttpResponseReceipt = serde_cbor::from_slice(&bytes)
+            let decoded: CanisterHttpResponseReceipt = serde_cbor_2::from_slice(&bytes)
                 .unwrap_or_else(|err| panic!("failed to decode {receipt:?}: {err}"));
             assert_eq!(receipt, decoded);
         }

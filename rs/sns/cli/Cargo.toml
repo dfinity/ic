@@ -45,8 +45,8 @@ ic-wasm = { workspace = true }
 itertools = { workspace = true }
 pretty_assertions = { workspace = true }
 serde = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

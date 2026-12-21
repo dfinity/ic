@@ -330,7 +330,7 @@ fn define_spectest_exports(linker: &mut Linker<()>, mut store: &mut Store<()>) {
 
     let table = Table::new(
         &mut store,
-        TableType::new(RefType::FUNCREF, 10, Some(20)),
+        TableType::new(RefType::FUNCREF, 10, Some(20)).unwrap(),
         Ref::Func(None),
     )
     .unwrap();
@@ -338,7 +338,7 @@ fn define_spectest_exports(linker: &mut Linker<()>, mut store: &mut Store<()>) {
         .define(&mut store, "spectest", "table", table)
         .unwrap();
 
-    let memory = Memory::new(&mut store, MemoryType::new(1, Some(2))).unwrap();
+    let memory = Memory::new(&mut store, MemoryType::new(1, Some(2)).unwrap()).unwrap();
     linker
         .define(&mut store, "spectest", "memory", memory)
         .unwrap();

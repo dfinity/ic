@@ -51,7 +51,7 @@ rust_library(
         "@crate_index//:rand",
         "@crate_index//:scoped_threadpool",
         "@crate_index//:serde",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:slog",
         "@crate_index//:strum",
         "@crate_index//:tempfile",
@@ -85,7 +85,10 @@ rust_ic_test(
     deps = [
         # Keep sorted.
         "//rs/crypto/sha2",
+        "//rs/http_endpoints/nns_delegation_reader",
+        "//rs/http_endpoints/nns_delegation_reader/test_utils",
         "//rs/interfaces",
+        "//rs/interfaces/state_manager/mocks",
         "//rs/registry/routing_table",
         "//rs/state_machine_tests",
         "//rs/test_utilities",

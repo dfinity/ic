@@ -34,14 +34,14 @@ use ic_error_types::UserError;
 use ic_interfaces_state_manager::StateReader;
 use ic_logger::{error, warn};
 use ic_nns_delegation_manager::{
-    CanisterRangesCheck, CanisterRangesFilter, DelegationVerificationError, NNSDelegationReader,
+    CanisterRangesFilter, DelegationVerificationError, NNSDelegationReader,
 };
 use ic_replicated_state::ReplicatedState;
 use ic_types::{
     CanisterId, Height, PrincipalId, SubnetId,
     messages::{Blob, Certificate, HttpCallContent, HttpRequestEnvelope, MessageId},
 };
-use serde_cbor::Value as CBOR;
+use serde_cbor_2::Value as CBOR;
 use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 use tokio_util::time::FutureExt;
 use tower::{ServiceBuilder, util::BoxCloneService};
@@ -208,24 +208,24 @@ async fn call_sync(
     }): State<SynchronousCallHandlerState>,
     WithTimeout(Cbor(request)): WithTimeout<Cbor<HttpRequestEnvelope<HttpCallContent>>>,
 ) -> SyncCallResponse {
-    let (effective_destination, delegation_check) = match version {
+    let (effective_destination, canister_ranges_filter) = match version {
         Version::V3 => {
             let canister_id = CanisterId::unchecked_from_principal(id);
             (
                 EffectiveDestination::Canister(canister_id),
-                CanisterRangesCheck::CanisterInFlat(canister_id),
+                CanisterRangesFilter::CanisterFlat(canister_id),
             )
         }
         Version::V4 => {
             let canister_id = CanisterId::unchecked_from_principal(id);
             (
                 EffectiveDestination::Canister(canister_id),
-                CanisterRangesCheck::CanisterInTree(canister_id),
+                CanisterRangesFilter::CanisterTree(canister_id),
             )
         }
         Version::SubnetV4 => (
             EffectiveDestination::Subnet(SubnetId::from(id)),
-            CanisterRangesCheck::NoCheck(CanisterRangesFilter::None),
+            CanisterRangesFilter::SubnetPruned,
         ),
     };
     let log = call_handler.log.clone();
@@ -247,7 +247,7 @@ async fn call_sync(
         state_reader.clone(),
         &message_id,
         &verified_delegation_source,
-        delegation_check,
+        canister_ranges_filter,
     )
     .await
     {
@@ -347,7 +347,7 @@ async fn call_sync(
         state_reader,
         &message_id,
         &verified_delegation_source,
-        delegation_check,
+        canister_ranges_filter,
     )
     .await
     {
@@ -452,14 +452,14 @@ enum MessageCertificateLookup {
 }
 
 /// Reads the certificate for the given message from the latest certified state, looks up the
-/// message's status in it, and returns the certificate (including the verified delegation according
-/// to `delegation_check`) and the message's status if it is known. If the message's status is not
-/// known, returns the height of the certified state.
+/// message's status in it, and returns the certificate (including the delegation, served with and
+/// verified according to `canister_ranges_filter`) and the message's status if it is known. If the
+/// message's status is not known, returns the height of the certified state.
 async fn lookup_message_certificate(
     state_reader: Arc<dyn StateReader<State = ReplicatedState>>,
     message_id: &MessageId,
     verified_delegation_source: &VerifiedDelegationSource,
-    delegation_check: CanisterRangesCheck,
+    canister_ranges_filter: CanisterRangesFilter,
 ) -> MessageCertificateLookup {
     // We always add time path to comply with the IC spec.
     let time_path = Path::from(Label::from("time"));
@@ -483,7 +483,7 @@ async fn lookup_message_certificate(
     };
 
     let delegation =
-        match verified_delegation_source.get_delegation(delegation_check, &certified_state) {
+        match verified_delegation_source.get_delegation(canister_ranges_filter, &certified_state) {
             Ok(delegation) => delegation,
             Err(err) => return MessageCertificateLookup::DelegationUnverified(err),
         };

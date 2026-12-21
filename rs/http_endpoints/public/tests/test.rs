@@ -37,7 +37,9 @@ use ic_interfaces_state_manager::CertifiedStateSnapshot;
 use ic_interfaces_state_manager::Labeled;
 use ic_interfaces_state_manager_mocks::MockStateManager;
 use ic_metrics::MetricsRegistry;
-use ic_nns_delegation_manager::NNSDelegationBuilder;
+use ic_nns_delegation_manager::{
+    DelegationValidationError, DelegationVerificationError, NNSDelegationBuilder,
+};
 use ic_protobuf::registry::crypto::v1::{
     AlgorithmId as AlgorithmIdProto, PublicKey as PublicKeyProto,
 };
@@ -79,7 +81,7 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use serde_bytes::ByteBuf;
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::{
     collections::BTreeMap,
     convert::Infallible,
@@ -168,7 +170,7 @@ fn test_healthy_behind() {
 
         let response_body = response.bytes().await.unwrap();
 
-        let replica_status = serde_cbor::from_slice::<CBOR>(&response_body)
+        let replica_status = serde_cbor_2::from_slice::<CBOR>(&response_body)
             .expect("Status endpoint is a valid CBOR.");
 
         let CBOR::Map(replica_status) = replica_status else {
@@ -651,7 +653,7 @@ fn test_status_code_when_ingress_filter_fails(
         );
 
         let response_body = call_response.bytes().await.unwrap();
-        let cbor_decoded_body = serde_cbor::from_slice::<CBOR>(&response_body)
+        let cbor_decoded_body = serde_cbor_2::from_slice::<CBOR>(&response_body)
             .expect("Failed to decode response body.");
 
         assert_eq!(expected_response, cbor_decoded_body)
@@ -760,6 +762,56 @@ fn test_query_endpoint_returns_service_unavailable_on_missing_state(
 
         assert_eq!(expected_status_code, response.status());
     })
+}
+
+/// The `query` endpoints reply with `503 SERVICE_UNAVAILABLE` when the query
+/// handler reports that the delegation could not be verified against the certified
+/// state, i.e. when the
+/// [`QueryExecutionService`](ic_interfaces::execution_environment::QueryExecutionService)
+/// returns [`QueryExecutionError::DelegationInconsistentWithState`].
+#[rstest]
+#[case(
+    QueryExecutionError::DelegationInconsistentWithState(
+        DelegationVerificationError::Inconsistent
+    ),
+    "This replica's delegation is inconsistent with its state. Please try again."
+)]
+#[case(
+    QueryExecutionError::DelegationInconsistentWithState(DelegationVerificationError::Validation(
+        DelegationValidationError::UnexpectedTreeShape("missing public_key leaf".to_string())
+    )),
+    "This replica has an invalid delegation. Please try again."
+)]
+fn test_query_endpoint_returns_service_unavailable_on_delegation_mismatch(
+    #[values(query::Version::V2, query::Version::V3, query::Version::SubnetV3)]
+    version: query::Version,
+    #[case] query_execution_error: QueryExecutionError,
+    #[case] expected_message: &str,
+) {
+    let rt = Runtime::new().unwrap();
+    let addr = get_free_localhost_socket_addr();
+    let config = Config {
+        listen_addr: addr,
+        ..Default::default()
+    };
+
+    let mut handlers = HttpEndpointBuilder::new(rt.handle().clone(), config).run();
+
+    // The query execution service reports that the delegation is out of sync with
+    // the certified state.
+    rt.spawn(async move {
+        let (_, resp) = handlers.query_execution.next_request().await.unwrap();
+        resp.send_response(Err(query_execution_error));
+    });
+
+    rt.block_on(async {
+        wait_for_status_healthy(&addr).await.unwrap();
+
+        let response = query_endpoint(version, addr).await;
+
+        assert_eq!(StatusCode::SERVICE_UNAVAILABLE, response.status());
+        assert_eq!(expected_message, response.text().await.unwrap());
+    });
 }
 
 #[rstest]
@@ -924,7 +976,7 @@ fn can_retrieve_subnet_metrics(
         let subnet_metrics = parse_subnet_read_state_response(
             &subnet_id,
             Some(&root_pk),
-            serde_cbor::from_slice(&response.bytes().await.unwrap()).unwrap(),
+            serde_cbor_2::from_slice(&response.bytes().await.unwrap()).unwrap(),
         )
         .unwrap();
         assert_eq!(expected_subnet_metrics, subnet_metrics);
@@ -1000,7 +1052,7 @@ fn test_read_state_rejects_missing_signature(
         sender_delegation: None,
     };
 
-    let body = serde_cbor::to_vec(&envelope).unwrap();
+    let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
     let target_segment = match target {
         read_state::Target::Canister => "canister/223xb-saaaa-aaaaf-arlqa-cai".to_string(),
@@ -1239,7 +1291,7 @@ fn test_call_handler_returns_early_for_ingress_message_already_in_certified_stat
 
         let response_body = response.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1256,7 +1308,7 @@ fn test_call_handler_returns_early_for_ingress_message_already_in_certified_stat
             _ => panic!("Reply is missing."),
         };
 
-        let _: Certificate = serde_cbor::from_slice(certificate).expect("Valid certificate");
+        let _: Certificate = serde_cbor_2::from_slice(certificate).expect("Valid certificate");
 
         assert!(
             handlers.ingress_rx.is_empty(),
@@ -1365,7 +1417,7 @@ fn test_duplicate_concurrent_requests_return_early(
 
         let response_body = first_request.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1478,7 +1530,7 @@ fn test_sync_call_endpoint_responds_with_certificate(
 
         let response_body = response.bytes().await.unwrap();
         let response =
-            serde_cbor::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
+            serde_cbor_2::from_slice::<CBOR>(&response_body).expect("Response is a valid CBOR.");
 
         let CBOR::Map(response_map) = response else {
             panic!("Expected a map, got {response:?}");
@@ -1495,7 +1547,7 @@ fn test_sync_call_endpoint_responds_with_certificate(
             _ => panic!("Reply is missing."),
         };
 
-        let _: Certificate = serde_cbor::from_slice(certificate).expect("Valid certificate");
+        let _: Certificate = serde_cbor_2::from_slice(certificate).expect("Valid certificate");
     });
 }
 

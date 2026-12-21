@@ -11,6 +11,6 @@ ic-crypto-tree-hash = { path = "../../crypto/tree_hash" }
 ic-http-endpoints-public = { path = "../../http_endpoints/public" }
 ic-types = { path = "../../types/types" }
 reqwest = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }

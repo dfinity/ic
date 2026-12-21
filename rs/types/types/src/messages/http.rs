@@ -507,8 +507,8 @@ pub enum HttpRequestError {
     InvalidEncoding(String),
 }
 
-impl From<serde_cbor::Error> for HttpRequestError {
-    fn from(err: serde_cbor::Error) -> Self {
+impl From<serde_cbor_2::Error> for HttpRequestError {
+    fn from(err: serde_cbor_2::Error) -> Self {
         HttpRequestError::InvalidEncoding(format!("{err}"))
     }
 }

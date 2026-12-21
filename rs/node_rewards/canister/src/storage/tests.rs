@@ -1,6 +1,6 @@
 use super::*;
+use crate::date_utils::date_from_ymd;
 use crate::pb::v1::{NodeMetrics, SubnetIdKey, SubnetMetricsKey, SubnetMetricsValue};
-use chrono::NaiveDate;
 use ic_base_types::PrincipalId;
 use ic_stable_structures::storable::Bound;
 use ic_stable_structures_0_6::memory_manager::{
@@ -80,8 +80,8 @@ fn stable_memory_is_compatible_with_ic_stable_structures_0_6() {
     let subnet_key = SubnetIdKey {
         subnet_id: Some(PrincipalId::new_subnet_test_id(1)),
     };
-    let day_1 = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
-    let day_2 = NaiveDate::from_ymd_opt(2025, 1, 2).unwrap();
+    let day_1 = date_from_ymd(2025, 1, 1).unwrap();
+    let day_2 = date_from_ymd(2025, 1, 2).unwrap();
     let memory = DefaultMemoryImpl::default();
 
     // Write with 0.6, at the memory IDs the canister uses.

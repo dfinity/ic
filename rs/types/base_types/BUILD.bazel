@@ -69,7 +69,7 @@ rust_test(
         "@crate_index//:prost",
         "@crate_index//:serde",
         "@crate_index//:serde_bytes",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:strum",
     ] + select({
         "//bazel:fuzzing_code_enabled": ["@crate_index//:arbitrary"],

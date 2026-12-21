@@ -192,8 +192,6 @@ use url::Url;
 #[macro_use]
 extern crate ic_admin_derive;
 
-extern crate chrono;
-
 mod create_subnet;
 mod helpers;
 mod recover_subnet;

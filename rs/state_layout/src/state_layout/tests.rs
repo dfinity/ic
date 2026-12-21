@@ -71,6 +71,7 @@ fn default_canister_state_bits() -> CanisterStateBits {
         http_outcalls_executed: 0,
         heartbeats_and_global_timers_executed: 0,
         log_memory_store_persistent_next_idx: 0,
+        log_memory_store_metadata: None,
         connection_metrics: BTreeMap::new(),
     }
 }
@@ -153,6 +154,50 @@ fn test_encode_decode_consumed_cycles_monotonic() {
     let decoded = CanisterStateBits::try_from(pb_bits).unwrap();
 
     assert_eq!(decoded.consumed_cycles_monotonic, NominalCycles::zero());
+}
+
+#[test]
+fn test_encode_decode_log_memory_store_metadata() {
+    use ic_replicated_state::canister_state::system_state::log_memory_store::LogMemoryStore;
+
+    let mut store = LogMemoryStore::new();
+    store.resize_for_testing(8 * 1024);
+    let mut delta = ic_types::CanisterLog::default_delta();
+    delta.add_record(1_000, b"record".to_vec());
+    store.append_delta_log(&mut delta);
+    let metadata = store.checkpoint_metadata();
+    assert!(metadata.is_some());
+
+    let canister_state_bits = CanisterStateBits {
+        log_memory_store_metadata: metadata,
+        ..default_canister_state_bits()
+    };
+    let pb_bits = pb_canister_state_bits::CanisterStateBits::from(canister_state_bits);
+    assert_eq!(pb_bits.log_memory_store_first_timestamp, Some(1_000));
+    let decoded = CanisterStateBits::try_from(pb_bits.clone()).unwrap();
+    assert_eq!(decoded.log_memory_store_metadata, metadata);
+
+    // Absent in checkpoints written before the fields were introduced.
+    let mut old_pb_bits = pb_bits.clone();
+    old_pb_bits.log_memory_store_header = None;
+    old_pb_bits.log_memory_store_first_timestamp = None;
+    let decoded = CanisterStateBits::try_from(old_pb_bits).unwrap();
+    assert_eq!(decoded.log_memory_store_metadata, None);
+
+    // A first timestamp requires a header.
+    let mut missing_header = pb_bits.clone();
+    missing_header.log_memory_store_header = None;
+    assert!(matches!(
+        CanisterStateBits::try_from(missing_header),
+        Err(ic_protobuf::proxy::ProxyDecodeError::MissingField(
+            "CanisterStateBits::log_memory_store_header"
+        ))
+    ));
+
+    // A header that does not decode is an error.
+    let mut corrupt_pb_bits = pb_bits;
+    corrupt_pb_bits.log_memory_store_header = Some(vec![0; 3]);
+    assert!(CanisterStateBits::try_from(corrupt_pb_bits).is_err());
 }
 
 #[test]
@@ -763,6 +808,79 @@ fn test_state_sync_checkpoint_stays_unverified_between_marker_removals() {
             state_layout.verified_checkpoint_heights().unwrap(),
             vec![height]
         );
+    });
+}
+
+#[test]
+fn clone_checkpoint_rejects_unverified_checkpoints() {
+    with_test_replica_logger(|log| {
+        let tempdir = tmpdir("state_layout");
+        let metrics_registry = ic_metrics::MetricsRegistry::new();
+        let state_layout =
+            StateLayout::try_new(log, tempdir.path().to_path_buf(), &metrics_registry).unwrap();
+
+        // An unverified checkpoint, made by state sync if `state_sync`.
+        let unverified_checkpoint = |height: Height, state_sync: bool| {
+            let scratchpad_layout = CheckpointLayout::<RwPolicy<()>>::new_untracked(
+                state_layout.state_sync_scratchpad(height),
+                height,
+            )
+            .unwrap();
+            File::create(scratchpad_layout.raw_path().join(SYSTEM_METADATA_FILE)).unwrap();
+            if state_sync {
+                scratchpad_layout
+                    .create_state_sync_checkpoint_marker()
+                    .unwrap();
+            }
+            state_layout
+                .promote_scratchpad_to_unverified_checkpoint(scratchpad_layout, height)
+                .unwrap()
+                .as_readonly()
+        };
+        let to = Height::new(10);
+        let assert_clone_rejected = |from: Height| {
+            assert!(matches!(
+                state_layout.clone_checkpoint(from, to, None),
+                Err(LayoutError::CheckpointUnverified(height)) if height == from
+            ));
+            // Neither the checkpoint nor its scratchpad was created.
+            assert!(matches!(
+                state_layout.checkpoint_status(to),
+                Err(LayoutError::NotFound(_))
+            ));
+            assert!(
+                std::fs::read_dir(state_layout.fs_tmp())
+                    .unwrap()
+                    .next()
+                    .is_none()
+            );
+        };
+
+        let regular = unverified_checkpoint(Height::new(1), false);
+        assert!(matches!(
+            state_layout.checkpoint_status(Height::new(1)),
+            Ok(CheckpointStatus::UnverifiedRegular)
+        ));
+        assert_clone_rejected(Height::new(1));
+
+        // Only the state sync marker left, as between the marker removals of
+        // `finalize_and_remove_unverified_marker()`.
+        let state_synced = unverified_checkpoint(Height::new(2), true);
+        state_synced.remove_unverified_checkpoint_marker().unwrap();
+        assert!(matches!(
+            state_layout.checkpoint_status(Height::new(2)),
+            Ok(CheckpointStatus::UnverifiedStateSync)
+        ));
+        assert_clone_rejected(Height::new(2));
+
+        regular.finalize_and_remove_unverified_marker(None).unwrap();
+        state_layout
+            .clone_checkpoint(Height::new(1), to, None)
+            .unwrap();
+        assert!(matches!(
+            state_layout.checkpoint_status(to),
+            Ok(CheckpointStatus::Verified)
+        ));
     });
 }
 

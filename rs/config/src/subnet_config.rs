@@ -342,9 +342,7 @@ impl SchedulerConfig {
             scheduler_cores: NUMBER_OF_EXECUTION_THREADS,
             max_paused_executions: MAX_PAUSED_EXECUTIONS,
             subnet_heap_delta_capacity: SUBNET_HEAP_DELTA_CAPACITY,
-            // TODO(RUN-993): Enable heap delta rate limiting for system subnets.
-            // Setting initial reserve to capacity effectively disables the rate limiting.
-            heap_delta_initial_reserve: SUBNET_HEAP_DELTA_CAPACITY,
+            heap_delta_initial_reserve: HEAP_DELTA_INITIAL_RESERVE,
             // Round limit is set to allow on average 2B instructions.
             // See also comment about `MAX_INSTRUCTIONS_PER_ROUND`.
             max_instructions_per_round: max_instructions_per_slice

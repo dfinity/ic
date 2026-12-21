@@ -1,6 +1,8 @@
-use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt::Display, str::FromStr};
+use time::{Duration, OffsetDateTime};
+
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 /// A rule of a [RetentionPolicy]: keep the oldest state of every `period_days`-long time window
 /// (aligned on the Unix epoch) which overlaps the last `time_to_live_days` days before the newest
@@ -52,17 +54,17 @@ impl FromStr for RetentionRule {
 }
 
 impl RetentionRule {
-    fn time_to_live(&self) -> TimeDelta {
-        days(self.time_to_live_days).unwrap_or(TimeDelta::MAX)
+    fn time_to_live(&self) -> Duration {
+        days(self.time_to_live_days).unwrap_or(Duration::MAX)
     }
 
     /// Returns the index of the time window containing the given timestamp. A period of 0 days
     /// gives 1-second windows.
-    fn window(&self, timestamp: DateTime<Utc>) -> i64 {
+    fn window(&self, timestamp: OffsetDateTime) -> i64 {
         let period_secs = days(self.period_days)
-            .map_or(i64::MAX, |period| period.num_seconds())
+            .map_or(i64::MAX, |period| period.whole_seconds())
             .max(1);
-        timestamp.timestamp().div_euclid(period_secs)
+        timestamp.unix_timestamp().div_euclid(period_secs)
     }
 }
 
@@ -116,7 +118,7 @@ impl Display for RetentionPolicy {
 pub(crate) struct ColdStoredState {
     pub(crate) height: u64,
     /// When the state was archived, or `None` if it couldn't be read.
-    pub(crate) timestamp: Option<DateTime<Utc>>,
+    pub(crate) timestamp: Option<OffsetDateTime>,
 }
 
 impl RetentionPolicy {
@@ -160,7 +162,7 @@ impl RetentionPolicy {
             for rule in &self.rules {
                 // Windows expire as a whole, once they no longer overlap the time to live.
                 let first_window = newest_timestamp
-                    .checked_sub_signed(rule.time_to_live())
+                    .checked_sub(rule.time_to_live())
                     .map_or(i64::MIN, |cutoff| rule.window(cutoff));
                 // States are sorted in ascending order, so the first state of each window is the
                 // oldest one.
@@ -185,8 +187,11 @@ impl RetentionPolicy {
     }
 }
 
-fn days(n: u64) -> Option<TimeDelta> {
-    i64::try_from(n).ok().and_then(TimeDelta::try_days)
+/// Returns a duration of `n` days, or `None` if it doesn't fit in a [Duration].
+fn days(n: u64) -> Option<Duration> {
+    n.checked_mul(SECONDS_PER_DAY)
+        .and_then(|secs| i64::try_from(secs).ok())
+        .map(Duration::seconds)
 }
 
 #[cfg(test)]
@@ -237,7 +242,7 @@ mod tests {
     fn state(day: u64) -> ColdStoredState {
         ColdStoredState {
             height: height(day),
-            timestamp: Some(DateTime::UNIX_EPOCH + TimeDelta::days(day as i64)),
+            timestamp: Some(OffsetDateTime::UNIX_EPOCH + Duration::days(day as i64)),
         }
     }
 
@@ -281,7 +286,9 @@ mod tests {
         let states: Vec<_> = (0..=160)
             .map(|quarter_day| ColdStoredState {
                 height: quarter_day,
-                timestamp: Some(DateTime::UNIX_EPOCH + TimeDelta::hours(6 * quarter_day as i64)),
+                timestamp: Some(
+                    OffsetDateTime::UNIX_EPOCH + Duration::hours(6 * quarter_day as i64),
+                ),
             })
             .collect();
 

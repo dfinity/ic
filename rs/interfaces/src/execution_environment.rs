@@ -7,6 +7,7 @@ pub use heap::{Heap, HeapAccessCheck, valid_subslice};
 use ic_base_types::NumBytes;
 use ic_error_types::UserError;
 use ic_management_canister_types_private::MasterPublicKeyId;
+pub use ic_nns_delegation_reader::{DelegationVerificationError, NNSDelegationSnapshot};
 use ic_registry_provisional_whitelist::ProvisionalWhitelist;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{
@@ -14,9 +15,7 @@ use ic_types::{
     Time,
     batch::ChainKeyData,
     ingress::{IngressStatus, WasmResult},
-    messages::{
-        CertificateDelegation, CertificateDelegationMetadata, MessageId, Query, SignedIngress,
-    },
+    messages::{MessageId, Query, SignedIngress},
 };
 use ic_types_cycles::Cycles;
 use serde::{Deserialize, Serialize};
@@ -565,6 +564,8 @@ pub type IngressFilterService =
 pub enum QueryExecutionError {
     #[error("Certified state is not available yet")]
     CertifiedStateUnavailable,
+    #[error("The NNS delegation could not be verified to be consistent with the certified state")]
+    DelegationInconsistentWithState(DelegationVerificationError),
 }
 
 /// The response type to a `call()` request in [`QueryExecutionService`].
@@ -576,8 +577,7 @@ pub type QueryExecutionResponse =
 #[derive(Debug)]
 pub struct QueryExecutionInput {
     pub query: Query,
-    pub certificate_delegation_with_metadata:
-        Option<(CertificateDelegation, CertificateDelegationMetadata)>,
+    pub nns_delegation: NNSDelegationSnapshot,
 }
 
 /// Interface for the component to execute queries.
@@ -1048,19 +1048,6 @@ pub trait SystemApi {
     /// After `ic0.call_perform` and before the next `ic0.call_new`, all other
     /// `ic0.call_*` calls trap.
     fn ic0_call_perform(&mut self) -> HypervisorResult<i32>;
-
-    /// Same implementation as `ic0_stable_read`, but doesn't do any bounds
-    /// checks on the stable memory size. This is part of the hidden API and
-    /// should only be called from instrumented code that has already done the
-    /// bounds checks within Wasm code. Calls that access pages outsize of
-    /// the current stable memory size will get zeros for those pages.
-    fn stable_read_without_bounds_checks(
-        &self,
-        dst: u64,
-        offset: u64,
-        size: u64,
-        heap: &mut Heap<'_>,
-    ) -> HypervisorResult<()>;
 
     /// The canister can query the IC for the current time.
     fn ic0_time(&mut self) -> HypervisorResult<Time>;

@@ -16,6 +16,7 @@ use ic_recovery::command_helper::exec_cmd;
 use ic_registry_replicator::RegistryReplicator;
 use ic_types::{PrincipalId, ReplicaVersion, SubnetId};
 use slog::{Logger, error, info, o};
+use time::{UtcOffset, macros::format_description};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -204,7 +205,12 @@ impl BackupManager {
             let timestamp = state
                 .timestamp
                 .map_or("no timestamp".to_string(), |timestamp| {
-                    timestamp.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+                    timestamp
+                        .to_offset(UtcOffset::UTC)
+                        .format(format_description!(
+                            "[year]-[month]-[day] [hour]:[minute]:[second] UTC"
+                        ))
+                        .expect("Formatting a UTC timestamp should not fail")
                 });
             let action = if heights_to_delete.contains(&state.height) {
                 "delete"
@@ -548,9 +554,9 @@ fn cold_store(m: Arc<BackupManager>) {
 mod tests {
     use std::{fs::File, io::Write};
 
-    use chrono::{DateTime, Days};
     use ic_logger::replica_logger::no_op_logger;
     use ic_test_utilities_tmpdir::tmpdir;
+    use time::OffsetDateTime;
     use url::Url;
 
     use super::*;
@@ -661,7 +667,11 @@ mod tests {
         for day in 0..=100 {
             let state_dir = states_dir.join(day.to_string());
             fs::create_dir_all(&state_dir).unwrap();
-            write_timestamp(&state_dir, DateTime::UNIX_EPOCH + Days::new(day)).unwrap();
+            write_timestamp(
+                &state_dir,
+                OffsetDateTime::UNIX_EPOCH + time::Duration::days(day),
+            )
+            .unwrap();
         }
 
         let heights_to_delete = BackupManager::simulate_retention_policy(

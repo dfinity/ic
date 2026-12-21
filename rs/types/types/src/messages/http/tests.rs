@@ -731,7 +731,7 @@ mod cbor_serialization {
     use ic_base_types::{NodeId, PrincipalId};
     use pretty_assertions::assert_eq;
     use serde::Serialize;
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
 
     /// Makes sure that the serialized CBOR version of `obj` is the same as
     /// `Value`. Used when testing _outgoing_ messages from the HTTP
@@ -740,7 +740,7 @@ mod cbor_serialization {
     where
         for<'de> T: Serialize,
     {
-        assert_eq!(serde_cbor::value::to_value(obj).unwrap(), val)
+        assert_eq!(serde_cbor_2::value::to_value(obj).unwrap(), val)
     }
 
     fn text(text: &'static str) -> Value {
@@ -908,7 +908,7 @@ mod cbor_serialization {
                 text("root_key") => bytes(&[1, 2, 3]),
                 text("impl_version") => text("0.0"),
                 text("replica_health_status") => text("healthy"),
-                text("certified_height") => serde_cbor::Value::Integer(1),
+                text("certified_height") => serde_cbor_2::Value::Integer(1),
             }),
         );
     }
@@ -997,8 +997,8 @@ mod cbor_serialization {
                 targets: None,
                 permissions,
             };
-            let bytes = serde_cbor::to_vec(&delegation).unwrap();
-            let decoded: Delegation = serde_cbor::from_slice(&bytes).unwrap();
+            let bytes = serde_cbor_2::to_vec(&delegation).unwrap();
+            let decoded: Delegation = serde_cbor_2::from_slice(&bytes).unwrap();
             assert_eq!(decoded.permissions, permissions);
             // The signed bytes (which include the permissions field) must
             // also match, i.e. the round-trip preserves what gets signed.
@@ -1011,7 +1011,7 @@ mod cbor_serialization {
             text("pubkey") => bytes(&[1, 2, 3]),
             text("expiration") => int(0),
         });
-        let decoded: Delegation = serde_cbor::value::from_value(without_permissions).unwrap();
+        let decoded: Delegation = serde_cbor_2::value::from_value(without_permissions).unwrap();
         assert_eq!(decoded.permissions, None);
         assert_eq!(decoded.targets, None);
     }
@@ -1031,7 +1031,7 @@ mod cbor_serialization {
                 text("permissions") => text(unsupported),
             });
             assert!(
-                serde_cbor::value::from_value::<Delegation>(encoded).is_err(),
+                serde_cbor_2::value::from_value::<Delegation>(encoded).is_err(),
                 "permissions value {unsupported:?} unexpectedly deserialized"
             );
         }

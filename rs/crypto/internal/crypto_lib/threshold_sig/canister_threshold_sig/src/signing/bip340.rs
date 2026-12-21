@@ -312,14 +312,14 @@ impl ThresholdBip340SignatureShareInternal {
     pub fn serialize(
         &self,
     ) -> Result<Vec<u8>, ThresholdBip340SignatureShareInternalSerializationError> {
-        serde_cbor::to_vec(self)
+        serde_cbor_2::to_vec(self)
             .map_err(|e| ThresholdBip340SignatureShareInternalSerializationError(e.to_string()))
     }
 
     pub fn deserialize(
         raw: &[u8],
     ) -> Result<Self, ThresholdBip340SignatureShareInternalSerializationError> {
-        serde_cbor::from_slice::<Self>(raw)
+        serde_cbor_2::from_slice::<Self>(raw)
             .map_err(|e| ThresholdBip340SignatureShareInternalSerializationError(e.to_string()))
     }
 }

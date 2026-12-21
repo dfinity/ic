@@ -17,7 +17,7 @@ use ic_types::{
     time::expiry_time_from_now,
 };
 use prost::Message;
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::{fmt, sync::Arc, time::Duration, time::Instant};
 use tokio::time::sleep_until;
 use url::Url;
@@ -178,7 +178,7 @@ impl Agent {
         param: Option<CatchUpPackageParam>,
     ) -> Result<Option<pb::CatchUpPackage>, String> {
         let body = param
-            .and_then(|param| serde_cbor::to_vec(&param).ok())
+            .and_then(|param| serde_cbor_2::to_vec(&param).ok())
             .unwrap_or_default();
         let bytes = self
             .http_client
@@ -370,7 +370,7 @@ impl Agent {
             )
             .await?;
         let resp = bytes_to_cbor(bytes)?;
-        serde_cbor::value::from_value::<HttpStatusResponse>(resp)
+        serde_cbor_2::value::from_value::<HttpStatusResponse>(resp)
             .map_err(|source| format!("decoding to HttpStatusResponse failed: {source}"))
     }
 
@@ -409,7 +409,7 @@ impl Agent {
 }
 
 fn bytes_to_cbor(bytes: Vec<u8>) -> Result<CBOR, String> {
-    let cbor = serde_cbor::from_slice(&bytes).map_err(|e| {
+    let cbor = serde_cbor_2::from_slice(&bytes).map_err(|e| {
         format!(
             "Agent::bytes_to_cbor: Failed to parse result from IC, got: {:?} - error {:?}",
             String::from_utf8(

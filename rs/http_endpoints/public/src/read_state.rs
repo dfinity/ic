@@ -23,7 +23,7 @@ use ic_interfaces::time_source::{SysTimeSource, TimeSource};
 use ic_interfaces_registry::RegistryClient;
 use ic_interfaces_state_manager::{CertifiedStateSnapshot, StateReader};
 use ic_logger::ReplicaLogger;
-use ic_nns_delegation_manager::{CanisterRangesCheck, CanisterRangesFilter, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesFilter, NNSDelegationReader};
 use ic_registry_client_helpers::crypto::root_of_trust::RegistryRootOfTrustProvider;
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{ReplicatedState, canister_state::execution_state::CustomSectionType};
@@ -288,22 +288,18 @@ pub(crate) async fn read_state(
             return (status, message).into_response();
         }
 
-        let canister_ranges_check = match (version, target) {
+        let canister_ranges_filter = match (version, target) {
             (Version::V2, Target::Canister) => {
-                CanisterRangesCheck::CanisterInFlat(effective_canister_id)
+                CanisterRangesFilter::CanisterFlat(effective_canister_id)
             }
-            (Version::V2, Target::Subnet) => {
-                CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat)
-            }
+            (Version::V2, Target::Subnet) => CanisterRangesFilter::SubnetFlat,
             (Version::V3, Target::Canister) => {
-                CanisterRangesCheck::CanisterInTree(effective_canister_id)
+                CanisterRangesFilter::CanisterTree(effective_canister_id)
             }
-            (Version::V3, Target::Subnet) => {
-                CanisterRangesCheck::NoCheck(CanisterRangesFilter::None)
-            }
+            (Version::V3, Target::Subnet) => CanisterRangesFilter::SubnetPruned,
         };
         let delegation_from_nns = match verified_delegation_source
-            .get_delegation(canister_ranges_check, certified_state_reader.get_state())
+            .get_delegation(canister_ranges_filter, certified_state_reader.get_state())
         {
             Ok(delegation) => delegation,
             Err(err) => {

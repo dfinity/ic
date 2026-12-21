@@ -419,7 +419,7 @@ pub fn handle_construction_combine(
     }
 
     Ok(ConstructionCombineResponse {
-        signed_transaction: hex::encode(serde_cbor::to_vec(&SignedTransaction { envelopes })?),
+        signed_transaction: hex::encode(serde_cbor_2::to_vec(&SignedTransaction { envelopes })?),
     })
 }
 

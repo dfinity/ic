@@ -11,5 +11,5 @@ assert_matches = { workspace = true }
 ic-protobuf = { path = "../../protobuf" }
 prost = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }

@@ -20,8 +20,8 @@ use std::{
 /// related to cycles accounting.
 ///
 /// NOTE: The derived `Serialize` impl is transparent, i.e. it emits the inner
-/// `u128`. CBOR (see `serde_cbor`) cannot represent integers above `u64::MAX`,
-/// so serializing a `Cycles` larger than that with `serde_cbor` *fails*. Types
+/// `u128`. CBOR (see `serde_cbor_2`) cannot represent integers above `u64::MAX`,
+/// so serializing a `Cycles` larger than that with `serde_cbor_2` *fails*. Types
 /// that hold a `Cycles` and are CBOR-encoded must therefore annotate the field
 /// with `#[serde(with = "ic_types_cycles::serde_as_u64_pair")]`, which encodes
 /// the full `u128` range as a pair of `u64`s.
@@ -268,7 +268,7 @@ impl TryFrom<pbCyclesAccount> for Cycles {
 /// `u128`, for use with `#[serde(with = "...")]`.
 ///
 /// The derived, transparent `Serialize` impl emits a `u128`, which CBOR cannot
-/// represent beyond `u64::MAX`: `serde_cbor` fails with "The number can't be
+/// represent beyond `u64::MAX`: `serde_cbor_2` fails with "The number can't be
 /// stored in CBOR". Any type holding a `Cycles` that is CBOR-encoded must use
 /// this module.
 pub mod serde_as_u64_pair {
@@ -316,9 +316,9 @@ mod test {
     /// `u128`, and CBOR cannot represent integers above `u64::MAX`.
     #[test]
     fn cbor_cannot_encode_large_cycles_transparently() {
-        assert!(serde_cbor::to_vec(&Cycles::new(u64::MAX as u128)).is_ok());
-        assert!(serde_cbor::to_vec(&Cycles::new(u64::MAX as u128 + 1)).is_err());
-        assert!(serde_cbor::to_vec(&Cycles::new(u128::MAX)).is_err());
+        assert!(serde_cbor_2::to_vec(&Cycles::new(u64::MAX as u128)).is_ok());
+        assert!(serde_cbor_2::to_vec(&Cycles::new(u64::MAX as u128 + 1)).is_err());
+        assert!(serde_cbor_2::to_vec(&Cycles::new(u128::MAX)).is_err());
     }
 
     /// [`serde_as_u64_pair`] must round-trip the whole `Cycles` range through
@@ -326,9 +326,9 @@ mod test {
     #[test]
     fn serde_as_u64_pair_round_trips_through_cbor() {
         for amount in AMOUNTS {
-            let bytes = serde_cbor::to_vec(&AsU64Pair(amount))
+            let bytes = serde_cbor_2::to_vec(&AsU64Pair(amount))
                 .unwrap_or_else(|err| panic!("failed to encode {amount}: {err}"));
-            let decoded: AsU64Pair = serde_cbor::from_slice(&bytes)
+            let decoded: AsU64Pair = serde_cbor_2::from_slice(&bytes)
                 .unwrap_or_else(|err| panic!("failed to decode {amount}: {err}"));
             assert_eq!(AsU64Pair(amount), decoded);
         }
@@ -340,7 +340,7 @@ mod test {
     fn serde_as_u64_pair_encodings_are_distinct() {
         let encodings: BTreeSet<_> = AMOUNTS
             .iter()
-            .map(|amount| serde_cbor::to_vec(&AsU64Pair(*amount)).unwrap())
+            .map(|amount| serde_cbor_2::to_vec(&AsU64Pair(*amount)).unwrap())
             .collect();
         assert_eq!(encodings.len(), AMOUNTS.len());
     }

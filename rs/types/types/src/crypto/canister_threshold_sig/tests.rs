@@ -431,7 +431,7 @@ fn serde_cbor_deserialization_of_extended_derivation_path_is_backward_compatible
         24, 32, 24, 112, 24, 97, 24, 116, 24, 104,
     ];
     let computed_derivation_path: ExtendedDerivationPath =
-        serde_cbor::from_slice(&stable_bytes).expect("failed to deserialize");
+        serde_cbor_2::from_slice(&stable_bytes).expect("failed to deserialize");
     let expected_derivation_path = derivation_path();
     assert_eq!(computed_derivation_path, expected_derivation_path);
 }

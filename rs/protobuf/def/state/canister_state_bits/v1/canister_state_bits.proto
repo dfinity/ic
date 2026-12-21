@@ -449,7 +449,7 @@ message TaskQueue {
   repeated ExecutionTask queue = 3;
 }
 
-// Next ID: 74
+// Next ID: 76
 message CanisterStateBits {
   reserved 1, 2, 3, 5, 6, 9, 10, 14, 16, 17, 22, 24, 30, 35, 36, 42, 43, 44, 47, 48, 49, 52, 53, 66, 72;
 
@@ -519,6 +519,12 @@ message CanisterStateBits {
   uint64 log_memory_limit = 56;
   // The persistent high-water mark for log record indexing in LogMemoryStore.
   uint64 log_memory_store_persistent_next_idx = 67;
+  // The header of the LogMemoryStore's ring buffer, encoded as it is stored at
+  // the start of the ring buffer. Present if and only if there is a ring buffer.
+  optional bytes log_memory_store_header = 74;
+  // The timestamp of the oldest record in the LogMemoryStore's ring buffer.
+  // Present if and only if the ring buffer is non-empty.
+  optional uint64 log_memory_store_first_timestamp = 75;
   // The Wasm memory limit. This is a field in developer-visible canister
   // settings that allows the developer to limit the usage of the Wasm memory
   // by the canister to leave some room in 4GiB for upgrade calls.

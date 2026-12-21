@@ -1,6 +1,6 @@
 [package]
 name = "icrc-ledger-types"
-version = "0.2.0"
+version = "0.3.0"
 description = "Types for interacting with DFINITY's implementation of the ICRC-1 fungible token standard."
 license = "Apache-2.0"
 readme = "README.md"
@@ -15,8 +15,8 @@ candid = { workspace = true }
 crc32fast = { workspace = true }
 hex = { workspace = true }
 ic-stable-structures = { workspace = true, optional = true }
-icrc-cbor = { path = "../icrc-cbor", version = "0.1.0" }
-minicbor = { workspace = true }
+icrc-cbor = { path = "../icrc-cbor", version = "0.2.0", optional = true }
+minicbor = { workspace = true, optional = true }
 num-bigint = { workspace = true }
 num-traits = { workspace = true }
 serde = { workspace = true }
@@ -33,4 +33,5 @@ proptest = { workspace = true }
 
 [features]
 default = []
-storable = ["dep:ic-stable-structures"]
+cbor = ["dep:icrc-cbor", "dep:minicbor"]
+storable = ["cbor", "dep:ic-stable-structures"]

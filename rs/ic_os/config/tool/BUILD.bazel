@@ -127,7 +127,7 @@ rust_test(
     },
     deps = [
         # Keep sorted.
-        "@crate_index//:serde_yaml",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:tempfile",
     ],
 )
@@ -146,7 +146,7 @@ rust_test(
     },
     deps = [
         # Keep sorted.
-        "@crate_index//:serde_yaml",
+        "@crate_index//:serde-saphyr",
         "@crate_index//:tempfile",
     ],
 )
