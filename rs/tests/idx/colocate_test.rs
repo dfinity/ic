@@ -227,7 +227,10 @@ fn setup(env: TestEnv) {
         .join("");
     let mount_forwarded_dirs = forwarded_dirs
         .iter()
-        .map(|(name, path)| format!("-v '/home/admin/{name}:{path}:ro' \\\n  "))
+        .map(|(name, path)| {
+            let path = path.replace('\'', "'\\''");
+            format!("-v '/home/admin/{name}:{path}:ro' \\\n  ")
+        })
         .join("");
 
     info!(log, "Creating final docker image ...");
