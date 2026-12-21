@@ -58,6 +58,10 @@ impl Governance {
             )
         })?;
 
+        // For security, the controller must be the caller for now, since settings
+        // such as followees must be chosen by the new neuron's controller. This
+        // restricts the API, which used to accept any controller, more than strictly
+        // necessary; finer-grained checks could replace it if needed.
         let controller = controller.unwrap_or(caller);
         if controller != caller {
             return Err(GovernanceError::new_with_message(
