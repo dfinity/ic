@@ -216,6 +216,17 @@ pub struct AddNodePayload {
     // See registry/canister/src/mutations/do_add_node.rs, fn `validate_str_as_node_reward_type` for currently
     // accepted types.
     pub node_reward_type: Option<String>,
+
+    /// Selects one of two ways to add a node:
+    ///
+    /// - `None`: `add_node` is signed with the node operator key, which the node
+    ///   therefore needs.
+    /// - `Some(node_operator_id)`: that node operator first calls
+    ///   `approve_add_node` with the node's ID. The node then sends `add_node`
+    ///   itself, signed with `node_signing_pk`, and is added for that node
+    ///   operator.
+    #[serde(default)]
+    pub node_operator_id: Option<PrincipalId>,
 }
 
 /// The argument of `approve_add_node`, with which a node operator approves a

@@ -81,6 +81,7 @@ pub struct ReplicatedStateBuilder {
     subnet_features: SubnetFeatures,
     bitcoin_adapter_requests: Vec<BitcoinAdapterRequestWrapper>,
     query_stats: RawQueryStats,
+    subnet_public_key: Vec<u8>,
 }
 
 impl ReplicatedStateBuilder {
@@ -131,6 +132,11 @@ impl ReplicatedStateBuilder {
         self
     }
 
+    pub fn with_subnet_public_key(mut self, subnet_public_key: Vec<u8>) -> Self {
+        self.subnet_public_key = subnet_public_key;
+        self
+    }
+
     pub fn build(self) -> ReplicatedState {
         let mut state = ReplicatedState::new(self.subnet_id, self.subnet_type);
 
@@ -153,7 +159,7 @@ impl ReplicatedStateBuilder {
             network_topology.subnets_mut().insert(
                 self.subnet_id,
                 SubnetTopology {
-                    public_key: vec![],
+                    public_key: self.subnet_public_key,
                     nodes: self.node_ids.into_iter().collect(),
                     subnet_type: self.subnet_type,
                     subnet_features: self.subnet_features,
@@ -211,6 +217,7 @@ impl Default for ReplicatedStateBuilder {
             subnet_features: SubnetFeatures::default(),
             bitcoin_adapter_requests: Vec::new(),
             query_stats: RawQueryStats::default(),
+            subnet_public_key: vec![],
         }
     }
 }

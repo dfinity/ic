@@ -2,61 +2,61 @@
   "guestos": {
     "subnets": {
       "tdb26-jop6k-aogll-7ltgs-eruif-6kk7m-qpktf-gdiqx-mxtrf-vb5e6-eqe": {
-        "version": "eb8309488f14e1415ff6567bd706d514a5167b94",
-        "update_img_hash": "ab034a9b7c1f0db0ccdbd18e622a722b17cb5cdcd35b2ee85cedc6cec17ff0ae",
-        "update_img_hash_dev": "b8fd337d45bc71930e8d31f1dcf5b39d6f81b67a8320379e7d2efc54034f6c7d",
-        "setupos_disk_img_hash": "e6c7473fd2582beaea7c4b10aec6baad415a231ec83b2fac438795e0e87900e1",
-        "setupos_disk_img_hash_dev": "6b5631022c2bce5ca65978a6af21a38ba2165c022b8bd76923b3323fb44bbf53",
+        "version": "9d7a33f0c51d4e5a6d2cc6832e20944fd85abc24",
+        "update_img_hash": "b540fc80cea6e4fcfae0e0b46e7b49cb0438853ddc32424e4344708d871ddda5",
+        "update_img_hash_dev": "201534ff669ed7ad6c4a338ee6d73f5e2a75a436177e00a8b0124ee6f980b147",
+        "setupos_disk_img_hash": "f0f8c07fb1c7ffec03a9d5d478b899a47a1cf0f4b126fe51840311cc5731f950",
+        "setupos_disk_img_hash_dev": "77ab206eb46511f5a0b615637e2bd7b6d98be1144ff9b81d33650ba5ad837027",
         "binaries": {
-          "canister_sandbox": "8f2409944bc8ddf769689857f7019331fc712226fe739b27814dd0cb51c16043",
-          "compiler_sandbox": "5a19219e5b9cba544e149f846eea7e82a93a14a29631e1c6ef100c0879ff58f0",
-          "ic-replay": "cfb8c59b3f8977b51ba84aa35ddec1c88952cfbfa49ee964f0903a3592c95b7f",
-          "replicated-state-test": "e7e70ab504e5a13c24e2fc546e9a3d076b01c34305c3f0dd357d676bbd648525",
-          "sandbox_launcher": "ac9b9d735d22c8be292bc1f446d312e861faf2f6fc66ee4862ce5d4de3e3ab11",
-          "state-layout-test": "c9e280779f0786601eb59b112b6657dd05108076570ff3d6d25d0b9968005b5a",
-          "types-test": "4e464ec15e7a865ef7c177f4747b07be326d30caa5bdaed7ea9c0d5a44af498c"
+          "canister_sandbox": "ef3e568ce468c44b271f8fe59aa88002d06d805d98273e0a60ddffbf21c33181",
+          "compiler_sandbox": "3fd0e6207eb26e4f6c55d3c763f8ac57f314e31a349da2c7ce377d831297dd42",
+          "ic-replay": "e4aada9c7eebe256797a5eee2678c14b903bb4769507bc5365b58491c401058b",
+          "replicated-state-test": "2a3ea1a4c8b2dd702504cbb42c5716842935dbc409e86bf602373bb28edb67ba",
+          "sandbox_launcher": "10b85d54b4607d6d351be11e472c7fa6bc2160cb2f74208e56e0019c35f56c6e",
+          "state-layout-test": "fce76e14921585efab5dcc42720158dfb9924acbff6c71e8cb713b6ee802d98e",
+          "types-test": "0e8e939d02d1efa3fd0f8cc160918a624b8538402ab7010a2a893571eb2114f9"
         },
         "launch_measurements": {
           "guest_launch_measurements": [
             {
-              "measurement": [ 197, 0, 80, 25, 12, 135, 34, 183, 207, 237, 13, 16, 86, 161, 209, 47, 157, 237, 49, 146, 182, 173, 172, 139, 231, 216, 249, 125, 41, 143, 24, 144, 39, 200, 180, 225, 226, 218, 211, 108, 55, 113, 250, 101, 205, 108, 126, 246 ],
+              "measurement": [ 105, 38, 146, 204, 10, 251, 173, 178, 177, 33, 219, 56, 4, 242, 80, 179, 112, 193, 137, 141, 14, 128, 226, 42, 166, 207, 32, 59, 230, 13, 188, 54, 17, 56, 213, 89, 38, 58, 236, 163, 23, 85, 166, 235, 126, 106, 189, 213 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 191, 153, 93, 125, 172, 20, 224, 219, 110, 216, 47, 146, 9, 166, 2, 91, 121, 218, 64, 58, 18, 213, 58, 121, 218, 212, 58, 173, 86, 117, 77, 124, 138, 10, 238, 182, 29, 27, 86, 228, 109, 165, 190, 64, 207, 26, 90, 78 ],
+              "measurement": [ 134, 119, 148, 22, 121, 213, 239, 91, 121, 205, 36, 104, 164, 129, 116, 231, 113, 176, 159, 151, 19, 215, 62, 37, 228, 42, 206, 72, 72, 236, 94, 238, 191, 234, 200, 113, 189, 120, 169, 29, 44, 54, 180, 46, 191, 175, 31, 194 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 152, 221, 239, 244, 139, 255, 40, 47, 165, 218, 179, 134, 103, 176, 209, 199, 144, 22, 83, 227, 33, 186, 52, 94, 217, 221, 213, 197, 74, 194, 58, 170, 204, 170, 141, 54, 248, 39, 188, 222, 153, 232, 112, 3, 214, 160, 156, 37 ],
+              "measurement": [ 233, 56, 72, 180, 7, 94, 233, 56, 217, 228, 72, 200, 106, 128, 123, 144, 146, 100, 215, 236, 97, 202, 130, 176, 47, 132, 212, 183, 213, 194, 41, 201, 184, 220, 190, 125, 191, 32, 137, 128, 23, 178, 207, 45, 101, 22, 3, 6 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 92, 110, 8, 73, 84, 128, 222, 202, 190, 142, 29, 92, 9, 46, 44, 70, 2, 84, 181, 151, 65, 213, 120, 205, 210, 179, 170, 59, 120, 95, 7, 99, 164, 125, 148, 105, 56, 143, 248, 53, 2, 234, 135, 52, 255, 206, 46, 241 ],
+              "measurement": [ 40, 106, 111, 90, 40, 95, 168, 180, 248, 82, 149, 25, 118, 174, 41, 32, 17, 33, 61, 115, 224, 244, 136, 136, 20, 90, 65, 242, 84, 106, 154, 128, 197, 190, 62, 233, 243, 253, 37, 32, 60, 187, 163, 108, 251, 14, 93, 173 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 206, 164, 49, 214, 196, 145, 47, 113, 22, 64, 34, 220, 217, 18, 182, 201, 48, 217, 75, 208, 19, 208, 160, 135, 48, 53, 9, 27, 3, 58, 201, 245, 158, 199, 113, 255, 212, 153, 134, 6, 4, 213, 117, 89, 45, 206, 241, 245 ],
+              "measurement": [ 34, 24, 218, 18, 180, 61, 20, 50, 151, 167, 107, 106, 105, 125, 50, 122, 198, 5, 213, 221, 174, 165, 128, 203, 110, 229, 17, 239, 113, 206, 65, 12, 17, 164, 198, 195, 225, 201, 177, 88, 182, 249, 158, 194, 249, 4, 227, 182 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 61, 77, 57, 19, 215, 134, 82, 225, 24, 186, 246, 66, 184, 199, 209, 191, 203, 223, 2, 99, 248, 27, 219, 134, 49, 122, 107, 35, 203, 76, 66, 46, 80, 141, 117, 132, 161, 173, 89, 232, 156, 73, 111, 117, 57, 167, 231, 253 ],
+              "measurement": [ 224, 225, 189, 13, 215, 40, 139, 143, 44, 17, 84, 2, 145, 130, 105, 112, 122, 130, 86, 224, 16, 188, 46, 167, 9, 228, 189, 10, 173, 117, 244, 161, 239, 210, 191, 210, 47, 79, 230, 228, 85, 31, 37, 7, 170, 154, 157, 243 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=476af21d8d51c7825a653b190217ea798ce5021c4f048a0d359407032f527bb0",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
                 "vcpu_type": "EPYC-Turin"
               }
             }
@@ -65,86 +65,86 @@
         "launch_measurements_dev": {
           "guest_launch_measurements": [
             {
-              "measurement": [ 171, 165, 109, 241, 247, 38, 180, 93, 171, 186, 200, 197, 8, 149, 202, 6, 243, 195, 45, 47, 46, 213, 171, 144, 67, 62, 173, 181, 85, 162, 145, 136, 249, 4, 207, 91, 46, 108, 169, 22, 97, 0, 137, 231, 170, 119, 194, 73 ],
+              "measurement": [ 155, 172, 242, 198, 164, 180, 197, 94, 11, 74, 104, 141, 150, 14, 185, 0, 212, 115, 157, 242, 165, 111, 86, 174, 243, 101, 136, 89, 249, 157, 174, 32, 150, 167, 197, 221, 186, 168, 228, 244, 115, 139, 123, 76, 74, 242, 225, 150 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 56, 144, 117, 114, 72, 145, 187, 230, 101, 120, 84, 19, 19, 88, 15, 156, 166, 57, 132, 135, 183, 23, 51, 111, 136, 109, 205, 139, 108, 128, 77, 91, 185, 239, 3, 223, 110, 23, 225, 65, 7, 6, 39, 0, 162, 247, 153, 120 ],
+              "measurement": [ 234, 239, 193, 98, 135, 129, 150, 159, 235, 218, 25, 98, 21, 189, 157, 95, 22, 178, 234, 63, 85, 218, 157, 188, 202, 206, 179, 160, 228, 110, 49, 13, 244, 80, 27, 253, 0, 113, 100, 76, 199, 218, 80, 4, 203, 86, 67, 159 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 16, 253, 218, 38, 57, 176, 79, 104, 178, 25, 253, 111, 142, 107, 74, 151, 194, 17, 161, 248, 63, 218, 51, 94, 22, 90, 118, 248, 158, 27, 131, 214, 54, 15, 34, 119, 19, 23, 221, 140, 168, 189, 78, 41, 87, 52, 103, 226 ],
+              "measurement": [ 235, 30, 80, 134, 44, 230, 175, 78, 189, 212, 120, 130, 69, 35, 19, 95, 4, 211, 252, 232, 198, 169, 58, 145, 191, 44, 49, 134, 242, 242, 6, 227, 116, 136, 147, 147, 151, 175, 228, 236, 82, 145, 247, 59, 151, 184, 123, 105 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 75, 202, 110, 126, 172, 245, 88, 6, 223, 185, 149, 16, 194, 19, 161, 2, 231, 243, 175, 189, 75, 86, 29, 37, 150, 4, 234, 134, 154, 162, 178, 162, 50, 131, 141, 152, 218, 236, 55, 72, 28, 60, 0, 50, 43, 151, 219, 213 ],
+              "measurement": [ 116, 106, 126, 87, 136, 246, 154, 204, 89, 109, 60, 34, 214, 247, 61, 212, 184, 239, 255, 24, 124, 13, 145, 110, 133, 184, 43, 81, 144, 175, 131, 239, 90, 17, 156, 95, 214, 70, 181, 251, 13, 54, 255, 228, 152, 205, 51, 213 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 85, 61, 250, 248, 110, 247, 119, 70, 240, 146, 13, 37, 189, 140, 2, 6, 129, 29, 84, 171, 12, 243, 56, 175, 126, 252, 46, 134, 45, 15, 164, 105, 181, 192, 70, 235, 238, 219, 230, 205, 96, 205, 126, 117, 163, 69, 54, 182 ],
+              "measurement": [ 222, 191, 8, 98, 210, 113, 124, 42, 25, 220, 31, 100, 3, 244, 203, 50, 173, 160, 249, 62, 241, 100, 18, 124, 147, 196, 241, 72, 124, 218, 11, 82, 189, 196, 197, 184, 235, 53, 183, 51, 210, 82, 25, 43, 178, 131, 41, 229 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 58, 47, 200, 218, 150, 79, 17, 224, 182, 125, 188, 196, 50, 181, 77, 133, 111, 108, 200, 253, 224, 73, 160, 243, 153, 202, 154, 83, 228, 175, 113, 22, 206, 100, 91, 27, 6, 127, 135, 203, 179, 211, 89, 84, 185, 114, 5, 93 ],
+              "measurement": [ 68, 32, 226, 184, 65, 209, 60, 49, 79, 112, 13, 182, 173, 73, 192, 149, 230, 175, 193, 64, 170, 108, 122, 85, 79, 175, 191, 15, 28, 60, 229, 24, 157, 239, 221, 138, 154, 30, 110, 17, 109, 184, 112, 50, 108, 245, 14, 3 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 224, 162, 28, 10, 238, 42, 101, 112, 35, 208, 83, 145, 124, 18, 211, 34, 17, 114, 110, 183, 98, 22, 230, 186, 5, 125, 183, 86, 132, 25, 217, 54, 91, 34, 50, 207, 21, 205, 7, 9, 198, 90, 146, 163, 58, 136, 124, 151 ],
+              "measurement": [ 133, 137, 171, 182, 49, 249, 45, 152, 178, 115, 33, 70, 86, 99, 68, 71, 218, 203, 86, 99, 96, 134, 43, 87, 173, 55, 217, 245, 208, 70, 25, 103, 156, 216, 106, 80, 158, 213, 154, 44, 87, 235, 235, 32, 49, 43, 101, 8 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 178, 102, 190, 209, 217, 157, 60, 75, 90, 244, 67, 243, 231, 89, 167, 30, 134, 68, 151, 58, 1, 197, 43, 254, 99, 145, 199, 0, 185, 61, 126, 12, 95, 199, 111, 125, 83, 138, 152, 40, 7, 185, 158, 62, 218, 30, 143, 128 ],
+              "measurement": [ 146, 143, 255, 4, 187, 177, 93, 196, 197, 48, 13, 75, 184, 213, 139, 1, 140, 236, 128, 156, 12, 105, 44, 113, 177, 149, 191, 202, 32, 30, 235, 207, 173, 114, 170, 203, 224, 5, 241, 160, 36, 36, 183, 3, 129, 203, 127, 163 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 126, 248, 115, 58, 72, 101, 43, 233, 118, 23, 81, 176, 18, 38, 28, 227, 127, 247, 140, 57, 28, 215, 231, 47, 82, 198, 76, 95, 68, 154, 245, 86, 95, 34, 136, 46, 33, 177, 253, 246, 130, 135, 239, 141, 241, 126, 232, 168 ],
+              "measurement": [ 71, 125, 71, 54, 246, 202, 211, 250, 124, 142, 190, 223, 111, 6, 89, 226, 86, 208, 174, 60, 180, 216, 87, 180, 131, 214, 20, 133, 191, 254, 180, 92, 182, 191, 17, 149, 205, 177, 194, 121, 116, 77, 4, 189, 224, 206, 15, 209 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 150, 148, 118, 138, 144, 10, 142, 49, 7, 148, 209, 190, 32, 51, 96, 193, 74, 141, 199, 142, 24, 152, 78, 37, 211, 178, 81, 22, 29, 159, 164, 54, 67, 219, 214, 119, 209, 61, 19, 95, 56, 3, 121, 77, 17, 24, 179, 56 ],
+              "measurement": [ 98, 209, 183, 18, 183, 52, 42, 211, 166, 247, 82, 195, 239, 29, 191, 5, 70, 53, 211, 138, 226, 204, 79, 213, 7, 247, 101, 210, 213, 207, 136, 230, 54, 83, 241, 108, 88, 44, 210, 191, 250, 126, 48, 96, 234, 151, 140, 171 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 44, 95, 70, 6, 7, 103, 80, 174, 163, 72, 241, 99, 254, 9, 105, 225, 217, 65, 195, 234, 33, 196, 50, 142, 214, 64, 183, 72, 174, 190, 53, 172, 133, 154, 31, 175, 11, 161, 197, 155, 158, 191, 74, 119, 69, 74, 249, 227 ],
+              "measurement": [ 92, 182, 124, 74, 61, 176, 169, 170, 116, 86, 113, 97, 28, 233, 9, 20, 21, 135, 9, 131, 2, 211, 5, 214, 247, 93, 80, 62, 58, 23, 84, 225, 232, 168, 102, 199, 125, 39, 243, 93, 117, 248, 136, 17, 216, 71, 165, 115 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 145, 38, 50, 227, 36, 199, 174, 113, 62, 188, 112, 152, 150, 6, 224, 249, 120, 161, 69, 89, 40, 183, 40, 173, 241, 159, 110, 123, 198, 94, 150, 9, 24, 74, 114, 80, 225, 254, 245, 38, 207, 115, 34, 98, 146, 68, 150, 207 ],
+              "measurement": [ 81, 134, 98, 7, 108, 251, 170, 170, 230, 211, 83, 50, 112, 117, 219, 254, 116, 249, 67, 44, 41, 78, 48, 177, 69, 143, 155, 44, 86, 253, 211, 232, 132, 214, 0, 61, 29, 38, 201, 250, 32, 152, 240, 194, 22, 18, 159, 189 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=ddc695eb9e22679646870daed6bd2d1db2681b7e808b6484f67089a80b413cfa",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
                 "vcpu_type": "EPYC-Turin"
               }
             }
@@ -152,61 +152,61 @@
         }
       },
       "io67a-2jmkw-zup3h-snbwi-g6a5n-rm5dn-b6png-lvdpl-nqnto-yih6l-gqe": {
-        "version": "d3a3e2bbf45554f2bd8164b877df31f9ff758740",
-        "update_img_hash": "bef3dbd77e8aa7f8e52854806bb80fd6009a76cf6f8181db5b4714da0deced26",
-        "update_img_hash_dev": "b787d4b94e69aa315ee8d003a3fc957d6332652ea5069ce71fc9926e97699318",
-        "setupos_disk_img_hash": "c608a439e984da61908403c372ba1cbff9f38708dbce4c04acb1cd2ad98192d9",
-        "setupos_disk_img_hash_dev": "63673b06a26f957831287bad16e85c97212cefa1e362ded80b81489698fb4992",
+        "version": "7a4b215330c455badfad2721089dc71363babffa",
+        "update_img_hash": "0f78817842e729e9c3f7360af827c57d99e15f7bdeb5c954806093229a7aa6db",
+        "update_img_hash_dev": "e915a75ea85cc5bc740acacdd005d60b36347b342656b6d0dabe5252eeded084",
+        "setupos_disk_img_hash": "953c703f8dac5281d91a8453aef263831b73abff07ca9f4277f3f83d3310959f",
+        "setupos_disk_img_hash_dev": "f8459c139cebc5475edf6f4e4f44adc1c12d9c3a7ceefedca09bb257cd5c9e13",
         "binaries": {
-          "canister_sandbox": "0bdfd8937f781ed6eca18440a6226bde81c0167345f14a8853d17eb98af99e64",
-          "compiler_sandbox": "512e705b3e996e07af94002f477aa224155d3d48a9803a6d14f120b085a8aeb5",
-          "ic-replay": "1e2db6696ea48c6fa753e2972fe292c8f2d2da98381c5dca052840169f05a523",
-          "replicated-state-test": "429d3f32c3a38b0fd7f7daf072451c0df20a2988d8d9fd112ef9a52cb6921fec",
-          "sandbox_launcher": "d9ce88781e40004356e3fe50eeefbc502344158ba1e791cab5956b795f856ab8",
-          "state-layout-test": "b9fb9be2fe1d58201a3aa27916ea11a484f6ff2efd128e23b7029a62e51c9aab",
-          "types-test": "7ec7f839c145dd9d0ad98ef3bcccc866a78fe50e7354309dd57853ac3d296728"
+          "canister_sandbox": "ef3e568ce468c44b271f8fe59aa88002d06d805d98273e0a60ddffbf21c33181",
+          "compiler_sandbox": "3fd0e6207eb26e4f6c55d3c763f8ac57f314e31a349da2c7ce377d831297dd42",
+          "ic-replay": "19ad3b866b58b0a39df34529c9c31c8fa9b7b7bdc4e6539c3831262699312c3a",
+          "replicated-state-test": "2a3ea1a4c8b2dd702504cbb42c5716842935dbc409e86bf602373bb28edb67ba",
+          "sandbox_launcher": "10b85d54b4607d6d351be11e472c7fa6bc2160cb2f74208e56e0019c35f56c6e",
+          "state-layout-test": "fce76e14921585efab5dcc42720158dfb9924acbff6c71e8cb713b6ee802d98e",
+          "types-test": "0e8e939d02d1efa3fd0f8cc160918a624b8538402ab7010a2a893571eb2114f9"
         },
         "launch_measurements": {
           "guest_launch_measurements": [
             {
-              "measurement": [ 138, 128, 188, 117, 6, 158, 78, 239, 163, 194, 220, 154, 58, 32, 232, 237, 230, 43, 240, 9, 28, 206, 134, 199, 102, 144, 176, 241, 245, 182, 161, 179, 70, 194, 28, 249, 157, 208, 161, 22, 78, 177, 147, 246, 205, 254, 145, 30 ],
+              "measurement": [ 132, 128, 90, 63, 224, 111, 5, 239, 110, 154, 180, 224, 100, 127, 94, 240, 9, 113, 26, 253, 100, 190, 20, 21, 15, 117, 26, 87, 47, 239, 62, 245, 203, 2, 76, 191, 228, 237, 20, 197, 77, 4, 93, 165, 44, 120, 54, 134 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 181, 162, 166, 199, 49, 88, 75, 188, 185, 59, 149, 210, 81, 239, 9, 250, 198, 141, 174, 162, 136, 191, 55, 129, 86, 163, 71, 41, 246, 6, 253, 188, 108, 173, 50, 155, 208, 188, 99, 252, 53, 107, 236, 160, 55, 48, 239, 175 ],
+              "measurement": [ 134, 80, 114, 179, 14, 100, 5, 244, 88, 175, 132, 8, 188, 7, 211, 191, 184, 3, 11, 21, 116, 89, 235, 236, 174, 119, 53, 161, 101, 26, 234, 132, 217, 25, 121, 64, 11, 143, 75, 9, 226, 84, 226, 26, 198, 60, 18, 13 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 84, 52, 102, 36, 243, 89, 60, 184, 244, 93, 245, 125, 108, 138, 29, 5, 187, 123, 43, 50, 90, 238, 73, 194, 134, 197, 220, 118, 19, 34, 129, 43, 140, 86, 49, 172, 162, 247, 18, 113, 206, 183, 107, 35, 179, 42, 174, 14 ],
+              "measurement": [ 151, 147, 159, 86, 46, 242, 244, 236, 188, 217, 3, 20, 133, 165, 101, 192, 154, 68, 96, 206, 90, 215, 60, 247, 67, 171, 241, 185, 215, 212, 175, 93, 191, 117, 146, 38, 130, 61, 49, 150, 3, 5, 153, 193, 174, 177, 78, 234 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 55, 11, 97, 244, 167, 64, 159, 93, 122, 91, 16, 84, 71, 113, 131, 50, 201, 243, 228, 42, 107, 249, 173, 162, 224, 52, 66, 138, 157, 6, 253, 91, 178, 49, 151, 115, 160, 100, 190, 206, 192, 216, 250, 121, 198, 217, 17, 48 ],
+              "measurement": [ 212, 236, 192, 27, 86, 191, 161, 173, 194, 252, 135, 130, 31, 55, 26, 188, 216, 230, 11, 189, 14, 20, 133, 145, 85, 224, 102, 202, 41, 206, 123, 183, 38, 241, 69, 138, 218, 79, 252, 11, 23, 40, 177, 200, 194, 122, 254, 191 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 147, 116, 135, 55, 233, 62, 48, 218, 133, 185, 215, 56, 228, 238, 119, 162, 38, 13, 233, 26, 164, 1, 7, 189, 47, 17, 219, 22, 194, 145, 181, 105, 137, 19, 10, 203, 158, 10, 80, 68, 14, 74, 121, 187, 186, 94, 171, 13 ],
+              "measurement": [ 84, 46, 214, 113, 141, 230, 160, 222, 198, 158, 167, 126, 93, 107, 112, 197, 204, 155, 74, 110, 233, 207, 137, 234, 222, 204, 222, 80, 16, 206, 229, 109, 55, 146, 21, 35, 119, 52, 201, 155, 39, 15, 204, 162, 236, 60, 70, 170 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 190, 1, 197, 110, 126, 245, 180, 72, 253, 77, 113, 238, 225, 61, 126, 152, 240, 10, 21, 91, 86, 134, 116, 208, 143, 185, 125, 17, 18, 214, 34, 54, 7, 143, 164, 185, 57, 47, 135, 211, 105, 194, 135, 215, 52, 122, 251, 158 ],
+              "measurement": [ 135, 11, 167, 152, 80, 72, 254, 97, 1, 63, 59, 191, 203, 75, 186, 194, 175, 166, 90, 91, 85, 74, 138, 217, 184, 44, 77, 253, 100, 192, 254, 80, 165, 108, 49, 90, 16, 147, 69, 20, 141, 165, 64, 157, 171, 226, 67, 221 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b8ae8ba80f7cdb46fdbac18e15069fad6e5fa5367a073115bb6190025d552467",
                 "vcpu_type": "EPYC-Turin"
               }
             }
@@ -215,86 +215,86 @@
         "launch_measurements_dev": {
           "guest_launch_measurements": [
             {
-              "measurement": [ 71, 10, 122, 58, 26, 225, 104, 159, 141, 62, 12, 107, 54, 143, 28, 52, 162, 29, 111, 202, 67, 19, 171, 60, 148, 223, 139, 36, 3, 236, 244, 29, 170, 240, 36, 88, 222, 253, 232, 43, 128, 117, 70, 7, 133, 170, 99, 16 ],
+              "measurement": [ 193, 135, 143, 12, 45, 246, 16, 108, 34, 213, 53, 116, 7, 224, 70, 234, 63, 21, 238, 40, 196, 65, 23, 82, 11, 129, 72, 92, 222, 145, 168, 77, 32, 149, 167, 216, 240, 112, 33, 145, 187, 91, 81, 8, 31, 143, 106, 32 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 156, 173, 238, 58, 213, 14, 215, 109, 98, 31, 28, 107, 94, 155, 1, 193, 15, 210, 119, 82, 42, 174, 15, 124, 170, 190, 41, 219, 140, 86, 198, 98, 140, 105, 40, 23, 178, 91, 75, 152, 208, 76, 43, 213, 72, 141, 79, 161 ],
+              "measurement": [ 137, 166, 176, 250, 146, 235, 180, 151, 125, 252, 84, 185, 245, 146, 57, 62, 171, 97, 75, 171, 233, 43, 35, 134, 12, 243, 164, 132, 166, 235, 41, 228, 255, 50, 188, 243, 0, 150, 129, 25, 107, 233, 82, 2, 111, 144, 162, 86 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 181, 97, 232, 133, 151, 232, 211, 204, 166, 182, 226, 235, 90, 12, 236, 179, 171, 72, 113, 148, 152, 170, 175, 70, 102, 223, 97, 82, 153, 165, 161, 37, 76, 26, 18, 181, 109, 237, 171, 102, 0, 163, 114, 96, 77, 180, 20, 75 ],
+              "measurement": [ 78, 186, 96, 254, 178, 78, 3, 176, 28, 188, 253, 10, 254, 36, 56, 229, 168, 239, 53, 102, 189, 80, 170, 42, 38, 205, 102, 1, 72, 254, 70, 20, 216, 132, 156, 103, 129, 246, 251, 0, 46, 219, 166, 186, 80, 40, 245, 247 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 115, 7, 206, 84, 14, 56, 226, 210, 235, 155, 190, 201, 78, 222, 246, 118, 248, 118, 135, 73, 47, 91, 109, 140, 55, 52, 5, 207, 117, 77, 110, 186, 202, 167, 191, 160, 254, 240, 52, 160, 62, 85, 93, 47, 26, 51, 15, 177 ],
+              "measurement": [ 226, 248, 141, 207, 134, 30, 127, 5, 88, 86, 211, 37, 126, 198, 78, 101, 155, 142, 215, 196, 206, 31, 115, 191, 172, 254, 46, 38, 65, 132, 236, 169, 252, 241, 228, 81, 218, 141, 169, 22, 184, 165, 185, 38, 51, 168, 115, 190 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-v4"
               }
             },
             {
-              "measurement": [ 107, 40, 233, 41, 101, 137, 246, 206, 80, 207, 76, 152, 134, 153, 241, 40, 107, 230, 209, 247, 124, 145, 129, 14, 228, 204, 121, 40, 102, 134, 163, 195, 5, 74, 129, 137, 183, 142, 68, 123, 238, 53, 218, 25, 221, 3, 60, 123 ],
+              "measurement": [ 78, 110, 13, 91, 145, 34, 29, 231, 236, 172, 158, 22, 110, 229, 149, 68, 251, 71, 92, 136, 50, 41, 51, 107, 65, 70, 24, 43, 74, 107, 147, 232, 228, 248, 94, 44, 44, 86, 241, 241, 84, 111, 160, 3, 152, 10, 182, 17 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 240, 239, 190, 48, 140, 221, 199, 203, 184, 185, 253, 120, 20, 114, 11, 69, 92, 244, 195, 29, 104, 81, 156, 241, 0, 67, 70, 152, 51, 73, 161, 8, 163, 101, 130, 155, 248, 55, 144, 92, 77, 145, 216, 177, 173, 228, 232, 80 ],
+              "measurement": [ 189, 205, 152, 93, 131, 151, 237, 61, 182, 186, 168, 65, 179, 103, 173, 138, 23, 229, 192, 156, 77, 220, 252, 5, 113, 98, 205, 176, 63, 152, 134, 222, 50, 85, 165, 1, 204, 158, 166, 79, 178, 102, 170, 39, 12, 33, 10, 175 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 212, 83, 162, 122, 59, 250, 118, 152, 127, 105, 117, 124, 201, 221, 64, 229, 232, 129, 248, 99, 146, 165, 154, 184, 35, 115, 181, 199, 83, 95, 192, 79, 90, 123, 114, 241, 214, 40, 86, 77, 2, 30, 218, 255, 222, 154, 44, 72 ],
+              "measurement": [ 222, 136, 73, 98, 245, 135, 196, 213, 187, 52, 157, 210, 100, 24, 155, 166, 89, 23, 137, 217, 220, 245, 195, 253, 65, 219, 39, 229, 71, 166, 150, 45, 33, 153, 191, 234, 195, 121, 165, 146, 39, 246, 81, 54, 249, 157, 92, 70 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 150, 137, 103, 31, 89, 168, 83, 37, 33, 13, 252, 147, 216, 165, 197, 68, 219, 237, 149, 218, 102, 227, 29, 35, 55, 102, 238, 248, 10, 64, 248, 79, 4, 99, 36, 185, 1, 198, 190, 247, 121, 211, 254, 119, 77, 101, 195, 6 ],
+              "measurement": [ 16, 213, 4, 43, 6, 47, 205, 56, 53, 78, 253, 229, 253, 119, 9, 1, 134, 142, 200, 150, 177, 19, 74, 125, 107, 24, 116, 255, 169, 153, 245, 122, 15, 35, 74, 109, 80, 42, 250, 148, 229, 142, 157, 151, 161, 167, 183, 209 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Genoa"
               }
             },
             {
-              "measurement": [ 210, 244, 178, 211, 56, 152, 225, 160, 23, 194, 158, 190, 199, 95, 166, 95, 207, 178, 181, 216, 201, 208, 122, 82, 221, 61, 214, 179, 215, 90, 8, 78, 59, 131, 217, 198, 104, 226, 1, 68, 255, 26, 178, 17, 215, 192, 122, 115 ],
+              "measurement": [ 210, 190, 178, 148, 247, 18, 196, 157, 11, 110, 114, 202, 246, 84, 190, 51, 250, 144, 22, 19, 147, 44, 148, 49, 68, 120, 225, 105, 109, 162, 112, 236, 190, 251, 141, 104, 207, 150, 7, 152, 48, 188, 224, 119, 15, 89, 107, 152 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 79, 84, 63, 55, 212, 75, 12, 115, 52, 129, 6, 177, 89, 73, 121, 8, 50, 234, 254, 23, 52, 128, 235, 167, 218, 45, 46, 49, 182, 12, 144, 121, 225, 199, 36, 165, 29, 103, 5, 98, 152, 49, 119, 12, 222, 232, 250, 174 ],
+              "measurement": [ 233, 157, 182, 221, 180, 95, 158, 153, 91, 112, 192, 77, 50, 6, 189, 117, 196, 69, 117, 167, 22, 204, 129, 157, 142, 110, 161, 255, 224, 239, 149, 192, 111, 187, 201, 214, 197, 43, 130, 161, 244, 254, 50, 135, 101, 195, 201, 164 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 195, 45, 75, 62, 70, 74, 48, 215, 164, 27, 221, 194, 172, 167, 4, 94, 42, 67, 2, 70, 118, 116, 90, 78, 34, 29, 246, 71, 42, 110, 107, 66, 37, 125, 134, 5, 138, 96, 41, 165, 171, 17, 197, 81, 29, 36, 199, 67 ],
+              "measurement": [ 4, 4, 51, 186, 166, 100, 204, 80, 27, 140, 108, 25, 226, 162, 25, 223, 227, 92, 191, 226, 105, 250, 236, 94, 6, 157, 110, 28, 108, 143, 79, 54, 42, 117, 247, 108, 241, 207, 53, 227, 221, 184, 72, 199, 189, 1, 235, 206 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Turin"
               }
             },
             {
-              "measurement": [ 23, 10, 109, 58, 121, 207, 66, 170, 186, 64, 94, 208, 131, 187, 210, 222, 211, 161, 51, 136, 4, 17, 116, 212, 45, 38, 169, 117, 168, 107, 26, 69, 225, 87, 185, 86, 14, 234, 89, 13, 18, 134, 89, 206, 248, 175, 204, 33 ],
+              "measurement": [ 71, 140, 249, 191, 120, 55, 91, 169, 111, 92, 180, 193, 61, 203, 212, 106, 38, 125, 45, 213, 26, 227, 118, 99, 121, 42, 249, 99, 168, 233, 132, 93, 44, 226, 80, 160, 105, 229, 153, 235, 86, 223, 192, 57, 219, 35, 78, 220 ],
               "metadata": {
-                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+                "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=d6d32f385bf737999f72dc83ff497748f655dd74c6cdcd09fad545ef633e52d3",
                 "vcpu_type": "EPYC-Turin"
               }
             }
@@ -303,61 +303,61 @@
       }
     },
     "latest_release": {
-      "version": "d3a3e2bbf45554f2bd8164b877df31f9ff758740",
-      "update_img_hash": "bef3dbd77e8aa7f8e52854806bb80fd6009a76cf6f8181db5b4714da0deced26",
-      "update_img_hash_dev": "b787d4b94e69aa315ee8d003a3fc957d6332652ea5069ce71fc9926e97699318",
-      "setupos_disk_img_hash": "c608a439e984da61908403c372ba1cbff9f38708dbce4c04acb1cd2ad98192d9",
-      "setupos_disk_img_hash_dev": "63673b06a26f957831287bad16e85c97212cefa1e362ded80b81489698fb4992",
+      "version": "9d7a33f0c51d4e5a6d2cc6832e20944fd85abc24",
+      "update_img_hash": "b540fc80cea6e4fcfae0e0b46e7b49cb0438853ddc32424e4344708d871ddda5",
+      "update_img_hash_dev": "201534ff669ed7ad6c4a338ee6d73f5e2a75a436177e00a8b0124ee6f980b147",
+      "setupos_disk_img_hash": "f0f8c07fb1c7ffec03a9d5d478b899a47a1cf0f4b126fe51840311cc5731f950",
+      "setupos_disk_img_hash_dev": "77ab206eb46511f5a0b615637e2bd7b6d98be1144ff9b81d33650ba5ad837027",
       "binaries": {
-        "canister_sandbox": "0bdfd8937f781ed6eca18440a6226bde81c0167345f14a8853d17eb98af99e64",
-        "compiler_sandbox": "512e705b3e996e07af94002f477aa224155d3d48a9803a6d14f120b085a8aeb5",
-        "ic-replay": "1e2db6696ea48c6fa753e2972fe292c8f2d2da98381c5dca052840169f05a523",
-        "replicated-state-test": "429d3f32c3a38b0fd7f7daf072451c0df20a2988d8d9fd112ef9a52cb6921fec",
-        "sandbox_launcher": "d9ce88781e40004356e3fe50eeefbc502344158ba1e791cab5956b795f856ab8",
-        "state-layout-test": "b9fb9be2fe1d58201a3aa27916ea11a484f6ff2efd128e23b7029a62e51c9aab",
-        "types-test": "7ec7f839c145dd9d0ad98ef3bcccc866a78fe50e7354309dd57853ac3d296728"
+        "canister_sandbox": "ef3e568ce468c44b271f8fe59aa88002d06d805d98273e0a60ddffbf21c33181",
+        "compiler_sandbox": "3fd0e6207eb26e4f6c55d3c763f8ac57f314e31a349da2c7ce377d831297dd42",
+        "ic-replay": "e4aada9c7eebe256797a5eee2678c14b903bb4769507bc5365b58491c401058b",
+        "replicated-state-test": "2a3ea1a4c8b2dd702504cbb42c5716842935dbc409e86bf602373bb28edb67ba",
+        "sandbox_launcher": "10b85d54b4607d6d351be11e472c7fa6bc2160cb2f74208e56e0019c35f56c6e",
+        "state-layout-test": "fce76e14921585efab5dcc42720158dfb9924acbff6c71e8cb713b6ee802d98e",
+        "types-test": "0e8e939d02d1efa3fd0f8cc160918a624b8538402ab7010a2a893571eb2114f9"
       },
       "launch_measurements": {
         "guest_launch_measurements": [
           {
-            "measurement": [ 138, 128, 188, 117, 6, 158, 78, 239, 163, 194, 220, 154, 58, 32, 232, 237, 230, 43, 240, 9, 28, 206, 134, 199, 102, 144, 176, 241, 245, 182, 161, 179, 70, 194, 28, 249, 157, 208, 161, 22, 78, 177, 147, 246, 205, 254, 145, 30 ],
+            "measurement": [ 105, 38, 146, 204, 10, 251, 173, 178, 177, 33, 219, 56, 4, 242, 80, 179, 112, 193, 137, 141, 14, 128, 226, 42, 166, 207, 32, 59, 230, 13, 188, 54, 17, 56, 213, 89, 38, 58, 236, 163, 23, 85, 166, 235, 126, 106, 189, 213 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 181, 162, 166, 199, 49, 88, 75, 188, 185, 59, 149, 210, 81, 239, 9, 250, 198, 141, 174, 162, 136, 191, 55, 129, 86, 163, 71, 41, 246, 6, 253, 188, 108, 173, 50, 155, 208, 188, 99, 252, 53, 107, 236, 160, 55, 48, 239, 175 ],
+            "measurement": [ 134, 119, 148, 22, 121, 213, 239, 91, 121, 205, 36, 104, 164, 129, 116, 231, 113, 176, 159, 151, 19, 215, 62, 37, 228, 42, 206, 72, 72, 236, 94, 238, 191, 234, 200, 113, 189, 120, 169, 29, 44, 54, 180, 46, 191, 175, 31, 194 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 84, 52, 102, 36, 243, 89, 60, 184, 244, 93, 245, 125, 108, 138, 29, 5, 187, 123, 43, 50, 90, 238, 73, 194, 134, 197, 220, 118, 19, 34, 129, 43, 140, 86, 49, 172, 162, 247, 18, 113, 206, 183, 107, 35, 179, 42, 174, 14 ],
+            "measurement": [ 233, 56, 72, 180, 7, 94, 233, 56, 217, 228, 72, 200, 106, 128, 123, 144, 146, 100, 215, 236, 97, 202, 130, 176, 47, 132, 212, 183, 213, 194, 41, 201, 184, 220, 190, 125, 191, 32, 137, 128, 23, 178, 207, 45, 101, 22, 3, 6 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 55, 11, 97, 244, 167, 64, 159, 93, 122, 91, 16, 84, 71, 113, 131, 50, 201, 243, 228, 42, 107, 249, 173, 162, 224, 52, 66, 138, 157, 6, 253, 91, 178, 49, 151, 115, 160, 100, 190, 206, 192, 216, 250, 121, 198, 217, 17, 48 ],
+            "measurement": [ 40, 106, 111, 90, 40, 95, 168, 180, 248, 82, 149, 25, 118, 174, 41, 32, 17, 33, 61, 115, 224, 244, 136, 136, 20, 90, 65, 242, 84, 106, 154, 128, 197, 190, 62, 233, 243, 253, 37, 32, 60, 187, 163, 108, 251, 14, 93, 173 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 147, 116, 135, 55, 233, 62, 48, 218, 133, 185, 215, 56, 228, 238, 119, 162, 38, 13, 233, 26, 164, 1, 7, 189, 47, 17, 219, 22, 194, 145, 181, 105, 137, 19, 10, 203, 158, 10, 80, 68, 14, 74, 121, 187, 186, 94, 171, 13 ],
+            "measurement": [ 34, 24, 218, 18, 180, 61, 20, 50, 151, 167, 107, 106, 105, 125, 50, 122, 198, 5, 213, 221, 174, 165, 128, 203, 110, 229, 17, 239, 113, 206, 65, 12, 17, 164, 198, 195, 225, 201, 177, 88, 182, 249, 158, 194, 249, 4, 227, 182 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 190, 1, 197, 110, 126, 245, 180, 72, 253, 77, 113, 238, 225, 61, 126, 152, 240, 10, 21, 91, 86, 134, 116, 208, 143, 185, 125, 17, 18, 214, 34, 54, 7, 143, 164, 185, 57, 47, 135, 211, 105, 194, 135, 215, 52, 122, 251, 158 ],
+            "measurement": [ 224, 225, 189, 13, 215, 40, 139, 143, 44, 17, 84, 2, 145, 130, 105, 112, 122, 130, 86, 224, 16, 188, 46, 167, 9, 228, 189, 10, 173, 117, 244, 161, 239, 210, 191, 210, 47, 79, 230, 228, 85, 31, 37, 7, 170, 154, 157, 243 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Turin"
             }
           }
@@ -366,86 +366,86 @@
       "launch_measurements_dev": {
         "guest_launch_measurements": [
           {
-            "measurement": [ 71, 10, 122, 58, 26, 225, 104, 159, 141, 62, 12, 107, 54, 143, 28, 52, 162, 29, 111, 202, 67, 19, 171, 60, 148, 223, 139, 36, 3, 236, 244, 29, 170, 240, 36, 88, 222, 253, 232, 43, 128, 117, 70, 7, 133, 170, 99, 16 ],
+            "measurement": [ 155, 172, 242, 198, 164, 180, 197, 94, 11, 74, 104, 141, 150, 14, 185, 0, 212, 115, 157, 242, 165, 111, 86, 174, 243, 101, 136, 89, 249, 157, 174, 32, 150, 167, 197, 221, 186, 168, 228, 244, 115, 139, 123, 76, 74, 242, 225, 150 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 156, 173, 238, 58, 213, 14, 215, 109, 98, 31, 28, 107, 94, 155, 1, 193, 15, 210, 119, 82, 42, 174, 15, 124, 170, 190, 41, 219, 140, 86, 198, 98, 140, 105, 40, 23, 178, 91, 75, 152, 208, 76, 43, 213, 72, 141, 79, 161 ],
+            "measurement": [ 234, 239, 193, 98, 135, 129, 150, 159, 235, 218, 25, 98, 21, 189, 157, 95, 22, 178, 234, 63, 85, 218, 157, 188, 202, 206, 179, 160, 228, 110, 49, 13, 244, 80, 27, 253, 0, 113, 100, 76, 199, 218, 80, 4, 203, 86, 67, 159 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 181, 97, 232, 133, 151, 232, 211, 204, 166, 182, 226, 235, 90, 12, 236, 179, 171, 72, 113, 148, 152, 170, 175, 70, 102, 223, 97, 82, 153, 165, 161, 37, 76, 26, 18, 181, 109, 237, 171, 102, 0, 163, 114, 96, 77, 180, 20, 75 ],
+            "measurement": [ 235, 30, 80, 134, 44, 230, 175, 78, 189, 212, 120, 130, 69, 35, 19, 95, 4, 211, 252, 232, 198, 169, 58, 145, 191, 44, 49, 134, 242, 242, 6, 227, 116, 136, 147, 147, 151, 175, 228, 236, 82, 145, 247, 59, 151, 184, 123, 105 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 115, 7, 206, 84, 14, 56, 226, 210, 235, 155, 190, 201, 78, 222, 246, 118, 248, 118, 135, 73, 47, 91, 109, 140, 55, 52, 5, 207, 117, 77, 110, 186, 202, 167, 191, 160, 254, 240, 52, 160, 62, 85, 93, 47, 26, 51, 15, 177 ],
+            "measurement": [ 116, 106, 126, 87, 136, 246, 154, 204, 89, 109, 60, 34, 214, 247, 61, 212, 184, 239, 255, 24, 124, 13, 145, 110, 133, 184, 43, 81, 144, 175, 131, 239, 90, 17, 156, 95, 214, 70, 181, 251, 13, 54, 255, 228, 152, 205, 51, 213 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 107, 40, 233, 41, 101, 137, 246, 206, 80, 207, 76, 152, 134, 153, 241, 40, 107, 230, 209, 247, 124, 145, 129, 14, 228, 204, 121, 40, 102, 134, 163, 195, 5, 74, 129, 137, 183, 142, 68, 123, 238, 53, 218, 25, 221, 3, 60, 123 ],
+            "measurement": [ 222, 191, 8, 98, 210, 113, 124, 42, 25, 220, 31, 100, 3, 244, 203, 50, 173, 160, 249, 62, 241, 100, 18, 124, 147, 196, 241, 72, 124, 218, 11, 82, 189, 196, 197, 184, 235, 53, 183, 51, 210, 82, 25, 43, 178, 131, 41, 229 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 240, 239, 190, 48, 140, 221, 199, 203, 184, 185, 253, 120, 20, 114, 11, 69, 92, 244, 195, 29, 104, 81, 156, 241, 0, 67, 70, 152, 51, 73, 161, 8, 163, 101, 130, 155, 248, 55, 144, 92, 77, 145, 216, 177, 173, 228, 232, 80 ],
+            "measurement": [ 68, 32, 226, 184, 65, 209, 60, 49, 79, 112, 13, 182, 173, 73, 192, 149, 230, 175, 193, 64, 170, 108, 122, 85, 79, 175, 191, 15, 28, 60, 229, 24, 157, 239, 221, 138, 154, 30, 110, 17, 109, 184, 112, 50, 108, 245, 14, 3 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 212, 83, 162, 122, 59, 250, 118, 152, 127, 105, 117, 124, 201, 221, 64, 229, 232, 129, 248, 99, 146, 165, 154, 184, 35, 115, 181, 199, 83, 95, 192, 79, 90, 123, 114, 241, 214, 40, 86, 77, 2, 30, 218, 255, 222, 154, 44, 72 ],
+            "measurement": [ 133, 137, 171, 182, 49, 249, 45, 152, 178, 115, 33, 70, 86, 99, 68, 71, 218, 203, 86, 99, 96, 134, 43, 87, 173, 55, 217, 245, 208, 70, 25, 103, 156, 216, 106, 80, 158, 213, 154, 44, 87, 235, 235, 32, 49, 43, 101, 8 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 150, 137, 103, 31, 89, 168, 83, 37, 33, 13, 252, 147, 216, 165, 197, 68, 219, 237, 149, 218, 102, 227, 29, 35, 55, 102, 238, 248, 10, 64, 248, 79, 4, 99, 36, 185, 1, 198, 190, 247, 121, 211, 254, 119, 77, 101, 195, 6 ],
+            "measurement": [ 146, 143, 255, 4, 187, 177, 93, 196, 197, 48, 13, 75, 184, 213, 139, 1, 140, 236, 128, 156, 12, 105, 44, 113, 177, 149, 191, 202, 32, 30, 235, 207, 173, 114, 170, 203, 224, 5, 241, 160, 36, 36, 183, 3, 129, 203, 127, 163 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 210, 244, 178, 211, 56, 152, 225, 160, 23, 194, 158, 190, 199, 95, 166, 95, 207, 178, 181, 216, 201, 208, 122, 82, 221, 61, 214, 179, 215, 90, 8, 78, 59, 131, 217, 198, 104, 226, 1, 68, 255, 26, 178, 17, 215, 192, 122, 115 ],
+            "measurement": [ 71, 125, 71, 54, 246, 202, 211, 250, 124, 142, 190, 223, 111, 6, 89, 226, 86, 208, 174, 60, 180, 216, 87, 180, 131, 214, 20, 133, 191, 254, 180, 92, 182, 191, 17, 149, 205, 177, 194, 121, 116, 77, 4, 189, 224, 206, 15, 209 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 79, 84, 63, 55, 212, 75, 12, 115, 52, 129, 6, 177, 89, 73, 121, 8, 50, 234, 254, 23, 52, 128, 235, 167, 218, 45, 46, 49, 182, 12, 144, 121, 225, 199, 36, 165, 29, 103, 5, 98, 152, 49, 119, 12, 222, 232, 250, 174 ],
+            "measurement": [ 98, 209, 183, 18, 183, 52, 42, 211, 166, 247, 82, 195, 239, 29, 191, 5, 70, 53, 211, 138, 226, 204, 79, 213, 7, 247, 101, 210, 213, 207, 136, 230, 54, 83, 241, 108, 88, 44, 210, 191, 250, 126, 48, 96, 234, 151, 140, 171 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 195, 45, 75, 62, 70, 74, 48, 215, 164, 27, 221, 194, 172, 167, 4, 94, 42, 67, 2, 70, 118, 116, 90, 78, 34, 29, 246, 71, 42, 110, 107, 66, 37, 125, 134, 5, 138, 96, 41, 165, 171, 17, 197, 81, 29, 36, 199, 67 ],
+            "measurement": [ 92, 182, 124, 74, 61, 176, 169, 170, 116, 86, 113, 97, 28, 233, 9, 20, 21, 135, 9, 131, 2, 211, 5, 214, 247, 93, 80, 62, 58, 23, 84, 225, 232, 168, 102, 199, 125, 39, 243, 93, 117, 248, 136, 17, 216, 71, 165, 115 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 23, 10, 109, 58, 121, 207, 66, 170, 186, 64, 94, 208, 131, 187, 210, 222, 211, 161, 51, 136, 4, 17, 116, 212, 45, 38, 169, 117, 168, 107, 26, 69, 225, 87, 185, 86, 14, 234, 89, 13, 18, 134, 89, 206, 248, 175, 204, 33 ],
+            "measurement": [ 81, 134, 98, 7, 108, 251, 170, 170, 230, 211, 83, 50, 112, 117, 219, 254, 116, 249, 67, 44, 41, 78, 48, 177, 69, 143, 155, 44, 86, 253, 211, 232, 132, 214, 0, 61, 29, 38, 201, 250, 32, 152, 240, 194, 22, 18, 159, 189 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           }
@@ -455,61 +455,61 @@
   },
   "hostos": {
     "latest_release": {
-      "version": "d3a3e2bbf45554f2bd8164b877df31f9ff758740",
-      "update_img_hash": "4cb54811878a6c6f83fa5f06a109d976bbf33a72a28d8b7ff8f9e901127cddb2",
-      "update_img_hash_dev": "a15d72b1ecf2ee9a77e3e2b1e94482d5bc1563b59675e5171c8bbfd9ceb855bf",
-      "setupos_disk_img_hash": "c608a439e984da61908403c372ba1cbff9f38708dbce4c04acb1cd2ad98192d9",
-      "setupos_disk_img_hash_dev": "63673b06a26f957831287bad16e85c97212cefa1e362ded80b81489698fb4992",
+      "version": "9d7a33f0c51d4e5a6d2cc6832e20944fd85abc24",
+      "update_img_hash": "9eaa59701c996d66922f8bce401be79c3722c4825796d88461c95a46c8915dac",
+      "update_img_hash_dev": "98887c0a947ebbaf79bf975f862f11623fe9845232e5e2c42632c1fd2f26b242",
+      "setupos_disk_img_hash": "f0f8c07fb1c7ffec03a9d5d478b899a47a1cf0f4b126fe51840311cc5731f950",
+      "setupos_disk_img_hash_dev": "77ab206eb46511f5a0b615637e2bd7b6d98be1144ff9b81d33650ba5ad837027",
       "binaries": {
-        "canister_sandbox": "0bdfd8937f781ed6eca18440a6226bde81c0167345f14a8853d17eb98af99e64",
-        "compiler_sandbox": "512e705b3e996e07af94002f477aa224155d3d48a9803a6d14f120b085a8aeb5",
-        "ic-replay": "1e2db6696ea48c6fa753e2972fe292c8f2d2da98381c5dca052840169f05a523",
-        "replicated-state-test": "429d3f32c3a38b0fd7f7daf072451c0df20a2988d8d9fd112ef9a52cb6921fec",
-        "sandbox_launcher": "d9ce88781e40004356e3fe50eeefbc502344158ba1e791cab5956b795f856ab8",
-        "state-layout-test": "b9fb9be2fe1d58201a3aa27916ea11a484f6ff2efd128e23b7029a62e51c9aab",
-        "types-test": "7ec7f839c145dd9d0ad98ef3bcccc866a78fe50e7354309dd57853ac3d296728"
+        "canister_sandbox": "ef3e568ce468c44b271f8fe59aa88002d06d805d98273e0a60ddffbf21c33181",
+        "compiler_sandbox": "3fd0e6207eb26e4f6c55d3c763f8ac57f314e31a349da2c7ce377d831297dd42",
+        "ic-replay": "e4aada9c7eebe256797a5eee2678c14b903bb4769507bc5365b58491c401058b",
+        "replicated-state-test": "2a3ea1a4c8b2dd702504cbb42c5716842935dbc409e86bf602373bb28edb67ba",
+        "sandbox_launcher": "10b85d54b4607d6d351be11e472c7fa6bc2160cb2f74208e56e0019c35f56c6e",
+        "state-layout-test": "fce76e14921585efab5dcc42720158dfb9924acbff6c71e8cb713b6ee802d98e",
+        "types-test": "0e8e939d02d1efa3fd0f8cc160918a624b8538402ab7010a2a893571eb2114f9"
       },
       "launch_measurements": {
         "guest_launch_measurements": [
           {
-            "measurement": [ 138, 128, 188, 117, 6, 158, 78, 239, 163, 194, 220, 154, 58, 32, 232, 237, 230, 43, 240, 9, 28, 206, 134, 199, 102, 144, 176, 241, 245, 182, 161, 179, 70, 194, 28, 249, 157, 208, 161, 22, 78, 177, 147, 246, 205, 254, 145, 30 ],
+            "measurement": [ 105, 38, 146, 204, 10, 251, 173, 178, 177, 33, 219, 56, 4, 242, 80, 179, 112, 193, 137, 141, 14, 128, 226, 42, 166, 207, 32, 59, 230, 13, 188, 54, 17, 56, 213, 89, 38, 58, 236, 163, 23, 85, 166, 235, 126, 106, 189, 213 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 181, 162, 166, 199, 49, 88, 75, 188, 185, 59, 149, 210, 81, 239, 9, 250, 198, 141, 174, 162, 136, 191, 55, 129, 86, 163, 71, 41, 246, 6, 253, 188, 108, 173, 50, 155, 208, 188, 99, 252, 53, 107, 236, 160, 55, 48, 239, 175 ],
+            "measurement": [ 134, 119, 148, 22, 121, 213, 239, 91, 121, 205, 36, 104, 164, 129, 116, 231, 113, 176, 159, 151, 19, 215, 62, 37, 228, 42, 206, 72, 72, 236, 94, 238, 191, 234, 200, 113, 189, 120, 169, 29, 44, 54, 180, 46, 191, 175, 31, 194 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 84, 52, 102, 36, 243, 89, 60, 184, 244, 93, 245, 125, 108, 138, 29, 5, 187, 123, 43, 50, 90, 238, 73, 194, 134, 197, 220, 118, 19, 34, 129, 43, 140, 86, 49, 172, 162, 247, 18, 113, 206, 183, 107, 35, 179, 42, 174, 14 ],
+            "measurement": [ 233, 56, 72, 180, 7, 94, 233, 56, 217, 228, 72, 200, 106, 128, 123, 144, 146, 100, 215, 236, 97, 202, 130, 176, 47, 132, 212, 183, 213, 194, 41, 201, 184, 220, 190, 125, 191, 32, 137, 128, 23, 178, 207, 45, 101, 22, 3, 6 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 55, 11, 97, 244, 167, 64, 159, 93, 122, 91, 16, 84, 71, 113, 131, 50, 201, 243, 228, 42, 107, 249, 173, 162, 224, 52, 66, 138, 157, 6, 253, 91, 178, 49, 151, 115, 160, 100, 190, 206, 192, 216, 250, 121, 198, 217, 17, 48 ],
+            "measurement": [ 40, 106, 111, 90, 40, 95, 168, 180, 248, 82, 149, 25, 118, 174, 41, 32, 17, 33, 61, 115, 224, 244, 136, 136, 20, 90, 65, 242, 84, 106, 154, 128, 197, 190, 62, 233, 243, 253, 37, 32, 60, 187, 163, 108, 251, 14, 93, 173 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 147, 116, 135, 55, 233, 62, 48, 218, 133, 185, 215, 56, 228, 238, 119, 162, 38, 13, 233, 26, 164, 1, 7, 189, 47, 17, 219, 22, 194, 145, 181, 105, 137, 19, 10, 203, 158, 10, 80, 68, 14, 74, 121, 187, 186, 94, 171, 13 ],
+            "measurement": [ 34, 24, 218, 18, 180, 61, 20, 50, 151, 167, 107, 106, 105, 125, 50, 122, 198, 5, 213, 221, 174, 165, 128, 203, 110, 229, 17, 239, 113, 206, 65, 12, 17, 164, 198, 195, 225, 201, 177, 88, 182, 249, 158, 194, 249, 4, 227, 182 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 190, 1, 197, 110, 126, 245, 180, 72, 253, 77, 113, 238, 225, 61, 126, 152, 240, 10, 21, 91, 86, 134, 116, 208, 143, 185, 125, 17, 18, 214, 34, 54, 7, 143, 164, 185, 57, 47, 135, 211, 105, 194, 135, 215, 52, 122, 251, 158 ],
+            "measurement": [ 224, 225, 189, 13, 215, 40, 139, 143, 44, 17, 84, 2, 145, 130, 105, 112, 122, 130, 86, 224, 16, 188, 46, 167, 9, 228, 189, 10, 173, 117, 244, 161, 239, 210, 191, 210, 47, 79, 230, 228, 85, 31, 37, 7, 170, 154, 157, 243 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=b57ddcec6aba322248726f9e28e3db5291a1edccbfaaf0a6a789bbdabbf61028",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=30e3019126f18df05d3b668ce50a29ebc190a96cb6f394eff6d778e5bfe27491",
               "vcpu_type": "EPYC-Turin"
             }
           }
@@ -518,86 +518,86 @@
       "launch_measurements_dev": {
         "guest_launch_measurements": [
           {
-            "measurement": [ 71, 10, 122, 58, 26, 225, 104, 159, 141, 62, 12, 107, 54, 143, 28, 52, 162, 29, 111, 202, 67, 19, 171, 60, 148, 223, 139, 36, 3, 236, 244, 29, 170, 240, 36, 88, 222, 253, 232, 43, 128, 117, 70, 7, 133, 170, 99, 16 ],
+            "measurement": [ 155, 172, 242, 198, 164, 180, 197, 94, 11, 74, 104, 141, 150, 14, 185, 0, 212, 115, 157, 242, 165, 111, 86, 174, 243, 101, 136, 89, 249, 157, 174, 32, 150, 167, 197, 221, 186, 168, 228, 244, 115, 139, 123, 76, 74, 242, 225, 150 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 156, 173, 238, 58, 213, 14, 215, 109, 98, 31, 28, 107, 94, 155, 1, 193, 15, 210, 119, 82, 42, 174, 15, 124, 170, 190, 41, 219, 140, 86, 198, 98, 140, 105, 40, 23, 178, 91, 75, 152, 208, 76, 43, 213, 72, 141, 79, 161 ],
+            "measurement": [ 234, 239, 193, 98, 135, 129, 150, 159, 235, 218, 25, 98, 21, 189, 157, 95, 22, 178, 234, 63, 85, 218, 157, 188, 202, 206, 179, 160, 228, 110, 49, 13, 244, 80, 27, 253, 0, 113, 100, 76, 199, 218, 80, 4, 203, 86, 67, 159 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 181, 97, 232, 133, 151, 232, 211, 204, 166, 182, 226, 235, 90, 12, 236, 179, 171, 72, 113, 148, 152, 170, 175, 70, 102, 223, 97, 82, 153, 165, 161, 37, 76, 26, 18, 181, 109, 237, 171, 102, 0, 163, 114, 96, 77, 180, 20, 75 ],
+            "measurement": [ 235, 30, 80, 134, 44, 230, 175, 78, 189, 212, 120, 130, 69, 35, 19, 95, 4, 211, 252, 232, 198, 169, 58, 145, 191, 44, 49, 134, 242, 242, 6, 227, 116, 136, 147, 147, 151, 175, 228, 236, 82, 145, 247, 59, 151, 184, 123, 105 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 115, 7, 206, 84, 14, 56, 226, 210, 235, 155, 190, 201, 78, 222, 246, 118, 248, 118, 135, 73, 47, 91, 109, 140, 55, 52, 5, 207, 117, 77, 110, 186, 202, 167, 191, 160, 254, 240, 52, 160, 62, 85, 93, 47, 26, 51, 15, 177 ],
+            "measurement": [ 116, 106, 126, 87, 136, 246, 154, 204, 89, 109, 60, 34, 214, 247, 61, 212, 184, 239, 255, 24, 124, 13, 145, 110, 133, 184, 43, 81, 144, 175, 131, 239, 90, 17, 156, 95, 214, 70, 181, 251, 13, 54, 255, 228, 152, 205, 51, 213 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-v4"
             }
           },
           {
-            "measurement": [ 107, 40, 233, 41, 101, 137, 246, 206, 80, 207, 76, 152, 134, 153, 241, 40, 107, 230, 209, 247, 124, 145, 129, 14, 228, 204, 121, 40, 102, 134, 163, 195, 5, 74, 129, 137, 183, 142, 68, 123, 238, 53, 218, 25, 221, 3, 60, 123 ],
+            "measurement": [ 222, 191, 8, 98, 210, 113, 124, 42, 25, 220, 31, 100, 3, 244, 203, 50, 173, 160, 249, 62, 241, 100, 18, 124, 147, 196, 241, 72, 124, 218, 11, 82, 189, 196, 197, 184, 235, 53, 183, 51, 210, 82, 25, 43, 178, 131, 41, 229 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 240, 239, 190, 48, 140, 221, 199, 203, 184, 185, 253, 120, 20, 114, 11, 69, 92, 244, 195, 29, 104, 81, 156, 241, 0, 67, 70, 152, 51, 73, 161, 8, 163, 101, 130, 155, 248, 55, 144, 92, 77, 145, 216, 177, 173, 228, 232, 80 ],
+            "measurement": [ 68, 32, 226, 184, 65, 209, 60, 49, 79, 112, 13, 182, 173, 73, 192, 149, 230, 175, 193, 64, 170, 108, 122, 85, 79, 175, 191, 15, 28, 60, 229, 24, 157, 239, 221, 138, 154, 30, 110, 17, 109, 184, 112, 50, 108, 245, 14, 3 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 212, 83, 162, 122, 59, 250, 118, 152, 127, 105, 117, 124, 201, 221, 64, 229, 232, 129, 248, 99, 146, 165, 154, 184, 35, 115, 181, 199, 83, 95, 192, 79, 90, 123, 114, 241, 214, 40, 86, 77, 2, 30, 218, 255, 222, 154, 44, 72 ],
+            "measurement": [ 133, 137, 171, 182, 49, 249, 45, 152, 178, 115, 33, 70, 86, 99, 68, 71, 218, 203, 86, 99, 96, 134, 43, 87, 173, 55, 217, 245, 208, 70, 25, 103, 156, 216, 106, 80, 158, 213, 154, 44, 87, 235, 235, 32, 49, 43, 101, 8 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 150, 137, 103, 31, 89, 168, 83, 37, 33, 13, 252, 147, 216, 165, 197, 68, 219, 237, 149, 218, 102, 227, 29, 35, 55, 102, 238, 248, 10, 64, 248, 79, 4, 99, 36, 185, 1, 198, 190, 247, 121, 211, 254, 119, 77, 101, 195, 6 ],
+            "measurement": [ 146, 143, 255, 4, 187, 177, 93, 196, 197, 48, 13, 75, 184, 213, 139, 1, 140, 236, 128, 156, 12, 105, 44, 113, 177, 149, 191, 202, 32, 30, 235, 207, 173, 114, 170, 203, 224, 5, 241, 160, 36, 36, 183, 3, 129, 203, 127, 163 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Genoa"
             }
           },
           {
-            "measurement": [ 210, 244, 178, 211, 56, 152, 225, 160, 23, 194, 158, 190, 199, 95, 166, 95, 207, 178, 181, 216, 201, 208, 122, 82, 221, 61, 214, 179, 215, 90, 8, 78, 59, 131, 217, 198, 104, 226, 1, 68, 255, 26, 178, 17, 215, 192, 122, 115 ],
+            "measurement": [ 71, 125, 71, 54, 246, 202, 211, 250, 124, 142, 190, 223, 111, 6, 89, 226, 86, 208, 174, 60, 180, 216, 87, 180, 131, 214, 20, 133, 191, 254, 180, 92, 182, 191, 17, 149, 205, 177, 194, 121, 116, 77, 4, 189, 224, 206, 15, 209 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 79, 84, 63, 55, 212, 75, 12, 115, 52, 129, 6, 177, 89, 73, 121, 8, 50, 234, 254, 23, 52, 128, 235, 167, 218, 45, 46, 49, 182, 12, 144, 121, 225, 199, 36, 165, 29, 103, 5, 98, 152, 49, 119, 12, 222, 232, 250, 174 ],
+            "measurement": [ 98, 209, 183, 18, 183, 52, 42, 211, 166, 247, 82, 195, 239, 29, 191, 5, 70, 53, 211, 138, 226, 204, 79, 213, 7, 247, 101, 210, 213, 207, 136, 230, 54, 83, 241, 108, 88, 44, 210, 191, 250, 126, 48, 96, 234, 151, 140, 171 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 195, 45, 75, 62, 70, 74, 48, 215, 164, 27, 221, 194, 172, 167, 4, 94, 42, 67, 2, 70, 118, 116, 90, 78, 34, 29, 246, 71, 42, 110, 107, 66, 37, 125, 134, 5, 138, 96, 41, 165, 171, 17, 197, 81, 29, 36, 199, 67 ],
+            "measurement": [ 92, 182, 124, 74, 61, 176, 169, 170, 116, 86, 113, 97, 28, 233, 9, 20, 21, 135, 9, 131, 2, 211, 5, 214, 247, 93, 80, 62, 58, 23, 84, 225, 232, 168, 102, 199, 125, 39, 243, 93, 117, 248, 136, 17, 216, 71, 165, 115 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/7c0a626e-e5ea-e543-b5c5-300eb8304db7 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=A dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           },
           {
-            "measurement": [ 23, 10, 109, 58, 121, 207, 66, 170, 186, 64, 94, 208, 131, 187, 210, 222, 211, 161, 51, 136, 4, 17, 116, 212, 45, 38, 169, 117, 168, 107, 26, 69, 225, 87, 185, 86, 14, 234, 89, 13, 18, 134, 89, 206, 248, 175, 204, 33 ],
+            "measurement": [ 81, 134, 98, 7, 108, 251, 170, 170, 230, 211, 83, 50, 112, 117, 219, 254, 116, 249, 67, 44, 41, 78, 48, 177, 69, 143, 155, 44, 86, 253, 211, 232, 132, 214, 0, 61, 29, 38, 201, 250, 32, 152, 240, 194, 22, 18, 159, 189 ],
             "metadata": {
-              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=6a16bcbff6541af13a34152578e5acfd668f672ad9354cf0ce0c30f4de4560cc",
+              "kernel_cmdline": "root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5 console=ttyS0 nomodeset oops=panic panic=10 softlockup_panic=1 watchdog_thresh=60 dfinity.system=B dfinity.tee=1 lsm=lockdown,capability,landlock,yama,selinux,ima,evm selinux=1 enforcing=1 root_hash=a281a4d50b4e2d664e26e863151d35cae9ae7aae7cf94e6feaeb7e19ad313221",
               "vcpu_type": "EPYC-Turin"
             }
           }

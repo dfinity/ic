@@ -11,6 +11,21 @@ here were moved from the adjacent `unreleased_changelog.md` file.
 INSERT NEW RELEASES HERE
 
 
+# 2026-12-11: Proposal 145683
+
+http://dashboard.internetcomputer.org/proposal/145683
+
+## Added
+
+* The `approve_add_node` method. A node operator can approve a node ID with it. Approvals are kept
+  for one hour. They have no effect yet.
+
+## Changed
+
+* When a subnet is split, the subnet being split (the source subnet) is now assigned a fresh range of
+  canister IDs, just like the newly created subnet. This does not change externally visible behaviour.
+
+
 # 2026-12-04: Proposal 145269
 
 http://dashboard.internetcomputer.org/proposal/145269

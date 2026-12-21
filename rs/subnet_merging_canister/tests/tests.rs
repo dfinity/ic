@@ -191,7 +191,9 @@ fn cup(info: &CupInfo, key: Option<&PrivateKey>) -> Vec<u8> {
         content: CatchUpContent::new(
             HashedBlock::new(crypto_hash, block),
             genesis.content.random_beacon.clone(),
-            CryptoHashOfState::from(CryptoHash::from(info.state_hash.clone())),
+            CryptoHashOfState::from(
+                CryptoHash::try_from(info.state_hash.clone()).expect("the state hash has 32 bytes"),
+            ),
             None,
         ),
         signature: genesis.signature.clone(),

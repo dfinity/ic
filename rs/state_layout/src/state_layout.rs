@@ -15,7 +15,8 @@ use ic_replicated_state::{
     canister_state::{
         execution_state::{NextScheduledMethod, WasmMetadata},
         system_state::{
-            CanisterHistory, ConnectionMetrics, TaskQueue, wasm_chunk_store::WasmChunkStoreMetadata,
+            CanisterHistory, ConnectionMetrics, TaskQueue,
+            log_memory_store::LogMemoryStoreMetadata, wasm_chunk_store::WasmChunkStoreMetadata,
         },
     },
     page_map::{Shard, StorageLayout, StorageResult},
@@ -217,6 +218,7 @@ pub struct CanisterStateBits {
     pub status_visibility: StatusVisibility,
     pub log_memory_limit: NumBytes,
     pub log_memory_store_persistent_next_idx: u64,
+    pub log_memory_store_metadata: Option<LogMemoryStoreMetadata>,
     pub wasm_memory_limit: Option<NumBytes>,
     pub next_snapshot_id: u64,
     pub task_queue: TaskQueue,

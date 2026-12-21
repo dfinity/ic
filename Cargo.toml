@@ -81,6 +81,7 @@ members = [
     "rs/crypto/internal/crypto_lib/basic_sig/ecdsa_secp256k1",
     "rs/crypto/internal/crypto_lib/basic_sig/ecdsa_secp256r1",
     "rs/crypto/internal/crypto_lib/basic_sig/ed25519",
+    "rs/crypto/internal/crypto_lib/basic_sig/ml_dsa_65",
     "rs/crypto/internal/crypto_lib/basic_sig/rsa_pkcs1",
     "rs/crypto/internal/crypto_lib/bls12_381/type",
     "rs/crypto/internal/crypto_lib/bls12_381/vetkd",
@@ -629,6 +630,7 @@ assert_cmd = "2.2.2"
 assert_matches = "1.5.0"
 async-stream = "0.3.6"
 async-trait = "0.1.89"
+aws-lc-rs = "1.19.0"
 axum = { version = "0.8.4", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["middleware", "typed-header"] }
 axum-otel-metrics = "0.14.1"
@@ -893,7 +895,9 @@ rustix = { version = "1.1.4", default-features = false, features = [
     "stdio",
     "termios",
 ] }
-rustls = { version = "0.23.46", default-features = false, features = [
+# Pinned exactly because 0.23.49 deprecates the config builders that use the
+# process-default crypto provider, e.g. `ClientConfig::builder()`.
+rustls = { version = "=0.23.48", default-features = false, features = [
     "aws_lc_rs",
     "std",
     "brotli",

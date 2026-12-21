@@ -19,6 +19,7 @@ use ic_interfaces_registry::RegistryClient;
 use ic_interfaces_state_manager::StateReader;
 use ic_logger::{ReplicaLogger, info, warn};
 use ic_metrics::MetricsRegistry;
+use ic_nns_delegation_reader::CanisterRangesCheck;
 use ic_registry_client_helpers::{
     api_boundary_node::ApiBoundaryNodeRegistry,
     crypto::CryptoRegistry,
@@ -53,10 +54,7 @@ use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 use tower::BoxError;
 
-use crate::{
-    CanisterRangesCheck, NNSDelegationBuilder, NNSDelegationReader,
-    metrics::DelegationManagerMetrics,
-};
+use crate::{NNSDelegationBuilder, NNSDelegationReader, metrics::DelegationManagerMetrics};
 
 const CONTENT_TYPE_CBOR: &str = "application/cbor";
 
@@ -786,7 +784,7 @@ mod tests {
     use ic_interfaces_state_manager_mocks::MockStateManager;
     use ic_logger::no_op_logger;
     use ic_metrics::MetricsRegistry;
-    use ic_nns_delegation_reader::DelegationVerificationError;
+    use ic_nns_delegation_reader::{CanisterRangesFilter, DelegationVerificationError};
     use ic_protobuf::registry::api_boundary_node::v1::ApiBoundaryNodeRecord;
     use ic_registry_client_fake::FakeRegistryClient;
     use ic_registry_client_helpers::node::{ConnectionEndpoint, NodeRecord};
@@ -1273,11 +1271,8 @@ mod tests {
 
         assert!(
             reader
-                .snapshot()
-                .get_delegation(
-                    CanisterRangesCheck::AllSubnetRanges,
-                    &*mutable_state.read().unwrap()
-                )
+                .snapshot(CanisterRangesFilter::SubnetFlat)
+                .get_delegation(&*mutable_state.read().unwrap())
                 .expect("Delegation should be valid")
                 .is_none()
         );
@@ -1316,11 +1311,8 @@ mod tests {
             reader.wait_until_updated().await.unwrap();
 
             let delegation = reader
-                .snapshot()
-                .get_delegation(
-                    CanisterRangesCheck::AllSubnetRanges,
-                    &*mutable_state.read().unwrap(),
-                )
+                .snapshot(CanisterRangesFilter::SubnetFlat)
+                .get_delegation(&*mutable_state.read().unwrap())
                 .expect("Delegation should be valid")
                 .expect("Should return some delegation on non NNS subnet");
             let parsed_delegation: Certificate = serde_cbor_2::from_slice(&delegation.certificate)
@@ -1522,7 +1514,7 @@ mod tests {
             let parsed_delegation: Certificate = serde_cbor_2::from_slice(
                 &builder
                     .build_verified(
-                        CanisterRangesCheck::AllSubnetRanges,
+                        CanisterRangesFilter::SubnetFlat,
                         &*mutable_state.read().unwrap(),
                     )
                     .expect("Delegation should be valid")
@@ -1951,10 +1943,9 @@ mod tests {
         .unwrap();
 
         assert_matches!(
-            reader.snapshot().get_delegation(
-                CanisterRangesCheck::AllSubnetRanges,
-                &*mutable_state.read().unwrap()
-            ),
+            reader
+                .snapshot(CanisterRangesFilter::SubnetFlat)
+                .get_delegation(&*mutable_state.read().unwrap()),
             // Available, but inconsistent
             Err(DelegationVerificationError::Inconsistent)
         );

@@ -8264,6 +8264,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ic-crypto-internal-basic-sig-ml-dsa-65"
+version = "0.9.0"
+dependencies = [
+ "assert_matches",
+ "aws-lc-rs",
+ "hex",
+ "ic-crypto-test-utils-reproducible-rng",
+ "ic-types",
+ "rand 0.10.4",
+ "wycheproof",
+]
+
+[[package]]
 name = "ic-crypto-internal-basic-sig-rsa-pkcs1"
 version = "0.9.0"
 dependencies = [
@@ -9454,6 +9467,8 @@ dependencies = [
  "ic-management-canister-types-private",
  "ic-metrics",
  "ic-nns-constants",
+ "ic-nns-delegation-reader",
+ "ic-nns-delegation-reader-test-utils",
  "ic-query-stats",
  "ic-registry-proto-data-provider",
  "ic-registry-provisional-whitelist",
@@ -9939,7 +9954,6 @@ dependencies = [
  "ic-consensus-features",
  "ic-consensus-mocks",
  "ic-consensus-utils",
- "ic-crypto-sha2",
  "ic-crypto-temp-crypto",
  "ic-error-types 0.2.0",
  "ic-https-outcalls-pricing",
@@ -10524,6 +10538,7 @@ dependencies = [
  "ic-error-types 0.2.0",
  "ic-heap-bytes",
  "ic-management-canister-types-private",
+ "ic-nns-delegation-reader",
  "ic-protobuf",
  "ic-registry-provisional-whitelist",
  "ic-registry-subnet-type",
@@ -14534,6 +14549,7 @@ dependencies = [
  "ic-logger",
  "ic-metrics",
  "ic-protobuf",
+ "ic-registry-resource-limits",
  "ic-registry-routing-table",
  "ic-registry-subnet-type",
  "ic-replicated-state",
@@ -14542,6 +14558,7 @@ dependencies = [
  "ic-state-manager",
  "ic-types",
  "prost",
+ "scoped_threadpool",
  "slog",
  "slog-term",
  "tempfile",
@@ -14583,6 +14600,8 @@ dependencies = [
  "prometheus-parse",
  "prost",
  "reqwest",
+ "rustix 1.1.6",
+ "rusty-fork",
  "serde",
  "serde_json",
  "slog",
@@ -21734,9 +21753,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "brotli 8.0.4",

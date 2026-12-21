@@ -676,7 +676,7 @@ pub struct TaskQueue {
     #[prost(message, repeated, tag = "3")]
     pub queue: ::prost::alloc::vec::Vec<ExecutionTask>,
 }
-/// Next ID: 74
+/// Next ID: 76
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CanisterStateBits {
     #[prost(uint64, tag = "4")]
@@ -779,6 +779,14 @@ pub struct CanisterStateBits {
     /// The persistent high-water mark for log record indexing in LogMemoryStore.
     #[prost(uint64, tag = "67")]
     pub log_memory_store_persistent_next_idx: u64,
+    /// The header of the LogMemoryStore's ring buffer, encoded as it is stored at
+    /// the start of the ring buffer. Present if and only if there is a ring buffer.
+    #[prost(bytes = "vec", optional, tag = "74")]
+    pub log_memory_store_header: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// The timestamp of the oldest record in the LogMemoryStore's ring buffer.
+    /// Present if and only if the ring buffer is non-empty.
+    #[prost(uint64, optional, tag = "75")]
+    pub log_memory_store_first_timestamp: ::core::option::Option<u64>,
     /// The Wasm memory limit. This is a field in developer-visible canister
     /// settings that allows the developer to limit the usage of the Wasm memory
     /// by the canister to leave some room in 4GiB for upgrade calls.

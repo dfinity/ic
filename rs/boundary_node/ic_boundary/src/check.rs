@@ -22,10 +22,14 @@ use tokio::sync::Mutex;
 use tokio::{
     select,
     sync::{mpsc, watch},
+    task::JoinHandle,
     time::MissedTickBehavior,
 };
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use tracing::{debug, warn};
+use tokio_util::{
+    sync::{CancellationToken, DropGuard},
+    task::TaskTracker,
+};
+use tracing::{debug, error, warn};
 
 use crate::{
     metrics::{MetricParamsCheck, WithMetricsCheck},
@@ -242,6 +246,8 @@ struct SubnetActor {
     subnet: Subnet,
     token: CancellationToken,
     token_nodes: CancellationToken,
+    /// Stops the child actors even if this actor exits without stopping them, e.g. by panicking.
+    _token_nodes_guard: DropGuard,
     tracker: TaskTracker,
     channel_recv: mpsc::Receiver<(usize, NodeState)>,
     channel_out: mpsc::Sender<(usize, Subnet)>,
@@ -274,7 +280,7 @@ impl SubnetActor {
     ) -> Self {
         let (channel_send, channel_recv) = mpsc::channel(128);
         let tracker = TaskTracker::new();
-        let token_nodes = CancellationToken::new();
+        let token_nodes = token.child_token();
 
         for (idx, node) in subnet.nodes.iter().enumerate() {
             let mut actor = NodeActor::new(
@@ -308,6 +314,7 @@ impl SubnetActor {
             states: vec![None; subnet.nodes.len()],
             subnet,
             token,
+            _token_nodes_guard: token_nodes.clone().drop_guard(),
             token_nodes,
             tracker,
             channel_recv,
@@ -490,6 +497,8 @@ struct GlobalActor {
     subnets: Vec<Option<Subnet>>,
     token: CancellationToken,
     token_subnets: CancellationToken,
+    /// Stops the child actors even if this actor exits without stopping them, e.g. by panicking.
+    _token_subnets_guard: DropGuard,
     tracker: TaskTracker,
     channel_recv: mpsc::Receiver<(usize, Subnet)>,
     persister: Arc<dyn Persist>,
@@ -515,7 +524,7 @@ impl GlobalActor {
         membership_fetcher: Arc<dyn CertifiedMembershipFetcher>,
     ) -> Self {
         let tracker = TaskTracker::new();
-        let token_subnets = CancellationToken::new();
+        let token_subnets = token.child_token();
         let (channel_send, channel_recv) = mpsc::channel(128);
 
         // Create & start per-subnet actors
@@ -540,6 +549,7 @@ impl GlobalActor {
         Self {
             subnets: vec![None; subnets.len()],
             token,
+            _token_subnets_guard: token_subnets.clone().drop_guard(),
             token_subnets,
             tracker,
             channel_recv,
@@ -607,7 +617,7 @@ impl GlobalActor {
     }
 }
 
-/// Runner receives new registry snapshots and restarts GlobalActor
+/// Runner receives new registry snapshots and restarts GlobalActor, also when it panics
 #[derive(derive_new::new)]
 #[allow(clippy::disallowed_types)]
 pub struct Runner {
@@ -624,8 +634,12 @@ pub struct Runner {
 
 impl Runner {
     /// Start global actor
-    fn start(&self, tracker: &TaskTracker, token: &CancellationToken, subnets: Vec<Subnet>) {
-        // Create & spawn new global actor
+    fn start(
+        &self,
+        token: &CancellationToken,
+        subnets: Vec<Subnet>,
+    ) -> (CancellationToken, JoinHandle<()>) {
+        let token = token.child_token();
         let mut actor = GlobalActor::new(
             subnets,
             self.check_interval,
@@ -634,27 +648,31 @@ impl Runner {
             self.max_height_lag,
             self.checker.clone(),
             self.persister.clone(),
-            token.child_token(),
+            token.clone(),
             self.membership_fetcher.clone(),
         );
 
-        tracker.spawn(async move {
+        let handle = tokio::spawn(async move {
             actor.run().await;
         });
+
+        (token, handle)
     }
 }
 
 #[async_trait]
 impl Run for Runner {
     async fn run(&self, token: CancellationToken) -> Result<(), Error> {
-        let mut tracker = TaskTracker::new();
-        let mut actor_token = CancellationToken::new();
         let mut snapshot_lock = self.channel_snapshot.lock().await;
+        let mut actor: Option<(CancellationToken, JoinHandle<()>)> = None;
 
         // Watch for snapshot updates and restart global actor
         loop {
             select! {
                 _ = token.cancelled() => {
+                    if let Some((_, handle)) = actor {
+                        let _ = handle.await;
+                    }
                     return Ok(());
                 }
 
@@ -668,15 +686,23 @@ impl Run for Runner {
                         .unwrap();
 
                     // Stop the current actor
-                    actor_token.cancel();
-                    tracker.close();
-                    tracker.wait().await;
+                    if let Some((actor_token, handle)) = actor.take() {
+                        actor_token.cancel();
+                        let _ = handle.await;
+                    }
 
-                    // Start the new one
-                    tracker = TaskTracker::new();
-                    actor_token = CancellationToken::new();
-                    self.start(&tracker, &actor_token, snapshot.subnets.clone());
+                    actor = Some(self.start(&token, snapshot.subnets.clone()));
                     warn!("Health check actors restarted");
+                }
+
+                result = async { (&mut actor.as_mut().unwrap().1).await }, if actor.is_some() => {
+                    actor = None;
+
+                    if let Err(e) = result {
+                        error!("Health check actors failed, restarting: {e}");
+                        let snapshot = snapshot_lock.borrow().clone().unwrap();
+                        actor = Some(self.start(&token, snapshot.subnets.clone()));
+                    }
                 }
             }
         }
@@ -852,7 +878,10 @@ pub(crate) mod test {
     use std::{
         collections::HashMap,
         net::{IpAddr, Ipv4Addr},
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize},
+        },
     };
 
     use arc_swap::ArcSwapOption;
@@ -861,7 +890,7 @@ pub(crate) mod test {
 
     use super::*;
     use crate::{
-        persist::{Persister, Routes},
+        persist::{PersistStatus, Persister, Routes},
         snapshot::{CanisterRange, Node, RegistrySnapshot, Subnet, node_test_id, subnet_test_id},
         test_utils::valid_tls_certificate_and_validation_time,
     };
@@ -1272,6 +1301,79 @@ pub(crate) mod test {
         assert!(rt.node_exists(node_id(1)));
         assert!(rt.node_exists(node_id(2)));
         assert!(!rt.node_exists(node_id(3)));
+
+        Ok(())
+    }
+
+    /// Panics on its first call and persists from then on.
+    struct PanicOncePersister {
+        panicked: AtomicBool,
+        inner: Persister,
+    }
+
+    impl Persist for PanicOncePersister {
+        fn persist(&self, subnets: Vec<Subnet>) -> PersistStatus {
+            if !self.panicked.swap(true, Ordering::SeqCst) {
+                panic!("test: persister panics");
+            }
+            self.inner.persist(subnets)
+        }
+    }
+
+    // Ensure that the health check actors are restarted after a panic, and
+    // that the actors of the panicked GlobalActor stop.
+    #[tokio::test(start_paused = true)]
+    async fn test_runner_restarts_after_panic() -> Result<(), Error> {
+        const CHECK_INTERVAL: Duration = Duration::from_millis(100);
+
+        let checks = Arc::new(AtomicUsize::new(0));
+        let mut checker = MockCheck::new();
+        let checks_clone = checks.clone();
+        checker.expect_check().returning(move |_| {
+            checks_clone.fetch_add(1, Ordering::SeqCst);
+            Ok(check_result(1000))
+        });
+
+        let routes = Arc::new(ArcSwapOption::empty());
+        let persister = Arc::new(PanicOncePersister {
+            panicked: AtomicBool::new(false),
+            inner: Persister::new(routes.clone()),
+        });
+
+        let (channel_send, channel_recv) = watch::channel(None);
+        let runner = Runner::new(
+            10,
+            CHECK_INTERVAL,
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            Arc::new(checker),
+            persister,
+            #[allow(clippy::disallowed_types)]
+            Mutex::new(channel_recv),
+            noop_membership_fetcher(),
+        );
+        tokio::spawn(async move {
+            let _ = runner.run(CancellationToken::new()).await;
+        });
+
+        let snapshot = generate_custom_registry_snapshot(2, 2, 0);
+        channel_send.send(Some(Arc::new(snapshot))).unwrap();
+
+        for _ in 1..10 {
+            if routes.load().is_some() {
+                break;
+            }
+            tokio::time::sleep(CHECK_INTERVAL).await;
+        }
+        assert!(routes.load().is_some(), "no routing table published");
+
+        checks.store(0, Ordering::SeqCst);
+        tokio::time::sleep(CHECK_INTERVAL * 10).await;
+        let checks = checks.load(Ordering::SeqCst);
+        assert!(
+            checks <= 4 * 11,
+            "{checks} health checks of 4 nodes in 10 check intervals"
+        );
 
         Ok(())
     }
