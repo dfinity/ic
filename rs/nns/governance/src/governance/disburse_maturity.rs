@@ -1,5 +1,5 @@
 use crate::{
-    governance::{Governance, ledger_helper::MintIcpOperation},
+    governance::{Governance, governance_minting_account, ledger_helper::MintIcpOperation},
     neuron_store::NeuronStore,
     pb::v1::{
         Account, FinalizeDisburseMaturity, GovernanceError, MaturityDisbursement, NeuronState,
@@ -167,7 +167,17 @@ impl Destination {
             }
         };
         // We make sure we only construct a destination that can be converted to a valid account identifier.
-        let _ = destination.try_into_account_identifier()?;
+        let account_identifier = destination.try_into_account_identifier()?;
+
+        // Block if the destination is the minting account. Otherwise, when we later try to mint,
+        // Ledger will reject. (You can only mint FROM the minting account, not TO the minting
+        // account.)
+        if account_identifier == governance_minting_account() {
+            return Err(format!(
+                "Cannot disburse to the ICP ledger minting account {account_identifier}"
+            ));
+        }
+
         Ok(destination)
     }
 
