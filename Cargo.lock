@@ -8273,6 +8273,7 @@ dependencies = [
  "ic-crypto-test-utils-reproducible-rng",
  "ic-types",
  "rand 0.10.4",
+ "wycheproof",
 ]
 
 [[package]]
@@ -9466,6 +9467,8 @@ dependencies = [
  "ic-management-canister-types-private",
  "ic-metrics",
  "ic-nns-constants",
+ "ic-nns-delegation-reader",
+ "ic-nns-delegation-reader-test-utils",
  "ic-query-stats",
  "ic-registry-proto-data-provider",
  "ic-registry-provisional-whitelist",
@@ -9951,7 +9954,6 @@ dependencies = [
  "ic-consensus-features",
  "ic-consensus-mocks",
  "ic-consensus-utils",
- "ic-crypto-sha2",
  "ic-crypto-temp-crypto",
  "ic-error-types 0.2.0",
  "ic-https-outcalls-pricing",
@@ -10536,6 +10538,7 @@ dependencies = [
  "ic-error-types 0.2.0",
  "ic-heap-bytes",
  "ic-management-canister-types-private",
+ "ic-nns-delegation-reader",
  "ic-protobuf",
  "ic-registry-provisional-whitelist",
  "ic-registry-subnet-type",
@@ -14676,6 +14679,9 @@ dependencies = [
  "hex",
  "ic-agent",
  "ic-base-types",
+ "ic-certification 0.9.0",
+ "ic-certification-test-utils",
+ "ic-crypto-tree-hash",
  "ic-crypto-utils-threshold-sig",
  "ic-crypto-utils-threshold-sig-der",
  "ic-protobuf",
@@ -14686,6 +14692,7 @@ dependencies = [
  "ic-state-tool",
  "ic-test-utilities-tmpdir",
  "ic-types",
+ "leb128",
  "serde_cbor_2",
  "slog",
  "url",
@@ -21750,9 +21757,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "brotli 8.0.4",

@@ -7,6 +7,9 @@ use crate::{
         validation_error_to_http_error,
     },
     metrics::HttpHandlerMetrics,
+    verified_delegation_source::{
+        delegation_verification_failure_error, log_and_record_delegation_verification_failure,
+    },
 };
 
 use axum::{
@@ -306,15 +309,13 @@ pub(crate) async fn query(
     let query_execution_service = query_execution_service.lock().unwrap().clone();
 
     let canister_ranges_filter = match version {
-        Version::V2 => CanisterRangesFilter::Flat,
-        Version::V3 => CanisterRangesFilter::Tree(CanisterId::unchecked_from_principal(id)),
-        Version::SubnetV3 => CanisterRangesFilter::None,
+        Version::V2 => CanisterRangesFilter::CanisterFlat(CanisterId::unchecked_from_principal(id)),
+        Version::V3 => CanisterRangesFilter::CanisterTree(CanisterId::unchecked_from_principal(id)),
+        Version::SubnetV3 => CanisterRangesFilter::SubnetPruned,
     };
     let query_execution_input = QueryExecutionInput {
         query: user_query.clone(),
-        certificate_delegation_with_metadata: nns_delegation_reader
-            .snapshot()
-            .get_delegation_with_metadata(canister_ranges_filter),
+        nns_delegation: nns_delegation_reader.snapshot(canister_ranges_filter),
     };
     let query_execution_response = query_execution_service
         .oneshot(query_execution_input)
@@ -324,6 +325,10 @@ pub(crate) async fn query(
     let (response, timestamp) = match query_execution_response {
         Err(QueryExecutionError::CertifiedStateUnavailable) => {
             return certified_state_unavailable_error().into_response();
+        }
+        Err(QueryExecutionError::DelegationInconsistentWithState(err)) => {
+            log_and_record_delegation_verification_failure(&log, &metrics, "query", &err);
+            return delegation_verification_failure_error(&err).into_response();
         }
         Ok((response, time)) => (response, time),
     };

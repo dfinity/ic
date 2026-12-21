@@ -1506,6 +1506,10 @@ fn serialize_canister_protos_to_checkpoint_readwrite(
                 .system_state
                 .log_memory_store
                 .next_idx(),
+            log_memory_store_metadata: canister_state
+                .system_state
+                .log_memory_store
+                .checkpoint_metadata(),
             wasm_memory_limit: canister_state.system_state.wasm_memory_limit,
             next_snapshot_id: canister_state.system_state.next_snapshot_id(),
             environment_variables: canister_state

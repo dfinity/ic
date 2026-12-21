@@ -2028,12 +2028,9 @@ fn repartition_input_schedules(
 
     subnet_queues.split_input_schedules(&local_senders);
     canister_states.for_each_mut(|_, canister| {
-        // A sender can remain scheduled after its last input expired or was shed.
-        if canister.system_state.queues().has_scheduled_senders() {
-            Arc::make_mut(canister)
-                .system_state
-                .split_input_schedules(&local_senders);
-        }
+        Arc::make_mut(canister)
+            .system_state
+            .split_input_schedules(&local_senders);
     });
 }
 

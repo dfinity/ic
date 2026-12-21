@@ -5,7 +5,7 @@ use ic_types::{
     crypto::DOMAIN_IC_REQUEST,
     messages::{
         Blob, HttpCallContent, HttpCanisterUpdate, HttpRequestEnvelope, Ingress, MessageId,
-        RawSignedSenderInfo, SenderInfo, SignedIngress,
+        RawSignedSenderInfo, SenderInfo, SignedDelegation, SignedIngress,
     },
     time::expiry_time_from_now,
 };
@@ -98,6 +98,7 @@ pub struct SignedIngressBuilder {
     update: HttpCanisterUpdate,
     sender_pubkey: Option<Vec<u8>>,
     sender_sig: Option<Vec<u8>>,
+    sender_delegation: Option<Vec<SignedDelegation>>,
 }
 
 impl Default for SignedIngressBuilder {
@@ -115,6 +116,7 @@ impl Default for SignedIngressBuilder {
             update,
             sender_pubkey: None,
             sender_sig: None,
+            sender_delegation: None,
         }
     }
 }
@@ -163,6 +165,12 @@ impl SignedIngressBuilder {
     /// Sets the `sender_info` field.
     pub fn sender_info(mut self, sender_info: RawSignedSenderInfo) -> Self {
         self.update.sender_info = Some(sender_info);
+        self
+    }
+
+    /// Sets the `sender_delegation` field of the envelope.
+    pub fn sender_delegation(mut self, sender_delegation: Vec<SignedDelegation>) -> Self {
+        self.sender_delegation = Some(sender_delegation);
         self
     }
 
@@ -219,7 +227,7 @@ impl SignedIngressBuilder {
             content,
             sender_pubkey,
             sender_sig,
-            sender_delegation: None,
+            sender_delegation: self.sender_delegation.clone(),
         };
 
         SignedIngress::try_from(envelope).unwrap()
