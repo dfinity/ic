@@ -6,13 +6,13 @@ The scope of this document is to provide guidance on how/when to use panics in t
 
 ## Target audience
 
-The audience for this document are primarily engineers working in the Execution and Message Routing teams. These are the most common contributors to the DSM but it might be relevant for other DFINITY engineers as well if they find themselves in the position of needing to change something in the DSM.
+The audience for this document are primarily engineers working in the core protocol team. These are the most common contributors to the DSM but it might be relevant for other DFINITY engineers as well if they find themselves in the position of needing to change something in the DSM.
 
 ## Background
 
 In software development, it’s a fairly common practice when writing a service to let it crash in cases where some invariant is violated or the binary has gotten into an otherwise unrecoverable state. Typically, letting the binary restart resolves issues (at least on the user facing side) while engineers can separately look into why the crash was hit in the first place and fix the root cause behind the scenes. However, this practice does not really work well when it comes to the DSM of the IC: if replicas hit such a case somewhere in the DSM, they will most likely keep hitting it as they will try to process the same messages again after they restart from the last checkpoint (given the IC’s nature as a deterministic replicated state machine).
 
-If a subnet’s replicas enter such a crash loop, we typically need to perform a subnet recovery to get the subnet back up and running. This process can get quite lengthy and cumbersome (especially for subnets with large states), requires the involvement of a few teams (typically an expert from our side to perform any necessary fixes, the consensus team to perform the replay of state and the DRE team to coordinate replica version election and rollout on the affected subnet(s)) and so it should only be reserved for cases where there is really not much else that can be done.
+If a subnet’s replicas enter such a crash loop, we typically need to perform a subnet recovery to get the subnet back up and running. This process can get quite lengthy and cumbersome (especially for subnets with large states), requires the involvement of a few teams (typically core protocol to perform any necessary fixes and the replay of state, and DRE to coordinate replica version election and rollout on the affected subnet(s)) and so it should only be reserved for cases where there is really not much else that can be done.
 
 In many cases having the replicas panic is rather extreme and we can get away with raising a [critical error](https://sourcegraph.com/github.com/dfinity/ic@d7cac19658a397f862f9e162c32ac02d21a3d77d/-/blob/rs/monitoring/metrics/src/registry.rs?L160) instead and letting the replicas continue running. The critical error will inform us about potential issues since it will page the FIT on call while the subnet continues to make progress without affecting end user experience.
 
