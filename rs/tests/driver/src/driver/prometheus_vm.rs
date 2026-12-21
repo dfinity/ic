@@ -442,8 +442,17 @@ fn prometheus_rule_file(resource: &str) -> Result<Option<serde_json::Value>> {
     Ok(Some(json!({ "groups": groups })))
 }
 
+/// Returns the name of the Prometheus rule file holding the rules of the k8s
+/// resource file `file`, or `None` if `file` is not a YAML file. The name keeps
+/// the extension of `file` so that `rules.yaml` and `rules.yml` get distinct
+/// rule files.
+fn prometheus_rule_file_name(file: &Path) -> Option<String> {
+    let name = file.file_name()?.to_str()?;
+    matches!(file.extension()?.to_str()?, "yaml" | "yml").then(|| format!("{name}.json"))
+}
+
 /// Writes a Prometheus rule file to `destination` for each `PrometheusRule`
-/// resource in the `*.yaml` files of the directory named by the
+/// resource in the `*.yaml` and `*.yml` files of the directory named by the
 /// `IC_PROMETHEUS_RULES_DIR` env variable, if set, so that the recording rules
 /// the k8s dashboards query are available. Skips, with a warning, a file that
 /// cannot be converted. Returns whether it wrote any rule file.
@@ -458,10 +467,7 @@ fn write_prometheus_rule_files(log: &Logger, destination: &Path) -> Result<bool>
     files.sort();
     let mut has_rules = false;
     for file in files {
-        let (Some(stem), Some("yaml" | "yml")) = (
-            file.file_stem().and_then(|stem| stem.to_str()),
-            file.extension().and_then(|extension| extension.to_str()),
-        ) else {
+        let Some(rule_file_name) = prometheus_rule_file_name(&file) else {
             continue;
         };
         let rule_file = fs::read_to_string(&file)
@@ -470,10 +476,7 @@ fn write_prometheus_rule_files(log: &Logger, destination: &Path) -> Result<bool>
         match rule_file {
             Ok(Some(rule_file)) => {
                 fs::create_dir_all(destination)?;
-                serde_json::to_writer(
-                    File::create(destination.join(format!("{stem}.json")))?,
-                    &rule_file,
-                )?;
+                serde_json::to_writer(File::create(destination.join(rule_file_name))?, &rule_file)?;
                 info!(log, "Copying `{}` Prometheus rules...", file.display());
                 has_rules = true;
             }
@@ -1186,6 +1189,23 @@ spec:
                 prometheus_rule_file(resource).unwrap(),
                 None,
                 "{resource:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_rule_files_after_yaml_files() {
+        for (file, rule_file_name) in [
+            ("/k8s/rules/rules.yaml", Some("rules.yaml.json")),
+            ("/k8s/rules/rules.yml", Some("rules.yml.json")),
+            ("/k8s/rules/README.md", None),
+            ("/k8s/rules/tests", None),
+            ("/k8s/rules/yaml", None),
+        ] {
+            assert_eq!(
+                prometheus_rule_file_name(Path::new(file)).as_deref(),
+                rule_file_name,
+                "{file}"
             );
         }
     }
