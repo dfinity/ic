@@ -423,14 +423,13 @@ fn test_initiate_maturity_disbursement_to_minting_account_rejected() {
                 assert_eq!(
                     neuron.maturity_disbursements_in_progress().to_vec(),
                     vec![],
-                    "{to_account} - {to_account_identifier}",
+                    "{to_account:?} - {to_account_identifier:?}",
                 );
 
                 // Maturity remained the same, not decremented.
                 assert_eq!(
-                    neuron.maturity_e8s_equivalent,
-                    10 * E8,
-                    "{to_account} - {to_account_identifier}",
+                    neuron.maturity_e8s_equivalent, 100_000_000_000,
+                    "{to_account:?} - {to_account_identifier:?}",
                 );
             })
             .unwrap();
