@@ -465,7 +465,7 @@ const MAINNET_SUBNET_OF_CANISTER_INDEX_0X300000: &str =
     "pae4o-o6dxf-xki7q-ezclx-znyd6-fnk6w-vkv5z-5lfwh-xym2i-otrrw-fqe";
 
 // The registry canister moves a mainnet routing table shard to the key that matches its entries
-// when it is upgraded (see `move_mainnet_misplaced_routing_table_shard`). While that shard is under
+// when it is upgraded (see `fix_broken_routing_table_shard_key`). While that shard is under
 // the wrong key, `get_subnet_for_canister` reports that no subnet is assigned to the canister IDs
 // in [0x30399c, 0x3fffff].
 fn check_get_subnet_for_canister_after_moving_misplaced_shard(state_machine: &StateMachine) {

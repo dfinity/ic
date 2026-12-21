@@ -458,7 +458,7 @@ mod test {
         };
 
         // As a result of the defect, we cannot find where these canisters are
-        // hosted, which subnet it lives in.
+        // hosted, i.e., which subnet they live in.
         for canister_index in [
             0x30_399c, 0x30_399d, 0x30_399e, 0x30_399f, 0x30_4000, 0x3f_ffff,
         ] {
@@ -468,8 +468,8 @@ mod test {
         // Step 2: Call the code under test. This happens indirectly: here we go
         // through steps similar to a canister upgrade. During a canister
         // upgrade, fixing the broken routing table shard key is supposed to
-        // happen. Also, registry invariants are checked, as well as the number
-        // of new versions matches the number of migrations.
+        // happen. Also, registry invariants are checked, as well as that the
+        // number of new versions matches the number of migrations.
         let frozen_registry = stable_storage_from_registry(&original_registry, None);
         let registry_storage = RegistryCanisterStableStorage::decode(frozen_registry.as_slice())
             .expect("Error decoding from stable.");
