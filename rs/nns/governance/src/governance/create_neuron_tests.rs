@@ -91,25 +91,6 @@ fn add_followee_neuron(id: u64, visibility: Visibility, hot_keys: Vec<PrincipalI
         .unwrap();
 }
 
-/// Returns a request by `CALLER` for a neuron that follows `followee` on the
-/// Governance topic.
-fn request_following(followee: u64) -> CreateNeuronRequest {
-    CreateNeuronRequest {
-        source_subaccount: None,
-        amount_e8s: Some(10 * E8),
-        controller: None,
-        followees: Some(SetFollowing {
-            topic_following: Some(vec![FolloweesForTopic {
-                topic: Some(Topic::Governance as i32),
-                followees: Some(vec![NeuronId { id: followee }]),
-            }]),
-        }),
-        dissolve_delay_seconds: None,
-        dissolving: None,
-        auto_stake_maturity: None,
-    }
-}
-
 #[tokio::test]
 async fn test_create_neuron_with_defaults() {
     // Use exactly the minimum stake (1 ICP) to verify the boundary is accepted.
@@ -397,7 +378,22 @@ async fn test_create_neuron_cannot_follow_private_neuron() {
     add_followee_neuron(100, Visibility::Private, vec![]);
     let neuron_count_before = neuron_count();
 
-    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request_following(100)).await;
+    let request = CreateNeuronRequest {
+        source_subaccount: None,
+        amount_e8s: Some(10 * E8),
+        controller: None,
+        followees: Some(SetFollowing {
+            topic_following: Some(vec![FolloweesForTopic {
+                topic: Some(Topic::Governance as i32),
+                followees: Some(vec![NeuronId { id: 100 }]),
+            }]),
+        }),
+        dissolve_delay_seconds: None,
+        dissolving: None,
+        auto_stake_maturity: None,
+    };
+
+    let result = Governance::create_neuron(&TEST_GOVERNANCE, CALLER, request).await;
 
     let error = result.unwrap_err();
     assert_eq!(error.error_type, ErrorType::PreconditionFailed as i32);
