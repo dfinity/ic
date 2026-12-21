@@ -328,13 +328,6 @@ chmod +x /home/admin/run
     info!(log, "test execution has finished successfully");
 }
 
-/// Rewrites the `MKFS_FAT`/`MCOPY` variables in a `KEY=VALUE`-per-line env dump so they point at
-/// the runtime-deps location inside the UVM container instead of their host path. `run_systest.sh`
-/// intentionally leaves them host-pathed because the colocate wrapper dereferences them locally
-/// (building the driver VM's config image); the inner test driver, running in the container, needs
-/// the in-container path. Only the directory changes (the symlink basename is identical on both
-/// sides). Operates on raw bytes so a non-UTF-8 entry elsewhere in the dump is preserved verbatim
-/// rather than corrupted.
 /// Sends the contents of the directory `path` to the UVM as the tarball
 /// `/home/admin/{name}.tar`.
 fn send_dir_to_uvm(env: &TestEnv, session: &Session, path: &str, name: &str) {
@@ -363,6 +356,13 @@ fn send_dir_to_uvm(env: &TestEnv, session: &Session, path: &str, name: &str) {
     );
 }
 
+/// Rewrites the `MKFS_FAT`/`MCOPY` variables in a `KEY=VALUE`-per-line env dump so they point at
+/// the runtime-deps location inside the UVM container instead of their host path. `run_systest.sh`
+/// intentionally leaves them host-pathed because the colocate wrapper dereferences them locally
+/// (building the driver VM's config image); the inner test driver, running in the container, needs
+/// the in-container path. Only the directory changes (the symlink basename is identical on both
+/// sides). Operates on raw bytes so a non-UTF-8 entry elsewhere in the dump is preserved verbatim
+/// rather than corrupted.
 fn rewrite_fat_tool_paths_for_container(env_dump: &[u8]) -> Vec<u8> {
     const PREFIXES: [&[u8]; 2] = [b"MKFS_FAT=", b"MCOPY="];
     let mut out = Vec::with_capacity(env_dump.len());
