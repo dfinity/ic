@@ -363,11 +363,11 @@ impl ConsensusPoolCache for UncachedConsensusPoolImpl {
 
 impl ConsensusBlockCache for UncachedConsensusPoolImpl {
     fn finalized_chain(&self) -> Arc<dyn ConsensusBlockChain> {
-        let summary_block = self.summary_block();
+        let catch_up_package = self.catch_up_package();
         let finalized_tip = self.finalized_block();
         Arc::new(ConsensusBlockChainImpl::new(
             self,
-            &summary_block,
+            catch_up_package.content.block.as_ref(),
             &finalized_tip,
         ))
     }

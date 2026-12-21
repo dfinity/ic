@@ -810,10 +810,10 @@ impl IDkgComplaintHandler for IDkgComplaintHandlerImpl {
         let finalized_chain = self.consensus_block_cache.finalized_chain();
 
         if finalized_chain.get_block_by_height(state_height).is_err() {
-            // The finalized chain only contains blocks above and including the latest summary.
-            // However, the latest state height may be below the latest summary block height.
+            // The finalized chain only contains blocks above and including the latest CUP.
+            // However, the latest state height may be below the latest CUP height.
             // In that case we would miss active transcripts that were delivered in blocks between
-            // the state height and the latest summary block height.
+            // the state height and the latest CUP height.
             // Therefore, we do not run the complaints phase unless the state height is part of
             // the finalized chain.
             return IDkgChangeSet::new();
