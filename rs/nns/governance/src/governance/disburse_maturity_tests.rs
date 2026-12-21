@@ -428,7 +428,8 @@ fn test_initiate_maturity_disbursement_to_minting_account_rejected() {
 
                 // Maturity remained the same, not decremented.
                 assert_eq!(
-                    neuron.maturity_e8s_equivalent, 100_000_000_000,
+                    neuron.maturity_e8s_equivalent,
+                    1_000 * E8,
                     "{to_account:?} - {to_account_identifier:?}",
                 );
             })
