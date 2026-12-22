@@ -2087,7 +2087,7 @@ impl Governance {
             } else {
                 neuron.cached_neuron_stake_e8s = 0;
             }
-            neuron.neuron_fees_e8s = neuron.neuron_fees_e8s.saturating_sub(fees_amount_e8s);
+            neuron.neuron_fees_e8s = 0;
         })
         .expect("Expected the parent neuron to exist");
 
