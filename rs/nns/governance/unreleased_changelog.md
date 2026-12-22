@@ -19,5 +19,7 @@ on the process that this file is part of, see
 
 * `DisburseMaturity` now checks that the caller controls the neuron before any
   other check that depends on the neuron's state.
+* A neuron can no longer make a proposal while another operation on it (e.g.
+  disburse or merge) is waiting on the ledger.
 
 ## Security
