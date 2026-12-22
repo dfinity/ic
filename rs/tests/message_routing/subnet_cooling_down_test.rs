@@ -43,7 +43,9 @@ never meant to complete.
 
 Runbook::
 0. Set up an IC with an NNS subnet (with the NNS canisters installed) and three
-   Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each.
+   Application subnets `S`, `D` and `O`, of `SUBNET_SIZE` nodes each, and an API
+   boundary node. The test talks to the canisters through the API boundary node,
+   which routes each request to a replica of the subnet hosting the canister.
 1. Install two universal canisters on `S` and one on each of `D` and `O`:
    `USD` and `USO` on `S`, `UDS` on `D` and `UOS` on `O`.
 2. Make an ingress call to each of them with a payload that calls its peer on
@@ -205,7 +207,9 @@ Runbook::
    ingress message of every execution `S` aborted as `processing` until it
    finishes it, and those `S` finished as unknown. The merged state holds the
    ingress history of `D` alone, so it is the first round on the merged state
-   that records the former as `processing`.
+   that records the former as `processing`: a replica of `D` that has not
+   certified that round yet still reports them as unknown, so the statuses are
+   read again if any of them is.
 26. The following steps of the tool are executed:
    `CheckRegistryVersionOnAllSubnets`, which waits until every subnet other
    than `S` has reached the registry version recorded by
@@ -274,9 +278,7 @@ use ic_system_test_driver::driver::test_env_api::{
 };
 use ic_system_test_driver::retry_with_msg_async;
 use ic_system_test_driver::systest;
-use ic_system_test_driver::util::{
-    UniversalCanister, assert_create_agent, create_canister, set_controller,
-};
+use ic_system_test_driver::util::{UniversalCanister, create_canister, set_controller};
 use ic_types::{Height, NumInstructions, PrincipalId, RegistryVersion, consensus::HasHeight};
 use ic_universal_canister::management::InstallMode;
 use ic_universal_canister::{
@@ -508,6 +510,7 @@ pub fn setup(env: TestEnv) {
         .add_subnet(subnet(SubnetType::Application))
         .add_subnet(subnet(SubnetType::Application))
         .add_subnet(subnet(SubnetType::Application))
+        .with_api_boundary_nodes(1)
         .setup_and_start(&env)
         .expect("failed to setup IC under test");
     env.topology_snapshot().subnets().for_each(|subnet| {
@@ -515,6 +518,9 @@ pub fn setup(env: TestEnv) {
             .nodes()
             .for_each(|node| node.await_status_is_healthy().unwrap())
     });
+    env.topology_snapshot()
+        .api_boundary_nodes()
+        .for_each(|node| node.await_status_is_healthy().unwrap());
     let nns_node = env
         .topology_snapshot()
         .root_subnet()
@@ -531,7 +537,7 @@ pub fn setup(env: TestEnv) {
 }
 
 pub fn test(env: TestEnv) {
-    // The agents are reused by all asynchronous checks, so these run on a
+    // The agent is reused by all asynchronous checks, so these run on a
     // single runtime. The steps of the merging tool create runtimes of their
     // own, so they run outside of it.
     let runtime = Runtime::new().expect("failed to create a tokio runtime");
@@ -553,17 +559,10 @@ pub fn test(env: TestEnv) {
     let s_subnet = app_subnets[0].clone();
     let d_subnet = app_subnets[1].clone();
     let o_subnet = app_subnets[2].clone();
-    let agent = |subnet: &SubnetSnapshot| {
-        let node = subnet.nodes().next().unwrap();
-        runtime.block_on(assert_create_agent(node.get_public_url().as_str()))
-    };
-    let s_agent = agent(&s_subnet);
-    let d_agent = agent(&d_subnet);
-    let o_agent = agent(&o_subnet);
+    let api_bn = subnet_merging_checks::api_boundary_node(&env.topology_snapshot());
+    let agent = runtime.block_on(api_bn.build_default_agent_async());
 
-    let context = runtime.block_on(prepare(
-        &env, s_subnet, d_subnet, o_subnet, &s_agent, &d_agent, &o_agent,
-    ));
+    let context = runtime.block_on(prepare(&env, s_subnet, d_subnet, o_subnet, &agent));
     cool_down(&env, &context, &runtime);
 }
 
@@ -574,9 +573,10 @@ struct Context<'a> {
     s_subnet: SubnetSnapshot,
     /// The subnet `S` is merged into.
     d_subnet: SubnetSnapshot,
-    /// The agents talking to a node of `S` and to a node of `D`, respectively.
-    s_agent: &'a Agent,
-    d_agent: &'a Agent,
+    /// The agent talking to the API boundary node. Consecutive requests to the
+    /// same canister can be answered by different replicas of its subnet, one
+    /// of which can lag behind the other.
+    agent: &'a Agent,
     /// A canister on `S` calling another subnet in a loop, `USO`.
     uso: UniversalCanister<'a>,
     /// The canisters on `D` and `O` calling `S` in a loop, `UDS` and `UOS`.
@@ -606,9 +606,7 @@ async fn prepare<'a>(
     s_subnet: SubnetSnapshot,
     d_subnet: SubnetSnapshot,
     o_subnet: SubnetSnapshot,
-    s_agent: &'a Agent,
-    d_agent: &'a Agent,
-    o_agent: &'a Agent,
+    agent: &'a Agent,
 ) -> Context<'a> {
     let logger = env.logger();
     let topology = env.topology_snapshot();
@@ -634,10 +632,10 @@ async fn prepare<'a>(
         logger,
         "Step 1: Installing universal canisters USD, USO, UDS and UOS"
     );
-    let usd = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let uso = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let uds = UniversalCanister::new_with_retries(d_agent, d_id, &logger).await;
-    let uos = UniversalCanister::new_with_retries(o_agent, o_id, &logger).await;
+    let usd = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let uso = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let uds = UniversalCanister::new_with_retries(agent, d_id, &logger).await;
+    let uos = UniversalCanister::new_with_retries(agent, o_id, &logger).await;
     info!(
         logger,
         "Step 1 done: USD={}, USO={} on S; UDS={} on D; UOS={} on O",
@@ -695,17 +693,17 @@ async fn prepare<'a>(
          D and U8, U11 on O, and creating {} canisters for U1 to install code on",
         INSTALL_CODE_TARGETS.len(),
     );
-    let u1 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u3 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u4 = UniversalCanister::new_with_retries(d_agent, d_id, &logger).await;
-    let u5 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u6 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u7 = UniversalCanister::new_with_retries(d_agent, d_id, &logger).await;
-    let u8 = UniversalCanister::new_with_retries(o_agent, o_id, &logger).await;
-    let u9 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u10 = UniversalCanister::new_with_retries(s_agent, s_id, &logger).await;
-    let u11 = UniversalCanister::new_with_retries(o_agent, o_id, &logger).await;
-    let burn_canisters = install_burn_canisters(s_agent, s_id, &logger).await;
+    let u1 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u3 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u4 = UniversalCanister::new_with_retries(agent, d_id, &logger).await;
+    let u5 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u6 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u7 = UniversalCanister::new_with_retries(agent, d_id, &logger).await;
+    let u8 = UniversalCanister::new_with_retries(agent, o_id, &logger).await;
+    let u9 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u10 = UniversalCanister::new_with_retries(agent, s_id, &logger).await;
+    let u11 = UniversalCanister::new_with_retries(agent, o_id, &logger).await;
+    let burn_canisters = install_burn_canisters(agent, s_id, &logger).await;
     info!(
         logger,
         "Step 4: U1={}, U3={}, U5={}, U6={}, U9={}, U10={}, U12_i={:?} on S; U4={}, U7={} on \
@@ -724,8 +722,8 @@ async fn prepare<'a>(
     );
     let mut targets = Vec::new();
     for name in INSTALL_CODE_TARGETS {
-        let target = create_canister(s_agent, s_id).await;
-        set_controller(&target, &u1.canister_id(), s_agent).await;
+        let target = create_canister(agent, s_id).await;
+        set_controller(&target, &u1.canister_id(), agent).await;
         info!(logger, "Step 4: {name}={target} on S, controlled by U1");
         targets.push(target);
     }
@@ -787,8 +785,7 @@ async fn prepare<'a>(
 
     Context {
         logger,
-        s_agent,
-        d_agent,
+        agent,
         uso,
         uds,
         uos,
@@ -840,7 +837,7 @@ fn cool_down(env: &TestEnv, context: &Context<'_>, runtime: &Runtime) {
     let seen_rejects = SeenRejects::default();
     let burn_messages = runtime.block_on(start_burn_messages(context, &seen_rejects));
     let mut rejects_recorder = runtime.spawn(record_rejects(
-        context.s_agent.clone(),
+        context.agent.clone(),
         burn_messages.clone(),
         Arc::clone(&seen_rejects),
     ));
@@ -1623,7 +1620,7 @@ async fn check_executions_in_progress(
     let logger = &context.logger;
     let mut in_progress = BTreeSet::new();
     for message in burn_messages {
-        let status = request_status(context.s_agent, message.receiver, &message.message_id)
+        let status = request_status(context.agent, message.receiver, &message.message_id)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         match status {
@@ -1672,7 +1669,10 @@ async fn check_executions_in_progress(
 /// The merged state holds the ingress history of `D` alone: the entries of the
 /// ingress messages of the executions `S` aborted are recorded by the first
 /// round on the merged state, and those of the ones `S` finished were pruned
-/// before `S` became "merge ready".
+/// before `S` became "merge ready". A replica of `D` that has not certified that
+/// round yet reports the former as unknown too, and the API boundary node can
+/// route a request to it, so all statuses are read again if one of the former is
+/// unknown.
 async fn check_aborted_executions_finished(
     context: &Context<'_>,
     burn_messages: &[IngressMessage],
@@ -1690,9 +1690,10 @@ async fn check_aborted_executions_finished(
         RETRY_BACKOFF,
         || async {
             let mut finished = None;
+            let mut unknown = vec![];
             for message in burn_messages {
                 let status =
-                    request_status(context.d_agent, message.receiver, &message.message_id).await?;
+                    request_status(context.agent, message.receiver, &message.message_id).await?;
                 if !aborted_messages.contains(&message.message_id) {
                     assert!(
                         matches!(status, RequestStatusResponse::Unknown),
@@ -1705,6 +1706,9 @@ async fn check_aborted_executions_finished(
                 }
                 match status {
                     RequestStatusResponse::Processing => {}
+                    // Expected from a replica whose latest certified state is
+                    // still the merged one.
+                    RequestStatusResponse::Unknown => unknown.push(message.name.as_str()),
                     RequestStatusResponse::Rejected(ref reject)
                         if is_instruction_limit_reject(reject) =>
                     {
@@ -1717,6 +1721,12 @@ async fn check_aborted_executions_finished(
                         message.name, message.message_id
                     ),
                 }
+            }
+            if !unknown.is_empty() {
+                bail!(
+                    "D reports the ingress messages of {unknown:?}, whose executions S aborted, \
+                     as unknown"
+                );
             }
             finished.ok_or_else(|| anyhow!("D has finished none of the executions of the U12_i"))
         }
@@ -1778,7 +1788,7 @@ async fn start_burn_messages(
     // than from the submission.
     let mut submissions = JoinSet::new();
     for (index, &receiver) in context.burn_canisters.iter().enumerate() {
-        let agent = context.s_agent.clone();
+        let agent = context.agent.clone();
         submissions.spawn(async move {
             let name = format!("U12_{index}");
             let signed = agent
@@ -1833,7 +1843,7 @@ async fn start_burn_messages(
                     continue;
                 }
                 let status =
-                    request_status(context.s_agent, message.receiver, &message.message_id).await?;
+                    request_status(context.agent, message.receiver, &message.message_id).await?;
                 match status {
                     RequestStatusResponse::Processing => {}
                     RequestStatusResponse::Rejected(reject)
