@@ -573,9 +573,7 @@ struct Context<'a> {
     s_subnet: SubnetSnapshot,
     /// The subnet `S` is merged into.
     d_subnet: SubnetSnapshot,
-    /// The agent talking to the API boundary node. Consecutive requests to the
-    /// same canister can be answered by different replicas of its subnet, one
-    /// of which can lag behind the other.
+    /// The agent talking to the API boundary node.
     agent: &'a Agent,
     /// A canister on `S` calling another subnet in a loop, `USO`.
     uso: UniversalCanister<'a>,

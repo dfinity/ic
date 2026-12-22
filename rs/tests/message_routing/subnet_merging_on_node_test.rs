@@ -736,8 +736,9 @@ fn check_subnet_merging_canister(
             .args(&subnet_args)
             .arg("--artifacts-dir")
             .arg(&artifacts_dir)
-            // The tool verifies TLS certificates, and the one of the API boundary
-            // node is self-signed, so the tool talks to the replica over HTTP.
+            // The agent of the tool uses the default HTTP client of `ic-agent`,
+            // which verifies TLS certificates. The one of the API boundary node is
+            // self-signed, so the agent talks to a replica over HTTP instead.
             .arg("--url")
             .arg(node.get_public_url().as_str())
             .arg("--canister-id")
