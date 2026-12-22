@@ -1259,16 +1259,8 @@ fn test_split_input_schedules() {
     assert_eq!(vec![other_4, other_5], fixture.remote_schedule());
 
     // After the split we only have `other_1` (and `this`) on the subnet.
-    let system_state =
-        SystemState::new_running_for_testing(other_1, other_1.get(), Cycles::zero(), 0.into());
-    let local_canisters = CanisterStates::new(btreemap! {
-        other_1 => Arc::new(CanisterState::new(system_state, None, SchedulerState::default(), CanisterSnapshots::default()))
-    });
-
-    // Act.
-    fixture
-        .queues
-        .split_input_schedules(&this, &local_canisters);
+    let local_senders = BTreeSet::from([other_1, this]);
+    fixture.queues.split_input_schedules(&local_senders);
 
     // Schedules after: `other_2` and `other_3` have moved to the front of the
     // remote input schedule. Ordering is otherwise retained.

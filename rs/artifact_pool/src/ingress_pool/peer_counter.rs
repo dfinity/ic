@@ -7,6 +7,7 @@ use ic_interfaces::ingress_pool::IngressPoolObject;
 use ic_logger::{ReplicaLogger, warn};
 use ic_types::{CountBytes, NodeId};
 
+#[derive(Default)]
 pub(super) struct Counter {
     pub(super) bytes: usize,
     pub(super) messages: usize,

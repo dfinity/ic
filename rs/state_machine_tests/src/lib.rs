@@ -733,7 +733,7 @@ impl IngressPool for PocketIngressPool {
         unimplemented!("PocketIngressPool has no unvalidated pool")
     }
 
-    fn exceeds_limit(&self, _peer_id: &NodeId) -> bool {
+    fn exceeds_limit(&self, _ingress_object: &IngressPoolObject) -> bool {
         false
     }
 }
@@ -3603,10 +3603,16 @@ impl StateMachine {
 
         let (_h, mut state) = self.state_manager.take_tip();
 
-        // Repartition input schedules; Required step for migrating canisters.
+        // Include the incoming canister itself when repartitioning its sender schedules.
+        let local_senders = state
+            .canister_states()
+            .all_keys()
+            .copied()
+            .chain([canister_id, self.subnet_id.into()])
+            .collect();
         canister_state
             .system_state
-            .split_input_schedules(&canister_id, state.canister_states());
+            .split_input_schedules(&local_senders);
 
         state.put_canister_state(canister_state);
 

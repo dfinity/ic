@@ -108,8 +108,8 @@
     "sha256": "401704fe01c885c1b5ea28f5b205fdc7a465a27e0197b0920f02d504950843ba"
   },
   "nns_dapp_test": {
-    "sha256": "e9cf4b3a60ec9acb7ea31e4b0acccd59019566c39cce53233d1b721705bb16d4",
-    "tag": "proposal-145678"
+    "sha256": "a0c488478ae27155cb4f4119d2c5a2a891c7726000d53987eb5ba52e533b6269",
+    "tag": "proposal-145765"
   },
   "node-rewards": {
     "rev": "87617d5fda3b2c8ec0919293a5f1e3a068b07f43",

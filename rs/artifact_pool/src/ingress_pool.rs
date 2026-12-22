@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 mod metrics;
 mod peer_counter;
 
-use peer_counter::PeerCounters;
+use peer_counter::{Counter, PeerCounters};
 
 const INGRESS_MESSAGE_ARTIFACT_TYPE: &str = "ingress_message";
 
@@ -210,6 +210,13 @@ impl IngressPoolImpl {
             log,
         }
     }
+
+    fn is_full_for(&self, peer_id: &NodeId, excluded: Counter) -> bool {
+        let usage = self.unvalidated.peer_counters.get_counters(peer_id)
+            + self.validated.peer_counters.get_counters(peer_id);
+        usage.bytes.saturating_sub(excluded.bytes) > self.ingress_pool_max_bytes
+            || usage.messages.saturating_sub(excluded.messages) > self.ingress_pool_max_count
+    }
 }
 
 impl IngressPool for IngressPoolImpl {
@@ -223,12 +230,14 @@ impl IngressPool for IngressPoolImpl {
         &self.unvalidated
     }
 
-    fn exceeds_limit(&self, peer_id: &NodeId) -> bool {
-        let counters = self.unvalidated.peer_counters.get_counters(peer_id)
-            + self.validated.peer_counters.get_counters(peer_id);
-
-        counters.bytes > self.ingress_pool_max_bytes
-            || counters.messages > self.ingress_pool_max_count
+    fn exceeds_limit(&self, ingress_object: &IngressPoolObject) -> bool {
+        self.is_full_for(
+            &ingress_object.originator_id,
+            Counter {
+                bytes: ingress_object.count_bytes(),
+                messages: 1,
+            },
+        )
     }
 }
 
@@ -358,7 +367,7 @@ impl ValidatedPoolReader<SignedIngress> for IngressPoolImpl {
 
 impl IngressPoolThrottler for IngressPoolImpl {
     fn exceeds_threshold(&self) -> bool {
-        if self.exceeds_limit(&self.node_id) {
+        if self.is_full_for(&self.node_id, Counter::default()) {
             self.metrics.ingress_messages_throttled.inc();
 
             true
@@ -691,6 +700,48 @@ mod tests {
                 // MESSAGE #4
                 insert_validated_artifact(&mut ingress_pool, 5);
                 assert!(ingress_pool.exceeds_threshold());
+            })
+        })
+    }
+
+    #[test]
+    fn test_exceeds_limit_bytes() {
+        with_test_replica_logger(|log| {
+            ic_test_utilities::artifact_pool_config::with_test_pool_config(|mut pool_config| {
+                pool_config.ingress_pool_max_count = usize::MAX;
+                let metrics_registry = MetricsRegistry::new();
+                let mut ingress_pool =
+                    IngressPoolImpl::new(node_test_id(0), pool_config, metrics_registry, log);
+                insert_validated_artifact(&mut ingress_pool, 1);
+                let prior_bytes = ingress_pool
+                    .validated
+                    .peer_counters
+                    .get_counters(&node_test_id(0))
+                    .bytes;
+                let ingress_msg = SignedIngressBuilder::new()
+                    .nonce(2)
+                    .method_payload(vec![0; 1000])
+                    .build();
+                ingress_pool.insert(UnvalidatedArtifact {
+                    message: ingress_msg.clone(),
+                    peer_id: node_test_id(0),
+                    timestamp: UNIX_EPOCH,
+                });
+                let ingress_object = IngressPoolObject::new(node_test_id(0), ingress_msg);
+
+                // `ingress_msg` crosses the limit in all cases.
+                for (max_bytes, exceeds) in [
+                    (prior_bytes + 1, false),
+                    (prior_bytes, false),
+                    (prior_bytes - 1, true),
+                ] {
+                    ingress_pool.ingress_pool_max_bytes = max_bytes;
+                    assert_eq!(
+                        ingress_pool.exceeds_limit(&ingress_object),
+                        exceeds,
+                        "max_bytes: {max_bytes}"
+                    );
+                }
             })
         })
     }

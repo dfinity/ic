@@ -55,11 +55,11 @@
 ///
 use crate::{
     common::rest::{
-        AutoProgressConfig, BlobCompression, BlobId, CanisterHttpRequest, ExtendedSubnetConfigSet,
-        HttpsConfig, IcpConfig, IcpFeatures, InitialTime, InstanceHttpGatewayConfig, InstanceId,
-        MockCanisterHttpResponse, MockFlexibleCanisterHttpResponse, RawEffectivePrincipal,
-        RawMessageId, RawSenderInfo, RawSubnetBlockmakers, RawTickConfigs, RawTime, SubnetId,
-        SubnetKind, SubnetSpec, Topology,
+        AutoProgressConfig, BlobCompression, BlobId, CanisterCyclesCostSchedule,
+        CanisterHttpRequest, ExtendedSubnetConfigSet, HttpsConfig, IcpConfig, IcpFeatures,
+        InitialTime, InstanceHttpGatewayConfig, InstanceId, MockCanisterHttpResponse,
+        MockFlexibleCanisterHttpResponse, RawEffectivePrincipal, RawMessageId, RawSenderInfo,
+        RawSubnetBlockmakers, RawTickConfigs, RawTime, SubnetId, SubnetKind, SubnetSpec, Topology,
     },
     nonblocking::PocketIc as PocketIcAsync,
 };
@@ -433,6 +433,16 @@ impl PocketIcBuilder {
     pub fn with_verified_application_subnet(mut self) -> Self {
         let mut config = self.config.unwrap_or_default();
         config.verified_application.push(SubnetSpec::default());
+        self.config = Some(config);
+        self
+    }
+
+    /// Add an empty cloud engine subnet. Cloud engines use the "free" cost schedule.
+    pub fn with_cloud_engine_subnet(mut self) -> Self {
+        let mut config = self.config.unwrap_or_default();
+        config
+            .cloud_engine
+            .push(SubnetSpec::default().with_cost_schedule(CanisterCyclesCostSchedule::Free));
         self.config = Some(config);
         self
     }
