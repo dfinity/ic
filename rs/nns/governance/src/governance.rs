@@ -5440,8 +5440,10 @@ impl Governance {
         })
         .expect("Proposer not found.");
 
-        // Release the lock before the await below, so that the proposer is not
-        // locked while votes are cast.
+        // Release the lock before casting votes, which is async: it can make
+        // self-calls to spread following over several messages. Holding the
+        // lock across it would make other operations on the proposer fail with
+        // `LedgerUpdateOngoing` in the meantime.
         drop(proposer_lock);
 
         // Finally, add this proposal as an open proposal.
