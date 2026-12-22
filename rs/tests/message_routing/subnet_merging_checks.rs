@@ -12,6 +12,17 @@ use std::time::Duration;
 const REPLICA_RESTART_TIMEOUT: Duration = Duration::from_secs(300);
 const METRIC_MAX_RESIDENT_HEIGHT: &str = "state_manager_max_resident_height";
 
+/// The API boundary node that the agents of the test talk to. It routes every
+/// request to a replica of the subnet that hosts the canister the request is
+/// addressed to, according to the routing table in the registry. That replica
+/// can be a different one for every request.
+pub(crate) fn api_boundary_node(topology: &TopologySnapshot) -> IcNodeSnapshot {
+    topology
+        .api_boundary_nodes()
+        .next()
+        .expect("no API boundary node")
+}
+
 /// Checks that the destination node holds no checkpoint below the merged
 /// checkpoint, i.e. the checkpoint its subnet halted at was replaced, and that
 /// its replica runs at or above the height of the merged checkpoint.
