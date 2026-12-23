@@ -9,7 +9,8 @@ use der::{Decode, Document};
 use firmware::SevHostFirmware;
 use reqwest::{Proxy, Response};
 use sev::Generation;
-use sev::firmware::host::{Identifier, SnpPlatformStatus};
+use sev::firmware::host::Identifier;
+pub use sev::firmware::host::{SnpPlatformStatus, TcbVersion};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -84,6 +85,15 @@ impl HostSevCertificateProvider {
             Ok(None)
         }
     }
+
+    /// Returns the status of the Host's SEV-SNP platform, including the firmware version and the
+    /// TCB versions, if SEV firmware is enabled or None if SEV is disabled.
+    pub fn snp_platform_status(&mut self) -> Result<Option<SnpPlatformStatus>> {
+        self.implementation
+            .as_mut()
+            .map(|implementation| implementation.snp_platform_status())
+            .transpose()
+    }
 }
 
 struct HostSevCertificateProviderImpl {
@@ -133,11 +143,14 @@ impl HostSevCertificateProviderImpl {
         Ok(vcek_pem)
     }
 
-    async fn load_vcek_der(&mut self) -> Result<Vec<u8>> {
-        let status = self
-            .sev_host_firmware
+    fn snp_platform_status(&mut self) -> Result<SnpPlatformStatus> {
+        self.sev_host_firmware
             .snp_platform_status()
-            .context("Failed to get SNP platform status")?;
+            .context("Failed to get SNP platform status")
+    }
+
+    async fn load_vcek_der(&mut self) -> Result<Vec<u8>> {
+        let status = self.snp_platform_status()?;
         let chip_id = self
             .sev_host_firmware
             .get_identifier()
@@ -385,6 +398,23 @@ mod tests {
             "Chain should contain exactly 3 certificates (VCEK, ASK, ARK)"
         );
     }
+
+    #[test]
+    fn test_snp_platform_status() {
+        let (mut provider, _cache_dir) = mock_host_sev_certificate_provider().unwrap();
+        assert_eq!(
+            provider.snp_platform_status().unwrap(),
+            Some(mock_snp_platform_status())
+        );
+
+        assert_eq!(
+            HostSevCertificateProvider::new_disabled()
+                .snp_platform_status()
+                .unwrap(),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn test_firmware_error() {
         let temp_dir = TempDir::new().unwrap();

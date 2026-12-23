@@ -680,6 +680,8 @@ impl GuestVmService {
             )));
         }
 
+        self.export_sev_platform_status();
+
         let sev_certificate_chain_pem = self
             .sev_certificate_provider
             .load_certificate_chain_pem()
@@ -735,6 +737,21 @@ impl GuestVmService {
         self.display_startup_messages()?;
 
         Ok(virtual_machine)
+    }
+
+    /// Exports the SEV firmware version and TCB of the host as metrics, if SEV is enabled.
+    fn export_sev_platform_status(&mut self) {
+        // These metrics describe the host, not a VM. Export them from only one of the two metrics
+        // files, since node_exporter rejects duplicate series.
+        if self.guest_vm_type != GuestVMType::Default {
+            return;
+        }
+
+        match self.sev_certificate_provider.snp_platform_status() {
+            Ok(Some(status)) => self.metrics.set_sev_platform_status(&status),
+            Ok(None) => {}
+            Err(err) => warn!("Failed to export SEV platform status: {err:?}"),
+        }
     }
 
     fn display_startup_messages(&mut self) -> Result<()> {
@@ -1382,6 +1399,16 @@ mod tests {
             service2
                 .get_kernel_cmdline()
                 .contains("root=/dev/disk/by-partuuid/a78bc3a8-376c-054a-96e7-3904b915d0c5")
+        );
+
+        // Only one of the metrics files may contain the metrics that describe the host
+        service1
+            .check_metrics_contains("hostos_sev_firmware_info{version=\"1.55.29\"} 1")
+            .unwrap();
+        assert!(
+            service2
+                .check_metrics_contains("hostos_sev_firmware_info")
+                .is_err()
         );
     }
 
