@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
-use prometheus::{IntGaugeVec, Opts, Registry};
+use prometheus::{IntGauge, IntGaugeVec, Opts, Registry};
 use sev_host::{SnpPlatformStatus, TcbVersion};
 
-/// Returns a prometheus registry containing the SEV firmware version and the security version
-/// numbers (SVNs) of the TCB components in `status`.
+/// Returns a prometheus registry containing the SEV firmware version, the security version
+/// numbers (SVNs) of the TCB components and the result of the memory alias check in `status`.
 ///
 /// Sample output:
 /// ```text
@@ -14,6 +14,9 @@ use sev_host::{SnpPlatformStatus, TcbVersion};
 /// # TYPE hostos_sev_tcb_svn gauge
 /// hostos_sev_tcb_svn{component="snp",tcb="current"} 24
 /// hostos_sev_tcb_svn{component="snp",tcb="reported"} 23
+/// # HELP hostos_sev_alias_check_complete Whether the memory alias check completed without finding aliases
+/// # TYPE hostos_sev_alias_check_complete gauge
+/// hostos_sev_alias_check_complete 1
 /// ```
 pub fn get_sev_metrics_registry(status: &SnpPlatformStatus) -> Result<Registry> {
     let registry = Registry::new();
@@ -55,6 +58,17 @@ pub fn get_sev_metrics_registry(status: &SnpPlatformStatus) -> Result<Registry> 
         .register(Box::new(tcb_svn))
         .context("Failed to register TCB SVN gauge")?;
 
+    let alias_check_complete = IntGauge::new(
+        "hostos_sev_alias_check_complete",
+        "Whether the memory alias check completed without finding aliases",
+    )
+    .context("Failed to create alias check gauge")?;
+    // The `sev` crate names the field after its first flag, but it holds all of them.
+    alias_check_complete.set(i64::from(status.is_rmp_init.alias_check_complete()));
+    registry
+        .register(Box::new(alias_check_complete))
+        .context("Failed to register alias check gauge")?;
+
     Ok(registry)
 }
 
@@ -88,7 +102,10 @@ mod tests {
         // The mock is a Milan platform, which has no FMC.
         assert_eq!(
             encode_metrics(&mock_snp_platform_status()),
-            r#"# HELP hostos_sev_firmware_info Version of the running SEV firmware
+            r#"# HELP hostos_sev_alias_check_complete Whether the memory alias check completed without finding aliases
+# TYPE hostos_sev_alias_check_complete gauge
+hostos_sev_alias_check_complete 0
+# HELP hostos_sev_firmware_info Version of the running SEV firmware
 # TYPE hostos_sev_firmware_info gauge
 hostos_sev_firmware_info{version="1.55.29"} 1
 # HELP hostos_sev_tcb_svn Security version number of a component of the SEV-SNP TCB
@@ -113,6 +130,19 @@ hostos_sev_tcb_svn{component="tee",tcb="reported"} 0
         let metrics = encode_metrics(&status);
         assert!(
             metrics.contains(r#"hostos_sev_tcb_svn{component="fmc",tcb="reported"} 1"#),
+            "Metrics: {metrics}"
+        );
+    }
+
+    #[test]
+    fn test_sev_metrics_with_alias_check_complete() {
+        let mut status = mock_snp_platform_status();
+        // Bit 1 of the platform status flags is ALIAS_CHECK_COMPLETE.
+        status.is_rmp_init.0 = 0b10;
+
+        let metrics = encode_metrics(&status);
+        assert!(
+            metrics.contains("\nhostos_sev_alias_check_complete 1\n"),
             "Metrics: {metrics}"
         );
     }
