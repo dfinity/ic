@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "fa85185b68c729b5d33bff96b5662145542907340e9967de3acc3a9c332cad72",
+  "checksum": "43e37780cd47659c6c9b07111be10969536d82769e5660dd6af9543da208641a",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -5959,7 +5959,7 @@
             "target": "pin_project_lite"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -17047,7 +17047,7 @@
             "target": "rustix"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -21244,7 +21244,7 @@
             "target": "futures_io"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -23340,7 +23340,7 @@
               "target": "rand"
             },
             {
-              "id": "rustls 0.23.46",
+              "id": "rustls 0.23.48",
               "target": "rustls"
             },
             {
@@ -23583,7 +23583,7 @@
               "target": "resolv_conf"
             },
             {
-              "id": "rustls 0.23.46",
+              "id": "rustls 0.23.48",
               "target": "rustls"
             },
             {
@@ -24425,7 +24425,7 @@
             "target": "log"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -25258,7 +25258,7 @@
             "target": "reqwest"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -26513,7 +26513,7 @@
             "target": "reqwest"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -29246,7 +29246,7 @@
             "target": "rcgen"
           },
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -43042,7 +43042,7 @@
               "target": "rustc_hash"
             },
             {
-              "id": "rustls 0.23.46",
+              "id": "rustls 0.23.48",
               "target": "rustls"
             },
             {
@@ -43143,7 +43143,7 @@
               "target": "rustc_hash"
             },
             {
-              "id": "rustls 0.23.46",
+              "id": "rustls 0.23.48",
               "target": "rustls"
             },
             {
@@ -45393,7 +45393,7 @@
                 "target": "once_cell"
               },
               {
-                "id": "rustls 0.23.46",
+                "id": "rustls 0.23.48",
                 "target": "rustls"
               },
               {
@@ -45435,7 +45435,7 @@
                 "target": "once_cell"
               },
               {
-                "id": "rustls 0.23.46",
+                "id": "rustls 0.23.48",
                 "target": "rustls"
               },
               {
@@ -45547,7 +45547,7 @@
                 "target": "once_cell"
               },
               {
-                "id": "rustls 0.23.46",
+                "id": "rustls 0.23.48",
                 "target": "rustls"
               },
               {
@@ -45589,7 +45589,7 @@
                 "target": "once_cell"
               },
               {
-                "id": "rustls 0.23.46",
+                "id": "rustls 0.23.48",
                 "target": "rustls"
               },
               {
@@ -47142,7 +47142,7 @@
       ],
       "version": "1.1.6"
     },
-    "rustls 0.23.46": {
+    "rustls 0.23.48": {
       "build_script_attrs": {
         "link_deps": [
           {
@@ -47217,8 +47217,8 @@
       "package_url": "https://github.com/rustls/rustls",
       "repository": {
         "Http": {
-          "sha256": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
-          "url": "https://static.crates.io/crates/rustls/0.23.46/download"
+          "sha256": "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8",
+          "url": "https://static.crates.io/crates/rustls/0.23.48/download"
         }
       },
       "targets": [
@@ -47235,7 +47235,7 @@
           }
         }
       ],
-      "version": "0.23.46"
+      "version": "0.23.48"
     },
     "rustls-acme 0.15.4": {
       "common_attrs": {
@@ -47514,7 +47514,7 @@
               "target": "log"
             },
             {
-              "id": "rustls 0.23.46",
+              "id": "rustls 0.23.48",
               "target": "rustls"
             }
           ],
@@ -56000,7 +56000,7 @@
         ],
         "deps": [
           {
-            "id": "rustls 0.23.46",
+            "id": "rustls 0.23.48",
             "target": "rustls"
           },
           {
@@ -64222,6 +64222,7 @@
           "eddsa",
           "hkdf",
           "mac",
+          "mldsa_verify",
           "rsa_sig"
         ],
         "deps": [
@@ -65523,7 +65524,7 @@
     "rust_decimal_macros 1.40.0",
     "rustc-demangle 0.1.28",
     "rustix 1.1.6",
-    "rustls 0.23.46",
+    "rustls 0.23.48",
     "rusty-fork 0.3.1",
     "schemars 0.8.22",
     "scoped_threadpool 0.1.9",

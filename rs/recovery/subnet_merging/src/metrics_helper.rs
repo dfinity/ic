@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -80,14 +81,32 @@ pub async fn fetch_available_metrics_by_group<'a, K: Copy + Ord>(
     let mut scrapes = Vec::new();
     for (key, node_ips, metrics) in groups {
         results.entry(key).or_default();
-        scrapes.extend(node_ips.iter().map(move |ip| (key, *ip, metrics)));
+        let metrics: Arc<[String]> = metrics.iter().map(|metric| metric.to_string()).collect();
+        scrapes.extend(
+            node_ips
+                .iter()
+                .map(move |ip| (key, *ip, Arc::clone(&metrics))),
+        );
     }
 
     let responses: Vec<_> = stream::iter(scrapes)
         .map(|(key, ip, metrics)| async move {
-            let response = fetch_node_metrics(&ip)
+            let response = async {
+                let body = fetch_node_metrics(&ip).await?;
+                // Parsing a response takes tens of milliseconds of CPU, so it
+                // runs on the blocking pool. Were it to run on the task polling
+                // the scrapes (or on any async worker thread), the responses
+                // of the other scrapes would not be read in the meantime, and
+                // with many scrapes in flight they would exceed
+                // `REQUEST_TIMEOUT`.
+                tokio::task::spawn_blocking(move || {
+                    let metrics: Vec<&str> = metrics.iter().map(String::as_str).collect();
+                    parse_metrics(&body, &metrics).into_iter().collect()
+                })
                 .await
-                .map(|body| parse_metrics(&body, metrics).into_iter().collect());
+                .map_err(|err| format!("parsing failed: {err}"))
+            }
+            .await;
             (key, ip, response)
         })
         .buffer_unordered(MAX_CONCURRENT_SCRAPES)

@@ -25,7 +25,7 @@ merged into is called `D`.
 Runbook::
 0. Set up an IC with two System subnets (the NNS subnet and another one), two
    Application subnets `S` and `D` and an API boundary node, and install the
-   NNS canisters.
+   NNS canisters. The agents of this test talk to the API boundary node.
 1. Install a universal canister on each of `S` and `D`, and check that both are
    reachable.
 2. Run the subnet merging tool on a node of `D`, over SSH, without prompts and
@@ -85,9 +85,7 @@ use ic_system_test_driver::driver::test_env_api::{
     HasPublicApiUrl, HasTopologySnapshot, IcNodeContainer, IcNodeSnapshot, NnsInstallationBuilder,
     RETRY_BACKOFF, SshSession, get_dependency_path_from_env, get_guestos_img_version, scp_send_to,
 };
-use ic_system_test_driver::util::{
-    UniversalCanister, assert_create_agent, create_canister, install_canister,
-};
+use ic_system_test_driver::util::{UniversalCanister, create_canister, install_canister};
 use ic_system_test_driver::{retry_with_msg_async, systest};
 use ic_test_identity::TEST_IDENTITY_KEYPAIR;
 use ic_types::{Height, RegistryVersion, SubnetId, consensus::HasHeight};
@@ -263,17 +261,18 @@ pub fn test(env: TestEnv) {
         logger,
         "Step 1: Installing a universal canister on each of S and D"
     );
-    let canisters: Vec<Principal> = [&s_node, &d_node]
-        .into_iter()
-        .map(|node| {
-            runtime.block_on(async {
-                let agent = assert_create_agent(node.get_public_url().as_str()).await;
+    let api_bn = subnet_merging_checks::api_boundary_node(&topology);
+    let canisters: Vec<Principal> = runtime.block_on(async {
+        let agent = api_bn.build_default_agent_async().await;
+        let mut canisters = vec![];
+        for node in [&s_node, &d_node] {
+            let canister =
                 UniversalCanister::new_with_retries(&agent, node.effective_canister_id(), &logger)
-                    .await
-                    .canister_id()
-            })
-        })
-        .collect();
+                    .await;
+            canisters.push(canister.canister_id());
+        }
+        canisters
+    });
     check_canisters_reachable(&env, &runtime, &canisters, "before the merge");
     info!(
         logger,
@@ -446,11 +445,7 @@ fn check_canisters_reachable(
     stage: &str,
 ) {
     let logger = env.logger();
-    let api_bn = env
-        .topology_snapshot()
-        .api_boundary_nodes()
-        .next()
-        .expect("no API boundary node");
+    let api_bn = subnet_merging_checks::api_boundary_node(&env.topology_snapshot());
     runtime.block_on(async {
         let agent = api_bn.build_default_agent_async().await;
         for &canister_id in canisters {
@@ -672,10 +667,11 @@ fn check_subnet_merging_canister(
         .nodes()
         .next()
         .unwrap();
+    let api_bn = subnet_merging_checks::api_boundary_node(&topology);
     // The agent signs with `TEST_IDENTITY_KEYPAIR`, which is also the key the
     // tool signs with, so it is the only whitelisted principal.
     let (agent, canister_id) = runtime.block_on(async {
-        let agent = assert_create_agent(node.get_public_url().as_str()).await;
+        let agent = api_bn.build_default_agent_async().await;
         let canister_id = create_canister(&agent, node.effective_canister_id()).await;
         let init_args = InitArgs {
             whitelist: vec![agent.get_principal().unwrap()],
@@ -740,6 +736,9 @@ fn check_subnet_merging_canister(
             .args(&subnet_args)
             .arg("--artifacts-dir")
             .arg(&artifacts_dir)
+            // The agent of the tool uses the default HTTP client of `ic-agent`,
+            // which verifies TLS certificates. The one of the API boundary node is
+            // self-signed, so the agent talks to a replica over HTTP instead.
             .arg("--url")
             .arg(node.get_public_url().as_str())
             .arg("--canister-id")

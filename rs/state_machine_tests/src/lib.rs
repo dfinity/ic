@@ -77,7 +77,7 @@ use ic_management_canister_types_private::{
 };
 use ic_messaging::SyncMessageRouting;
 use ic_metrics::MetricsRegistry;
-use ic_nns_delegation_reader::{CanisterRangesFilter, NNSDelegationSnapshot};
+use ic_nns_delegation_reader::NNSDelegationSnapshot;
 use ic_protobuf::{
     registry::{
         crypto::v1::{ChainKeyEnabledSubnetList, PublicKey as PublicKeyProto, X509PublicKeyCert},
@@ -733,7 +733,7 @@ impl IngressPool for PocketIngressPool {
         unimplemented!("PocketIngressPool has no unvalidated pool")
     }
 
-    fn exceeds_limit(&self, _peer_id: &NodeId) -> bool {
+    fn exceeds_limit(&self, _ingress_object: &IngressPoolObject) -> bool {
         false
     }
 }
@@ -3603,10 +3603,16 @@ impl StateMachine {
 
         let (_h, mut state) = self.state_manager.take_tip();
 
-        // Repartition input schedules; Required step for migrating canisters.
+        // Include the incoming canister itself when repartitioning its sender schedules.
+        let local_senders = state
+            .canister_states()
+            .all_keys()
+            .copied()
+            .chain([canister_id, self.subnet_id.into()])
+            .collect();
         canister_state
             .system_state
-            .split_input_schedules(&canister_id, state.canister_states());
+            .split_input_schedules(&local_senders);
 
         state.put_canister_state(canister_state);
 
@@ -4704,7 +4710,7 @@ impl StateMachine {
     }
 
     /// Queries the canister with the specified ID, with sender info and the NNS delegation held by
-    /// `delegation_snapshot`, served in the flat format (as on the `/api/v2` query endpoint).
+    /// `delegation_snapshot`.
     pub fn query_as_with_delegation_and_sender_info(
         &self,
         sender: PrincipalId,
@@ -4729,8 +4735,7 @@ impl StateMachine {
         let query_svc = self.query_handler.lock().unwrap().clone();
         let input = QueryExecutionInput {
             query: user_query,
-            certificate_delegation_with_metadata: delegation_snapshot
-                .get_delegation_with_metadata(CanisterRangesFilter::Flat),
+            nns_delegation: delegation_snapshot,
         };
         if let Ok((result, _)) = self.runtime.block_on(query_svc.oneshot(input)).unwrap() {
             result
