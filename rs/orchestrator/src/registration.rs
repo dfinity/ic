@@ -23,14 +23,17 @@ use ic_logger::{ReplicaLogger, error, info, warn};
 use ic_nns_constants::REGISTRY_CANISTER_ID;
 use ic_protobuf::registry::crypto::v1::PublicKey;
 use ic_registry_canister_api::{
-    AddNodePayload, IPv4Config, NodeRegistrationAttestationCustomData, UpdateNodeDirectlyPayload,
+    AddNodePayload, ApproveAddNodePayload, IPv4Config, NodeRegistrationAttestationCustomData,
+    UpdateNodeDirectlyPayload,
 };
 use ic_registry_client_helpers::{
     crypto::CryptoRegistry,
     subnet::{SubnetRegistry, SubnetTransportRegistry},
 };
 use ic_sys::utility_command::UtilityCommand;
-use ic_types::{NodeId, RegistryVersion, SubnetId, crypto::KeyPurpose, messages::MessageId};
+use ic_types::{
+    NodeId, PrincipalId, RegistryVersion, SubnetId, crypto::KeyPurpose, messages::MessageId,
+};
 use idna::domain_to_ascii_strict;
 use prost::Message;
 use qrcode::{QrCode, render::unicode};
@@ -241,19 +244,78 @@ impl NodeRegistration {
         );
     }
 
+    /// Registers this node in two steps:
+    ///
+    /// 1. The node operator approves this node, by calling `approve_add_node`
+    ///    signed with the node operator's key.
+    /// 2. The node calls `add_node` signed with its own node signing key,
+    ///    naming the node operator in the payload.
     async fn do_register_node(&mut self, add_node_payload: &AddNodePayload) -> Result<(), String> {
-        let signer = self
+        let node_operator_identity = self
             .signer
             .get()
             .map_err(|e| format!("Failed to create the message signer: {}", e))?;
+        let node_operator_id = node_operator_identity
+            .sender()
+            .map_err(|e| format!("Failed to determine the node operator principal: {e}"))?;
+        let node_operator_agent = self.build_registration_agent(node_operator_identity)?;
 
+        let approve_add_node_payload = ApproveAddNodePayload {
+            node_id: Some(self.node_id.get()),
+        };
+        node_operator_agent
+            .update(&Principal::from(REGISTRY_CANISTER_ID), "approve_add_node")
+            .with_arg(
+                Encode!(&approve_add_node_payload)
+                    .expect("Could not encode payload for the approval request"),
+            )
+            .call_and_wait()
+            .await
+            .map_err(|e| {
+                format!(
+                    "Node {} registration approval request failed with error: {}",
+                    self.node_id, e
+                )
+            })?;
+
+        let node_identity = NodeSender::for_this_node(self.key_handler.clone())?;
+        let node_agent = self.build_registration_agent(node_identity)?;
+        let node_signed_payload = AddNodePayload {
+            node_operator_id: Some(PrincipalId::from(node_operator_id)),
+            ..add_node_payload.clone()
+        };
+        let add_node_encoded = Encode!(&node_signed_payload)
+            .expect("Could not encode payload for the registration request");
+
+        node_agent
+            .update(&Principal::from(REGISTRY_CANISTER_ID), "add_node")
+            .with_arg(add_node_encoded)
+            .call_and_wait()
+            .await
+            .map_err(|e| {
+                format!(
+                    "Node {} registration request failed with error: {}",
+                    self.node_id, e
+                )
+            })?;
+
+        Ok(())
+    }
+
+    /// Builds an agent that reaches the NNS for registering this node. The node
+    /// is not registered yet, so the NNS URL and public key come from the node
+    /// configuration, not from the registry.
+    fn build_registration_agent<I: 'static + Identity>(
+        &self,
+        identity: I,
+    ) -> Result<Agent, String> {
         let nns_url = self
             .get_random_nns_url_from_config()
             .ok_or("Failed to get random NNS URL from config")?;
 
         let agent = Agent::builder()
             .with_url(nns_url)
-            .with_identity(signer)
+            .with_identity(identity)
             .build()
             .map_err(|e| format!("Failed to create IC agent: {}", e))?;
 
@@ -270,22 +332,7 @@ impl NodeRegistration {
             );
         }
 
-        let add_node_encoded = Encode!(add_node_payload)
-            .expect("Could not encode payload for the registration request");
-
-        agent
-            .update(&Principal::from(REGISTRY_CANISTER_ID), "add_node")
-            .with_arg(add_node_encoded)
-            .call_and_wait()
-            .await
-            .map_err(|e| {
-                format!(
-                    "Node {} registration request failed with error: {}",
-                    self.node_id, e
-                )
-            })?;
-
-        Ok(())
+        Ok(agent)
     }
 
     async fn assemble_add_node_message(&self) -> anyhow::Result<AddNodePayload> {
@@ -363,7 +410,7 @@ impl NodeRegistration {
             } else {
                 self.node_config.registration.node_reward_type.clone()
             },
-            // The node operator sends the request.
+            // Set by `do_register_node`.
             node_operator_id: None,
 
             // The following fields are unused.
