@@ -1,0 +1,11 @@
+[Unit]
+Description=Write SEV firmware and TCB metrics
+After=libvirtd.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ic/bin/hostos_tool set-sev-metrics
+RemainAfterExit=true
+
+[Install]
+WantedBy=multi-user.target

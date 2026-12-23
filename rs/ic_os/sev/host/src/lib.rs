@@ -22,6 +22,19 @@ pub mod testing;
 
 const SOCKS_PROXY: &str = "socks5://socks5.ic0.app:1080";
 
+/// Reads the status of the Host's SEV-SNP platform, including the firmware version and the TCB
+/// versions.
+pub fn read_snp_platform_status() -> Result<SnpPlatformStatus> {
+    #[cfg(not(target_os = "linux"))]
+    anyhow::bail!("SEV is only supported on Linux");
+
+    #[cfg(target_os = "linux")]
+    sev::firmware::host::Firmware::open()
+        .context("Could not open SEV firmware")?
+        .snp_platform_status()
+        .context("Failed to get SNP platform status")
+}
+
 pub struct HostSevCertificateProvider {
     implementation: Option<HostSevCertificateProviderImpl>,
 }
@@ -85,15 +98,6 @@ impl HostSevCertificateProvider {
             Ok(None)
         }
     }
-
-    /// Returns the status of the Host's SEV-SNP platform, including the firmware version and the
-    /// TCB versions, if SEV firmware is enabled or None if SEV is disabled.
-    pub fn snp_platform_status(&mut self) -> Result<Option<SnpPlatformStatus>> {
-        self.implementation
-            .as_mut()
-            .map(|implementation| implementation.snp_platform_status())
-            .transpose()
-    }
 }
 
 struct HostSevCertificateProviderImpl {
@@ -143,14 +147,11 @@ impl HostSevCertificateProviderImpl {
         Ok(vcek_pem)
     }
 
-    fn snp_platform_status(&mut self) -> Result<SnpPlatformStatus> {
-        self.sev_host_firmware
-            .snp_platform_status()
-            .context("Failed to get SNP platform status")
-    }
-
     async fn load_vcek_der(&mut self) -> Result<Vec<u8>> {
-        let status = self.snp_platform_status()?;
+        let status = self
+            .sev_host_firmware
+            .snp_platform_status()
+            .context("Failed to get SNP platform status")?;
         let chip_id = self
             .sev_host_firmware
             .get_identifier()
@@ -398,23 +399,6 @@ mod tests {
             "Chain should contain exactly 3 certificates (VCEK, ASK, ARK)"
         );
     }
-
-    #[test]
-    fn test_snp_platform_status() {
-        let (mut provider, _cache_dir) = mock_host_sev_certificate_provider().unwrap();
-        assert_eq!(
-            provider.snp_platform_status().unwrap(),
-            Some(mock_snp_platform_status())
-        );
-
-        assert_eq!(
-            HostSevCertificateProvider::new_disabled()
-                .snp_platform_status()
-                .unwrap(),
-            None
-        );
-    }
-
     #[tokio::test]
     async fn test_firmware_error() {
         let temp_dir = TempDir::new().unwrap();
