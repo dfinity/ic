@@ -5240,6 +5240,18 @@ impl Governance {
                 None
             };
 
+        // Lock the proposer from reading its stake until the submission fee is
+        // charged. An operation that is waiting on the ledger (e.g. disburse or
+        // merge) writes back neuron fees and stake computed before its ledger
+        // call, which would discard a fee charged in the meantime.
+        let proposer_lock = self.lock_neuron_for_command(
+            proposer_id.id,
+            NeuronInFlightCommand {
+                timestamp: now_seconds,
+                command: Some(InFlightCommand::SyncCommand(SyncCommand {})),
+            },
+        )?;
+
         // Before actually modifying anything, we first make sure that
         // the neuron is allowed to make this proposal and create the
         // electoral roll.
@@ -5427,6 +5439,9 @@ impl Governance {
             neuron.neuron_fees_e8s += proposal_submission_fee;
         })
         .expect("Proposer not found.");
+
+        // Release the lock before casting votes, which is async.
+        drop(proposer_lock);
 
         // Finally, add this proposal as an open proposal.
         let voting_period_seconds = self.voting_period_seconds()(proposal_data.topic());
