@@ -1602,7 +1602,7 @@ type CreateNeuronRequest = record {
   amount_e8s : opt nat64;
   // The subaccount of the caller to transfer ICP from. Defaults to the default subaccount.
   source_subaccount: opt blob;
-  // The controller of the new neuron. Defaults to the caller.
+  // The controller of the new neuron. Must be the caller if set. Defaults to the caller.
   controller : opt principal;
   // The followees to set for the new neuron. Defaults to the network's default followees.
   followees : opt SetFollowing;
