@@ -88,12 +88,12 @@
     "sha256": "b443df3315902404b142d60f3cfd2f580181683310f6e6321b52de297deffcda"
   },
   "internet_identity_backend": {
-    "sha256": "46655936a6207cb1ed504a49b477f81ff6b785b1833cd4937bec355e4b1ecd37",
-    "tag": "release-2026-12-04"
+    "sha256": "8f9a3a61e5d149db5ba0474beed11c3e3987b346a77d58607c24f08020695c04",
+    "tag": "release-2026-12-21"
   },
   "internet_identity_frontend": {
-    "sha256": "546cec2135d8780f3a716e1cbca605bb28010749faae912901422d958938cc65",
-    "tag": "release-2026-12-10"
+    "sha256": "9928ca764ef59dafb2aa49d482a80b0846d83b8ff03d6143fcd0be7fd9cfcb90",
+    "tag": "release-2026-12-21"
   },
   "ledger": {
     "rev": "69b755062f5ef0a7d6efc9a127172b46121420c8",
