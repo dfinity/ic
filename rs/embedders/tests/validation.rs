@@ -8,8 +8,9 @@ use ic_embedders::{
     wasm_utils::{
         Complexity, WasmImportsDetails, WasmValidationDetails, validate_and_instrument_for_testing,
         validation::{
-            MAX_NUMBER_IMPORTS, MAX_RAW_CUSTOM_SECTIONS, MAX_WASM_FUNCTION_NAME_LENGTH,
-            MAX_WASM_FUNCTION_NUM_LOCALS, RESERVED_SYMBOLS, extract_custom_section_name,
+            MAX_NONSTATIC_ELEMENT_ENTRIES, MAX_NUMBER_IMPORTS, MAX_RAW_CUSTOM_SECTIONS,
+            MAX_WASM_FUNCTION_NAME_LENGTH, MAX_WASM_FUNCTION_NUM_LOCALS, RESERVED_SYMBOLS,
+            extract_custom_section_name,
         },
     },
 };
@@ -618,6 +619,164 @@ fn can_validate_too_many_total_exports() {
             defined: 3,
             allowed: 2
         })
+    );
+}
+
+/// Validates a module with one function `$f`, the given table and the given
+/// element segments.
+fn validate_elements(table: &str, segments: &[String]) -> Result<(), WasmValidationError> {
+    let wat = format!("(module (func $f) {table} {})", segments.join("\n"));
+    validate_wasm_binary(&wat2wasm(&wat).unwrap(), &EmbeddersConfig::default()).map(|_| ())
+}
+
+/// An active segment of `n` function indices at `offset`.
+fn index_segment(offset: u64, n: u64) -> String {
+    format!(
+        "(elem (i32.const {offset}) func {})",
+        "$f ".repeat(n as usize)
+    )
+}
+
+/// An active segment of `n` expressions at `offset`.
+fn expression_segment(offset: u64, n: u64) -> String {
+    format!(
+        "(elem (i32.const {offset}) funcref {})",
+        "(ref.null func) ".repeat(n as usize)
+    )
+}
+
+fn too_many_element_entries(defined: u64) -> Result<(), WasmValidationError> {
+    Err(WasmValidationError::TooManyElementEntries {
+        defined,
+        allowed: MAX_NONSTATIC_ELEMENT_ENTRIES,
+    })
+}
+
+#[test]
+fn reject_passive_element_segments() {
+    for segment in ["(elem func $f)", "(elem funcref (ref.null func))"] {
+        assert_eq!(
+            validate_elements("(table 1 funcref)", &[segment.to_string()]),
+            Err(WasmValidationError::PassiveElementSegment)
+        );
+    }
+    // One million entries cost Wasmtime about 25 ms on every instantiation.
+    let large = format!("(elem func {})", "$f ".repeat(1_000_000));
+    assert_eq!(
+        validate_elements("", &[large]),
+        Err(WasmValidationError::PassiveElementSegment)
+    );
+}
+
+#[test]
+fn accept_declared_element_segment() {
+    assert_eq!(
+        validate_elements("", &["(elem declare func $f)".to_string()]),
+        Ok(())
+    );
+}
+
+#[test]
+fn static_element_segments_are_not_limited() {
+    let n = 10 * MAX_NONSTATIC_ELEMENT_ENTRIES;
+    assert_eq!(
+        validate_elements(
+            &format!("(table {n} funcref)"),
+            &[index_segment(0, n), index_segment(0, n)]
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn element_expressions_are_limited() {
+    let max = MAX_NONSTATIC_ELEMENT_ENTRIES;
+    let table = format!("(table {} funcref)", 2 * max);
+    assert_eq!(
+        validate_elements(&table, &[expression_segment(0, max)]),
+        Ok(())
+    );
+    assert_eq!(
+        validate_elements(&table, &[expression_segment(0, max + 1)]),
+        too_many_element_entries(max + 1)
+    );
+    // The limit applies to the sum over all active segments.
+    assert_eq!(
+        validate_elements(
+            &table,
+            &[
+                expression_segment(0, max / 2),
+                expression_segment(0, max / 2)
+            ]
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_elements(
+            &table,
+            &[
+                expression_segment(0, max / 2),
+                expression_segment(0, max / 2 + 1)
+            ]
+        ),
+        too_many_element_entries(max + 1)
+    );
+}
+
+#[test]
+fn function_indices_count_once_a_segment_is_not_static() {
+    let max = MAX_NONSTATIC_ELEMENT_ENTRIES;
+    let table = format!("(table {} funcref)", 2 * max);
+    // After a single expression, Wasmtime no longer folds function indices into
+    // the table image, whether they come before or after it.
+    for segments in [
+        [expression_segment(0, 1), index_segment(0, max)],
+        [index_segment(0, max), expression_segment(0, 1)],
+    ] {
+        assert_eq!(
+            validate_elements(&table, &segments),
+            too_many_element_entries(max + 1)
+        );
+    }
+    assert_eq!(
+        validate_elements(
+            &table,
+            &[expression_segment(0, 1), index_segment(0, max - 1)]
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn function_indices_outside_the_initial_table_are_not_static() {
+    let max = MAX_NONSTATIC_ELEMENT_ENTRIES;
+    assert_eq!(
+        validate_elements(
+            &format!("(table {max} funcref)"),
+            &[index_segment(0, max + 1)]
+        ),
+        too_many_element_entries(max + 1)
+    );
+    assert_eq!(
+        validate_elements(
+            &format!("(table {} funcref)", 2 * max),
+            &[index_segment(max, max + 1)]
+        ),
+        too_many_element_entries(max + 1)
+    );
+}
+
+#[test]
+fn function_indices_in_an_imported_table_are_not_static() {
+    let max = MAX_NONSTATIC_ELEMENT_ENTRIES;
+    let wat = format!(
+        r#"(module (import "env" "table" (table {} funcref)) (func $f) {})"#,
+        2 * max,
+        index_segment(0, max + 1)
+    );
+    assert_eq!(
+        validate_wasm_binary(&wat2wasm(&wat).unwrap(), &EmbeddersConfig::default()).map(|_| ()),
+        too_many_element_entries(max + 1)
     );
 }
 
