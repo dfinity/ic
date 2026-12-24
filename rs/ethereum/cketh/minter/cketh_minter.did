@@ -273,6 +273,11 @@ type MinterInfo = record {
     // Canister ID of the EVM RPC canister that handles the communication
     // with the Ethereum blockchain.
     evm_rpc_id : opt principal;
+
+    // Cycles that deposit_eth and deposit_erc20 currently charge to arm a new deposit address:
+    // zero while few addresses are armed, rising as more are. It can change between this query
+    // and the registration, so attach more and let the minter refund the rest.
+    deposit_registration_price : opt nat;
 };
 
 type GasFeeEstimate = record {
@@ -433,6 +438,9 @@ type DepositEthError = variant {
     TooManyActiveDeposits;
     // The minter is temporarily unavailable, retry the request.
     TemporarilyUnavailable : text;
+    // Arming a new deposit address costs `expected` cycles, but the call carried only
+    // `received`. The current price is reported by get_minter_info.
+    InsufficientCycles : record { expected : nat; received : nat };
 };
 
 // Argument for the deposit_erc20 endpoint.
@@ -546,6 +554,9 @@ type DepositErc20Error = variant {
     TooManyActiveDeposits;
     // The minter is temporarily unavailable, retry the request.
     TemporarilyUnavailable : text;
+    // Arming a new deposit address costs `expected` cycles, but the call carried only
+    // `received`. The current price is reported by get_minter_info.
+    InsufficientCycles : record { expected : nat; received : nat };
 };
 
 type WithdrawErc20Arg = record {
@@ -1075,6 +1086,11 @@ service : (MinterArg) -> {
     // Returns the EIP-55 checksummed deposit address together with `valid_until`, the timestamp
     // (nanoseconds since the Unix epoch) until which a deposit to it is guaranteed to be noticed,
     // and the minimum balance of the requested token the address must hold to be noticed.
+    // Arming a new pair is free while few pairs are armed; above that it costs the cycles
+    // reported as `deposit_registration_price` by get_minter_info, which must be attached to the
+    // call and are kept only if the pair is armed. Attached cycles above the price are refunded.
+    // Only canisters can attach cycles. Returning the status of a pair that is already armed is
+    // free.
     deposit_erc20 : (DepositErc20Arg) -> (variant { Ok : DepositErc20Response; Err : DepositErc20Error });
 
     // Derive and register the ETH deposit address for the caller.
@@ -1084,6 +1100,11 @@ service : (MinterArg) -> {
     // `valid_until`, the timestamp (nanoseconds since the Unix epoch) until which a deposit to
     // it is guaranteed to be noticed, and the minimum balance in wei the address must hold to
     // be noticed.
+    // Arming a new pair is free while few pairs are armed; above that it costs the cycles
+    // reported as `deposit_registration_price` by get_minter_info, which must be attached to the
+    // call and are kept only if the pair is armed. Attached cycles above the price are refunded.
+    // Only canisters can attach cycles. Returning the status of a pair that is already armed is
+    // free.
     deposit_eth : (DepositEthArg) -> (variant { Ok : DepositEthResponse; Err : DepositEthError });
 
     // Retrieve the status of a Eth withdrawal request.

@@ -1,7 +1,8 @@
 use super::{
-    AutomaticDeposits, DEPOSIT_ADDRESS_SCAN_WINDOW, DepositRequest, DepositStage,
-    DepositStatusInfo, MAX_ACTIVE_DEPOSITS, MAX_ASSETS_PER_ACCOUNT, RegisterDepositError,
-    SCAN_GAP_SECS, SECS_PER_BLOCK, ScanProgress, SweepEntry, SweepTarget,
+    AutomaticDeposits, BASE_REGISTRATION_PRICE, DEPOSIT_ADDRESS_SCAN_WINDOW, DepositRequest,
+    DepositStage, DepositStatusInfo, FREE_ACTIVE_DEPOSITS, MAX_ACTIVE_DEPOSITS,
+    MAX_ASSETS_PER_ACCOUNT, REGISTRATION_PRICE_DOUBLING_INTERVAL, RegisterDepositError,
+    SCAN_GAP_SECS, SECS_PER_BLOCK, ScanProgress, SweepEntry, SweepTarget, registration_price,
 };
 use crate::asset::Asset;
 use crate::deposit_address::DepositAddress;
@@ -235,6 +236,43 @@ fn should_reject_new_pair_when_watchlist_is_full() {
 
     assert_eq!(rejected, Err(RegisterDepositError::TooManyActiveDeposits));
     assert_eq!(deposits.watchlist_snapshot().registrations.len(), capacity);
+}
+
+#[test]
+fn should_price_registrations_by_watchlist_occupancy() {
+    let free = FREE_ACTIVE_DEPOSITS;
+    let interval = REGISTRATION_PRICE_DOUBLING_INTERVAL;
+    let base = BASE_REGISTRATION_PRICE;
+    for (armed, expected) in [
+        (0, 0),
+        (free - 1, 0),
+        (free, base),
+        (free + interval - 1, base),
+        (free + interval, 2 * base),
+        (free + 3 * interval, 8 * base),
+        (MAX_ACTIVE_DEPOSITS.get() - 1, base << 13),
+        (usize::MAX, u128::MAX),
+    ] {
+        assert_eq!(registration_price(armed), expected, "armed = {armed}");
+    }
+}
+
+#[test]
+fn should_price_only_pairs_still_armed() {
+    let mut deposits = AutomaticDeposits::default();
+    for i in 0..FREE_ACTIVE_DEPOSITS {
+        let account = account(i as u64);
+        deposits
+            .watch_deposit(ts(0), account, Asset::Eth, deposit_address(&account))
+            .unwrap();
+    }
+    assert_eq!(
+        deposits.next_registration_price(ts(0)),
+        BASE_REGISTRATION_PRICE
+    );
+
+    let expired = ts(window_nanos() + 1);
+    assert_eq!(deposits.next_registration_price(expired), 0);
 }
 
 #[test]

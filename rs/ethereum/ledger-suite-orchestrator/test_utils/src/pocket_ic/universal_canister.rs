@@ -53,6 +53,25 @@ impl UniversalCanister {
             .unwrap();
         Decode!(&bytes[..], CanisterInfoResult).expect("failed to decode canister_info response")
     }
+
+    /// Calls `method` on `receiver` from this canister with `cycles` attached and returns the
+    /// receiver's reply. Panics if the receiver rejects the call.
+    pub fn update_call_with_cycles(
+        &self,
+        receiver: Principal,
+        method: &str,
+        payload: Vec<u8>,
+        cycles: u128,
+    ) -> Vec<u8> {
+        self.env
+            .update_call(
+                self.canister_id,
+                Principal::anonymous(),
+                "update",
+                universal_canister_payload(receiver, method, payload, Cycles::new(cycles)),
+            )
+            .unwrap_or_else(|e| panic!("{method} call to {receiver} was rejected: {e}"))
+    }
 }
 
 fn universal_canister_payload(
