@@ -11,7 +11,7 @@ use ic_replicated_state::{
     CanisterStates, CanisterStatus, ExecutionTask, InputQueueType, OutputRequest, StateError,
     SystemState,
 };
-use ic_test_utilities_types::ids::{canister_test_id, user_test_id};
+use ic_test_utilities_types::ids::{SUBNET_1, canister_test_id, user_test_id};
 use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
 use ic_types::CanisterId;
 use ic_types::messages::{
@@ -165,6 +165,7 @@ impl SystemStateFixture {
         let (expired, errors) = self.system_state.time_out_callbacks(
             current_time,
             &CANISTER_ID,
+            SUBNET_1,
             &CanisterStates::default(),
         );
         let input_responses_after = self.system_state.queues().input_queues_response_count();

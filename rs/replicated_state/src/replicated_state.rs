@@ -1314,6 +1314,7 @@ impl ReplicatedState {
             Arc::make_mut(&mut canister).system_state.time_out_messages(
                 current_time,
                 &canister_id,
+                self.metadata.own_subnet_id,
                 &self.canister_states,
                 &mut self.refunds,
                 metrics,
@@ -1325,6 +1326,7 @@ impl ReplicatedState {
             self.subnet_queues.time_out_messages(
                 current_time,
                 &self.metadata.own_subnet_id.into(),
+                self.metadata.own_subnet_id,
                 &self.canister_states,
                 &mut self.refunds,
                 metrics,
@@ -1362,7 +1364,12 @@ impl ReplicatedState {
             let mut canister = self.canister_states.remove(&canister_id).unwrap();
             let (canister_expired_callback_count, canister_errors) = Arc::make_mut(&mut canister)
                 .system_state
-                .time_out_callbacks(current_time, &canister_id, &self.canister_states);
+                .time_out_callbacks(
+                    current_time,
+                    &canister_id,
+                    self.metadata.own_subnet_id,
+                    &self.canister_states,
+                );
             expired_callback_count += canister_expired_callback_count;
             errors.extend(canister_errors);
             self.canister_states.insert(canister);
@@ -1428,6 +1435,7 @@ impl ReplicatedState {
                 // Shed from the subnet queues.
                 let message_shed = self.subnet_queues.shed_largest_message(
                     &canister_id,
+                    self.metadata.own_subnet_id,
                     &self.canister_states,
                     &mut self.refunds,
                     metrics,
@@ -1442,6 +1450,7 @@ impl ReplicatedState {
                 let canister_state = Arc::make_mut(&mut canister);
                 let message_shed = canister_state.system_state.shed_largest_message(
                     &canister_id,
+                    self.metadata.own_subnet_id,
                     &self.canister_states,
                     &mut self.refunds,
                     metrics,

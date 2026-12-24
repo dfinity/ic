@@ -1109,12 +1109,19 @@ fn insert_bitcoin_response_for_other_bitcoin_request_type_is_rejected() {
 fn time_out_messages_updates_subnet_input_schedules_correctly() {
     let mut fixture = ReplicatedStateFixture::with_canisters(&[CANISTER_ID, OTHER_CANISTER_ID]);
 
-    // Enqueue 3 outgoing requests from `CANISTER_ID`:
+    // Enqueue 4 outgoing requests from `CANISTER_ID`:
     // - one to self.
     // - one to a another local canister.
+    // - one to the management canister of the own subnet.
     // - one to a remote canister.
+    let own_subnet = CanisterId::from(SUBNET_ID);
     let remote_canister_id = CanisterId::from_u64(123);
-    for receiver in [CANISTER_ID, OTHER_CANISTER_ID, remote_canister_id] {
+    for receiver in [
+        CANISTER_ID,
+        OTHER_CANISTER_ID,
+        own_subnet,
+        remote_canister_id,
+    ] {
         let request = OutputRequestBuilder::default()
             .sender(CANISTER_ID)
             .receiver(receiver)
@@ -1126,11 +1133,11 @@ fn time_out_messages_updates_subnet_input_schedules_correctly() {
 
     // Time out everything, then check that subnet input schedules are as expected.
     fixture.state.metadata.batch_time = Time::from_nanos_since_unix_epoch(u64::MAX);
-    assert_eq!(3, fixture.time_out_messages());
+    assert_eq!(4, fixture.time_out_messages());
     assert!(fixture.state.refunds().is_empty());
 
-    assert_eq!(2, fixture.local_subnet_input_schedule(&CANISTER_ID).len());
-    for canister_id in [CANISTER_ID, OTHER_CANISTER_ID] {
+    assert_eq!(3, fixture.local_subnet_input_schedule(&CANISTER_ID).len());
+    for canister_id in [CANISTER_ID, OTHER_CANISTER_ID, own_subnet] {
         assert!(
             fixture
                 .local_subnet_input_schedule(&CANISTER_ID)
@@ -1141,6 +1148,60 @@ fn time_out_messages_updates_subnet_input_schedules_correctly() {
         fixture.remote_subnet_input_schedule(&CANISTER_ID),
         &VecDeque::from(vec![remote_canister_id])
     );
+}
+
+/// Pushes a best-effort request from `CANISTER_ID` to the management canister
+/// of the own subnet onto the output queue of `CANISTER_ID`.
+fn push_best_effort_management_request(fixture: &mut ReplicatedStateFixture) {
+    let request = OutputRequestBuilder::default()
+        .sender(CANISTER_ID)
+        .receiver(SUBNET_ID.into())
+        .deadline(SOME_DEADLINE)
+        .build();
+    fixture.push_output_request(request, UNIX_EPOCH).unwrap();
+}
+
+/// Asserts that the own subnet is the only scheduled sender of `CANISTER_ID` and
+/// that it is scheduled as a local sender.
+fn assert_own_subnet_scheduled_as_local_sender(fixture: &ReplicatedStateFixture) {
+    assert_eq!(
+        fixture.local_subnet_input_schedule(&CANISTER_ID),
+        &[CanisterId::from(SUBNET_ID)]
+    );
+    assert!(
+        fixture
+            .remote_subnet_input_schedule(&CANISTER_ID)
+            .is_empty()
+    );
+}
+
+#[test]
+fn time_out_callbacks_schedules_own_subnet_as_local_sender() {
+    let mut fixture = ReplicatedStateFixture::new();
+
+    // A best-effort management call that was routed, but not yet responded to.
+    push_best_effort_management_request(&mut fixture);
+    fixture.pop_output().unwrap();
+
+    // Time out its callback.
+    fixture.state.metadata.batch_time = Time::from_nanos_since_unix_epoch(u64::MAX);
+    assert_eq!((1, vec![]), fixture.state.time_out_callbacks());
+
+    assert_own_subnet_scheduled_as_local_sender(&fixture);
+}
+
+#[test]
+fn enforce_best_effort_message_limit_schedules_own_subnet_as_local_sender() {
+    let mut fixture = ReplicatedStateFixture::new();
+
+    // A best-effort management call that is still in the output queue.
+    push_best_effort_management_request(&mut fixture);
+
+    // Shed it, enqueuing a reject response from the own subnet.
+    let (shed_messages, _) = fixture.enforce_best_effort_message_limit(0.into());
+    assert!(shed_messages >= 1);
+
+    assert_own_subnet_scheduled_as_local_sender(&fixture);
 }
 
 #[test]
