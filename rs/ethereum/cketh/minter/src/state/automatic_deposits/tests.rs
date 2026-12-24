@@ -1,7 +1,7 @@
 use super::{
     AutomaticDeposits, DEPOSIT_ADDRESS_SCAN_WINDOW, DepositRequest, DepositStage,
-    DepositStatusInfo, MAX_ACTIVE_DEPOSITS, MAX_ASSETS_PER_ACCOUNT, RegisterDepositError,
-    SCAN_GAP_SECS, SECS_PER_BLOCK, ScanProgress, SweepEntry, SweepTarget,
+    DepositStatusInfo, MAX_ACTIVE_DEPOSITS, RegisterDepositError, SCAN_GAP_SECS, SECS_PER_BLOCK,
+    ScanProgress, SweepEntry, SweepTarget,
 };
 use crate::asset::Asset;
 use crate::deposit_address::DepositAddress;
@@ -147,66 +147,19 @@ fn should_treat_the_same_account_with_different_tokens_as_distinct_pairs() {
 }
 
 #[test]
-fn should_count_eth_against_the_per_account_asset_cap() {
+fn should_arm_any_number_of_assets_for_one_account() {
+    const ASSETS: u8 = 20;
     let mut deposits = AutomaticDeposits::default();
     let a = account(0);
     deposits
         .watch_deposit(ts(0), a, Asset::Eth, deposit_address(&a))
         .unwrap();
-    for i in 1..MAX_ASSETS_PER_ACCOUNT {
+    for i in 0..ASSETS {
         deposits
-            .watch_deposit(ts(0), a, Asset::Erc20(token(i as u8)), deposit_address(&a))
+            .watch_deposit(ts(0), a, Asset::Erc20(token(i)), deposit_address(&a))
             .unwrap();
     }
-
-    let rejected = deposits.watch_deposit(
-        ts(0),
-        a,
-        Asset::Erc20(token(MAX_ASSETS_PER_ACCOUNT as u8)),
-        deposit_address(&a),
-    );
-    assert_eq!(rejected, Err(RegisterDepositError::TooManyAssetsForAccount));
-
-    assert!(
-        deposits
-            .watch_deposit(ts(0), a, Asset::Eth, deposit_address(&a))
-            .is_ok(),
-        "BUG: re-arming the already-armed ETH pair is idempotent, not a cap hit"
-    );
-}
-
-#[test]
-fn should_reject_more_than_the_per_account_token_cap() {
-    let mut deposits = AutomaticDeposits::default();
-    let a = account(0);
-    for i in 0..MAX_ASSETS_PER_ACCOUNT {
-        deposits
-            .watch_deposit(ts(0), a, Asset::Erc20(token(i as u8)), deposit_address(&a))
-            .unwrap();
-    }
-
-    // A further distinct token for the same account is rejected...
-    let rejected = deposits.watch_deposit(
-        ts(0),
-        a,
-        Asset::Erc20(token(MAX_ASSETS_PER_ACCOUNT as u8)),
-        deposit_address(&a),
-    );
-    assert_eq!(rejected, Err(RegisterDepositError::TooManyAssetsForAccount));
-
-    // ...but re-arming one of its already-armed tokens is idempotent, not a cap hit...
-    assert!(
-        deposits
-            .watch_deposit(ts(0), a, Asset::Erc20(token(0)), deposit_address(&a))
-            .is_ok()
-    );
-
-    // ...and the cap is per account: a different account can still arm a token.
-    let b = account(1);
-    deposits
-        .watch_deposit(ts(0), b, Asset::Erc20(token(0)), deposit_address(&b))
-        .unwrap();
-    assert_eq!(deposits.watchlist_len(), MAX_ASSETS_PER_ACCOUNT + 1);
+    assert_eq!(deposits.watchlist_len(), usize::from(ASSETS) + 1);
 }
 
 #[test]

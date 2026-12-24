@@ -462,16 +462,28 @@ impl CkErc20Setup {
         from: Principal,
         subaccount: Option<[u8; 32]>,
     ) -> DepositEthFlow {
-        let arg = DepositEthArg {
-            mode: DepositMode::Unsponsored { subaccount },
-        };
+        self.call_minter_deposit_eth_with(
+            from,
+            DepositEthArg {
+                owner: None,
+                subaccount,
+                mode: DepositMode::Unsponsored { subaccount: None },
+            },
+        )
+    }
+
+    pub fn call_minter_deposit_eth_with(
+        self,
+        from: Principal,
+        deposit_eth_arg: DepositEthArg,
+    ) -> DepositEthFlow {
         let message_id = self
             .env
             .submit_call(
                 self.cketh.minter_id,
                 from,
                 "deposit_eth",
-                Encode!(&arg).expect("failed to encode deposit_eth args"),
+                Encode!(&deposit_eth_arg).expect("failed to encode deposit_eth args"),
             )
             .expect("failed to submit deposit_eth call");
         DepositEthFlow {
@@ -488,7 +500,9 @@ impl CkErc20Setup {
     ) -> DepositErc20Flow {
         let arg = DepositErc20Arg {
             erc20_contract_address,
-            mode: DepositMode::Unsponsored { subaccount },
+            owner: None,
+            subaccount,
+            mode: DepositMode::Unsponsored { subaccount: None },
         };
         self.call_minter_deposit_erc20_with(from, arg)
     }

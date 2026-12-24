@@ -228,15 +228,24 @@ pub struct DepositErc20Arg {
     /// The Ethereum ERC-20 contract address of the token to deposit (e.g. USDC). Traps if it
     /// cannot be parsed as an Ethereum address. Must be a ckERC20 token supported by the minter.
     pub erc20_contract_address: String,
+    /// Owner of the account whose deposit address is registered and to which the deposit is
+    /// minted. Defaults to the caller, so a canister can register a deposit address on behalf
+    /// of a user. Neither the caller nor the owner may be anonymous.
+    pub owner: Option<Principal>,
+    /// Subaccount of that account.
+    pub subaccount: Option<[u8; 32]>,
     pub mode: DepositMode,
 }
 
 /// How the fee for a deposit address registration is settled.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositMode {
-    /// The registration fee is deducted from the deposited amount. The deposit
-    /// address is derived from the caller's principal and the given subaccount.
-    Unsponsored { subaccount: Option<[u8; 32]> },
+    /// The registration fee is deducted from the deposited amount.
+    Unsponsored {
+        /// Deprecated, must be `None`: the call traps otherwise. The subaccount of the account is
+        /// given by the `subaccount` field of the argument.
+        subaccount: Option<[u8; 32]>,
+    },
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored {
@@ -248,7 +257,7 @@ pub enum DepositMode {
 /// Response of the `deposit_eth` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositEthResponse {
-    /// The Ethereum deposit address derived for the caller. It is the same address as the one
+    /// The Ethereum deposit address derived for the account. It is the same address as the one
     /// derived by the `deposit_erc20` endpoint for the same account, whatever the ERC-20 token.
     pub address: String,
     /// Minimum balance, in wei, that the deposit address must hold for the balance scan to
@@ -289,7 +298,7 @@ pub struct DetectedEthDeposit {
 /// Response of the `deposit_erc20` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositErc20Response {
-    /// The Ethereum deposit address derived for the caller, the same one whatever the asset.
+    /// The Ethereum deposit address derived for the account, the same one whatever the asset.
     pub address: String,
     /// Minimum balance, in the token's own units, that the deposit address must hold for the
     /// balance scan to detect it. The scan reads the address' whole balance for the token, so
@@ -337,13 +346,17 @@ pub struct DetectedDeposit {
 /// Argument for the `deposit_eth` endpoint.
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct DepositEthArg {
+    /// Owner of the account whose deposit address is registered and to which the deposit is
+    /// minted. Defaults to the caller, so a canister can register a deposit address on behalf
+    /// of a user. Neither the caller nor the owner may be anonymous.
+    pub owner: Option<Principal>,
+    /// Subaccount of that account.
+    pub subaccount: Option<[u8; 32]>,
     pub mode: DepositMode,
 }
 
 #[derive(CandidType, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum DepositEthError {
-    /// The account already has the maximum number of assets armed.
-    TooManyTokensForAccount,
     /// The maximum number of concurrently armed deposits (`(account, asset)` pairs) has been
     /// reached.
     TooManyActiveDeposits,
@@ -419,7 +432,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositEth
     fn from(error: crate::state::automatic_deposits::RegisterDepositError) -> Self {
         use crate::state::automatic_deposits::RegisterDepositError;
         match error {
-            RegisterDepositError::TooManyAssetsForAccount => Self::TooManyTokensForAccount,
             RegisterDepositError::TooManyActiveDeposits => Self::TooManyActiveDeposits,
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
@@ -432,7 +444,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositErc
     fn from(error: crate::state::automatic_deposits::RegisterDepositError) -> Self {
         use crate::state::automatic_deposits::RegisterDepositError;
         match error {
-            RegisterDepositError::TooManyAssetsForAccount => Self::TooManyTokensForAccount,
             RegisterDepositError::TooManyActiveDeposits => Self::TooManyActiveDeposits,
             RegisterDepositError::KeyNotInitialized => Self::TemporarilyUnavailable(
                 "Minter's ECDSA public key not yet initialized".to_string(),
@@ -445,8 +456,6 @@ impl From<crate::state::automatic_deposits::RegisterDepositError> for DepositErc
 pub enum DepositErc20Error {
     /// The `erc20_contract_address` is not a ckERC20 token supported by the minter.
     TokenNotSupported { supported_tokens: Vec<CkErc20Token> },
-    /// The account already has the maximum number of ERC-20 tokens armed.
-    TooManyTokensForAccount,
     /// The maximum number of concurrently armed deposits (`(account, token)` pairs) has been
     /// reached.
     TooManyActiveDeposits,

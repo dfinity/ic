@@ -304,9 +304,9 @@ impl LiveSetup<CkErc20Setup> {
     /// `(address, ETH)` pair for balance scanning and reports its scan progress.
     fn deposit_eth(&self, caller: Principal, subaccount: [u8; 32]) -> DepositEthResponse {
         let arg = DepositEthArg {
-            mode: DepositMode::Unsponsored {
-                subaccount: Some(subaccount),
-            },
+            owner: None,
+            subaccount: Some(subaccount),
+            mode: DepositMode::Unsponsored { subaccount: None },
         };
         let reply = self
             .env()
@@ -332,9 +332,9 @@ impl LiveSetup<CkErc20Setup> {
     ) -> DepositErc20Response {
         let arg = DepositErc20Arg {
             erc20_contract_address: token.contract.address.clone(),
-            mode: DepositMode::Unsponsored {
-                subaccount: Some(subaccount),
-            },
+            owner: None,
+            subaccount: Some(subaccount),
+            mode: DepositMode::Unsponsored { subaccount: None },
         };
         let reply = self
             .env()
