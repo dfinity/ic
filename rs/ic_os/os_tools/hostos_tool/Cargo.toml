@@ -23,6 +23,7 @@ ic_device = { path = "../../device" }
 network = { path = "../../networking/network" }
 prometheus = { workspace = true }
 regex = { workspace = true }
+sev_host = { path = "../../sev/host" }
 utils = { path = "../../utils" }
 uuid = { workspace = true }
 

@@ -8,8 +8,9 @@ use grub::BootAlternative;
 use manual_guestos_recovery::{GuestOSRecoveryApp, RecoveryMode};
 use network::generate_network_config;
 use network::systemd::DEFAULT_SYSTEMD_NETWORK_DIR;
+use sev_host::read_snp_platform_status;
 use std::path::Path;
-use tracing::warn;
+use tracing::{info, warn};
 use utils::to_cidr;
 
 mod guestos_alternative;
@@ -21,6 +22,9 @@ use ic_os_metrics_utils::write_registry_to_file;
 
 mod node_gen;
 use node_gen::get_node_gen_registry;
+
+mod sev_metrics;
+use sev_metrics::get_sev_metrics_registry;
 
 #[derive(Subcommand)]
 pub enum Commands {
@@ -45,6 +49,17 @@ pub enum Commands {
             default_value = "/run/node_exporter/collector_textfile/node_gen.prom"
         )]
         /// Filename to write the prometheus metric for node generation.
+        /// Fails if directory doesn't exist.
+        output_path: String,
+    },
+    /// Write the SEV firmware version and the TCB versions as metrics, if SEV is enabled.
+    SetSevMetrics {
+        #[arg(
+            short = 'o',
+            long = "output",
+            default_value = "/run/node_exporter/collector_textfile/sev.prom"
+        )]
+        /// Filename to write the prometheus metrics to.
         /// Fails if directory doesn't exist.
         output_path: String,
     },
@@ -91,6 +106,22 @@ pub fn main() -> Result<()> {
     match opts.command {
         Some(Commands::SetHardwareGenMetric { output_path }) => {
             write_registry_to_file(&get_node_gen_registry(), Path::new(&output_path))
+        }
+        Some(Commands::SetSevMetrics { output_path }) => {
+            let hostos_config: HostOSConfig = deserialize_config(&opts.hostos_config_object_path)?;
+
+            if !hostos_config
+                .icos_settings
+                .enable_trusted_execution_environment
+            {
+                info!("SEV is disabled, not writing SEV metrics");
+                return Ok(());
+            }
+
+            write_registry_to_file(
+                &get_sev_metrics_registry(&read_snp_platform_status()?)?,
+                Path::new(&output_path),
+            )
         }
         Some(Commands::GenerateNetworkConfig { output_directory }) => {
             let hostos_config: HostOSConfig = deserialize_config(&opts.hostos_config_object_path)?;
