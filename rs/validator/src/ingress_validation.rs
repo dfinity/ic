@@ -110,7 +110,7 @@ pub trait HttpRequestVerifier<C, R>: Send + Sync {
     /// * Ed25519
     /// * ECDSA secp256r1 (aka P-256)
     /// * ECDSA secp256k1
-    /// * RSA SHA256
+    /// * WebAuthn, with a COSE-encoded ECDSA secp256r1, Ed25519 or RSA SHA256 key
     /// * Canister signature, where the signature will be verified with respect to the root of trust given by the `root_of_trust_provider`.
     ///   If no canister signatures are involved, the `root_of_trust_provider` will not be queried.
     fn validate_request(
@@ -747,12 +747,22 @@ where
         }
         KeyBytesContentType::RsaSha256PublicKeyDer => {
             Err(RequestValidationError::InvalidSignature(
-                AuthenticationError::InvalidBasicSignature(CryptoError::AlgorithmNotSupported {
-                    algorithm: AlgorithmId::RsaSha256,
-                    reason: "RSA signatures are not allowed except in webauthn context".to_owned(),
-                }),
+                AuthenticationError::InvalidBasicSignature(rsa_outside_webauthn_not_supported()),
             ))
         }
+    }
+}
+
+/// Returns the error for a plain RSA public key, i.e., one that is not a
+/// DER-wrapped COSE key used for WebAuthn.
+///
+/// The [IC specification](https://internetcomputer.org/docs/current/references/ic-interface-spec#signatures)
+/// allows RSA only for WebAuthn signatures, so a plain RSA key may neither sign
+/// a request nor a delegation.
+fn rsa_outside_webauthn_not_supported() -> CryptoError {
+    CryptoError::AlgorithmNotSupported {
+        algorithm: AlgorithmId::RsaSha256,
+        reason: "RSA signatures are not allowed except in webauthn context".to_owned(),
     }
 }
 
@@ -873,12 +883,14 @@ where
         }
         KeyBytesContentType::Ed25519PublicKeyDer
         | KeyBytesContentType::EcdsaP256PublicKeyDer
-        | KeyBytesContentType::EcdsaSecp256k1PublicKeyDer
-        | KeyBytesContentType::RsaSha256PublicKeyDer => {
+        | KeyBytesContentType::EcdsaSecp256k1PublicKeyDer => {
             let basic_sig = BasicSigOf::from(BasicSig(signature.to_vec()));
             validator
                 .verify_basic_sig_by_public_key(&basic_sig, delegation, &pk)
                 .map_err(InvalidBasicSignature)?;
+        }
+        KeyBytesContentType::RsaSha256PublicKeyDer => {
+            return Err(InvalidBasicSignature(rsa_outside_webauthn_not_supported()));
         }
         KeyBytesContentType::IcCanisterSignatureAlgPublicKeyDer => {
             let canister_sig = CanisterSigOf::from(CanisterSig(signature.to_vec()));
