@@ -92,8 +92,8 @@
     "tag": "release-2026-12-21"
   },
   "internet_identity_frontend": {
-    "sha256": "9928ca764ef59dafb2aa49d482a80b0846d83b8ff03d6143fcd0be7fd9cfcb90",
-    "tag": "release-2026-12-21"
+    "sha256": "f0841855fe67b7309ad4895c57691c49c766f06d5a61b52ae2f9d445b2236593",
+    "tag": "release-2026-12-24-v2"
   },
   "ledger": {
     "rev": "69b755062f5ef0a7d6efc9a127172b46121420c8",
