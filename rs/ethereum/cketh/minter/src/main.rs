@@ -1562,11 +1562,6 @@ fn http_request(req: HttpRequest) -> HttpResponse {
                     "Time since the last balance scan completed, or since the minter last started \
                      if none has completed since.",
                 )?;
-                w.encode_gauge(
-                    "cketh_minter_delegated_deposit_addresses",
-                    s.automatic_deposits.delegation_nonces_len() as f64,
-                    "Number of deposit addresses whose EIP-7702 delegation the minter has applied at least once.",
-                )?;
 
                 w.encode_counter(
                     "cketh_minter_sweeper_funding_cketh_burned_total",

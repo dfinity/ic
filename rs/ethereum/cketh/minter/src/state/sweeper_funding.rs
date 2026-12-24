@@ -241,8 +241,10 @@ pub struct SweeperFundingConfig {
     pub target: Wei,
 }
 
-/// The target in minimum withdrawal amounts: 0.3 ETH against mainnet's 0.03. Provisional, to be
-/// calibrated during the Sepolia rollout.
+/// The target in minimum withdrawal amounts. A sweep is accepted only if the sweeper address'
+/// balance covers its whole gas budget at the current maximum fee per gas, so the target also
+/// bounds the fee at which a full batch can still be swept. Provisional, to be calibrated during
+/// the Sepolia rollout.
 pub const SWEEPER_FUNDING_TARGET_IN_MINIMUM_WITHDRAWAL_AMOUNTS: u8 = 10;
 
 impl SweeperFundingConfig {
