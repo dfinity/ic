@@ -49,8 +49,36 @@ const WITHDRAWAL_REQUESTS_BATCH_SIZE: usize = 5;
 const TRANSACTIONS_TO_SIGN_BATCH_SIZE: usize = 5;
 const TRANSACTIONS_TO_SEND_BATCH_SIZE: usize = 5;
 
-pub const CKETH_WITHDRAWAL_TRANSACTION_GAS_LIMIT: GasAmount = GasAmount::new(21_000);
-pub const CKERC20_WITHDRAWAL_TRANSACTION_GAS_LIMIT: GasAmount = GasAmount::new(65_000);
+/// Gas a plain ETH transfer uses when the recipient already exists and has no code.
+const ETH_TRANSFER_GAS: u128 = 21_000;
+
+/// Gas creating an account costs, which a transfer to an address that has never held anything
+/// pays on top of [`ETH_TRANSFER_GAS`]: 120 bytes of new state at 1'530 gas per byte
+/// ([EIP-8037], Glamsterdam).
+///
+/// [EIP-8037]: https://eips.ethereum.org/EIPS/eip-8037
+const NEW_ACCOUNT_GAS: u128 = 120 * 1_530;
+
+/// Gas limit of an ETH withdrawal (and of a sweeper funding).
+///
+/// The most a recipient without code needs is a transfer to an address that doesn't exist yet,
+/// [`ETH_TRANSFER_GAS`] + [`NEW_ACCOUNT_GAS`] = 204'600 gas, fixed by the protocol; the limit
+/// rounds that up to 210'000. A recipient with code always exists, so it never pays
+/// [`NEW_ACCOUNT_GAS`]: its code, e.g. the `receive()` of an EIP-7702 delegate, has about 186'000
+/// gas, far more than the few hundred that wallets' delegates use. Code that needs more can't be
+/// served by any fixed limit.
+pub const CKETH_WITHDRAWAL_TRANSACTION_GAS_LIMIT: GasAmount = GasAmount::new(CKETH_WITHDRAWAL_GAS);
+const CKETH_WITHDRAWAL_GAS: u128 = 210_000;
+const _: () = assert!(ETH_TRANSFER_GAS + NEW_ACCOUNT_GAS <= CKETH_WITHDRAWAL_GAS);
+
+/// Gas limit of a ckERC20 withdrawal.
+///
+/// The `transfer` of every supported mainnet token to an address that has never held it needs at
+/// most 153'864 gas with Glamsterdam (USDC, 2026-12), most of it for the new storage slot of the
+/// recipient's balance. The rest depends on each token's code, not on the recipient; the margin
+/// covers upgrades of the tokens that are upgradeable proxies (e.g. USDC). A token must be
+/// measured against this limit before it is added.
+pub const CKERC20_WITHDRAWAL_TRANSACTION_GAS_LIMIT: GasAmount = GasAmount::new(160_000);
 
 pub async fn process_reimbursement<T: TimeProvider>(time_provider: &T) {
     let _guard = match TimerGuard::new(TaskType::Reimbursement) {
@@ -319,6 +347,11 @@ fn create_transactions_batch<T: TimeProvider>(gas_fee_estimate: GasFeeEstimate, 
     }
 }
 
+/// The gas limit of the transaction serving `withdrawal_request`.
+///
+/// A sweeper funding sends ETH to the sweeper address, which has no code. That address exists
+/// once it has been funded, but a new deployment's first funding creates it, so it takes the same
+/// limit as an ETH withdrawal.
 pub fn estimate_gas_limit(withdrawal_request: &WithdrawalRequest) -> GasAmount {
     match withdrawal_request {
         WithdrawalRequest::CkEth(_) | WithdrawalRequest::SweeperFunding(_) => {
