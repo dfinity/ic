@@ -74,6 +74,11 @@ pub const MAX_WASM_FUNCTION_NUM_LOCALS: usize = 10_000;
 /// are not `icp:` metadata. `max_custom_sections` is the interface-spec limit on
 /// `icp:public` / `icp:private` metadata.
 pub const MAX_RAW_CUSTOM_SECTIONS: usize = 1024;
+/// Maximum number of types allowed in a Wasm module.
+pub const MAX_NUMBER_TYPES: usize = 1000;
+/// Maximum number of parameters and results, taken together, of a function
+/// type.
+pub const MAX_FUNCTION_TYPE_PARAMS_AND_RESULTS: usize = 500;
 /// Maximum number of imports (of any kind) allowed in a Wasm module.
 ///
 /// A canister may only import the fixed set of `ic0` system-API functions (<80)
@@ -1822,6 +1827,44 @@ fn can_compile(
     })
 }
 
+/// Bounds the number of types and the size of each function type, see
+/// [`MAX_NUMBER_TYPES`] and [`MAX_FUNCTION_TYPE_PARAMS_AND_RESULTS`].
+fn check_type_section(
+    reader: wasmparser::TypeSectionReader<'_>,
+) -> Result<(), WasmValidationError> {
+    let too_many_types = |defined| WasmValidationError::TooManyTypes {
+        defined,
+        allowed: MAX_NUMBER_TYPES,
+    };
+    // Every entry of the section holds at least one type, so an oversized
+    // section is rejected here without reading its entries.
+    if reader.count() as usize > MAX_NUMBER_TYPES {
+        return Err(too_many_types(reader.count() as usize));
+    }
+    let mut index = 0;
+    for rec_group in reader {
+        let rec_group =
+            rec_group.map_err(|err| WasmValidationError::DecodingError(format!("{err}")))?;
+        for ty in rec_group.types() {
+            if let wasmparser::CompositeInnerType::Func(func) = &ty.composite_type.inner {
+                let size = func.params().len() + func.results().len();
+                if size > MAX_FUNCTION_TYPE_PARAMS_AND_RESULTS {
+                    return Err(WasmValidationError::FunctionTypeTooLarge {
+                        index,
+                        size,
+                        allowed: MAX_FUNCTION_TYPE_PARAMS_AND_RESULTS,
+                    });
+                }
+            }
+            index += 1;
+        }
+    }
+    if index > MAX_NUMBER_TYPES {
+        return Err(too_many_types(index));
+    }
+    Ok(())
+}
+
 /// Streams the module once, before Wasmtime or Wirm parse it.
 ///
 /// Counts every custom section and rejects the module once the count exceeds
@@ -1894,6 +1937,7 @@ fn check_custom_sections_and_code_size(
                     }
                 }
             }
+            wasmparser::Payload::TypeSection(reader) => check_type_section(reader)?,
             wasmparser::Payload::ImportSection(reader) => {
                 // Bound the number of imports.
                 let num_imports = reader.count() as usize;
