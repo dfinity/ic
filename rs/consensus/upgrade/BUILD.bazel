@@ -15,8 +15,13 @@ rust_library(
     version = "0.9.0",
     deps = [
         # Keep sorted.
+        "//rs/consensus/utils",
         "//rs/interfaces",
+        "//rs/interfaces/state_manager",
+        "//rs/monitoring/logger",
+        "//rs/replicated_state",
         "//rs/types/types",
+        "@crate_index//:slog",
     ],
 )
 
@@ -26,10 +31,24 @@ rust_doc(
 )
 
 rust_test(
-    name = "upgrade_test",
+    name = "consensus_upgrade_test",
     crate = ":upgrade",
     deps = [
         # Keep sorted.
-        "//rs/types/types_test_utils",
+        "//rs/artifact_pool",
+        "//rs/consensus/mocks",
+        "//rs/consensus/utils",
+        "//rs/interfaces",
+        "//rs/interfaces/state_manager",
+        "//rs/monitoring/logger",
+        "//rs/protobuf",
+        "//rs/registry/fake",
+        "//rs/registry/proto_data_provider",
+        "//rs/registry/subnet_type",
+        "//rs/replicated_state",
+        "//rs/test_utilities",
+        "//rs/test_utilities/registry",
+        "//rs/test_utilities/types",
+        "//rs/types/types",
     ],
 )
