@@ -98,7 +98,14 @@ fn should_spawn_ledger_with_correct_init_args() {
 
 #[test]
 fn should_change_cycles_for_canister_creation() {
-    let orchestrator = LedgerSuiteOrchestrator::default();
+    // Lowers the top-up threshold (archive creation cycles plus two top-up increments)
+    // to 30T, below the cycles of every created canister, so that no top-up changes
+    // their balances.
+    let orchestrator = LedgerSuiteOrchestrator::with_cycles_management(CyclesManagement {
+        cycles_for_archive_creation: 10_000_000_000_000_u128.into(),
+        ..Default::default()
+    })
+    .register_embedded_wasms();
 
     let orchestrator = orchestrator
         .add_erc20_token(usdc())
@@ -197,6 +204,10 @@ fn should_reject_adding_an_already_managed_erc20_token() {
 fn should_top_up_spawned_canisters() {
     let orchestrator = LedgerSuiteOrchestrator::with_cycles_management(CyclesManagement {
         cycles_for_ledger_creation: 100_000_000_000_000_u128.into(),
+        // Raises the top-up threshold (archive creation cycles plus two top-up
+        // increments) to 220T, so that the spawned canisters stay below it for the
+        // whole test.
+        cycles_for_archive_creation: 200_000_000_000_000_u128.into(),
         ..Default::default()
     })
     .register_embedded_wasms();
@@ -1165,10 +1176,6 @@ mod upgrade {
             .assert_ledger_canister_info_satisfy(&universal_canister, |t| {
                 has_been_upgraded_to(t, &embedded_ledger_wasm_hash)
             })
-            .check_metrics()
-            // the orchestrator is not yet aware of the archive
-            .assert_contains_metric_matching("ledger_suite_orchestrator_managed_archives 0")
-            .into()
             .setup;
 
         orchestrator.env.tick();

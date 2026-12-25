@@ -730,17 +730,17 @@ fn subnet_split_cleans_in_progress_raw_rand_requests() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_raw_rand_request(
-            RequestBuilder::new().sender(canister_id).build(),
+        .push_postponed_request(
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );
-    // `SubnetCallContextManager` contains one `RawRandContext`.
+    // `SubnetCallContextManager` contains one `PostponedRequest`.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -754,12 +754,12 @@ fn subnet_split_cleans_in_progress_raw_rand_requests() {
     // A no-op subnet split (no canisters migrated).
     after_split(test.state_mut());
 
-    // Retains the `RawRandContext` and does not produce a response.
+    // Retains the `PostponedRequest` and does not produce a response.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -769,12 +769,12 @@ fn subnet_split_cleans_in_progress_raw_rand_requests() {
     test.state_mut().take_canister_state(&canister_id);
     after_split(test.state_mut());
 
-    // Should have removed the `RawRandContext` and produced a reject response.
+    // Should have removed the `PostponedRequest` and produced a reject response.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         0
     );
@@ -813,17 +813,17 @@ fn online_split_cleans_in_progress_raw_rand_requests() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_raw_rand_request(
-            RequestBuilder::new().sender(canister_id).build(),
+        .push_postponed_request(
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );
-    // `SubnetCallContextManager` contains one `RawRandContext`.
+    // `SubnetCallContextManager` contains one `PostponedRequest`.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -842,12 +842,12 @@ fn online_split_cleans_in_progress_raw_rand_requests() {
         });
     test.online_split_state(own_subnet_id, other_subnet_id);
 
-    // Retains the `RawRandContext` and does not produce a response.
+    // Retains the `PostponedRequest` and does not produce a response.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -863,12 +863,12 @@ fn online_split_cleans_in_progress_raw_rand_requests() {
         });
     test.online_split_state(own_subnet_id, other_subnet_id);
 
-    // Should have removed the `RawRandContext` and produced a reject response.
+    // Should have removed the `PostponedRequest` and produced a reject response.
     assert_eq!(
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         0
     );

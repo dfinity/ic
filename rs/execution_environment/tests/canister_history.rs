@@ -754,7 +754,7 @@ fn canister_history_tracks_changes_from_canister() {
     };
     // check canister history
     let mut reference_change_entries: Vec<CanisterChange> = vec![CanisterChange::new(
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 + 1, // the canister is created in the next round after the ingress message is received
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, // the canister is created in the round that executes the ingress message
         0,
         CanisterChangeOrigin::from_canister(ucan.into(), Some(2)),
         CanisterChangeDetails::canister_creation(vec![ucan.into(), user_id1, user_id2], None),
@@ -784,7 +784,7 @@ fn canister_history_tracks_changes_from_canister() {
     env.execute_ingress(ucan, "update", ucan_payload).unwrap();
     // check canister history
     reference_change_entries.push(CanisterChange::new(
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 + 1, // the canister is installed in the next round after the ingress message is received
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, // the canister is installed in the round that executes the ingress message
         1,
         CanisterChangeOrigin::from_canister(ucan.into(), None),
         CanisterChangeDetails::code_deployment(
@@ -1044,7 +1044,7 @@ fn canister_history_take_snapshot_with_uninstall_fails_with_incorrect_sender_ver
     };
     assert!(env.module_hash(canister_id).is_none());
     reference_change_entries.push(CanisterChange::new(
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 + 1, // the snapshot is taken in the next round after the ingress message is received
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, // the snapshot is taken in the round that executes the ingress message
         2,
         CanisterChangeOrigin::from_canister(ucan.into(), Some(ucan_version)),
         CanisterChangeDetails::CanisterCodeUninstall,
@@ -1241,7 +1241,7 @@ fn canister_info_retrieval() {
     // update reference canister history
     reference_change_entries.push(CanisterChange::new(
         now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64,
-        18,
+        14,
         CanisterChangeOrigin::from_user(user_id2),
         CanisterChangeDetails::CanisterCodeUninstall,
     ));
@@ -1328,7 +1328,7 @@ fn canister_history_load_snapshot_fails_incorrect_sender_version() {
     };
 
     let mut reference_change_entries: Vec<CanisterChange> = vec![CanisterChange::new(
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 + 1, // the canister is created in the next round after the ingress message is received
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, // the canister is created in the round that executes the ingress message
         0,
         CanisterChangeOrigin::from_canister(ucan.into(), Some(2)),
         CanisterChangeDetails::canister_creation(vec![ucan.into(), user_id1, user_id2], None),
@@ -1480,7 +1480,7 @@ fn check_environment_variables_for_create_canister_history(
     // Expected canister history.
     let env_vars_hash = EnvironmentVariables::new(env_vars.clone()).hash();
     let reference_change_entries = vec![CanisterChange::new(
-        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 + 1, // the canister is created in the next round after the ingress message is received
+        now.duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, // the canister is created in the round that executes the ingress message
         0,
         CanisterChangeOrigin::from_canister(ucan.into(), Some(2)),
         CanisterChangeDetails::canister_creation(vec![user_id1, user_id2], Some(env_vars_hash)),

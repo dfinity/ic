@@ -1,5 +1,5 @@
 use crate::canister_state::queues::{
-    CanisterInput, CanisterQueuesLoopDetector, refunds::RefundPool,
+    CanisterInput, CanisterQueuesLoopDetector, can_push, refunds::RefundPool,
 };
 use crate::canister_state::system_state::{
     CallOrigin, CanisterOutputQueuesIterator, ExecutionTask, push_input,
@@ -1129,6 +1129,50 @@ impl ReplicatedState {
                 }
             }
         }
+    }
+
+    /// Pushes a copy of a request from a local canister to the management
+    /// canister into the subnet input queues.
+    ///
+    /// Unlike `push_input()`, does not look the sender up in the canister
+    /// states, so the sender may be taken out of them. Checks that the request
+    /// fits before copying it to cache its effective canister ID.
+    pub fn push_local_subnet_request(
+        &mut self,
+        request: &Arc<Request>,
+        subnet_available_guaranteed_response_memory: &mut i64,
+    ) -> Result<(), StateError> {
+        debug_assert_eq!(
+            request.receiver.get_ref(),
+            self.metadata.own_subnet_id.get_ref()
+        );
+        let own_subnet_type = self.metadata.own_subnet_type;
+        // Like `push_input()`, do not enforce limits for local messages on system subnets.
+        if own_subnet_type != SubnetType::System
+            && let Err(required_memory) = can_push(
+                &RequestOrResponse::Request(Arc::clone(request)),
+                *subnet_available_guaranteed_response_memory,
+            )
+        {
+            return Err(StateError::OutOfMemory {
+                requested: NumBytes::new(required_memory as u64),
+                available: *subnet_available_guaranteed_response_memory,
+            });
+        }
+        self.subnet_queues
+            .check_has_input_request_slot(&request.sender)?;
+
+        let mut request = Arc::clone(request);
+        Request::cache_effective_canister_id(&mut request);
+        push_input(
+            &mut self.subnet_queues,
+            RequestOrResponse::Request(request),
+            subnet_available_guaranteed_response_memory,
+            own_subnet_type,
+            InputQueueType::LocalSubnet,
+        )
+        .map(|_| ())
+        .map_err(|(err, _)| err)
     }
 
     /// Pushes an ingress message into the induction pool (canister or subnet

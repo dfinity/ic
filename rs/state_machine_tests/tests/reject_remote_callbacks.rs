@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ic_base_types::{CanisterId, NodeId, PrincipalId, SubnetId};
-use ic_management_canister_types_private::{CanisterIdRecord, Payload};
+use ic_management_canister_types_private::{CanisterIdRecord, EmptyBlob, Payload};
 use ic_registry_proto_data_provider::ProtoRegistryDataProvider;
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_state_machine_tests::{StateMachine, StateMachineBuilder};
@@ -262,12 +262,11 @@ fn reject_remote_callbacks_preserves_local_mgmt_canister_calls() {
 
     // Send an ingress message to the main canister
     // that calls the "local" management canister.
-    let mgmt_payload: CanisterIdRecord = canister_id.into();
     let local_payload = wasm()
         .call_simple(
             CanisterId::ic_00(),
-            "canister_status",
-            CallArgs::default().other_side(mgmt_payload.encode()),
+            "raw_rand",
+            CallArgs::default().other_side(EmptyBlob.encode()),
         )
         .build();
     let local_msg_id = sm.send_ingress(
@@ -277,16 +276,13 @@ fn reject_remote_callbacks_preserves_local_mgmt_canister_calls() {
         local_payload,
     );
 
-    // The "local" call should be still processing.
+    // The "local" call should be still processing (`raw_rand` is answered in the next
+    // round).
     assert_processing(&sm, &local_msg_id);
 
-    // Now we reject remote callbacks and confirm that the "local" call is still processing.
+    // Now we reject remote callbacks. The "local" callback is preserved, so it
+    // eventually returns a reply rather than a reject.
     sm.reject_remote_callbacks();
-    sm.tick();
-
-    assert_processing(&sm, &local_msg_id);
-
-    // Eventually the local callback should return.
     for _ in 0..100 {
         sm.tick();
     }

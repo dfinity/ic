@@ -8,7 +8,8 @@ use super::zero_instruction_overhead_config;
 use candid::Encode;
 use ic_config::subnet_config::SchedulerConfig;
 use ic_management_canister_types_private::{
-    CanisterIdRecord, EmptyBlob, FetchCanisterLogsRequest, Method, Payload as _,
+    BoundedHttpHeaders, CanisterHttpRequestArgs, CanisterIdRecord, EmptyBlob,
+    FetchCanisterLogsRequest, HttpMethod, Method, Payload as _,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::testing::{CanisterQueuesTesting, ReplicatedStateTesting};
@@ -205,8 +206,8 @@ fn scheduler_executes_postponed_raw_rand_requests() {
     state
         .metadata
         .subnet_call_context_manager
-        .push_raw_rand_request(
-            RequestBuilder::new().sender(canister_id).build(),
+        .push_postponed_request(
+            RequestBuilder::new().sender(canister_id).build().into(),
             last_round,
             UNIX_EPOCH,
         );
@@ -214,7 +215,7 @@ fn scheduler_executes_postponed_raw_rand_requests() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         1
     );
@@ -225,14 +226,14 @@ fn scheduler_executes_postponed_raw_rand_requests() {
         test.state()
             .metadata
             .subnet_call_context_manager
-            .raw_rand_contexts
+            .postponed_requests
             .len(),
         0
     );
 
     assert_eq!(
         fetch_histogram_vec_stats(test.metrics_registry(), "execution_round_phase_messages")
-            .get(&labels(&[("phase", "raw_rand")])),
+            .get(&labels(&[("phase", "postponed")])),
         Some(&HistogramStats { sum: 1.0, count: 1 })
     );
 
@@ -241,9 +242,196 @@ fn scheduler_executes_postponed_raw_rand_requests() {
             test.metrics_registry(),
             "execution_round_phase_instructions",
         )
-        .get(&labels(&[("phase", "raw_rand")])),
+        .get(&labels(&[("phase", "postponed")])),
         Some(&HistogramStats { count: 1, sum: 0.0 })
     );
+}
+
+/// A `raw_rand` request drained from the subnet queues is answered at the start
+/// of the next round.
+#[test]
+fn scheduler_postpones_raw_rand_requests_to_the_next_round() {
+    let canister_id = canister_test_id(2);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        EmptyBlob.encode(),
+        Cycles::new(0),
+        canister_id,
+        InputQueueType::LocalSubnet,
+    );
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    let postponed_requests = &test
+        .state()
+        .metadata
+        .subnet_call_context_manager
+        .postponed_requests;
+    assert_eq!(postponed_requests.len(), 1);
+    assert_eq!(postponed_requests[0].execution_round_id, test.last_round());
+    assert!(!test.state().subnet_queues().has_output());
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .is_empty()
+    );
+    assert!(test.state().subnet_queues().has_output());
+}
+
+/// `raw_rand` requests are postponed whatever their argument; one with an invalid
+/// argument is rejected when it is executed, at the start of the next round.
+#[test]
+fn scheduler_postpones_raw_rand_requests_with_any_argument() {
+    let valid_sender = canister_test_id(2);
+    let invalid_sender = canister_test_id(3);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .build();
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        EmptyBlob.encode(),
+        Cycles::new(0),
+        valid_sender,
+        InputQueueType::LocalSubnet,
+    );
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        vec![7_u8; 1_000],
+        Cycles::new(0),
+        invalid_sender,
+        InputQueueType::LocalSubnet,
+    );
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .len(),
+        2
+    );
+    assert!(!test.state().subnet_queues().has_output());
+
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    let mut response_payload = |sender| match test
+        .state_mut()
+        .subnet_queues_mut()
+        .pop_canister_output(&sender)
+    {
+        Some(RequestOrResponse::Response(response)) => response.response_payload.clone(),
+        other => panic!("Expected a response, got {other:?}"),
+    };
+    assert!(matches!(
+        response_payload(valid_sender),
+        ic_types::messages::Payload::Data(_)
+    ));
+    assert!(matches!(
+        response_payload(invalid_sender),
+        ic_types::messages::Payload::Reject(_)
+    ));
+}
+
+/// `draws_randomness_for_caller()` holds for `raw_rand` and for non-replicated and
+/// flexible HTTP outcalls, and for nothing else.
+#[test]
+fn draws_randomness_for_caller_holds_for_raw_rand_and_randomized_outcalls() {
+    let request = |method: Method, payload: Vec<u8>| {
+        RequestBuilder::new()
+            .method_name(method)
+            .method_payload(payload)
+            .build()
+    };
+    let outcall = |is_replicated: Option<bool>| {
+        let args = CanisterHttpRequestArgs {
+            url: "https://example.com".to_string(),
+            max_response_bytes: None,
+            headers: BoundedHttpHeaders::new(vec![]),
+            body: None,
+            method: HttpMethod::GET,
+            transform: None,
+            is_replicated,
+            pricing_version: None,
+        };
+        request(Method::HttpRequest, args.encode())
+    };
+
+    assert!(draws_randomness_for_caller(&request(
+        Method::RawRand,
+        vec![]
+    )));
+
+    assert!(draws_randomness_for_caller(&outcall(Some(false))));
+    assert!(!draws_randomness_for_caller(&outcall(None)));
+    assert!(!draws_randomness_for_caller(&outcall(Some(true))));
+    assert!(!draws_randomness_for_caller(&request(
+        Method::HttpRequest,
+        vec![7; 100]
+    )));
+
+    assert!(draws_randomness_for_caller(&request(
+        Method::FlexibleHttpRequest,
+        vec![]
+    )));
+    let canister_status = CanisterIdRecord::from(canister_test_id(1)).encode();
+    assert!(!draws_randomness_for_caller(&request(
+        Method::CanisterStatus,
+        canister_status
+    )));
+}
+
+/// Postponed `raw_rand` requests are answered in a round that is skipped because
+/// the heap delta limit is reached.
+#[test]
+fn scheduler_answers_postponed_raw_rand_requests_in_skipped_rounds() {
+    let canister_id = canister_test_id(2);
+    let mut test = SchedulerTestBuilder::new()
+        .with_subnet_type(SubnetType::Application)
+        .with_scheduler_config(SchedulerConfig {
+            subnet_heap_delta_capacity: NumBytes::from(10),
+            ..SchedulerConfig::application_subnet()
+        })
+        .build();
+    test.inject_call_to_ic00(
+        Method::RawRand,
+        EmptyBlob.encode(),
+        Cycles::new(0),
+        canister_id,
+        InputQueueType::LocalSubnet,
+    );
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .len(),
+        1
+    );
+
+    test.state_mut().metadata.heap_delta_estimate = NumBytes::from(100);
+    test.execute_round(ExecutionRoundType::OrdinaryRound);
+    assert_eq!(
+        test.scheduler()
+            .metrics
+            .round_skipped_due_to_current_heap_delta_above_limit
+            .get(),
+        1
+    );
+    assert!(
+        test.state()
+            .metadata
+            .subnet_call_context_manager
+            .postponed_requests
+            .is_empty()
+    );
+    assert!(test.state().subnet_queues().has_output());
 }
 
 /// `drain_subnet_queues` skips the input queues with subnet calls that count
