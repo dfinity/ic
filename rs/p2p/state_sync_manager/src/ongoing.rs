@@ -210,7 +210,10 @@ impl OngoingStateSync {
             return;
         }
 
-        if self.chunks_to_download.is_empty() {
+        // New chunks only appear once all chunks returned before were added (see
+        // `Chunkable::chunks_to_download()`): asking while some are in flight would
+        // only return those again.
+        if self.chunks_to_download.is_empty() && self.downloading_chunks.is_empty() {
             self.update_chunks_to_download(&tracker);
         }
 
