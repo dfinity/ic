@@ -4167,6 +4167,39 @@ impl Governance {
         DateUtc::from_unix_timestamp_seconds(default_ts)
     }
 
+    /// Checks that the neurons that could vote on a ManageNeuron proposal are
+    /// exactly the current managers of the managed neuron (i.e. its followees on
+    /// the NeuronManagement topic).
+    fn check_voters_are_managers(
+        &self,
+        proposal_id: u64,
+        managed_neuron_id: &NeuronIdOrSubaccount,
+    ) -> Result<(), GovernanceError> {
+        let managers = self
+            .with_neuron_by_neuron_id_or_subaccount(managed_neuron_id, |managed_neuron| {
+                managed_neuron.neuron_managers()
+            })?
+            .into_iter()
+            .map(|neuron_id| neuron_id.id)
+            .collect::<HashSet<u64>>();
+        let voters = self
+            .heap_data
+            .proposals
+            .get(&proposal_id)
+            .map(|proposal| proposal.ballots.keys().copied().collect::<HashSet<u64>>())
+            .unwrap_or_default();
+
+        if voters != managers {
+            return Err(GovernanceError::new_with_message(
+                ErrorType::NotAuthorized,
+                "Couldn't execute manage neuron proposal. The managers of the \
+                 neuron have changed since the proposal was made.",
+            ));
+        }
+
+        Ok(())
+    }
+
     async fn perform_action(&mut self, pid: u64, action: ValidProposalAction) {
         match action {
             ValidProposalAction::ManageNeuron(mgmt) => {
@@ -4175,6 +4208,15 @@ impl Governance {
                 // neuron.
                 match mgmt.get_neuron_id_or_subaccount() {
                     Ok(Some(ref managed_neuron_id)) => {
+                        // Merging requires that both neurons have the same managers. Those
+                        // must also be the ones who could vote on this proposal.
+                        if let Some(Command::Merge(_)) = &mgmt.command
+                            && let Err(err) = self.check_voters_are_managers(pid, managed_neuron_id)
+                        {
+                            self.set_proposal_execution_status::<()>(pid, Err(err));
+                            return;
+                        }
+
                         if let Ok(controller) = self.with_neuron_by_neuron_id_or_subaccount(
                             managed_neuron_id,
                             |managed_neuron| managed_neuron.controller(),
