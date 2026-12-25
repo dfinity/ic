@@ -31,6 +31,7 @@ struct CachedData {
     summary_block: Block,
     catch_up_package: CatchUpPackage,
     catch_up_package_proto: pb::CatchUpPackage,
+    /// Finalized blocks from the CUP's block up to the finalized tip.
     finalized_chain: ConsensusBlockChainImpl,
 }
 
@@ -203,7 +204,11 @@ impl ConsensusCacheImpl {
         let finalized_block = get_highest_finalized_block(pool, &catch_up_package);
         let mut summary_block = catch_up_package.content.block.as_ref().clone();
         update_summary_block(pool, &mut summary_block, &finalized_block);
-        let finalized_chain = ConsensusBlockChainImpl::new(pool, &summary_block, &finalized_block);
+        let finalized_chain = ConsensusBlockChainImpl::new(
+            pool,
+            catch_up_package.content.block.as_ref(),
+            &finalized_block,
+        );
 
         Self {
             cache: RwLock::new(CachedData {
@@ -260,9 +265,11 @@ impl ConsensusCacheImpl {
             }
         });
         update_summary_block(pool, &mut cache.summary_block, &cache.finalized_block);
-        cache
-            .finalized_chain
-            .update(pool, &cache.summary_block, &cache.finalized_block);
+        cache.finalized_chain.update(
+            pool,
+            cache.catch_up_package.content.block.as_ref(),
+            &cache.finalized_block,
+        );
     }
 }
 
@@ -357,33 +364,26 @@ pub(crate) fn update_summary_block(
 
 #[derive(Clone)]
 pub(crate) struct ConsensusBlockChainImpl {
-    /// Blocks in the chain between [summary_block, tip], ends inclusive. So this can never be empty.
+    /// Blocks in the chain between its start and its tip, ends inclusive. So this can never be empty.
     blocks: BTreeMap<Height, Block>,
 }
 
 impl ConsensusBlockChainImpl {
-    pub(crate) fn new(
-        consensus_pool: &dyn ConsensusPool,
-        summary_block: &Block,
-        tip: &Block,
-    ) -> Self {
+    pub(crate) fn new(consensus_pool: &dyn ConsensusPool, cup_block: &Block, tip: &Block) -> Self {
+        assert!(
+            cup_block.height() <= tip.height(),
+            "ConsensusBlockChainImpl::new(): CUP height {} > tip height {}",
+            cup_block.height(),
+            tip.height()
+        );
         let mut blocks = BTreeMap::new();
-        match summary_block.height().cmp(&tip.height()) {
-            Ordering::Less | Ordering::Equal => Self::add_blocks(
-                consensus_pool,
-                summary_block.height(),
-                summary_block,
-                tip,
-                &mut blocks,
-            ),
-            Ordering::Greater => {
-                panic!(
-                    "ConsensusBlockChainImpl::new(): summary height {} > tip height {}",
-                    summary_block.height(),
-                    tip.height()
-                );
-            }
-        }
+        Self::add_blocks(
+            consensus_pool,
+            cup_block.height(),
+            cup_block,
+            tip,
+            &mut blocks,
+        );
 
         Self { blocks }
     }
@@ -407,48 +407,52 @@ impl ConsensusBlockChainImpl {
         }
     }
 
-    /// Updates the blocks based on the new summary_block/tip.
-    fn update(&mut self, consensus_pool: &dyn ConsensusPool, summary_block: &Block, tip: &Block) {
+    /// Updates the blocks so that the chain spans [new_cup, new_tip].
+    fn update(&mut self, consensus_pool: &dyn ConsensusPool, new_cup: &Block, new_tip: &Block) {
         // The map can never be empty, hence these unwraps are safe.
-        let cur_summary_height = *self.blocks.keys().next().unwrap();
+        let cur_cup_height = *self.blocks.keys().next().unwrap();
         let cur_tip_height = *self.blocks.keys().next_back().unwrap();
 
-        let start_height = if cur_summary_height == summary_block.height() {
-            match cur_tip_height.cmp(&tip.height()) {
-                Ordering::Less => {
-                    // Common case: only the tip moved. Just append the new blocks
-                    cur_tip_height.increment()
-                }
-                Ordering::Equal => return,
-                Ordering::Greater => {
-                    panic!(
-                        "ConsensusBlockChainImpl::update(): current tip {} > new tip {}",
-                        cur_tip_height,
-                        tip.height(),
-                    );
-                }
+        assert!(
+            cur_cup_height <= new_cup.height(),
+            "ConsensusBlockChainImpl::update(): current CUP height {} > new CUP height {}",
+            cur_cup_height,
+            new_cup.height(),
+        );
+        assert!(
+            cur_tip_height <= new_tip.height(),
+            "ConsensusBlockChainImpl::update(): current tip {} > new tip {}",
+            cur_tip_height,
+            new_tip.height(),
+        );
+        assert!(
+            new_cup.height() <= new_tip.height(),
+            "ConsensusBlockChainImpl::update(): new CUP height {} > new tip {}, \
+            cur_cup = {}, cur_tip = {}",
+            new_cup.height(),
+            new_tip.height(),
+            cur_cup_height,
+            cur_tip_height,
+        );
+
+        let append_from = if new_cup.height() <= cur_tip_height {
+            // Common case: the new CUP block is already in the chain. Drop the blocks below it
+            // and append the blocks above the current tip.
+            if new_cup.height() > cur_cup_height {
+                self.blocks = self.blocks.split_off(&new_cup.height());
             }
+            cur_tip_height.increment()
         } else {
-            // Summary block changed. Rebuild the chain with the new range.
+            // The new CUP jumped past the current tip: rebuild the chain with the new range.
             self.blocks.clear();
-            summary_block.height()
+            new_cup.height()
         };
 
-        assert!(
-            start_height <= tip.height(),
-            "ConsensusBlockChainImpl::update(): start_height {} > new tip {}, \
-            cur_tip = {}, cur_summary = {}, new_summary = {}",
-            start_height,
-            tip.height(),
-            cur_tip_height,
-            cur_summary_height,
-            summary_block.height(),
-        );
         Self::add_blocks(
             consensus_pool,
-            start_height,
-            summary_block,
-            tip,
+            append_from,
+            new_cup,
+            new_tip,
             &mut self.blocks,
         )
     }
@@ -458,15 +462,15 @@ impl ConsensusBlockChainImpl {
     fn add_blocks(
         consensus_pool: &dyn ConsensusPool,
         start_height: Height,
-        summary_block: &Block,
+        cup_block: &Block,
         tip: &Block,
         blocks: &mut BTreeMap<Height, Block>,
     ) {
-        // ChainIterator may miss the summary block if it only exists
+        // ChainIterator may miss the CUP block if it only exists
         // as part of the CUP in the pool. We make sure it is included here.
-        let summary_height = summary_block.height();
-        if summary_height >= start_height && summary_height <= tip.height() {
-            blocks.insert(summary_height, summary_block.clone());
+        let cup_height = cup_block.height();
+        if cup_height >= start_height && cup_height <= tip.height() {
+            blocks.insert(cup_height, cup_block.clone());
         }
         ChainIterator::new(consensus_pool, tip.clone(), None)
             .take_while(|block| block.height() >= start_height)
@@ -626,6 +630,65 @@ mod test {
             assert_eq!(consensus_cache.catch_up_package(), catch_up_package);
             assert_eq!(consensus_cache.finalized_block().height(), Height::from(4));
             check_finalized_chain(&consensus_cache, &[Height::from(4)]);
+        })
+    }
+
+    #[test]
+    fn test_finalized_chain_starts_at_catch_up_package() {
+        ic_test_utilities::artifact_pool_config::with_test_pool_config(|pool_config| {
+            let subnet_id = subnet_test_id(1);
+            let committee = vec![node_test_id(0)];
+            let subnet_records = vec![(
+                1,
+                SubnetRecordBuilder::from(&committee)
+                    .with_dkg_interval_length(3)
+                    .build(),
+            )];
+            let mut pool = TestConsensusPool::new(
+                node_test_id(0),
+                subnet_id,
+                test_replica_version(),
+                pool_config,
+                FastForwardTimeSource::new(),
+                setup_registry(subnet_id, subnet_records),
+                Arc::new(CryptoReturningOk::default()),
+                Arc::new(FakeStateManager::new()),
+                None,
+            );
+            let consensus_cache = ConsensusCacheImpl::new(&pool);
+            let heights = |range: std::ops::RangeInclusive<u64>| -> Vec<Height> {
+                range.map(Height::from).collect()
+            };
+
+            // Finalize past the summary block at height 4 without making a CUP for it: the chain
+            // still starts at the genesis CUP.
+            assert_eq!(
+                pool.advance_round_normal_operation_no_cup_n(6),
+                Height::from(6)
+            );
+            consensus_cache.update(&pool, vec![CacheUpdateAction::Finalization]);
+            assert_eq!(consensus_cache.summary_block().height(), Height::from(4));
+            assert_eq!(consensus_cache.catch_up_package().height(), Height::from(0));
+            check_finalized_chain(&consensus_cache, &heights(0..=6));
+
+            // The CUP at height 4 drops the blocks below it.
+            pool.insert_validated(pool.make_catch_up_package(Height::from(4)));
+            consensus_cache.update(&pool, vec![CacheUpdateAction::CatchUpPackage]);
+            assert_eq!(consensus_cache.catch_up_package().height(), Height::from(4));
+            check_finalized_chain(&consensus_cache, &heights(4..=6));
+
+            // Finalize past the next summary block at height 8: the chain keeps growing from the
+            // CUP at height 4.
+            assert_eq!(
+                pool.advance_round_normal_operation_no_cup_n(4),
+                Height::from(10)
+            );
+            consensus_cache.update(&pool, vec![CacheUpdateAction::Finalization]);
+            assert_eq!(consensus_cache.summary_block().height(), Height::from(8));
+            check_finalized_chain(&consensus_cache, &heights(4..=10));
+
+            // A cache built from scratch on the same pool has the same chain.
+            check_finalized_chain(&ConsensusCacheImpl::new(&pool), &heights(4..=10));
         })
     }
 
