@@ -33,6 +33,22 @@ pub trait Runtime: Send + Sync {
         In: ArgumentEncoder + Send,
         Out: for<'a> ArgumentDecoder<'a>;
 
+    // Like `call_with_cleanup`, except that the call is a best-effort
+    // (a.k.a. bounded-wait) call: the system may give up on it (e.g. after a
+    // timeout) and reject it with `SysUnknown`, in which case the caller does
+    // not learn whether the callee processed the call. In exchange, such a call
+    // can never get stuck, so it never prevents this canister from stopping
+    // (and thus, from being upgraded). Therefore, this is a good fit for calls
+    // that are safe to retry, e.g. read-only calls.
+    async fn best_effort_call_with_cleanup<In, Out>(
+        id: CanisterId,
+        method: &str,
+        args: In,
+    ) -> Result<Out, (i32, String)>
+    where
+        In: ArgumentEncoder + Send,
+        Out: for<'a> ArgumentDecoder<'a>;
+
     // Invokes a Candid `method` on another canister identified by `id`, while
     // passing raw bytes as input/output.
     // The implementation must clean up its local variables despite a trap in
@@ -83,6 +99,18 @@ impl Runtime for DfnRuntime {
         dfn_core::api::call_with_cleanup(id, method, dfn_candid::candid_multi_arity, args)
             .await
             .map_err(|(code, msg)| (code.unwrap_or_default(), msg))
+    }
+
+    async fn best_effort_call_with_cleanup<In, Out>(
+        _id: CanisterId,
+        _method: &str,
+        _args: In,
+    ) -> Result<Out, (i32, String)>
+    where
+        In: ArgumentEncoder + Send,
+        Out: for<'a> ArgumentDecoder<'a>,
+    {
+        unimplemented!("dfn_core does not support best-effort calls");
     }
 
     async fn call_bytes_with_cleanup(
@@ -166,6 +194,24 @@ impl Runtime for CdkRuntime {
     {
         let principal_id = PrincipalId::from(id);
         Call::unbounded_wait(principal_id.into(), method)
+            .with_args(&args)
+            .await
+            .map_err(IcCdkCallError::from)
+            .and_then(|response| response.candid_tuple().map_err(IcCdkCallError::from))
+            .map_err(into_reject_code_and_message)
+    }
+
+    async fn best_effort_call_with_cleanup<In, Out>(
+        id: CanisterId,
+        method: &str,
+        args: In,
+    ) -> Result<Out, (i32, String)>
+    where
+        In: ArgumentEncoder + Send,
+        Out: for<'a> ArgumentDecoder<'a>,
+    {
+        let principal_id = PrincipalId::from(id);
+        Call::bounded_wait(principal_id.into(), method)
             .with_args(&args)
             .await
             .map_err(IcCdkCallError::from)

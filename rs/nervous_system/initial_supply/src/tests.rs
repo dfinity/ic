@@ -192,6 +192,18 @@ async fn test_initial_supply() {
             Ok(decode_args(&response).unwrap())
         }
 
+        async fn best_effort_call_with_cleanup<In, Out>(
+            _callee: CanisterId,
+            _method: &str,
+            _args: In,
+        ) -> Result<Out, (i32, String)>
+        where
+            In: ArgumentEncoder + Send,
+            Out: for<'a> ArgumentDecoder<'a>,
+        {
+            unimplemented!()
+        }
+
         async fn call_bytes_with_cleanup(
             callee: CanisterId,
             method: &str,

@@ -200,6 +200,18 @@ async fn test_icps_per_sns_token_client() {
 
     #[async_trait]
     impl Runtime for MockRuntime {
+        async fn best_effort_call_with_cleanup<In, Out>(
+            _id: CanisterId,
+            _method: &str,
+            _args: In,
+        ) -> Result<Out, (i32, String)>
+        where
+            In: ArgumentEncoder + Send,
+            Out: for<'a> ArgumentDecoder<'a>,
+        {
+            unimplemented!()
+        }
+
         async fn call_with_cleanup<In, Out>(
             callee_canister_id: CanisterId,
             method_name: &str,
@@ -318,6 +330,18 @@ async fn test_new_standard_xdrs_per_icp_client() {
 
     #[async_trait]
     impl Runtime for MockRuntime {
+        async fn best_effort_call_with_cleanup<In, Out>(
+            _id: CanisterId,
+            _method: &str,
+            _args: In,
+        ) -> Result<Out, (i32, String)>
+        where
+            In: ArgumentEncoder + Send,
+            Out: for<'a> ArgumentDecoder<'a>,
+        {
+            unimplemented!()
+        }
+
         async fn call_with_cleanup<In, Out>(
             id: CanisterId,
             method: &str,
