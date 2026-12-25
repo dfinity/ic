@@ -124,7 +124,7 @@ use ic_types::NumInstructions;
 use ic_types::methods::WasmMethod;
 use ic_wasm_types::{BinaryEncodedWasm, WasmError, WasmInstrumentationError};
 use wirm::{
-    DataType, InitInstr,
+    DataType,
     ir::{
         function::FunctionBuilder,
         id::ImportsID,
@@ -133,9 +133,9 @@ use wirm::{
             module_functions::{FuncKind, Function},
             module_globals::GlobalKind,
         },
-        types::{Body, InitExpr, Instructions, Value},
+        types::{Body, InitExpr, Instructions},
     },
-    wasmparser::MemArgTarget,
+    wasmparser::{MemArgTarget, Operator},
 };
 
 use crate::wasmtime_embedder::{
@@ -175,8 +175,6 @@ pub(crate) struct InjectedFunctions {
 
 // Gets the cost of an instruction.
 pub fn instruction_to_cost(i: &wirm::wasmparser::Operator, mem_type: WasmMemoryType) -> u64 {
-    use wirm::wasmparser::Operator;
-
     // This aims to be a complete list of all instructions that can be executed, with certain exceptions.
     // The exceptions are: atomic instructions, and the dynamic cost of
     // of operations such as table/memory fill, copy, init. This
@@ -1121,7 +1119,7 @@ fn export_additional_symbols<'a>(
 
     // push the instructions counter
     let instructions_counter = *module.add_global(
-        InitExpr::new(vec![InitInstr::Value(Value::I64(0))]),
+        InitExpr::new(vec![Operator::I64Const { value: 0 }]),
         DataType::I64,
         true,
         false,
@@ -1129,7 +1127,7 @@ fn export_additional_symbols<'a>(
 
     // push the dirty page counter
     let dirty_pages_counter = *module.add_global(
-        InitExpr::new(vec![InitInstr::Value(Value::I64(0))]),
+        InitExpr::new(vec![Operator::I64Const { value: 0 }]),
         DataType::I64,
         true,
         false,
@@ -1137,7 +1135,7 @@ fn export_additional_symbols<'a>(
 
     // push the accessed page counter
     let accessed_pages_counter = *module.add_global(
-        InitExpr::new(vec![InitInstr::Value(Value::I64(0))]),
+        InitExpr::new(vec![Operator::I64Const { value: 0 }]),
         DataType::I64,
         true,
         false,
@@ -1145,7 +1143,7 @@ fn export_additional_symbols<'a>(
 
     // push the heap page budget
     let heap_page_budget = *module.add_global(
-        InitExpr::new(vec![InitInstr::Value(Value::I64(0))]),
+        InitExpr::new(vec![Operator::I64Const { value: 0 }]),
         DataType::I64,
         true,
         false,
@@ -1788,8 +1786,8 @@ fn get_data(
                     memory_index: _,
                     offset_expr,
                 } => match offset_expr.instructions() {
-                    [InitInstr::Value(Value::I32(value))] => *value as usize,
-                    [InitInstr::Value(Value::I64(value))] => *value as usize,
+                    [Operator::I32Const { value }] => *value as usize,
+                    [Operator::I64Const { value }] => *value as usize,
                     _ => return Some(Err(WasmInstrumentationError::WasmDeserializeError(WasmError::new(
                         "complex initialization expressions for data segments are not supported!".into()
                     )))),
