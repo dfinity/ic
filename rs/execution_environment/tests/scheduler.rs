@@ -252,10 +252,10 @@ fn connection_metrics_record_every_subnet_local_request_when_executed() {
     assert_eq!(connection_metrics(a_id), BTreeMap::new());
 }
 
-/// A canister's call to the management canister of its own subnet is executed in
+/// A canister's call to the management canister of its own subnet completes in
 /// the round in which the call is made.
 #[test]
-fn management_call_is_executed_in_the_round_in_which_it_is_made() {
+fn management_call_completes_in_the_round_in_which_it_is_made() {
     let env = StateMachine::new();
     let caller = env
         .install_canister_with_cycles(
@@ -311,18 +311,9 @@ fn management_call_is_executed_in_the_round_in_which_it_is_made() {
         update_settings,
     );
 
-    // The round that executed the ingress message also updated the callee's settings.
+    // The round that executed the ingress message also updated the callee's
+    // settings and executed the caller's callback.
     assert_eq!(freeze_threshold(callee), NumSeconds::from(1_234_567));
-    assert!(matches!(
-        env.ingress_status(&ingress_id),
-        IngressStatus::Known {
-            state: IngressState::Processing,
-            ..
-        }
-    ));
-
-    // The response is delivered in the next round.
-    env.tick();
     assert!(matches!(
         env.ingress_status(&ingress_id),
         IngressStatus::Known {
@@ -332,10 +323,10 @@ fn management_call_is_executed_in_the_round_in_which_it_is_made() {
     ));
 }
 
-/// A canister's `raw_rand` call is answered at the start of the round after the
-/// one in which the call is made.
+/// A canister's `raw_rand` call completes in the round after the one in which the
+/// call is made.
 #[test]
-fn raw_rand_is_answered_at_the_start_of_the_next_round() {
+fn raw_rand_completes_in_the_next_round() {
     let env = StateMachine::new();
     let canister_id = env
         .install_canister_with_cycles(
@@ -375,7 +366,7 @@ fn raw_rand_is_answered_at_the_start_of_the_next_round() {
     );
     assert_eq!(state.subnet_queues().input_queues_message_count(), 0);
 
-    // The next round answers it.
+    // The next round answers it and executes the caller's callback.
     env.tick();
     assert!(
         env.get_latest_state()
@@ -384,9 +375,6 @@ fn raw_rand_is_answered_at_the_start_of_the_next_round() {
             .postponed_requests
             .is_empty()
     );
-
-    // The response is delivered in the round after.
-    env.tick();
     assert!(matches!(
         env.ingress_status(&ingress_id),
         IngressStatus::Known {
