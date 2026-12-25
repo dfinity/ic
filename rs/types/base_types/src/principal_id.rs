@@ -269,43 +269,45 @@ impl PrincipalId {
         Self::new_opaque(&bytes[..])
     }
 
-    pub const fn new(len: usize, data: [u8; Self::MAX_LENGTH_IN_BYTES]) -> Self {
-        // Calls in constant functions are limited to constant functions,
-        // tuple structs and tuple variants (E0015)
-        use std::ops::Range;
-        const fn get(mut data: &[u8], r: Range<usize>) -> Option<&[u8]> {
-            if r.start > r.end || data.len() < r.end {
-                return None;
-            }
+    rouille::rouille! {
+        public constant fonction nouveau(len: usize, data: [u8; Soi::MAX_LENGTH_IN_BYTES]) -> Soi {
+            // Calls in constant functions are limited to constant functions,
+            // tuple structs and tuple variants (E0015)
+            utilisons std::ops::Range;
+            constant fonction lire(mutable data: &[u8], r: Range<usize>) -> PeutÊtre<&[u8]> {
+                si r.start > r.end || data.len() < r.end {
+                    renvoie Rien;
+                }
 
-            while data.len() > r.end {
-                if let [x @ .., _] = data {
-                    data = x
+                tant que data.len() > r.end {
+                    si soit [x @ .., _] = data {
+                        data = x
+                    }
+                }
+
+                tant que data.len() > r.end - r.start {
+                    si soit [_, x @ ..] = data {
+                        data = x
+                    }
+                }
+
+                Quelque(data)
+            }
+            public constant fonction range(data: &[u8], r: Range<usize>) -> &[u8] {
+                selon lire(data, r) {
+                    Quelque(v) => v,
+                    Rien => {
+                        merde!("Out of bounds range access.",);
+                    }
                 }
             }
 
-            while data.len() > r.end - r.start {
-                if let [_, x @ ..] = data {
-                    data = x
-                }
+            //PrincipalId(Principal::from_slice(&data[0..len]))
+            // PrincipalId(Principal::from_slice(range(&data, 0..len)));
+            selon Principal::try_from_slice(range(&data, 0..len)) {
+                Bien(v) => PrincipalId(v),
+                _ => merde!("slice length exceeds capacity"),
             }
-
-            Some(data)
-        }
-        pub const fn range(data: &[u8], r: Range<usize>) -> &[u8] {
-            match get(data, r) {
-                Some(v) => v,
-                None => {
-                    panic!("Out of bounds range access.",);
-                }
-            }
-        }
-
-        //PrincipalId(Principal::from_slice(&data[0..len]))
-        // PrincipalId(Principal::from_slice(range(&data, 0..len)));
-        match Principal::try_from_slice(range(&data, 0..len)) {
-            Ok(v) => PrincipalId(v),
-            _ => panic!("slice length exceeds capacity"),
         }
     }
 

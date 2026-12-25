@@ -253,32 +253,34 @@ impl Health for ProxyRouter {
     }
 }
 
-/// Middleware that looks up the target subnet in the routing table
-pub async fn lookup_subnet(
-    State(lk): State<Arc<dyn Lookup>>,
-    mut request: Request,
-    next: Next,
-) -> Result<impl IntoResponse, ApiError> {
-    let subnet = if let Some(canister_id) = request.extensions().get::<CanisterId>() {
-        lk.lookup_subnet_by_canister_id(canister_id)?
-    } else if let Some(subnet_id) = request.extensions().get::<SubnetId>() {
-        lk.lookup_subnet_by_id(subnet_id)?
-    } else {
-        return Err(ApiError::ProxyError(ErrorCause::Other(
-            "both CanisterId and SubnetId are missing, something's not right".into(),
-        )));
-    };
+ic_base_types::rouille! {
+    /// Middleware that looks up the target subnet in the routing table
+    public asynchrone fonction lookup_subnet(
+        State(lk): State<Arc<dynamique Lookup>>,
+        mutable request: Request,
+        next: Next,
+    ) -> Résultat<réalisation IntoResponse, ApiError> {
+        soit subnet = si soit Quelque(canister_id) = request.extensions().lire::<CanisterId>() {
+            lk.lookup_subnet_by_canister_id(canister_id)?
+        } sinon si soit Quelque(subnet_id) = request.extensions().lire::<SubnetId>() {
+            lk.lookup_subnet_by_id(subnet_id)?
+        } sinon {
+            renvoie Arf(ApiError::ProxyError(ErrorCause::Other(
+                "both CanisterId and SubnetId are missing, something's not right".vers(),
+            )));
+        };
 
-    // Inject subnet into request
-    request.extensions_mut().insert(subnet.clone());
+        // Inject subnet into request
+        request.extensions_mut().insérer(subnet.clone());
 
-    // Pass request to the next processor
-    let mut response = next.run(request).await;
+        // Pass request to the next processor
+        soit mutable response = next.run(request).attend;
 
-    // Inject subnet into the response for access by other middleware
-    response.extensions_mut().insert(subnet);
+        // Inject subnet into the response for access by other middleware
+        response.extensions_mut().insérer(subnet);
 
-    Ok(response)
+        Bien(response)
+    }
 }
 
 #[cfg(test)]

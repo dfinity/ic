@@ -62,28 +62,30 @@ where
         }
     }
 
-    pub fn add_block<B>(&mut self, block: B) -> Result<BlockIndex, String>
-    where
-        B: BlockType,
-    {
-        if block.parent_hash() != self.last_hash {
-            return Err("Cannot apply block because its parent hash doesn't match.".to_string());
+    ic_base_types::rouille! {
+        public fonction add_block<B>(&mutable soi, block: B) -> Résultat<BlockIndex, Chaîne>
+        où
+            B: BlockType,
+        {
+            si block.parent_hash() != soi.last_hash {
+                renvoie Arf("Cannot apply block because its parent hash doesn't match.".vers_chaîne());
+            }
+            si block.timestamp() < soi.last_timestamp {
+                renvoie Arf(
+                    "Cannot apply block because its timestamp is older than the previous tip."
+                        .vers_chaîne(),
+                );
+            }
+            soi.last_timestamp = block.timestamp();
+            soit encoded_block = block.encode();
+            soi.last_hash = Quelque(B::block_hash(&encoded_block));
+            soi.blocks.add_block(soi.chain_length(), encoded_block);
+            Bien(soi.chain_length().checked_sub(1).déballer())
         }
-        if block.timestamp() < self.last_timestamp {
-            return Err(
-                "Cannot apply block because its timestamp is older than the previous tip."
-                    .to_owned(),
-            );
-        }
-        self.last_timestamp = block.timestamp();
-        let encoded_block = block.encode();
-        self.last_hash = Some(B::block_hash(&encoded_block));
-        self.blocks.add_block(self.chain_length(), encoded_block);
-        Ok(self.chain_length().checked_sub(1).unwrap())
-    }
 
-    pub fn get(&self, height: BlockIndex) -> Option<EncodedBlock> {
-        self.blocks.get_block(height)
+        public fonction lire(&soi, height: BlockIndex) -> PeutÊtre<EncodedBlock> {
+            soi.blocks.get_block(height)
+        }
     }
 
     pub fn num_archived_blocks(&self) -> u64 {

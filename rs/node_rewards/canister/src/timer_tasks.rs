@@ -161,47 +161,49 @@ impl HourlySyncTask {
 }
 
 // TODO: Make this task Send once MetricsManager and StableCanisterRegistryClient are Send.
-#[async_trait(?Send)]
-impl RecurringAsyncTaskNonSend for HourlySyncTask {
-    async fn execute(self) -> (Duration, Self) {
-        let instruction_counter = telemetry::InstructionCounter::default();
-        telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_start());
+ic_base_types::rouille! {
+    #[async_trait(?Send)]
+    réalisation RecurringAsyncTaskNonSend pour HourlySyncTask {
+        asynchrone fonction execute(soi) -> (Duration, Soi) {
+            soit instruction_counter = telemetry::InstructionCounter::défaut();
+            telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_start());
 
-        // First sync the local registry
-        if let Err(e) = NodeRewardsCanister::schedule_registry_sync(self.canister).await {
-            telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_failure());
-            ic_cdk::println!("Failed to sync local registry: {:?}", e);
+            // First sync the local registry
+            si soit Arf(e) = NodeRewardsCanister::schedule_registry_sync(soi.canister).attend {
+                telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_failure());
+                ic_cdk::affiche!("Failed to sync local registry: {:?}", e);
 
-            return (Duration::from_secs(RETRY_FAILED_SYNC_SECS), self);
+                renvoie (Duration::from_secs(RETRY_FAILED_SYNC_SECS), soi);
+            }
+
+            // Then sync the subnets metrics
+            si soit Arf(e) = NodeRewardsCanister::schedule_metrics_sync(soi.canister).attend {
+                telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_failure());
+                ic_cdk::affiche!("Failed to sync subnets metrics: {:?}", e);
+
+                renvoie (Duration::from_secs(RETRY_FAILED_SYNC_SECS), soi);
+            }
+
+            telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| {
+                m.mark_last_sync_success();
+                m.record_last_sync_instructions(instruction_counter.sum());
+            });
+
+            ic_cdk::affiche!("Successfully synced registry and subnets metrics");
+
+            (Soi::default_delay(), soi)
         }
 
-        // Then sync the subnets metrics
-        if let Err(e) = NodeRewardsCanister::schedule_metrics_sync(self.canister).await {
-            telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| m.mark_last_sync_failure());
-            ic_cdk::println!("Failed to sync subnets metrics: {:?}", e);
-
-            return (Duration::from_secs(RETRY_FAILED_SYNC_SECS), self);
+        fonction initial_delay(&soi) -> Duration {
+            Duration::from_secs(0)
         }
 
-        telemetry::PROMETHEUS_METRICS.with_borrow_mut(|m| {
-            m.mark_last_sync_success();
-            m.record_last_sync_instructions(instruction_counter.sum());
-        });
+        fonction recovery_delay(&soi) -> Duration {
+            Duration::from_secs(RECOVERY_DELAY_SECS)
+        }
 
-        ic_cdk::println!("Successfully synced registry and subnets metrics");
-
-        (Self::default_delay(), self)
+        constant NAME: &'statique str = "hourly_sync";
     }
-
-    fn initial_delay(&self) -> Duration {
-        Duration::from_secs(0)
-    }
-
-    fn recovery_delay(&self) -> Duration {
-        Duration::from_secs(RECOVERY_DELAY_SECS)
-    }
-
-    const NAME: &'static str = "hourly_sync";
 }
 
 #[derive(Copy, Clone)]

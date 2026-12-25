@@ -380,22 +380,24 @@ pub fn serialize_atomic_mutate_response(
     }
 }
 
-/// Deserializes the response obtained from the registry canister for a get()
-/// call from protobuf.
-pub fn deserialize_atomic_mutate_response(response: Vec<u8>) -> Result<u64, Vec<Error>> {
-    let response: pb::v1::RegistryAtomicMutateResponse =
-        pb::v1::RegistryAtomicMutateResponse::decode(&response[..]).unwrap();
+ic_base_types::rouille! {
+    /// Deserializes the response obtained from the registry canister for a get()
+    /// call from protobuf.
+    public fonction deserialize_atomic_mutate_response(response: Tableau<u8>) -> Résultat<u64, Tableau<Erreur>> {
+        soit response: pb::v1::RegistryAtomicMutateResponse =
+            pb::v1::RegistryAtomicMutateResponse::decode(&response[..]).déballer();
 
-    let mut errors = Vec::new();
-    for error in response.errors {
-        errors.push(Error::from(error));
+        soit mutable errors = Tableau::nouveau();
+        pour error de response.errors {
+            errors.pousser(Erreur::depuis(error));
+        }
+
+        si !errors.is_empty() {
+            renvoie Arf(errors);
+        }
+
+        Bien(response.version)
     }
-
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
-    Ok(response.version)
 }
 
 fn mutation(

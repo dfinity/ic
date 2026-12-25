@@ -3,7 +3,7 @@
     "ic-gateway 0.0.0-git",
     "ic-wasm 0.11.1"
   ],
-  "checksum": "43e37780cd47659c6c9b07111be10969536d82769e5660dd6af9543da208641a",
+  "checksum": "21e8598e4958d8a487757bc5aac85fd8ddb2a04b9e4151e2448df5dc11f78d68",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -17461,6 +17461,10 @@
           {
             "id": "proptest-derive 0.9.0",
             "target": "proptest_derive"
+          },
+          {
+            "id": "rouille 0.1.0",
+            "target": "rouille"
           },
           {
             "id": "rust_decimal_macros 1.40.0",
@@ -46122,6 +46126,62 @@
       ],
       "version": "0.25.0"
     },
+    "rouille 0.1.0": {
+      "common_attrs": {
+        "edition": "2018",
+        "proc_macro_deps": [
+          {
+            "id": "rouille_compilogenese 0.1.0",
+            "target": "rouille_compilogenese"
+          }
+        ]
+      },
+      "library_target_name": "rouille",
+      "name": "rouille",
+      "repository": {
+        "Git": {
+          "commitish": {
+            "Rev": "d2e12b5cad11592655faf3f16205177fe515c8a3"
+          },
+          "remote": "https://github.com/bnjbvr/rouille",
+          "strip_prefix": "rouille_proc_macro"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "rouille",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "rouille_compilogenese 0.1.0": {
+      "common_attrs": {
+        "edition": "2018"
+      },
+      "library_target_name": "rouille_compilogenese",
+      "name": "rouille_compilogenese",
+      "repository": {
+        "Git": {
+          "commitish": {
+            "Rev": "d2e12b5cad11592655faf3f16205177fe515c8a3"
+          },
+          "remote": "https://github.com/bnjbvr/rouille",
+          "strip_prefix": "rouille_compilogénèse_proc_macro"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "rouille_compilogenese",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "rsa 0.10.0": {
       "common_attrs": {
         "crate_features": [
@@ -65516,6 +65576,7 @@
     "ripemd 0.2.0",
     "rlp 0.6.1",
     "rocksdb 0.25.0",
+    "rouille 0.1.0",
     "rsa 0.10.0",
     "rstest 0.28.0",
     "rusb 0.9.4",
