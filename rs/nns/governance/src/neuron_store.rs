@@ -712,29 +712,6 @@ impl NeuronStore {
         }
     }
 
-    fn is_authorized_to_vote(&self, principal_id: PrincipalId, neuron_id: NeuronId) -> bool {
-        self.with_neuron_sections(
-            &neuron_id,
-            NeuronSections {
-                hot_keys: true,
-                ..NeuronSections::NONE
-            },
-            |neuron| neuron.is_authorized_to_vote(&principal_id),
-        )
-        .unwrap_or(false)
-    }
-
-    pub fn can_principal_vote_on_proposals_that_target_neuron(
-        &self,
-        principal_id: PrincipalId,
-        neuron: &Neuron,
-    ) -> bool {
-        neuron
-            .neuron_managers()
-            .into_iter()
-            .any(|manager_neuron_id| self.is_authorized_to_vote(principal_id, manager_neuron_id))
-    }
-
     /// Execute a function with a mutable reference to a neuron, returning the result of the function,
     /// unless the neuron is not found
     pub fn with_neuron_mut<R>(
