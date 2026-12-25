@@ -36,7 +36,7 @@ use ic_types_cycles::Cycles;
 use ic_utils_thread::JoinOnDrop;
 use ic_wasm_types::CanisterModule;
 use prost::Message as _;
-use std::{collections::BTreeSet, fs::OpenOptions, path::Path};
+use std::{collections::BTreeSet, fs::OpenOptions, path::Path, time::Duration};
 
 const INITIAL_CYCLES: Cycles = Cycles::new(1 << 36);
 
@@ -368,7 +368,6 @@ fn checkpoint_persists_canister_log_metadata() {
             expected.checkpoint_metadata()
         );
 
-        // In debug builds, panics if the persisted metadata doesn't match the ring buffer.
         let (canister_state, _) = load_canister_state(
             &canister_layout,
             &canister_id,
@@ -384,11 +383,48 @@ fn checkpoint_persists_canister_log_metadata() {
     });
 }
 
-/// A broken soft invariant panics in debug builds.
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "does not match the ring buffer")]
-fn loading_reports_mismatching_canister_log_metadata() {
+fn can_recover_canister_logs_without_reading_them() {
+    with_test_replica_logger(|log| {
+        let tmp = tmpdir("checkpoint");
+        let (_tip_handler, tip_channel, layout, state_manager_metrics) = init(tmp.path(), &log);
+
+        const HEIGHT: Height = Height::new(42);
+        let canister_id = canister_test_id(10);
+        let expected = checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
+
+        let recovered_state = load_checkpoint(
+            &layout.checkpoint_verified(HEIGHT).unwrap(),
+            SubnetType::Application,
+            &state_manager_metrics.checkpoint_metrics,
+            Some(&mut thread_pool()),
+            Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
+        )
+        .unwrap();
+
+        let log_store = &recovered_state
+            .canister_state(&canister_id)
+            .unwrap()
+            .system_state
+            .log_memory_store;
+        // Everything but the records comes from the canister's checkpoint bits.
+        assert_eq!(log_store.memory_usage(), expected.memory_usage());
+        assert_eq!(log_store.byte_capacity(), expected.byte_capacity());
+        assert_eq!(log_store.bytes_used(), expected.bytes_used());
+        assert_eq!(log_store.next_idx(), expected.next_idx());
+        assert_eq!(log_store.retention(), Some(Duration::from_nanos(2_000)));
+        assert_eq!(
+            log_store.checkpoint_metadata(),
+            expected.checkpoint_metadata()
+        );
+        assert!(!log_store.maybe_page_map().unwrap().is_loaded());
+
+        assert_eq!(log_store.records(None), expected.records(None));
+    });
+}
+
+#[test]
+fn loading_rejects_canister_logs_without_metadata() {
     with_test_replica_logger(|log| {
         let tmp = tmpdir("checkpoint");
         let (_tip_handler, tip_channel, layout, metrics) = init(tmp.path(), &log);
@@ -397,7 +433,8 @@ fn loading_reports_mismatching_canister_log_metadata() {
         let canister_id = canister_test_id(10);
         checkpoint_canister_with_logs(canister_id, HEIGHT, &tip_channel, &log);
 
-        // Persist a different first timestamp.
+        // Drop the metadata, as in a checkpoint written by a replica that
+        // doesn't persist it.
         let checkpoint = layout.checkpoint_verified(HEIGHT).unwrap();
         let canister_layout = checkpoint.canister(&canister_id).unwrap();
         let canister_file = canister_layout.canister().raw_path().to_owned();
@@ -405,21 +442,29 @@ fn loading_reports_mismatching_canister_log_metadata() {
             std::fs::read(&canister_file).unwrap().as_slice(),
         )
         .unwrap();
-        assert_eq!(bits.log_memory_store_first_timestamp, Some(1_000));
-        bits.log_memory_store_first_timestamp = Some(2_000);
+        assert!(bits.log_memory_limit > 0);
+        bits.log_memory_store_header = None;
+        bits.log_memory_store_first_timestamp = None;
         let mut permissions = std::fs::metadata(&canister_file).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         std::fs::set_permissions(&canister_file, permissions).unwrap();
         std::fs::write(&canister_file, bits.encode_to_vec()).unwrap();
 
-        let _ = load_canister_state(
+        let result = load_canister_state(
             &canister_layout,
             &canister_id,
             CanisterSnapshots::default(),
             Arc::new(TestPageAllocatorFileDescriptorImpl::new()),
             &metrics.checkpoint_metrics,
         );
+        match result {
+            Err(CheckpointError::CorruptedLayout { message, .. }) => {
+                assert!(message.contains("log memory"), "{message}");
+            }
+            Err(err) => panic!("unexpected error: {err}"),
+            Ok(_) => panic!("loading succeeded"),
+        }
     });
 }
 
