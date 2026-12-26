@@ -176,14 +176,9 @@ digraph NNSBackendCanisterCalls {
 
   // ---- SNS-WASM outbound ----
   // SnsWasm -> IcManagement: create_canister, install_code,
-  // set_controllers (candidate SNS canisters)
-  // See: rs/nns/sns-wasm/canister/canister.rs:69-93 (create_canister), :114-131
-  // (install_wasm -> ic00 install_code), :140-158 (set_controllers -> ic00 update_settings)
-  SnsWasm -> IcManagement [label="creates and installs\ncandidate SNS canisters"];
-  // SnsWasm -> Root: canister_status, change_canister_controllers
-  // See: rs/nns/sns-wasm/src/sns_wasm.rs:1619-1628 (canister_status via
-  // NnsRootCanisterClient), :1525-1553 (change_canister_controllers dispatch)
-  SnsWasm -> Root         [label="checks/transfers control\nof SNS canisters"];
+  // canister_info, update_settings (candidate SNS canisters and dapp canisters)
+  // See: impl CanisterApi for CanisterApiImpl in rs/nns/sns-wasm/canister/canister.rs
+  SnsWasm -> IcManagement [label="creates and installs\ncandidate SNS canisters,\ntransfers control of dapps"];
 
   // ---- GTC outbound ----
   // weight=10 pulls this edge straight so the GTC -> Governance -> Registry ->

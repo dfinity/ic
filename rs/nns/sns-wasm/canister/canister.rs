@@ -3,8 +3,8 @@ use ic_base_types::{PrincipalId, SubnetId};
 use ic_cdk::call::{Call, Error as IcCdkCallError};
 use ic_http_types::{HttpRequest, HttpResponse, HttpResponseBuilder};
 use ic_management_canister_types_private::{
-    CanisterInstallMode::Install, CanisterSettingsArgsBuilder, CreateCanisterArgs, InstallCodeArgs,
-    Method, UpdateSettingsArgs,
+    CanisterInfoRequest, CanisterInfoResponse, CanisterInstallMode::Install,
+    CanisterSettingsArgsBuilder, CreateCanisterArgs, InstallCodeArgs, Method, UpdateSettingsArgs,
 };
 use ic_nervous_system_clients::{
     canister_id_record::CanisterIdRecord,
@@ -12,7 +12,6 @@ use ic_nervous_system_clients::{
 };
 use ic_nervous_system_runtime::{CdkRuntime, into_reject_code_and_message};
 use ic_nns_constants::GOVERNANCE_CANISTER_ID;
-use ic_nns_handler_root_interface::client::NnsRootCanisterClientImpl;
 use ic_sns_wasm::{
     canister_api::CanisterApi,
     canister_stable_memory::CanisterStableMemory,
@@ -136,7 +135,24 @@ impl CanisterApi for CanisterApiImpl {
             )))
     }
 
-    /// See CanisterApi::set_controller
+    /// See CanisterApi::get_controllers
+    async fn get_controllers(&self, canister: CanisterId) -> Result<Vec<PrincipalId>, String> {
+        Call::unbounded_wait(CanisterId::ic_00().get().0, "canister_info")
+            .with_arg(CanisterInfoRequest::new(canister, None))
+            .await
+            .map_err(IcCdkCallError::from)
+            .and_then(|response| {
+                response
+                    .candid::<CanisterInfoResponse>()
+                    .map_err(IcCdkCallError::from)
+            })
+            .map_err(handle_call_error(format!(
+                "Failed to get controllers of canister {canister}"
+            )))
+            .map(|info| info.controllers())
+    }
+
+    /// See CanisterApi::set_controllers
     async fn set_controllers(
         &self,
         canister: CanisterId,
@@ -376,14 +392,7 @@ fn get_latest_sns_version_pretty(_: ()) -> HashMap<String, String> {
 
 #[update]
 async fn deploy_new_sns(req: DeployNewSnsRequest) -> DeployNewSnsResponse {
-    SnsWasmCanister::deploy_new_sns(
-        &SNS_WASM,
-        &canister_api(),
-        &NnsRootCanisterClientImpl::default(),
-        req,
-        caller(),
-    )
-    .await
+    SnsWasmCanister::deploy_new_sns(&SNS_WASM, &canister_api(), req, caller()).await
 }
 
 #[query]

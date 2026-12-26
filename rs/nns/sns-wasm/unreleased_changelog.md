@@ -11,6 +11,12 @@ on the process that this file is part of, see
 
 ## Changed
 
+* When deploying a new SNS, SNS-W changes the controllers of the dapp canisters
+  itself, rather than via NNS Root. Therefore, SNS-W must be a controller of each
+  dapp canister when the `CreateServiceNervousSystem` proposal is executed, and it
+  must not be the only one. Otherwise, the deployment fails without changing any
+  dapp canister. Developers should continue to add NNS Root as well.
+
 ## Deprecated
 
 ## Removed

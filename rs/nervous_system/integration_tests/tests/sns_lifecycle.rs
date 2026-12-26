@@ -21,7 +21,7 @@ use ic_nervous_system_integration_tests::{
     },
 };
 use ic_nervous_system_proto::pb::v1::{Duration as DurationPb, Tokens as TokensPb};
-use ic_nns_constants::{GOVERNANCE_CANISTER_ID, ROOT_CANISTER_ID};
+use ic_nns_constants::{GOVERNANCE_CANISTER_ID, ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_nns_governance::neurons_fund::neurons_fund_neuron::pick_most_important_hotkeys;
 use ic_nns_governance_api::{
     CreateServiceNervousSystem, Neuron as NnsNeuron,
@@ -148,8 +148,8 @@ impl NeuronsFundConfig {
 ///     Unused portions of Neurons' Fund maturity reserved at SNS creation time are refunded.
 ///
 /// 5. Control over the dapp:
-///     1. `{ dapp_canister_status.controllers() == vec![developer, nns_root] } FinalizeUnSuccessfully { dapp_canister_status.controllers() == vec![fallback_controllers] }`
-///     2. `{ dapp_canister_status.controllers() == vec![developer, nns_root] } FinalizeSuccessfully   { dapp_canister_status.controllers() == vec![sns_root] }`
+///     1. `{ dapp_canister_status.controllers() == vec![developer, nns_root, sns_w] } FinalizeUnSuccessfully { dapp_canister_status.controllers() == vec![fallback_controllers] }`
+///     2. `{ dapp_canister_status.controllers() == vec![developer, nns_root, sns_w] } FinalizeSuccessfully   { dapp_canister_status.controllers() == vec![sns_root] }`
 ///
 /// 6. SNS neuron creation:
 ///     1. `{ true } FinalizeUnSuccessfully { No additional SNS neurons are created. }`
@@ -355,11 +355,11 @@ async fn test_sns_lifecycle(
         .iter()
         .map(|canister| CanisterId::unchecked_from_principal(canister.id.unwrap()))
         .collect();
-    // Controlled by the original developers, and by NNS Root
+    // Controlled by the original developers, NNS Root, and SNS-W
     let original_controllers = developer_neuron_controller_principal_ids
         .clone()
         .into_iter()
-        .chain(std::iter::once(ROOT_CANISTER_ID.get()))
+        .chain([ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()])
         .collect::<Vec<_>>();
     for dapp_canister_id in dapp_canister_ids.clone() {
         install_canister_with_controllers(

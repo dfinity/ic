@@ -209,7 +209,7 @@ impl SnsInitializationFlowTestSetup {
         // Add cycles to the SNS-W canister to deploy the SNS
         state_machine.add_cycles(SNS_WASM_CANISTER_ID, 2_000 * ONE_TRILLION as u128);
 
-        // Create a dapp_canister and add NNS Root as a controller of it
+        // Create a dapp_canister and add NNS Root and SNS-W as controllers of it
         {
             // but first let's set up some phony canisters just to make sure the dapp canister's canister ID doesn't collide with a "real" canister
             set_up_universal_canister(&state_machine, None);
@@ -221,7 +221,11 @@ impl SnsInitializationFlowTestSetup {
             &state_machine,
             PrincipalId::new_anonymous(),
             dapp_canister,
-            vec![ROOT_CANISTER_ID.get(), developer_principal_id],
+            vec![
+                ROOT_CANISTER_ID.get(),
+                SNS_WASM_CANISTER_ID.get(),
+                developer_principal_id,
+            ],
         );
 
         Self {
@@ -879,8 +883,8 @@ fn test_one_proposal_sns_initialization_fails_to_initialize_and_returns_dapps_an
 
     // Step 1: Submit and execute the proposal in the NNS
 
-    // This dapp_canister_id will be included in the proposal but is not-controlled by the
-    // NNS Root canister. This is how we will induce a deployment error without any
+    // This dapp_canister_id will be included in the proposal but is not controlled by
+    // SNS-W. This is how we will induce a deployment error without any
     // special privileges.
     let uncontrolled_dapp_canister_id = CanisterId::from_u64(9999);
     let mut dapp_canisters = sns_initialization_flow_test

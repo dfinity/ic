@@ -28,6 +28,9 @@ pub trait CanisterApi {
         init_payload: Vec<u8>,
     ) -> Result<(), String>;
 
+    /// Get the controllers of a given canister. This canister does not need to be one of them.
+    async fn get_controllers(&self, canister: CanisterId) -> Result<Vec<PrincipalId>, String>;
+
     /// Set the controllers for a given canister (this canister, SNS-WASMs, must currently control it)
     async fn set_controllers(
         &self,

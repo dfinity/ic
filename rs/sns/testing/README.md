@@ -101,11 +101,13 @@ To run the basic scenario on the local IC network instance:
    ```
    bazel build //rs/sns/testing:sns_testing_canister
    NNS_ROOT="r7inp-6aaaa-aaaaa-aaabq-cai"
+   SNS_W="qaa6y-5yaaa-aaaaa-aaafa-cai"
    dfx canister \
        --network http://127.0.0.1:8080 \
        --identity sns-testing \
        create test \
        --controller "$NNS_ROOT" \
+       --controller "$SNS_W" \
        --controller sns-testing \
        --no-wallet
    dfx canister \
@@ -170,11 +172,13 @@ The example will use `//rs/sns/testing:sns_testing_canister` canister as SNS-con
    ```
    bazel build //rs/sns/testing:sns_testing_canister
    NNS_ROOT="r7inp-6aaaa-aaaaa-aaabq-cai"
+   SNS_W="qaa6y-5yaaa-aaaaa-aaafa-cai"
    dfx canister \
        --network http://127.0.0.1:8080 \
        --identity sns-testing \
        create test \
        --controller "$NNS_ROOT" \
+       --controller "$SNS_W" \
        --controller sns-testing \
        --no-wallet
    dfx canister \

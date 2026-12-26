@@ -14252,7 +14252,6 @@ dependencies = [
  "ic-nervous-system-proto",
  "ic-nervous-system-runtime",
  "ic-nns-constants",
- "ic-nns-handler-root-interface",
  "ic-nns-test-utils",
  "ic-registry-client-helpers",
  "ic-registry-keys",

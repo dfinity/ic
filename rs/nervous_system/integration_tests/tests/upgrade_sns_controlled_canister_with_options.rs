@@ -9,7 +9,7 @@ use ic_nervous_system_integration_tests::{
         sns::governance::{find_neuron_with_majority_voting_power, wait_for_proposal_execution},
     },
 };
-use ic_nns_constants::ROOT_CANISTER_ID;
+use ic_nns_constants::{ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_protobuf::types::v1::{
     CanisterInstallMode as CanisterInstallModeProto,
     WasmMemoryPersistence as WasmMemoryPersistenceProto,
@@ -136,7 +136,7 @@ async fn upgrade_sns_controlled_canister_with_options() {
         app_subnet,
         vec![],
         Some(original_wasm),
-        vec![ROOT_CANISTER_ID.into()],
+        vec![ROOT_CANISTER_ID.into(), SNS_WASM_CANISTER_ID.into()],
     )
     .await;
 

@@ -9,7 +9,7 @@ use ic_nervous_system_integration_tests::pocket_ic_helpers::{
     STARTING_CYCLES_PER_CANISTER, install_canister_on_subnet,
 };
 use ic_nns_common::pb::v1::NeuronId;
-use ic_nns_constants::{LEDGER_INDEX_CANISTER_ID, ROOT_CANISTER_ID};
+use ic_nns_constants::{LEDGER_INDEX_CANISTER_ID, ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_sns_testing::bootstrap::bootstrap_nns;
 use ic_sns_testing::sns::pocket_ic::{create_sns, propose_sns_controlled_canister_upgrade};
 use ic_sns_testing::sns::{await_sns_controlled_canister_upgrade, sns_proposal_upvote};
@@ -45,7 +45,7 @@ async fn install_test_canister(pocket_ic: &PocketIc, args: TestCanisterInitArgs)
         application_subnet_id,
         Encode!(&args).unwrap(),
         Some(test_canister_wasm),
-        vec![ROOT_CANISTER_ID.get()],
+        vec![ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
     )
     .await
 }
@@ -311,7 +311,10 @@ pub async fn test_non_installed_target_canister() {
         .create_canister_on_subnet(
             None,
             Some(CanisterSettings {
-                controllers: Some(vec![ROOT_CANISTER_ID.get().into()]),
+                controllers: Some(vec![
+                    ROOT_CANISTER_ID.get().into(),
+                    SNS_WASM_CANISTER_ID.get().into(),
+                ]),
                 ..Default::default()
             }),
             application_subnet_id,
@@ -351,7 +354,7 @@ pub async fn test_nonexisting_target_canister() {
 }
 
 #[tokio::test]
-pub async fn test_target_canister_not_controlled_by_nns_root() {
+pub async fn test_target_canister_not_controlled_by_nns_root_and_sns_w() {
     let pocket_ic = PocketIcBuilder::new()
         .with_nns_subnet()
         .with_sns_subnet()
@@ -374,6 +377,9 @@ pub async fn test_target_canister_not_controlled_by_nns_root() {
     .await;
     assert_eq!(
         validate_target_canister(&pocket_ic, canister_id).await,
-        vec![SnsTestingCanisterValidationError::CanisterNotControlledByNnsRoot(canister_id)]
+        vec![
+            SnsTestingCanisterValidationError::CanisterNotControlledByNnsRoot(canister_id),
+            SnsTestingCanisterValidationError::CanisterNotControlledBySnsW(canister_id)
+        ]
     )
 }
