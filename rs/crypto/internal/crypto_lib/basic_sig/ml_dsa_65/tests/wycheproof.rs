@@ -13,27 +13,24 @@ fn should_pass_wycheproof_tests() {
 }
 
 fn execute_test_group(test_group: &TestGroup) {
-    let from_raw = PublicKey::from_raw(&test_group.pubkey);
-    let from_der = PublicKey::from_der_spki(&test_group.der);
-    match (from_raw, from_der) {
-        (Ok(public_key), Ok(public_key_from_der)) => {
-            assert_eq!(public_key, public_key_from_der);
-            assert_eq!(public_key.serialize_raw(), *test_group.pubkey);
+    match PublicKey::from_der_spki(&test_group.der) {
+        Ok(public_key) => {
+            assert_eq!(
+                *test_group.der,
+                [DER_PREFIX.as_slice(), &test_group.pubkey].concat()
+            );
             assert_eq!(public_key.serialize_der(), *test_group.der);
             for test in &test_group.tests {
                 verify_signature(&public_key, test);
             }
         }
-        (
-            Err(CryptoError::MalformedPublicKey { .. }),
-            Err(CryptoError::MalformedPublicKey { .. }),
-        ) => {
+        Err(CryptoError::MalformedPublicKey { .. }) => {
             assert_ne!(test_group.pubkey.len(), PUBLIC_KEY_BYTES);
             for test in &test_group.tests {
                 assert!(test.result.must_fail(), "Test failed: {test:?}");
             }
         }
-        results => panic!("Inconsistent key parsing: {results:?}"),
+        Err(e) => panic!("Unexpected error {e:?}"),
     }
 }
 

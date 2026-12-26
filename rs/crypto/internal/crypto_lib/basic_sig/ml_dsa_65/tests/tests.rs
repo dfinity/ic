@@ -1,6 +1,6 @@
 use assert_matches::assert_matches;
 use aws_lc_rs::encoding::AsDer;
-use aws_lc_rs::signature::{KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, PqdsaKeyPair};
+use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_crypto_internal_basic_sig_ml_dsa_65::*;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
 use ic_types::crypto::{AlgorithmId, CryptoError};
@@ -21,7 +21,8 @@ fn sign(key: &PqdsaKeyPair, message: &[u8]) -> Vec<u8> {
 }
 
 fn public_key(key: &PqdsaKeyPair) -> PublicKey {
-    PublicKey::from_raw(key.public_key().as_ref()).expect("valid public key")
+    let der = key.public_key().as_der().expect("DER encoding succeeds");
+    PublicKey::from_der_spki(der.as_ref()).expect("valid public key")
 }
 
 #[test]
@@ -45,7 +46,7 @@ fn should_reject_signature_under_other_key() {
     assert_matches!(
         other.verify(MESSAGE, &signature),
         Err(CryptoError::SignatureVerification { algorithm: AlgorithmId::MlDsa65, public_key_bytes, sig_bytes, .. })
-            if public_key_bytes == other.serialize_raw() && sig_bytes == signature
+            if public_key_bytes == other.serialize_der() && sig_bytes == signature
     );
 }
 
@@ -98,67 +99,20 @@ fn should_reject_signature_of_wrong_length() {
 }
 
 #[test]
-fn should_roundtrip_raw_and_der_encodings() {
-    let public_key = public_key(&random_key(&mut reproducible_rng()));
-    let raw = public_key.serialize_raw();
-    let der = public_key.serialize_der();
-
-    assert_eq!(raw.len(), PUBLIC_KEY_BYTES);
+fn should_roundtrip_der_encoding() {
+    let key = random_key(&mut reproducible_rng());
+    let der = [DER_PREFIX.as_slice(), key.public_key().as_ref()].concat();
     assert_eq!(der.len(), DER_BYTES);
-    assert_eq!(der, [DER_PREFIX.as_slice(), &raw].concat());
-    assert_eq!(PublicKey::from_raw(&raw), Ok(public_key.clone()));
-    assert_eq!(PublicKey::from_der_spki(&der), Ok(public_key));
-}
 
-#[test]
-fn should_reject_raw_key_of_wrong_length() {
-    let public_key = public_key(&random_key(&mut reproducible_rng()));
-    let raw = public_key.serialize_raw();
-    let mut too_long = raw.clone();
-    too_long.push(0);
-    // AWS-LC on its own would also accept the DER encoding here.
-    let der = public_key.serialize_der();
-    for wrong in [
-        &[][..],
-        &raw[..PUBLIC_KEY_BYTES - 1],
-        &too_long[..],
-        &der[..],
-    ] {
-        assert_matches!(
-            PublicKey::from_raw(wrong),
-            Err(CryptoError::MalformedPublicKey { algorithm: AlgorithmId::MlDsa65, key_bytes: Some(key_bytes), .. })
-                if key_bytes == wrong
-        );
-    }
-}
-
-#[test]
-fn should_accept_raw_key_that_starts_with_the_ml_dsa_44_spki_header() {
-    let rng = &mut reproducible_rng();
-    let seed: [u8; 32] = rng.random();
-    let ml_dsa_44_der = PqdsaKeyPair::from_seed(&ML_DSA_44_SIGNING, &seed)
-        .unwrap()
-        .public_key()
-        .as_der()
-        .unwrap();
-    // `pkDecode` (FIPS 204) accepts every byte string of the right length, so
-    // this is a valid ML-DSA-65 raw key.
-    let mut raw = random_key(rng).public_key().as_ref().to_vec();
-    raw[..DER_PREFIX.len()].copy_from_slice(&ml_dsa_44_der.as_ref()[..DER_PREFIX.len()]);
-
-    let public_key = PublicKey::from_raw(&raw).expect("valid raw key");
-    assert_eq!(public_key.serialize_raw(), raw);
-    assert_eq!(
-        PublicKey::from_der_spki(&public_key.serialize_der()),
-        Ok(public_key)
-    );
+    let public_key = PublicKey::from_der_spki(&der).expect("valid public key");
+    assert_eq!(public_key.serialize_der(), der);
 }
 
 #[test]
 fn should_encode_der_exactly_as_aws_lc() {
     let key = random_key(&mut reproducible_rng());
-    let aws_lc_der = key.public_key().as_der().unwrap();
-    assert_eq!(public_key(&key).serialize_der(), aws_lc_der.as_ref());
+    let der = [DER_PREFIX.as_slice(), key.public_key().as_ref()].concat();
+    assert_eq!(der, key.public_key().as_der().unwrap().as_ref());
 }
 
 #[test]
