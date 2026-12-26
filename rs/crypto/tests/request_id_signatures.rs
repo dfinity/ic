@@ -454,6 +454,7 @@ fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
     request_id: &MessageId,
     rng: &mut R,
 ) -> (BasicSigOf<MessageId>, UserPublicKey) {
+    use aws_lc_rs::encoding::AsDer;
     use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
     use ic_crypto_internal_basic_sig_ml_dsa_65::SIGNATURE_BYTES;
 
@@ -473,7 +474,12 @@ fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
     };
 
     let public_key = UserPublicKey {
-        key: key_pair.public_key().as_ref().to_vec(),
+        key: key_pair
+            .public_key()
+            .as_der()
+            .expect("DER encoding succeeds")
+            .as_ref()
+            .to_vec(),
         algorithm_id: AlgorithmId::MlDsa65,
     };
 

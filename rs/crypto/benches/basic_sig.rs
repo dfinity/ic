@@ -374,6 +374,7 @@ fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
     bytes_to_sign: &[u8],
     rng: &mut R,
 ) -> (Vec<u8>, Vec<u8>) {
+    use aws_lc_rs::encoding::AsDer;
     use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
     use ic_crypto_internal_basic_sig_ml_dsa_65::SIGNATURE_BYTES;
 
@@ -384,7 +385,11 @@ fn ml_dsa_65_signature_and_public_key<R: Rng + CryptoRng>(
         .sign(bytes_to_sign, &mut signature)
         .expect("signing succeeds");
     assert_eq!(len, SIGNATURE_BYTES);
-    (signature, key_pair.public_key().as_ref().to_vec())
+    let public_key = key_pair
+        .public_key()
+        .as_der()
+        .expect("DER encoding succeeds");
+    (signature, public_key.as_ref().to_vec())
 }
 
 fn generate_rsa_key_and_sig<R: Rng + CryptoRng>(

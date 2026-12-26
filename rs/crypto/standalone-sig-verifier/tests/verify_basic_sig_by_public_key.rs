@@ -176,6 +176,7 @@ mod rsa_sha_256 {
 mod ml_dsa_65 {
     use crate::assert_wrong_algorithm_used;
     use assert_matches::assert_matches;
+    use aws_lc_rs::encoding::AsDer;
     use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
     use ic_crypto_internal_basic_sig_ml_dsa_65 as ml_dsa_65;
     use ic_crypto_standalone_sig_verifier::verify_basic_sig_by_public_key;
@@ -248,7 +249,7 @@ mod ml_dsa_65 {
         }
     }
 
-    /// Returns a signature on `msg` and the raw public key of a random key pair.
+    /// Returns a signature on `msg` and the DER-encoded public key of a random key pair.
     fn signature_and_public_key(msg: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let seed: [u8; 32] = reproducible_rng().random();
         let key_pair =
@@ -256,7 +257,11 @@ mod ml_dsa_65 {
         let mut sig = vec![0; ml_dsa_65::SIGNATURE_BYTES];
         let len = key_pair.sign(msg, &mut sig).expect("signing succeeds");
         assert_eq!(len, ml_dsa_65::SIGNATURE_BYTES);
-        (sig, key_pair.public_key().as_ref().to_vec())
+        let pk = key_pair
+            .public_key()
+            .as_der()
+            .expect("DER encoding succeeds");
+        (sig, pk.as_ref().to_vec())
     }
 }
 

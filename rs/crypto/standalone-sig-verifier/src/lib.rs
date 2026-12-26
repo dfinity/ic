@@ -109,7 +109,7 @@ pub fn verify_basic_sig_by_public_key(
         AlgorithmId::MlDsa65 => {
             use ic_crypto_internal_basic_sig_ml_dsa_65 as ml_dsa_65;
 
-            ml_dsa_65::PublicKey::from_raw(pk_bytes)?.verify(msg, sig)
+            ml_dsa_65::PublicKey::from_der_spki(pk_bytes)?.verify(msg, sig)
         }
         algorithm => Err(CryptoError::AlgorithmNotSupported {
             algorithm,
