@@ -8,7 +8,7 @@ use ic_base_types::{CanisterId, PrincipalId};
 use ic_nervous_system_common::ledger::compute_neuron_staking_subaccount_bytes;
 use ic_nervous_system_common_test_keys::TEST_NEURON_1_ID;
 use ic_nns_common::pb::v1::{NeuronId, ProposalId};
-use ic_nns_constants::ROOT_CANISTER_ID;
+use ic_nns_constants::{ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_nns_governance_api::{
     MakeProposalRequest, ProposalActionRequest, manage_neuron::NeuronIdOrSubaccount,
 };
@@ -205,7 +205,8 @@ fn confirmation_messages(proposal: &MakeProposalRequest) -> Result<Vec<String>> 
             r#"A CreateServiceNervousSystem proposal will be submitted.
 If adopted, this proposal will create an SNS, which will control these canisters:
 {canisters}
-If these canisters do not have NNS root as a co-controller when the proposal is adopted, the SNS launch will be aborted.
+If these canisters do not have both NNS root and SNS-W as co-controllers when the proposal is adopted, the SNS launch may be aborted.
+In that case, the canisters keep their controllers. Use `sns prepare-canisters remove-launch-controllers` to remove NNS root and SNS-W if you do not plan to try again.
 Otherwise, when the proposal is adopted, the SNS will be created and the SNS and NNS will have sole control over those canisters.
 Then, if the swap completes successfully, the SNS will take sole control. If the swap fails, control will be given to the fallback controllers:
 {fallback_controllers}"#
@@ -314,7 +315,7 @@ fn load_configuration_and_validate(
             )
         })?;
 
-    // Validate that NNS root is one of the controllers of all dapp canisters,
+    // Validate that NNS root and SNS-W are among the controllers of all dapp canisters,
     // as listed in the configuration file.
     let canister_ids = match &proposal.action {
         Some(ProposalActionRequest::CreateServiceNervousSystem(csns)) => csns
@@ -343,7 +344,11 @@ fn load_configuration_and_validate(
         }
     };
 
-    all_canisters_have_all_required_controllers(network, &canister_ids, &[ROOT_CANISTER_ID.get()])?;
+    all_canisters_have_all_required_controllers(
+        network,
+        &canister_ids,
+        &[ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
+    )?;
 
     // Return as the result.
     Ok(proposal)
@@ -363,8 +368,8 @@ impl Display for CanistersWithMissingControllers {
 
         write!(
             formatter,
-            "Not all dapp canisters are controlled by the NNS root canister.\n\
-             Use `sns prepare-canisters add-nns-root` to make the necessary changes.\n\
+            "Not all dapp canisters are controlled by both the NNS root and SNS-W canisters.\n\
+             Use `sns prepare-canisters add-launch-controllers` to make the necessary changes.\n\
              Defective canisters ({} out of {}):\n  \
              - {}",
             inspected_canister_count,
@@ -386,7 +391,7 @@ fn all_canisters_have_all_required_controllers(
     let required_controllers = HashSet::<_, std::collections::hash_map::RandomState>::from_iter(
         required_controllers.iter().cloned(),
     );
-    // Identify canisters which are not controlled by the NNS root canister.
+    // Identify canisters which are missing at least one of the required controllers.
     let defective_canister_ids = canister_ids
         .iter()
         .filter(|canister_id| {
@@ -512,7 +517,8 @@ mod test {
 If adopted, this proposal will create an SNS, which will control these canisters:
   - c2n4r-wni5m-dqaaa-aaaap-4ai
   - ucm27-3lxwy-faaaa-aaaap-4ai
-If these canisters do not have NNS root as a co-controller when the proposal is adopted, the SNS launch will be aborted.
+If these canisters do not have both NNS root and SNS-W as co-controllers when the proposal is adopted, the SNS launch may be aborted.
+In that case, the canisters keep their controllers. Use `sns prepare-canisters remove-launch-controllers` to remove NNS root and SNS-W if you do not plan to try again.
 Otherwise, when the proposal is adopted, the SNS will be created and the SNS and NNS will have sole control over those canisters.
 Then, if the swap completes successfully, the SNS will take sole control. If the swap fails, control will be given to the fallback controllers:
   - 5zxxw-63ouu-faaaa-aaaap-4ai"#,

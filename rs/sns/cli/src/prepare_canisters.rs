@@ -2,7 +2,7 @@ use crate::call_dfx_or_panic;
 use anyhow::Result;
 use clap::Parser;
 use ic_base_types::PrincipalId;
-use ic_nns_constants::ROOT_CANISTER_ID;
+use ic_nns_constants::{ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 
 #[derive(Debug, Parser)]
 pub struct PrepareCanistersArgs {
@@ -23,16 +23,18 @@ pub struct SubCommandArgs {
 
 #[derive(Debug, Parser)]
 enum SubCommand {
-    /// Add NNS Root as a co-controller of one or more canisters
-    AddNnsRoot(SubCommandArgs),
-    /// Remove NNS Root as a co-controller of one or more canisters
-    RemoveNnsRoot(SubCommandArgs),
+    /// Add NNS Root and SNS-W as co-controllers of one or more canisters
+    #[clap(alias = "add-nns-root")]
+    AddLaunchControllers(SubCommandArgs),
+    /// Remove NNS Root and SNS-W as co-controllers of one or more canisters
+    #[clap(alias = "remove-nns-root")]
+    RemoveLaunchControllers(SubCommandArgs),
 }
 
 pub fn exec(args: PrepareCanistersArgs) -> Result<()> {
     let (operation, sub_args) = match &args.sub_command {
-        SubCommand::AddNnsRoot(sub_args) => ("--add-controller", sub_args),
-        SubCommand::RemoveNnsRoot(sub_args) => ("--remove-controller", sub_args),
+        SubCommand::AddLaunchControllers(sub_args) => ("--add-controller", sub_args),
+        SubCommand::RemoveLaunchControllers(sub_args) => ("--remove-controller", sub_args),
     };
 
     for canister in &sub_args.canisters {
@@ -43,6 +45,8 @@ pub fn exec(args: PrepareCanistersArgs) -> Result<()> {
             "update-settings",
             operation,
             &ROOT_CANISTER_ID.to_string(),
+            operation,
+            &SNS_WASM_CANISTER_ID.to_string(),
             &canister.to_string(),
         ]);
     }
