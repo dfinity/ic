@@ -2,13 +2,14 @@
 use crate::algorithm_identifiers::{
     cose_algorithm_identifier, ecdsa_p256_algorithm_identifier,
     ecdsa_secp256k1_algorithm_identifier, ed25519_algorithm_identifier, iccsa_algorithm_identifier,
-    rsa_algorithm_identifier,
+    ml_dsa_65_algorithm_identifier, rsa_algorithm_identifier,
 };
 use ic_crypto_iccsa as iccsa;
 use ic_crypto_internal_basic_sig_cose as cose;
 use ic_crypto_internal_basic_sig_der_utils::{
     PkixAlgorithmIdentifier, algo_id_and_public_key_bytes_from_der,
 };
+use ic_crypto_internal_basic_sig_ml_dsa_65 as ml_dsa_65;
 use ic_crypto_internal_basic_sig_rsa_pkcs1 as rsa;
 use ic_types::crypto::{AlgorithmId, BasicSig, CryptoError, CryptoResult, UserPublicKey};
 
@@ -19,6 +20,7 @@ pub enum KeyBytesContentType {
     EcdsaP256PublicKeyDer,
     EcdsaSecp256k1PublicKeyDer,
     RsaSha256PublicKeyDer,
+    MlDsa65PublicKeyDer,
     EcdsaP256PublicKeyDerWrappedCose,
     Ed25519PublicKeyDerWrappedCose,
     RsaSha256PublicKeyDerWrappedCose,
@@ -108,6 +110,12 @@ pub fn user_public_key_from_bytes(
             rsa::RsaPublicKey::from_der_spki(bytes)?.as_der().to_vec(),
             AlgorithmId::RsaSha256,
             KeyBytesContentType::RsaSha256PublicKeyDer,
+        )
+    } else if pkix_algo_id == ml_dsa_65_algorithm_identifier() {
+        (
+            ml_dsa_65::PublicKey::from_der_spki(bytes)?.serialize_der(),
+            AlgorithmId::MlDsa65,
+            KeyBytesContentType::MlDsa65PublicKeyDer,
         )
     } else {
         return Err(CryptoError::MalformedPublicKey {

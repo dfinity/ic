@@ -753,7 +753,15 @@ where
                 }),
             ))
         }
+        KeyBytesContentType::MlDsa65PublicKeyDer => Err(InvalidSignature(ml_dsa_65_not_enabled())),
     }
+}
+
+fn ml_dsa_65_not_enabled() -> AuthenticationError {
+    InvalidBasicSignature(CryptoError::AlgorithmNotSupported {
+        algorithm: AlgorithmId::MlDsa65,
+        reason: "ML-DSA-65 signatures are not enabled".to_owned(),
+    })
 }
 
 fn validate_signature_plain(
@@ -880,6 +888,7 @@ where
                 .verify_basic_sig_by_public_key(&basic_sig, delegation, &pk)
                 .map_err(InvalidBasicSignature)?;
         }
+        KeyBytesContentType::MlDsa65PublicKeyDer => return Err(ml_dsa_65_not_enabled()),
         KeyBytesContentType::IcCanisterSignatureAlgPublicKeyDer => {
             let canister_sig = CanisterSigOf::from(CanisterSig(signature.to_vec()));
             verify_canister_sig_with_fallback!(

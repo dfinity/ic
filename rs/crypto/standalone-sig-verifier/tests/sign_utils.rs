@@ -1,13 +1,17 @@
+use assert_matches::assert_matches;
+use aws_lc_rs::encoding::AsDer;
+use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_crypto_internal_basic_sig_der_utils::subject_public_key_info_der;
 use ic_crypto_internal_test_vectors::test_data;
 use ic_crypto_standalone_sig_verifier::{
     KeyBytesContentType, ecdsa_p256_signature_from_der_bytes, user_public_key_from_bytes,
+    verify_basic_sig_by_public_key,
 };
 use ic_crypto_test_utils_reproducible_rng::ReproducibleRng;
 use simple_asn1::oid;
 
-use ic_types::crypto::AlgorithmId;
-use rand::CryptoRng;
+use ic_types::crypto::{AlgorithmId, CryptoError};
+use rand::{CryptoRng, RngExt};
 
 const MESSAGE: &str = "some message";
 
@@ -65,6 +69,53 @@ fn should_correctly_parse_der_encoded_ecdsa_secp256k1_pk() {
     let (pk, bytes_type) = user_public_key_from_bytes(&pk_der).unwrap();
     assert_eq!(pk.algorithm_id, AlgorithmId::EcdsaSecp256k1);
     assert_eq!(bytes_type, KeyBytesContentType::EcdsaSecp256k1PublicKeyDer);
+}
+
+#[test]
+fn should_correctly_parse_der_encoded_ml_dsa_65_pk() {
+    let key_pair = new_ml_dsa_65_key_pair(&mut ReproducibleRng::new());
+    let pk_der = ml_dsa_65_pk_der(&key_pair);
+
+    let (pk, bytes_type) = user_public_key_from_bytes(&pk_der).unwrap();
+
+    assert_eq!(pk.algorithm_id, AlgorithmId::MlDsa65);
+    assert_eq!(pk.key, pk_der);
+    assert_eq!(bytes_type, KeyBytesContentType::MlDsa65PublicKeyDer);
+}
+
+#[test]
+fn should_verify_signature_with_parsed_ml_dsa_65_pk() {
+    let key_pair = new_ml_dsa_65_key_pair(&mut ReproducibleRng::new());
+    let mut sig = vec![0; ML_DSA_65_SIGNING.signature_len()];
+    key_pair.sign(MESSAGE.as_bytes(), &mut sig).unwrap();
+
+    let (pk, _) = user_public_key_from_bytes(&ml_dsa_65_pk_der(&key_pair)).unwrap();
+
+    assert_eq!(
+        verify_basic_sig_by_public_key(pk.algorithm_id, MESSAGE.as_bytes(), &sig, &pk.key),
+        Ok(())
+    );
+}
+
+#[test]
+fn should_fail_parsing_malformed_ml_dsa_65_pk() {
+    let key_pair = new_ml_dsa_65_key_pair(&mut ReproducibleRng::new());
+    let pk_raw = key_pair.public_key().as_ref();
+    let pk_der = ml_dsa_65_pk_der(&key_pair);
+    let der_with_pk =
+        |pk: &[u8]| subject_public_key_info_der(oid!(2, 16, 840, 1, 101, 3, 4, 3, 18), pk).unwrap();
+    assert_eq!(der_with_pk(pk_raw), pk_der);
+
+    for malformed_pk_der in [
+        der_with_pk(&[]),
+        der_with_pk(&pk_raw[1..]),
+        der_with_pk(&[pk_raw, &[0]].concat()),
+        pk_der[..pk_der.len() - 1].to_vec(),
+        [pk_der.as_slice(), &[0]].concat(),
+    ] {
+        let result = user_public_key_from_bytes(&malformed_pk_der);
+        assert_matches!(result, Err(CryptoError::MalformedPublicKey { .. }));
+    }
 }
 
 const SIG_OF_MSG_2_WITH_ECDSA_P256_PK_1_DER_HEX: &str = "3045022100c69c75c6d6c449ea936094476e8bfcad90d831a6437a87117615add6d6a5168802201e2e4535976794286fa264eb81d7b14b3f168ab7f62ad5c0b9d6ebfc64eb0c8c";
@@ -148,6 +199,14 @@ fn should_fail_parsing_ec_keys_on_unsupported_curves() {
         let pk_result = user_public_key_from_bytes(&pk_der);
         assert!(pk_result.is_err());
     }
+}
+
+fn new_ml_dsa_65_key_pair<R: CryptoRng>(rng: &mut R) -> PqdsaKeyPair {
+    PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &rng.random::<[u8; 32]>()).unwrap()
+}
+
+fn ml_dsa_65_pk_der(key_pair: &PqdsaKeyPair) -> Vec<u8> {
+    key_pair.public_key().as_der().unwrap().as_ref().to_vec()
 }
 
 // Generates a new P256 key pair, and computes an ECDSA signature on MESSAGE.
