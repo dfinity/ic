@@ -437,3 +437,45 @@ fn test_deploy_sns_and_transfer_dapps() {
         Some(index_canister_id.get())
     );
 }
+
+#[test]
+fn test_deploy_sns_fails_if_sns_w_does_not_control_dapp() {
+    let machine = set_up_state_machine_with_nns();
+    machine.add_cycles(SNS_WASM_CANISTER_ID, 200 * ONE_TRILLION as u128);
+    sns_wasm::add_real_wasms_to_sns_wasms(&machine);
+
+    // NNS Root controls the dapp, but SNS-W does not.
+    let dapp_canister = set_up_universal_canister(&machine, None);
+    let original_controllers = vec![ROOT_CANISTER_ID.get()];
+    set_controllers(
+        &machine,
+        PrincipalId::new_anonymous(),
+        dapp_canister,
+        original_controllers.clone(),
+    );
+
+    let response = sns_wasm::deploy_new_sns(
+        &machine,
+        GOVERNANCE_CANISTER_ID,
+        SNS_WASM_CANISTER_ID,
+        SnsInitPayload {
+            dapp_canisters: Some(DappCanisters {
+                canisters: vec![NervousSystemProtoCanister::new(dapp_canister.get())],
+            }),
+            ..SnsInitPayload::with_valid_values_for_testing_post_execution()
+        },
+    );
+
+    let error = response.error.unwrap().message;
+    assert!(
+        error.contains(&format!(
+            "SNS-W ({SNS_WASM_CANISTER_ID}) is not a controller of canister {dapp_canister}"
+        )),
+        "{error}"
+    );
+    assert_eq!(response.canisters, None);
+    assert_eq!(
+        get_controllers(&machine, ROOT_CANISTER_ID.get(), dapp_canister),
+        original_controllers
+    );
+}

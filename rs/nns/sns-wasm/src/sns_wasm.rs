@@ -745,6 +745,9 @@ where
     ///       * Index is controlled only by Root.
     ///   6. Transfers control of the dapp_canisters from NNS Root to SNS Root.
     ///
+    /// SNS-W must already be a controller of each of the dapp_canisters. Otherwise, nothing is
+    /// changed, and an error is returned.
+    ///
     /// Step 3 requires installation parameters which come from the SnsInitPayload object
     /// included in DeployNewSnsRequest. This adds the created canister IDs to the payloads
     /// so that the SNS canisters know each other's Canister IDs at installation time, which is a
@@ -838,16 +841,20 @@ where
         // The dapps will be returned to these controllers because it is not necessarily true
         // that fallback_controller_ids == dapp_canisters_original_controllers.
         let dapp_canisters_original_controllers: BTreeMap<Canister, Vec<PrincipalId>> =
-            Self::get_original_dapp_controllers(nns_root_canister_client, dapp_canisters)
-                .await
-                .map_err(|err| {
-                    DeployError::Reversible(ReversibleDeployError {
-                        message: err,
-                        canisters_to_delete: None,
-                        subnet: None,
-                        dapp_canisters_to_restore: btreemap! {}, // None to restore as no work was done
-                    })
-                })?;
+            Self::get_original_dapp_controllers(
+                canister_api,
+                nns_root_canister_client,
+                dapp_canisters,
+            )
+            .await
+            .map_err(|err| {
+                DeployError::Reversible(ReversibleDeployError {
+                    message: err,
+                    canisters_to_delete: None,
+                    subnet: None,
+                    dapp_canisters_to_restore: btreemap! {}, // None to restore as no work was done
+                })
+            })?;
 
         // Request that NNS Root claim sole control of all dapp_canisters. If there are any failures
         // the SNS creation process cannot continue. This may be due to dapp co-controllers backing
@@ -1444,12 +1451,16 @@ where
         }
     }
 
-    /// Get the original controllers of the target canisters. If any of the sets of controllers
-    /// is empty, return an error.
+    /// Get the original controllers of the target canisters.
+    ///
+    /// Returns an error unless every target canister is controlled by SNS-W.
     async fn get_original_dapp_controllers(
+        canister_api: &impl CanisterApi,
         nns_root_canister_client: &impl NnsRootCanisterClient,
         target_canisters: &[Canister],
     ) -> Result<BTreeMap<Canister, Vec<PrincipalId>>, String> {
+        let sns_w_canister_id = canister_api.local_canister_id().get();
+
         let dapp_canisters_original_controllers: BTreeMap<Canister, Vec<PrincipalId>> =
             Self::get_controllers_of_nns_root_owned_canisters(
                 nns_root_canister_client,
@@ -1457,21 +1468,23 @@ where
             )
             .await?;
 
-        // Make sure that none of the dapp canisters will be black holed if a deployment error occurs.
-        let canister_ids_with_empty_controller_sets = dapp_canisters_original_controllers
+        let defects = dapp_canisters_original_controllers
             .iter()
-            .filter(|(_, controllers)| controllers.is_empty())
-            .map(|(canister, _)| canister.id.unwrap_or_default().to_string())
+            .filter(|(_, controllers)| !controllers.contains(&sns_w_canister_id))
+            .map(|(canister, _)| {
+                let canister_id = canister.id.unwrap_or_default();
+                format!("SNS-W ({sns_w_canister_id}) is not a controller of canister {canister_id}")
+            })
             .collect::<Vec<_>>();
 
-        if !canister_ids_with_empty_controller_sets.is_empty() {
-            return Err(format!(
-                "The following dapp canister(s) did not have any controllers, cannot transfer to an SNS. {:?}",
-                canister_ids_with_empty_controller_sets.join("\n")
-            ));
+        if defects.is_empty() {
+            Ok(dapp_canisters_original_controllers)
+        } else {
+            Err(format!(
+                "Could not verify the controllers of all dapp_canisters for the following reason(s):\n  - {}",
+                defects.join("\n  - "),
+            ))
         }
-
-        Ok(dapp_canisters_original_controllers)
     }
 
     /// Request NNS Root to change the controllers of the targeted canisters to the desired
@@ -3801,6 +3814,7 @@ mod test {
         let index_id = canister_test_id(5);
 
         let dapp_id = canister_test_id(1000).get();
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
 
         let mut sns_init_payload = SnsInitPayload::with_valid_values_for_testing_post_execution();
@@ -3811,6 +3825,7 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             // The second call to change the controllers of the dapp_canister to just NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(),
@@ -3833,7 +3848,11 @@ mod test {
                 (dapp_id, vec![ROOT_CANISTER_ID.get()]),
                 (
                     dapp_id,
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![
+                        original_dapp_controller,
+                        ROOT_CANISTER_ID.get(),
+                        this_id.get(),
+                    ],
                 ),
             ],
             vec![dapp_id],
@@ -3963,6 +3982,7 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             // The second call to change the controllers of the dapp_canister to just NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(),
@@ -3994,7 +4014,7 @@ mod test {
                 (dapp_id, vec![ROOT_CANISTER_ID.get()]),
                 (
                     dapp_id,
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()],
                 ),
             ],
             vec![dapp_id],
@@ -4162,6 +4182,7 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             // The second call to change the controllers of the dapp_canister to just NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(),
@@ -4204,7 +4225,11 @@ mod test {
                 (dapp_id, vec![ROOT_CANISTER_ID.get()]),
                 (
                     dapp_id,
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![
+                        original_dapp_controller,
+                        ROOT_CANISTER_ID.get(),
+                        this_id.get(),
+                    ],
                 ),
             ],
             vec![dapp_id],
@@ -4623,6 +4648,7 @@ mod test {
             add_dummy_wasms(&mut c.borrow_mut(), None);
         });
 
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
         let sns_init_payload = SnsInitPayload::with_valid_values_for_testing_post_execution();
         let root_canister_calls = sns_init_payload
@@ -4635,6 +4661,7 @@ mod test {
                 SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                     original_dapp_controller,
                     ROOT_CANISTER_ID.get(),
+                    this_id.get(),
                 ])
             })
             .chain(
@@ -4775,6 +4802,7 @@ mod test {
             canister_test_id(1001).get(),
             canister_test_id(1002).get(),
         ];
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
 
         let sns_init_payload = SnsInitPayload {
@@ -4791,14 +4819,17 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(),
             SpyNnsRootCanisterClientReply::err_change_canister_controllers_from_root(
@@ -4828,7 +4859,11 @@ mod test {
                 (dapp_ids[2], vec![ROOT_CANISTER_ID.get()]),
                 (
                     dapp_ids[0],
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![
+                        original_dapp_controller,
+                        ROOT_CANISTER_ID.get(),
+                        this_id.get(),
+                    ],
                 ),
             ],
             vec![dapp_ids[0], dapp_ids[1], dapp_ids[2]],
@@ -4882,14 +4917,17 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 1 to NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 2 to NNS Root
@@ -4955,11 +4993,19 @@ mod test {
                 (dapp_ids[2], vec![root_id.get(), ROOT_CANISTER_ID.get()]),
                 (
                     dapp_ids[1],
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![
+                        original_dapp_controller,
+                        ROOT_CANISTER_ID.get(),
+                        this_id.get(),
+                    ],
                 ),
                 (
                     dapp_ids[2],
-                    vec![original_dapp_controller, ROOT_CANISTER_ID.get()],
+                    vec![
+                        original_dapp_controller,
+                        ROOT_CANISTER_ID.get(),
+                        this_id.get(),
+                    ],
                 ),
             ],
             vec![dapp_ids[0], dapp_ids[1], dapp_ids[2]],
@@ -4995,6 +5041,7 @@ mod test {
         canister_api.cycles_found_in_request = Arc::new(Mutex::new(0));
         canister_api.canister_cycles_balance = Arc::new(Mutex::new(SNS_CREATION_FEE));
 
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
 
         let dapp_ids = vec![
@@ -5010,6 +5057,7 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::err_canister_status_from_replica(
                 None,
@@ -5053,11 +5101,12 @@ mod test {
     }
 
     #[tokio::test]
-    async fn get_controllers_of_dapp_canisters_returns_empty_set() {
+    async fn fail_if_sns_w_does_not_control_all_dapp_canisters() {
         let mut canister_api = new_canister_api();
         canister_api.cycles_found_in_request = Arc::new(Mutex::new(0));
         canister_api.canister_cycles_balance = Arc::new(Mutex::new(SNS_CREATION_FEE));
 
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
 
         let dapp_ids = vec![
@@ -5073,6 +5122,7 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
@@ -5097,9 +5147,12 @@ mod test {
                 subnet_id: None,
                 canisters: None,
                 error: Some(SnsWasmError {
-                    message: "The following dapp canister(s) did not have any controllers, cannot \
-                        transfer to an SNS. \"heic2-yaaaa-aaaaa-aapuq-cai\""
-                        .to_string(),
+                    message: format!(
+                        "Could not verify the controllers of all dapp_canisters for the following reason(s):\n  \
+                        - SNS-W ({this_id}) is not a controller of canister {}\n  \
+                        - SNS-W ({this_id}) is not a controller of canister {}",
+                        dapp_ids[1], dapp_ids[2],
+                    ),
                 }),
                 dapp_canisters_transfer_result: Some(DappCanistersTransferResult {
                     restored_dapp_canisters: vec![],
@@ -5130,6 +5183,7 @@ mod test {
 
         let subnet_id = subnet_test_id(1);
 
+        let this_id = canister_test_id(0);
         let original_dapp_controller = PrincipalId::new_user_test_id(10);
 
         let dapp_ids = vec![
@@ -5145,14 +5199,17 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 1 to NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 2 to NNS Root
@@ -5184,9 +5241,9 @@ mod test {
                 (dapp_ids[0], vec![ROOT_CANISTER_ID.get()]),
                 (dapp_ids[1], vec![ROOT_CANISTER_ID.get()]),
                 (dapp_ids[2], vec![ROOT_CANISTER_ID.get()]),
-                (dapp_ids[0], vec![original_dapp_controller, ROOT_CANISTER_ID.get()]),
-                (dapp_ids[1], vec![original_dapp_controller, ROOT_CANISTER_ID.get()]),
-                (dapp_ids[2], vec![original_dapp_controller, ROOT_CANISTER_ID.get()]),
+                (dapp_ids[0], vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()]),
+                (dapp_ids[1], vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()]),
+                (dapp_ids[2], vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()]),
             ],
             vec![dapp_ids[0], dapp_ids[1], dapp_ids[2]],
             DeployNewSnsResponse {
@@ -5259,14 +5316,17 @@ mod test {
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_canister_status_from_root(vec![
                 original_dapp_controller,
                 ROOT_CANISTER_ID.get(),
+                this_id.get(),
             ]),
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 1 to NNS Root
             SpyNnsRootCanisterClientReply::ok_change_canister_controllers_from_root(), // Transfer of dapp 2 to NNS Root
@@ -5334,8 +5394,8 @@ mod test {
                 (dapp_ids[0], vec![root_id.get(), ROOT_CANISTER_ID.get()]),
                 (dapp_ids[1], vec![root_id.get(), ROOT_CANISTER_ID.get()]),
                 (dapp_ids[2], vec![root_id.get(), ROOT_CANISTER_ID.get()]),
-                (dapp_ids[1], vec![original_dapp_controller, ROOT_CANISTER_ID.get()]),
-                (dapp_ids[2], vec![original_dapp_controller, ROOT_CANISTER_ID.get()]),
+                (dapp_ids[1], vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()]),
+                (dapp_ids[2], vec![original_dapp_controller, ROOT_CANISTER_ID.get(), this_id.get()]),
             ],
             vec![dapp_ids[0], dapp_ids[1], dapp_ids[2]],
             DeployNewSnsResponse {
