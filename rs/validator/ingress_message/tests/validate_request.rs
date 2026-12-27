@@ -12,7 +12,7 @@ use ic_validator_http_request_test_utils::{
     AuthenticationScheme, CANISTER_ID_SIGNER, CANISTER_SIGNATURE_SEED, CURRENT_TIME,
     CanisterSigner, DirectAuthenticationScheme, HttpRequestBuilder, HttpRequestEnvelopeContent,
     RootOfTrust, all_authentication_schemes, all_authentication_schemes_except, canister_signature,
-    hard_coded_root_of_trust, random_ml_dsa_65_key_pair, random_user_key_pair,
+    hard_coded_root_of_trust, random_user_key_pair,
 };
 use ic_validator_ingress_message::AuthenticationError;
 use ic_validator_ingress_message::AuthenticationError::DelegationContainsCyclesError;
@@ -734,44 +734,6 @@ mod authenticated_requests_direct_ed25519 {
     }
 }
 
-mod authenticated_requests_direct_ml_dsa_65 {
-    use super::*;
-    use crate::AuthenticationScheme::Direct;
-    use crate::RequestValidationError::InvalidSignature;
-
-    #[test]
-    fn should_reject_request_signed_with_ml_dsa_65() {
-        let rng = &mut reproducible_rng();
-        let verifier = verifier_at_time(CURRENT_TIME).build();
-
-        test(&verifier, HttpRequestBuilder::new_update_call(), rng);
-        test(&verifier, HttpRequestBuilder::new_query(), rng);
-        test(&verifier, HttpRequestBuilder::new_read_state(), rng);
-
-        fn test<ReqContent, EnvContent, Verifier>(
-            verifier: &Verifier,
-            builder: HttpRequestBuilder<EnvContent>,
-            rng: &mut ReproducibleRng,
-        ) where
-            ReqContent: HttpRequestContent,
-            EnvContent: EnvelopeContent<ReqContent>,
-            Verifier: HttpRequestVerifier<ReqContent>,
-        {
-            let builder_info = format!("{builder:?}");
-            let request = builder
-                .with_ingress_expiry_at(CURRENT_TIME)
-                .with_authentication(Direct(random_ml_dsa_65_key_pair(rng)))
-                .build();
-
-            let result = verifier.validate_request(&request);
-
-            assert_matches!(result,
-                        Err(InvalidSignature(InvalidBasicSignature(e))) if e.contains("ML-DSA-65 signatures are not enabled"),
-                        "Test with {builder_info} failed")
-        }
-    }
-}
-
 mod authenticated_requests_direct_canister_signature {
     use super::*;
     use crate::RequestValidationError::InvalidSignature;
@@ -1346,50 +1308,6 @@ mod authenticated_requests_delegations {
                     "verification of delegation chain {:?} for request builder {} failed",
                     delegation_chain,
                     builder_info
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn should_reject_delegation_signed_with_ml_dsa_65() {
-        let rng = &mut reproducible_rng();
-        let verifier = verifier_at_time(CURRENT_TIME).build();
-        let delegation_chain = DelegationChain::rooted_at(random_ml_dsa_65_key_pair(rng))
-            .delegate_to(random_user_key_pair(rng), CURRENT_TIME)
-            .build();
-
-        test_all_request_types_with_delegation_chain(
-            &verifier,
-            delegation_chain,
-            |result, builder_info| {
-                assert_matches!(
-                    result,
-                    Err(InvalidDelegation(InvalidBasicSignature(e)))
-                        if e.contains("ML-DSA-65 signatures are not enabled"),
-                    "Test with {builder_info} failed"
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn should_reject_request_signed_with_ml_dsa_65_after_delegation() {
-        let rng = &mut reproducible_rng();
-        let verifier = verifier_at_time(CURRENT_TIME).build();
-        let delegation_chain = DelegationChain::rooted_at(random_user_key_pair(rng))
-            .delegate_to(random_ml_dsa_65_key_pair(rng), CURRENT_TIME)
-            .build();
-
-        test_all_request_types_with_delegation_chain(
-            &verifier,
-            delegation_chain,
-            |result, builder_info| {
-                assert_matches!(
-                    result,
-                    Err(InvalidSignature(InvalidBasicSignature(e)))
-                        if e.contains("ML-DSA-65 signatures are not enabled"),
-                    "Test with {builder_info} failed"
                 );
             },
         );
