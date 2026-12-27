@@ -63,7 +63,7 @@ fn test_several_proposals() {
         &state_machine,
         PrincipalId::new_anonymous(),
         dapp_canister,
-        vec![ROOT_CANISTER_ID.get()],
+        vec![ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
     );
 
     // In real life, DFINITY would top up SNS_WASM's cycle balance (and the SNS
@@ -189,7 +189,7 @@ fn test_nf_is_not_permitted() {
         &state_machine,
         PrincipalId::new_anonymous(),
         dapp_canister,
-        vec![ROOT_CANISTER_ID.get()],
+        vec![ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
     );
 
     state_machine.add_cycles(SNS_WASM_CANISTER_ID, 200 * ONE_TRILLION);
@@ -234,7 +234,7 @@ fn test_nf_is_permitted_with_test_flag() {
         &state_machine,
         PrincipalId::new_anonymous(),
         dapp_canister,
-        vec![ROOT_CANISTER_ID.get()],
+        vec![ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
     );
 
     state_machine.add_cycles(SNS_WASM_CANISTER_ID, 200 * ONE_TRILLION);

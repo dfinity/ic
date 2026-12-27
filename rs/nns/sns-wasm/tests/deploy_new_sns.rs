@@ -13,7 +13,9 @@ use ic_nns_constants::{
 };
 use ic_nns_test_utils::{
     sns_wasm,
-    state_test_helpers::{set_controllers, set_up_universal_canister, update_with_sender},
+    state_test_helpers::{
+        get_controllers, set_controllers, set_up_universal_canister, update_with_sender,
+    },
 };
 use ic_sns_init::pb::v1::{DappCanisters, SnsInitPayload};
 use ic_sns_root::{CanisterSummary, GetSnsCanistersSummaryRequest, GetSnsCanistersSummaryResponse};
@@ -26,6 +28,7 @@ use ic_sns_wasm::{
 };
 use ic_test_utilities::universal_canister::UNIVERSAL_CANISTER_WASM;
 use ic_test_utilities_types::ids::canister_test_id;
+use std::collections::BTreeSet;
 
 pub mod common;
 
@@ -323,7 +326,7 @@ fn test_deploy_sns_and_transfer_dapps() {
     // Add the Wasms of the SNS canisters to SNS-W
     sns_wasm::add_real_wasms_to_sns_wasms(&machine);
 
-    // Create a dapp_canister and add NNS Root as a controller of it
+    // Create a dapp_canister and add NNS Root and SNS-W as controllers of it
     // But first, generate a few phony canister IDs to make sure the one we use for the dapp canister doesn't collide with NNS canister IDs
     set_up_universal_canister(&machine, None);
     set_up_universal_canister(&machine, None);
@@ -333,7 +336,7 @@ fn test_deploy_sns_and_transfer_dapps() {
         &machine,
         PrincipalId::new_anonymous(),
         dapp_canister,
-        vec![ROOT_CANISTER_ID.get()],
+        vec![ROOT_CANISTER_ID.get(), SNS_WASM_CANISTER_ID.get()],
     );
 
     // Add the dapp to the SnsInitPayload
@@ -387,6 +390,15 @@ fn test_deploy_sns_and_transfer_dapps() {
 
     let canisters_returned = response.canisters.unwrap();
     let root_canister_principal = canisters_returned.root.unwrap();
+
+    assert_eq!(
+        BTreeSet::from_iter(get_controllers(
+            &machine,
+            ROOT_CANISTER_ID.get(),
+            dapp_canister
+        )),
+        BTreeSet::from([root_canister_principal, ROOT_CANISTER_ID.get()]),
+    );
 
     let response: GetSnsCanistersSummaryResponse = update_with_sender(
         &machine,
