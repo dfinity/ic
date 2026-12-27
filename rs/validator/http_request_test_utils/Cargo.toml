@@ -7,6 +7,7 @@ edition.workspace = true
 documentation.workspace = true
 
 [dependencies]
+aws-lc-rs = { workspace = true }
 ic-canister-client-sender = { path = "../../canister_client/sender" }
 ic-certification-test-utils = { path = "../../certification/test-utils" }
 ic-crypto-iccsa = { path = "../../crypto/iccsa" }
@@ -25,5 +26,6 @@ strum_macros = { workspace = true }
 
 [dev-dependencies]
 assert_matches = { workspace = true }
+ic-crypto-internal-basic-sig-ml-dsa-65 = { path = "../../crypto/internal/crypto_lib/basic_sig/ml_dsa_65" }
 ic-ed25519 = { path = "../../../packages/ic-ed25519" }
 ic-crypto-test-utils-reproducible-rng = { path = "../../crypto/test_utils/reproducible_rng" }

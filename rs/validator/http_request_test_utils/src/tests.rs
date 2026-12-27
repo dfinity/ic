@@ -2,7 +2,7 @@ use crate::DirectAuthenticationScheme::UserKeyPair;
 use assert_matches::assert_matches;
 use ic_canister_client_sender::Ed25519KeyPair;
 use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
-use ic_types::crypto::Signable;
+use ic_types::crypto::{CryptoResult, Signable};
 use ic_types::messages::{Authentication, MessageId, SignedDelegation, UserSignature};
 
 mod delegation_chain {
@@ -175,6 +175,70 @@ mod change_authentication {
                 valid_signature.signer_pubkey == corrupted_signature.signer_pubkey &&
                 is_request_signature_correct(valid_signature, &valid_request.id(), &key_pair.public_key) &&
                         !is_request_signature_correct(corrupted_signature, &corrupted_request.id(), &key_pair.public_key));
+    }
+}
+
+mod ml_dsa_65 {
+    use super::*;
+    use crate::{
+        AuthenticationScheme, CURRENT_TIME, DelegationChain, HttpRequestBuilder,
+        random_ml_dsa_65_key_pair,
+    };
+    use ic_crypto_internal_basic_sig_ml_dsa_65::PublicKey;
+    use ic_types::{PrincipalId, UserId};
+
+    #[test]
+    fn should_produce_correctly_signed_request() {
+        let rng = &mut reproducible_rng();
+        let key_pair = random_ml_dsa_65_key_pair(rng);
+        let public_key_der = key_pair.public_key_der();
+
+        let request = HttpRequestBuilder::new_update_call()
+            .with_authentication(AuthenticationScheme::Direct(key_pair))
+            .build();
+
+        assert_eq!(
+            request.sender(),
+            UserId::from(PrincipalId::new_self_authenticating(&public_key_der))
+        );
+        assert_matches!(request.authentication(), Authentication::Authenticated(user_signature)
+            if user_signature.signer_pubkey == public_key_der &&
+                verify(&public_key_der, &request.id(), &user_signature.signature).is_ok()
+        );
+    }
+
+    #[test]
+    fn should_produce_correctly_signed_delegation() {
+        let rng = &mut reproducible_rng();
+        let first_key_pair = random_ml_dsa_65_key_pair(rng);
+        let second_key_pair = random_ml_dsa_65_key_pair(rng);
+        assert_ne!(first_key_pair, second_key_pair);
+
+        let chain = DelegationChain::rooted_at(first_key_pair.clone())
+            .delegate_to(second_key_pair.clone(), CURRENT_TIME)
+            .build();
+
+        let [signed_delegation] = chain.signed_delegations.as_slice() else {
+            panic!("expected exactly one delegation");
+        };
+        let delegation = signed_delegation.delegation();
+        assert_eq!(delegation.pubkey(), &second_key_pair.public_key_der());
+        assert_eq!(
+            verify(
+                &first_key_pair.public_key_der(),
+                delegation,
+                signed_delegation.signature()
+            ),
+            Ok(())
+        );
+    }
+
+    fn verify<T: Signable>(
+        public_key_der: &[u8],
+        message: &T,
+        signature: &[u8],
+    ) -> CryptoResult<()> {
+        PublicKey::from_der_spki(public_key_der)?.verify(&message.as_signed_bytes(), signature)
     }
 }
 

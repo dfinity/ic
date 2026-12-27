@@ -15583,11 +15583,13 @@ name = "ic-validator-http-request-test-utils"
 version = "0.9.0"
 dependencies = [
  "assert_matches",
+ "aws-lc-rs",
  "ic-canister-client-sender",
  "ic-certification-test-utils",
  "ic-crypto-iccsa",
  "ic-crypto-iccsa-test-utils",
  "ic-crypto-internal-basic-sig-der-utils",
+ "ic-crypto-internal-basic-sig-ml-dsa-65",
  "ic-crypto-internal-threshold-sig-bls12381",
  "ic-crypto-internal-types",
  "ic-crypto-secrets-containers",

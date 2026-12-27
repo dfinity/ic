@@ -1,4 +1,6 @@
 use crate::DirectAuthenticationScheme::{CanisterSignature, UserKeyPair};
+use aws_lc_rs::encoding::AsDer;
+use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ic_canister_client_sender::{Ed25519KeyPair, ed25519_public_key_to_der};
 use ic_certification_test_utils::{generate_root_of_trust, serialize_to_cbor};
 use ic_crypto_iccsa_test_utils::CanisterState;
@@ -13,7 +15,7 @@ use ic_types::messages::{
 };
 use ic_types::time::GENESIS;
 use ic_types::{CanisterId, PrincipalId, Time};
-use rand::{CryptoRng, Rng};
+use rand::{CryptoRng, Rng, RngExt};
 use simple_asn1::OID;
 use std::convert::identity;
 use std::fmt::{Debug, Formatter};
@@ -425,9 +427,45 @@ impl CanisterSigner {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct MlDsa65KeyPair(PqdsaKeyPair);
+
+impl MlDsa65KeyPair {
+    pub fn generate<R: Rng + CryptoRng>(rng: &mut R) -> Self {
+        let seed: [u8; 32] = rng.random();
+        Self(PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).expect("invalid seed"))
+    }
+
+    pub fn public_key_raw(&self) -> Vec<u8> {
+        self.0.public_key().as_ref().to_vec()
+    }
+
+    pub fn public_key_der(&self) -> Vec<u8> {
+        let der = self.0.public_key().as_der().expect("error encoding to DER");
+        der.as_ref().to_vec()
+    }
+
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
+        let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
+        self.0
+            .sign(message, &mut signature)
+            .expect("error signing with ML-DSA-65");
+        signature
+    }
+}
+
+impl PartialEq for MlDsa65KeyPair {
+    fn eq(&self, other: &Self) -> bool {
+        self.public_key_raw() == other.public_key_raw()
+    }
+}
+
+impl Eq for MlDsa65KeyPair {}
+
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum DirectAuthenticationScheme {
     UserKeyPair(Ed25519KeyPair),
+    MlDsa65KeyPair(MlDsa65KeyPair),
     CanisterSignature(CanisterSigner),
 }
 
@@ -480,6 +518,7 @@ impl DirectAuthenticationScheme {
     pub fn public_key_raw(&self) -> Vec<u8> {
         match self {
             DirectAuthenticationScheme::UserKeyPair(keypair) => keypair.public_key.to_vec(),
+            DirectAuthenticationScheme::MlDsa65KeyPair(keypair) => keypair.public_key_raw(),
             DirectAuthenticationScheme::CanisterSignature(signer) => {
                 signer.canister_public_key_raw()
             }
@@ -494,6 +533,8 @@ impl DirectAuthenticationScheme {
                 ed25519_public_key_to_der(self.public_key_raw())
             }
 
+            DirectAuthenticationScheme::MlDsa65KeyPair(keypair) => keypair.public_key_der(),
+
             DirectAuthenticationScheme::CanisterSignature { .. } => {
                 subject_public_key_info_der(oid_canister_signature(), &self.public_key_raw())
                     .expect("error encoding to DER")
@@ -505,6 +546,9 @@ impl DirectAuthenticationScheme {
         match self {
             DirectAuthenticationScheme::UserKeyPair(keypair) => {
                 keypair.sign(&message.as_signed_bytes()).to_vec()
+            }
+            DirectAuthenticationScheme::MlDsa65KeyPair(keypair) => {
+                keypair.sign(&message.as_signed_bytes())
             }
             DirectAuthenticationScheme::CanisterSignature(signer) => signer.sign(message).0,
         }
@@ -784,6 +828,10 @@ pub fn all_authentication_schemes_except<R: Rng + CryptoRng>(
 
 pub fn random_user_key_pair<R: Rng + CryptoRng>(rng: &mut R) -> DirectAuthenticationScheme {
     UserKeyPair(Ed25519KeyPair::generate(rng))
+}
+
+pub fn random_ml_dsa_65_key_pair<R: Rng + CryptoRng>(rng: &mut R) -> DirectAuthenticationScheme {
+    DirectAuthenticationScheme::MlDsa65KeyPair(MlDsa65KeyPair::generate(rng))
 }
 
 pub fn canister_signature_with_hard_coded_root_of_trust() -> DirectAuthenticationScheme {
