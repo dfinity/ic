@@ -173,6 +173,7 @@ impl BackupManager {
         let spool_dir = config.root_dir.join("spool").join(subnet_id.to_string());
         let state_dir = config.root_dir.join(format!("data/{subnet_id}/ic_state"));
         let replica_version = retrieve_replica_version_last_replayed(&log, spool_dir, state_dir)
+            .expect("Failed to read the checkpoints")
             .expect("Proper replica version is expected");
         println!("{replica_version}")
     }
@@ -453,16 +454,22 @@ impl BackupManager {
             for backup in &self.subnet_backups {
                 let backup_helper = &backup.backup_helper;
                 let last_block = backup_helper.retrieve_spool_top_height();
-                let last_cp = backup_helper.last_state_checkpoint();
                 let subnet = &backup_helper.subnet_id.to_string()[..5];
-                progress.push(format!("{subnet}: {last_cp}/{last_block}"));
-
                 backup_helper
                     .notification_client
                     .push_metrics_synced_height(last_block);
-                backup_helper
-                    .notification_client
-                    .push_metrics_restored_height(last_cp);
+                match backup_helper.last_state_checkpoint() {
+                    Ok(last_cp) => {
+                        progress.push(format!("{subnet}: {last_cp}/{last_block}"));
+                        backup_helper
+                            .notification_client
+                            .push_metrics_restored_height(last_cp);
+                    }
+                    Err(err) => {
+                        error!(self.log, "{subnet}: failed to read the checkpoints: {err}");
+                        progress.push(format!("{subnet}: ?/{last_block}"));
+                    }
+                }
                 let _ = backup_helper.log_disk_stats(false);
             }
             info!(self.log, "Replay/Sync - {}", progress.join(", "));
