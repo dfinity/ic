@@ -5,13 +5,13 @@ use crate::{
 };
 use anyhow::{Context, anyhow, bail};
 use ic_interfaces_registry::RegistryClient;
-use ic_logger::no_op_logger;
+use ic_logger::ReplicaLogger;
 use ic_metrics::MetricsRegistry;
 use ic_recovery::{
     command_helper::exec_cmd, error::RecoveryError, file_sync_helper::download_binary,
 };
 use ic_registry_client_helpers::{node::NodeRegistry, subnet::SubnetRegistry};
-use ic_state_layout::StateLayout;
+use ic_state_layout::{StateLayout, error::LayoutError};
 use ic_types::{ReplicaVersion, SubnetId};
 use rand::seq::SliceRandom;
 use slog::{Logger, debug, error, info, warn};
@@ -405,16 +405,33 @@ impl BackupHelper {
             .collect()
     }
 
-    pub(crate) fn last_state_checkpoint(&self) -> u64 {
-        last_checkpoint(&self.state_dir())
+    pub(crate) fn last_state_checkpoint(&self) -> Result<u64, LayoutError> {
+        last_checkpoint(&self.log, &self.state_dir())
+    }
+
+    fn report_checkpoints_error(&self, err: LayoutError) {
+        error!(
+            self.log,
+            "[#{}] Failed to read the checkpoints: {}", self.thread_id, err
+        );
+        self.notification_client
+            .report_failure_slack(format!("Couldn't read the checkpoints: {err}"));
     }
 
     pub(crate) fn replay(&self) {
-        let start_height = self.last_state_checkpoint();
+        let start_height = match self.last_state_checkpoint() {
+            Ok(height) => height,
+            Err(err) => return self.report_checkpoints_error(err),
+        };
         let start_time = Instant::now();
-        let mut current_replica_version =
-            retrieve_replica_version_last_replayed(&self.log, self.spool_dir(), self.state_dir())
-                .unwrap_or_else(|| self.initial_replica_version.clone());
+        let mut current_replica_version = match retrieve_replica_version_last_replayed(
+            &self.log,
+            self.spool_dir(),
+            self.state_dir(),
+        ) {
+            Ok(version) => version.unwrap_or_else(|| self.initial_replica_version.clone()),
+            Err(err) => return self.report_checkpoints_error(err),
+        };
 
         // replay the current version once, but if there is upgrade do it again
         loop {
@@ -435,7 +452,10 @@ impl BackupHelper {
             }
         }
 
-        let finish_height = self.last_state_checkpoint();
+        let finish_height = match self.last_state_checkpoint() {
+            Ok(height) => height,
+            Err(err) => return self.report_checkpoints_error(err),
+        };
         if finish_height > start_height {
             info!(self.log, "[#{}] Replay was successful!", self.thread_id);
 
@@ -509,7 +529,7 @@ impl BackupHelper {
         &self,
         replica_version: &ReplicaVersion,
     ) -> anyhow::Result<ReplayResult> {
-        let start_height = self.last_state_checkpoint();
+        let start_height = self.last_state_checkpoint()?;
         info!(
             self.log,
             "[#{}] Replaying from height #{} with version {}",
@@ -561,7 +581,7 @@ impl BackupHelper {
                 } else {
                     debug!(
                         self.log,
-                        "[#{}] Last height: #{}!",
+                        "[#{}] Last height: #{:?}!",
                         self.thread_id,
                         self.last_state_checkpoint()
                     );
@@ -738,12 +758,13 @@ impl BackupHelper {
         if !checkpoints_dir.exists() {
             return Err("Archiving didn't succeed - missing checkpoints directory".to_string());
         }
-        let archived_checkpoint = last_checkpoint(&archive_last_dir.join("ic_state"));
+        let archived_checkpoint = last_checkpoint(&self.log, &archive_last_dir.join("ic_state"))
+            .map_err(|err| format!("Error reading archive checkpoints: {err}"))?;
         if archived_checkpoint == 0 {
             return Err("No proper archived checkpoint".to_string());
         }
         // delete the older checkpoint(s)
-        let heights = state_layout(&archive_last_dir.join("ic_state"))
+        let heights = state_layout(&self.log, &archive_last_dir.join("ic_state"))
             .unfiltered_checkpoint_heights()
             .map_err(|err| format!("Error reading archive checkpoints: {err}"))?;
         for height in heights
@@ -1144,6 +1165,7 @@ fn height_from_dir_entry(filename: &DirEntry) -> u64 {
     height.parse().unwrap_or(0)
 }
 
+/// Reads a path and interprets the directory name as a height base 10.
 fn last_dir_height(dir: &Path) -> u64 {
     if !dir.exists() {
         return 0_u64;
@@ -1157,9 +1179,9 @@ fn last_dir_height(dir: &Path) -> u64 {
     }
 }
 
-fn state_layout(state_dir: &Path) -> StateLayout {
+fn state_layout(log: &Logger, state_dir: &Path) -> StateLayout {
     StateLayout::new_no_init(
-        no_op_logger(),
+        ReplicaLogger::from(log.clone()),
         state_dir.to_path_buf(),
         &MetricsRegistry::new(),
     )
@@ -1167,12 +1189,15 @@ fn state_layout(state_dir: &Path) -> StateLayout {
 
 /// The height of the latest verified checkpoint in the state directory `dir`, i.e. the one the
 /// state manager starts from, or 0 if there is none.
-pub fn last_checkpoint(dir: &Path) -> u64 {
-    state_layout(dir)
-        .verified_checkpoint_heights()
-        .ok()
-        .and_then(|heights| heights.last().map(|height| height.get()))
-        .unwrap_or(0)
+pub fn last_checkpoint(log: &Logger, dir: &Path) -> Result<u64, LayoutError> {
+    let layout = state_layout(log, dir);
+    if !layout.checkpoints().exists() {
+        return Ok(0);
+    }
+    Ok(layout
+        .verified_checkpoint_heights()?
+        .last()
+        .map_or(0, |height| height.get()))
 }
 
 fn create_if_not_exists(dir: PathBuf) -> PathBuf {
@@ -1200,10 +1225,10 @@ pub(crate) fn retrieve_replica_version_last_replayed(
     log: &Logger,
     spool_dir: PathBuf,
     state_dir: PathBuf,
-) -> Option<ReplicaVersion> {
-    let last_checkpoint = last_checkpoint(&state_dir);
+) -> Result<Option<ReplicaVersion>, LayoutError> {
+    let last_checkpoint = last_checkpoint(log, &state_dir)?;
     if last_checkpoint == 0 {
-        return None;
+        return Ok(None);
     }
 
     let mut max_height = 0;
@@ -1220,7 +1245,7 @@ pub(crate) fn retrieve_replica_version_last_replayed(
         }
     }
 
-    current_replica_version
+    Ok(current_replica_version)
 }
 
 /// Lists the states in the given cold storage directory, sorted by height. Entries whose name is
@@ -1324,8 +1349,9 @@ mod tests {
 
     #[test]
     fn last_checkpoint_skips_unverified_test() {
+        let log = Logger::root(slog::Discard, slog::o!());
         let state_dir = tmpdir("state");
-        assert_eq!(last_checkpoint(state_dir.path()), 0);
+        assert_eq!(last_checkpoint(&log, state_dir.path()).unwrap(), 0);
 
         let checkpoints = state_dir.path().join("checkpoints");
         create_dir_all(checkpoints.join(StateLayout::checkpoint_name(Height::new(100)))).unwrap();
@@ -1333,7 +1359,10 @@ mod tests {
         create_dir_all(&unverified).unwrap();
         File::create(unverified.join(UNVERIFIED_CHECKPOINT_MARKER)).unwrap();
 
-        assert_eq!(last_checkpoint(state_dir.path()), 100);
+        assert_eq!(last_checkpoint(&log, state_dir.path()).unwrap(), 100);
+
+        create_dir_all(checkpoints.join("not_a_height")).unwrap();
+        assert!(last_checkpoint(&log, state_dir.path()).is_err());
     }
 
     #[test]
