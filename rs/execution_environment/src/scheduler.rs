@@ -586,10 +586,12 @@ impl SchedulerImpl {
                 current_round,
             );
 
+            // The bookkeeping between iterations (scheduling, same-subnet induction,
+            // memory accounting) only visits the hot canisters.
             round_limits.deduct_instructions(as_round_instructions(
                 self.config
                     .instruction_overhead_per_canister_for_finalization
-                    * state.num_canisters() as u64,
+                    * state.canister_states().hot_len() as u64,
             ));
             scheduler_round_limits.update_canister_round_limits(&round_limits);
             debug_assert_le!(
