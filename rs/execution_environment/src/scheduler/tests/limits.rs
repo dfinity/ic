@@ -565,18 +565,19 @@ fn subnet_messages_respect_instruction_limit_per_round() {
 }
 
 /// At the end of each inner-loop iteration the scheduler deducts
-/// `instruction_overhead_per_canister_for_finalization * num_canisters`
-/// from the instruction budget.  With a cross-canister call pattern that
-/// normally produces 3 inner-loop iterations (call → response → callback),
-/// a large-enough overhead must prevent the callback iteration from running.
+/// `instruction_overhead_per_canister_for_finalization` times the number of hot
+/// canisters from the instruction budget; cold canisters are not charged. With a
+/// cross-canister call pattern that normally produces 3 inner-loop iterations
+/// (call → response → callback), a large-enough overhead must prevent the
+/// callback iteration from running.
 #[test]
-fn finalization_overhead_per_canister_reduces_instruction_budget() {
+fn finalization_overhead_per_hot_canister_reduces_instruction_budget() {
     const SLICE: u64 = 10;
     const SLICE_INSTRUCTIONS: NumInstructions = NumInstructions::new(SLICE);
 
     /// Tests the scheduling and execution of two active canisters (canister0 and
-    /// canister1) and one inactive canister. Ignoring overhead it should execute 3
-    /// iterations:
+    /// canister1) and `cold_canisters` inactive ones. Ignoring overhead it should
+    /// execute 3 iterations:
     ///
     ///  * Iteration 1: canister0 ingress  (10 instructions)
     ///  * Iteration 2: canister1 call     (10 instructions, inducted from iter 1)
@@ -586,7 +587,11 @@ fn finalization_overhead_per_canister_reduces_instruction_budget() {
     /// budget = max_instructions_per_round - max_instructions_per_slice + 1
     ///        = 80 - 10 + 1 = 71
     /// ```
-    fn test_sequence(finalization_overhead: NumInstructions, expected_iterations: u64) {
+    fn test_sequence(
+        finalization_overhead: NumInstructions,
+        cold_canisters: usize,
+        expected_iterations: u64,
+    ) {
         let config = SchedulerConfig {
             scheduler_cores: 2,
             max_instructions_per_round: SLICE_INSTRUCTIONS * 8,
@@ -608,7 +613,9 @@ fn finalization_overhead_per_canister_reduces_instruction_budget() {
             canister0,
             ingress(SLICE).call(other_side(canister1, SLICE), on_response(SLICE)),
         );
-        let _canister2 = test.create_canister();
+        for _ in 0..cold_canisters {
+            test.create_canister();
+        }
 
         test.execute_round(ExecutionRoundType::OrdinaryRound);
 
@@ -630,19 +637,23 @@ fn finalization_overhead_per_canister_reduces_instruction_budget() {
         );
     }
 
-    // Baseline: without overhead, the inner loop runs 3 iterations:
-    //  * Iteration 1: 71 → 61 (exec) → 61 (overhead)
-    //  * Iteration 2: 61 → 51 (exec) → 51 (overhead)
-    //  * Iteration 3: 51 → 41 (exec) → 41 (overhead)
-    test_sequence(NumInstructions::from(0), 3);
+    // Baseline: without overhead, the inner loop runs 3 iterations.
+    test_sequence(NumInstructions::from(0), 100, 3);
 
-    // With overhead = 10 and 3 canisters, the overhead per iteration is 30:
+    // With an overhead of 1 per canister, charging all 102 canisters would
+    // exhaust the budget after the first iteration (71 → 61 → -41). Only the hot
+    // canisters are charged, so all 3 iterations run.
+    test_sequence(NumInstructions::from(1), 100, 3);
+
+    // At the end of each of the first two iterations exactly one canister is hot:
+    // canister0 with its call, then canister1 with its response (induction puts
+    // canister0 back cold once its call has left). With an overhead of 30:
     //  * Iteration 1: 71 → 61 (exec) → 31 (overhead)
     //  * Iteration 2: 31 → 21 (exec) → -9 (overhead)
     //  * Iteration 3: budget ≤ 0 → break
     //
     // Only 2 iterations execute.
-    test_sequence(SLICE_INSTRUCTIONS, 2);
+    test_sequence(NumInstructions::from(30), 100, 2);
 }
 
 fn scheduled_heap_delta_limit_corner_values() -> BoxedStrategy<u64> {
