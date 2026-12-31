@@ -4805,6 +4805,26 @@ pub struct CreatedNeuron {
 
 pub type CreateNeuronResponse = Result<CreatedNeuron, GovernanceError>;
 
+/// Argument of the `register_vote` method, which casts the vote of one neuron
+/// on one proposal.
+///
+/// This carries the same information as `ManageNeuronRequest` with a
+/// `RegisterVote` command, and is processed the same way. All three fields are
+/// required; a missing one is reported as an error by the
+/// `manage_neuron` code path that `register_vote` forwards to.
+#[derive(
+    candid::CandidType, candid::Deserialize, serde::Serialize, Debug, Clone, PartialEq, Default,
+)]
+pub struct RegisterVoteRequest {
+    /// The neuron that votes. The caller must be its controller or one of its
+    /// hot keys.
+    pub neuron_id: Option<NeuronId>,
+    /// The proposal being voted on.
+    pub proposal_id: Option<ProposalId>,
+    /// Must be `Yes` or `No`. `Unspecified` is rejected.
+    pub vote: Option<Vote>,
+}
+
 #[derive(
     candid::CandidType, candid::Deserialize, serde::Serialize, Debug, Clone, PartialEq, Default,
 )]

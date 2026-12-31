@@ -9,6 +9,10 @@ on the process that this file is part of, see
 
 ## Added
 
+* A `register_vote` method, which casts the vote of a neuron on a proposal. It
+  is equivalent to `manage_neuron` with a `RegisterVote` command, but takes a
+  dedicated request and returns a `Result`.
+
 ## Changed
 
 ## Deprecated
