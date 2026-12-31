@@ -14,12 +14,14 @@ ic-secp256r1 = { path = "../../../packages/ic-secp256r1" }
 ic-crypto-iccsa = { path = "../iccsa" }
 ic-crypto-internal-basic-sig-cose = { path = "../internal/crypto_lib/basic_sig/cose" }
 ic-crypto-internal-basic-sig-der-utils = { path = "../internal/crypto_lib/basic_sig/der_utils" }
+ic-crypto-internal-basic-sig-ml-dsa-65 = { path = "../internal/crypto_lib/basic_sig/ml_dsa_65" }
 ic-crypto-internal-basic-sig-rsa-pkcs1 = { path = "../internal/crypto_lib/basic_sig/rsa_pkcs1" }
 ic-types = { path = "../../types/types" }
 simple_asn1 = { workspace = true }
 
 [dev-dependencies]
 assert_matches = { workspace = true }
+aws-lc-rs = { workspace = true }
 hex = { workspace = true }
 ic-secp256r1 = { path = "../../../packages/ic-secp256r1" }
 ic-crypto-internal-test-vectors = { path = "../internal/test_vectors" }
