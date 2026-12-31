@@ -36,6 +36,13 @@ pub fn rsa_algorithm_identifier() -> PkixAlgorithmIdentifier {
     PkixAlgorithmIdentifier::new_with_null_param(oid!(1, 2, 840, 113549, 1, 1, 1))
 }
 
+/// The algorithm identifier for ML-DSA-65 public keys
+///
+/// See [RFC 9881](https://tools.ietf.org/html/rfc9881).
+pub fn ml_dsa_65_algorithm_identifier() -> PkixAlgorithmIdentifier {
+    PkixAlgorithmIdentifier::new_with_empty_param(oid!(2, 16, 840, 1, 101, 3, 4, 3, 18))
+}
+
 /// The algorithm identifier for COSE-encoded public keys
 pub fn cose_algorithm_identifier() -> PkixAlgorithmIdentifier {
     PkixAlgorithmIdentifier::new_with_empty_param(oid!(1, 3, 6, 1, 4, 1, 56387, 1, 1))
