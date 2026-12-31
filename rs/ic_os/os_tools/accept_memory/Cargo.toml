@@ -1,0 +1,14 @@
+[package]
+name = "accept_memory"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "accept_memory"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+libc = { workspace = true }
+nix = { workspace = true }
