@@ -22,7 +22,7 @@ use ic_nervous_system_root::{
         TakeCanisterSnapshotError, TakeCanisterSnapshotRequest, TakeCanisterSnapshotResponse,
     },
 };
-use ic_nns_constants::ROOT_CANISTER_ID;
+use ic_nns_constants::{ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_sns_swap::pb::v1::Lifecycle;
 use pocket_ic::{PocketIcBuilder, nonblocking::PocketIc};
 use tempfile::TempDir;
@@ -95,7 +95,7 @@ async fn set_up_sns_with_dapp(state_dir: &TempDir) -> (PocketIc, Sns, CanisterId
         app_subnet,
         vec![],
         Some(Wasm::from_bytes(wat::parse_str(COUNTER_WAT).unwrap())),
-        vec![ROOT_CANISTER_ID.into()],
+        vec![ROOT_CANISTER_ID.into(), SNS_WASM_CANISTER_ID.into()],
     )
     .await;
 

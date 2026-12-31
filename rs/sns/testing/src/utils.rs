@@ -154,6 +154,8 @@ pub enum SnsTestingCanisterValidationError {
     CanisterNotInstalled(CanisterId),
     #[error("Canister {0} is not controlled by the NNS Root canister")]
     CanisterNotControlledByNnsRoot(CanisterId),
+    #[error("Canister {0} is not controlled by the SNS-W canister")]
+    CanisterNotControlledBySnsW(CanisterId),
     #[error("Failed to get canister '{0}' info: {1}")]
     FailedToGetCanisterInfo(CanisterId, String),
 }
@@ -219,7 +221,7 @@ pub async fn validate_network<C: CallCanisters>(
 }
 
 // Function that validates that provided canister is suitable to be controlled by SNS.
-// It ensures that canister exists, is installed and controlled by the NNS Root canister.
+// It ensures that canister exists, is installed and controlled by the NNS Root and SNS-W canisters.
 pub async fn validate_target_canister<C: CallCanisters>(
     agent: &C,
     canister_id: CanisterId,
@@ -238,6 +240,14 @@ pub async fn validate_target_canister<C: CallCanisters>(
             {
                 validation_errors.push(
                     SnsTestingCanisterValidationError::CanisterNotControlledByNnsRoot(canister_id),
+                );
+            }
+            if !canister_info
+                .controllers
+                .contains(&SNS_WASM_CANISTER_ID.get().into())
+            {
+                validation_errors.push(
+                    SnsTestingCanisterValidationError::CanisterNotControlledBySnsW(canister_id),
                 );
             }
         }

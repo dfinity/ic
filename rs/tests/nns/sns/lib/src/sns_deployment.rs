@@ -62,7 +62,7 @@ use ic_system_test_driver::driver::{
 };
 
 use ic_nervous_system_common_test_keys::{TEST_USER1_KEYPAIR, TEST_USER1_PRINCIPAL};
-use ic_nns_constants::{LEDGER_CANISTER_ID, ROOT_CANISTER_ID};
+use ic_nns_constants::{LEDGER_CANISTER_ID, ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_registry_subnet_type::SubnetType;
 
 use crate::{neurons_fund::NnsNfNeuron, sns_aggregator::AggregatorClient};
@@ -1259,7 +1259,7 @@ struct DappCanister<'a> {
 }
 
 impl<'a> DappCanister<'a> {
-    // Creates a canister and gives control to NNS root
+    // Creates a canister and gives control to NNS root and SNS-W
     async fn new(
         env: &TestEnv,
         dapp_node: IcNodeSnapshot,
@@ -1276,11 +1276,12 @@ impl<'a> DappCanister<'a> {
 
         let controllers = vec![
             Principal::from(ROOT_CANISTER_ID),
+            Principal::from(SNS_WASM_CANISTER_ID),
             original_controller_canister.canister_id(),
         ];
 
         // The original_controller_canister canister creates the dapp canister,
-        // and also assigns the NNS root canister as a controller
+        // and also assigns the NNS root and SNS-W canisters as controllers
         let dapp_canister = original_controller_canister
             .update(
                 wasm().call(

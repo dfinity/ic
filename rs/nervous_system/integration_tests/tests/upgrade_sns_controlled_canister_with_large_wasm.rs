@@ -15,7 +15,7 @@ use ic_nervous_system_integration_tests::{
     create_service_nervous_system_builder::CreateServiceNervousSystemBuilder,
     pocket_ic_helpers::add_wasms_to_sns_wasm,
 };
-use ic_nns_constants::ROOT_CANISTER_ID;
+use ic_nns_constants::{ROOT_CANISTER_ID, SNS_WASM_CANISTER_ID};
 use ic_nns_test_utils::common::modify_wasm_bytes;
 use ic_sns_cli::neuron_id_to_candid_subaccount::ParsedSnsNeuron;
 use ic_sns_cli::upgrade_sns_controlled_canister::{
@@ -97,7 +97,7 @@ async fn upgrade_sns_controlled_canister_with_large_wasm() {
         app_subnet,
         vec![],
         Some(original_wasm.clone()),
-        vec![ROOT_CANISTER_ID.into()],
+        vec![ROOT_CANISTER_ID.into(), SNS_WASM_CANISTER_ID.into()],
     )
     .await;
 
