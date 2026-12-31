@@ -71,7 +71,10 @@ use ic_nns_governance::{
         Tally, Topic, UpdateNodeProvider, Visibility, Vote, VotingPowerEconomics,
         WaitForQuietState,
         add_or_remove_node_provider::Change,
-        governance::GovernanceCachedMetrics,
+        governance::{
+            GovernanceCachedMetrics, NeuronInFlightCommand,
+            neuron_in_flight_command::Command as InFlightCommand,
+        },
         governance_error::ErrorType::{
             self, InsufficientFunds, NotAuthorized, NotFound, ResourceExhausted,
         },
@@ -2339,6 +2342,95 @@ async fn test_sufficient_stake_for_manage_neuron() {
     )
     .await
     .unwrap();
+}
+
+/// Tests that a neuron cannot make a proposal while it is locked, e.g. because
+/// it is being disbursed, and that it is not charged the submission fee.
+#[tokio::test]
+async fn test_locked_neuron_cannot_make_proposal() {
+    // Step 1: Prepare the world: neuron 2 has enough stake to make a proposal,
+    // but it is locked by a disburse that is waiting on the ledger.
+    let driver = fake::FakeDriver::default();
+    let mut gov = Governance::new(
+        fixture_for_manage_neuron(),
+        driver.get_fake_env(),
+        driver.get_fake_ledger(),
+        driver.get_fake_cmc(),
+        driver.get_fake_randomness_generator(),
+    );
+    let proposer_id = NeuronId { id: 2 };
+    gov.neuron_store
+        .with_neuron_mut(&proposer_id, |neuron| {
+            neuron.cached_neuron_stake_e8s = 2 * E8;
+        })
+        .expect("Neuron not found.");
+    let original_fees_e8s = gov
+        .neuron_store
+        .with_neuron(&proposer_id, |neuron| neuron.neuron_fees_e8s)
+        .expect("Neuron not found.");
+    gov.heap_data.in_flight_commands.insert(
+        proposer_id.id,
+        NeuronInFlightCommand {
+            timestamp: driver.now(),
+            command: Some(InFlightCommand::Disburse(Disburse {
+                amount: None,
+                to_account: None,
+            })),
+        },
+    );
+    let proposal = Proposal {
+        title: Some("A Reasonable Title".to_string()),
+        action: Some(proposal::Action::ManageNeuron(Box::new(ManageNeuron {
+            neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(NeuronId { id: 1 })),
+            id: None,
+            command: Some(manage_neuron::Command::Follow(manage_neuron::Follow {
+                topic: Topic::NeuronManagement as i32,
+                followees: vec![proposer_id],
+            })),
+        }))),
+        ..Default::default()
+    };
+
+    // Step 2: Run the code under test.
+    let result = gov
+        .make_proposal(&proposer_id, &principal(2), &proposal)
+        .await;
+
+    // Step 3: Verify results.
+
+    // Step 3.1: The proposal is rejected because the neuron is locked.
+    let err = result.unwrap_err();
+    assert_eq!(
+        ErrorType::try_from(err.error_type).unwrap(),
+        ErrorType::LedgerUpdateOngoing,
+        "{err:?}"
+    );
+
+    // Step 3.2: No fee was charged, no proposal was created, and the lock is
+    // still in place.
+    let fees_e8s = gov
+        .neuron_store
+        .with_neuron(&proposer_id, |neuron| neuron.neuron_fees_e8s)
+        .expect("Neuron not found.");
+    assert_eq!(fees_e8s, original_fees_e8s);
+    assert_eq!(gov.heap_data.proposals.len(), 0);
+    assert!(
+        gov.heap_data
+            .in_flight_commands
+            .contains_key(&proposer_id.id)
+    );
+
+    // Step 3.3: Once the lock is released, the same proposal succeeds, so the
+    // lock was the only obstacle.
+    gov.heap_data.in_flight_commands.remove(&proposer_id.id);
+    gov.make_proposal(&proposer_id, &principal(2), &proposal)
+        .await
+        .unwrap();
+    assert!(
+        !gov.heap_data
+            .in_flight_commands
+            .contains_key(&proposer_id.id)
+    );
 }
 
 /// Constructs a fixture with 2 neurons of different stakes and no
