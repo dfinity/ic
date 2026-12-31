@@ -37,6 +37,15 @@ pub fn mock_host_sev_certificate_provider() -> Result<(HostSevCertificateProvide
 
 pub fn mock_snp_platform_status() -> SnpPlatformStatus {
     SnpPlatformStatus {
+        version: (1, 55),
+        build_id: 29,
+        platform_tcb_version: TcbVersion {
+            fmc: None,
+            bootloader: Some(3),
+            tee: 0,
+            snp: 24,
+            microcode: Some(213),
+        },
         reported_tcb_version: TcbVersion {
             fmc: None,
             bootloader: Some(3),

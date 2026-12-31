@@ -9,7 +9,8 @@ use der::{Decode, Document};
 use firmware::SevHostFirmware;
 use reqwest::{Proxy, Response};
 use sev::Generation;
-use sev::firmware::host::{Identifier, SnpPlatformStatus};
+use sev::firmware::host::Identifier;
+pub use sev::firmware::host::{SnpPlatformStatus, TcbVersion};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +21,19 @@ mod firmware;
 pub mod testing;
 
 const SOCKS_PROXY: &str = "socks5://socks5.ic0.app:1080";
+
+/// Reads the status of the Host's SEV-SNP platform, including the firmware version and the TCB
+/// versions.
+pub fn read_snp_platform_status() -> Result<SnpPlatformStatus> {
+    #[cfg(not(target_os = "linux"))]
+    anyhow::bail!("SEV is only supported on Linux");
+
+    #[cfg(target_os = "linux")]
+    sev::firmware::host::Firmware::open()
+        .context("Could not open SEV firmware")?
+        .snp_platform_status()
+        .context("Failed to get SNP platform status")
+}
 
 pub struct HostSevCertificateProvider {
     implementation: Option<HostSevCertificateProviderImpl>,
