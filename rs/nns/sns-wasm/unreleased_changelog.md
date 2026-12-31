@@ -11,6 +11,10 @@ on the process that this file is part of, see
 
 ## Changed
 
+* SNS-W must be a controller of each dapp canister when a
+  `CreateServiceNervousSystem` proposal is executed, in addition to NNS Root.
+  Otherwise, the deployment fails without changing any dapp canister.
+
 ## Deprecated
 
 ## Removed

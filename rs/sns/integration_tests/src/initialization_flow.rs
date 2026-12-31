@@ -883,8 +883,8 @@ fn test_one_proposal_sns_initialization_fails_to_initialize_and_returns_dapps_an
 
     // Step 1: Submit and execute the proposal in the NNS
 
-    // This dapp_canister_id will be included in the proposal but is not-controlled by the
-    // NNS Root canister. This is how we will induce a deployment error without any
+    // This dapp_canister_id will be included in the proposal but is not controlled by
+    // SNS-W. This is how we will induce a deployment error without any
     // special privileges.
     let uncontrolled_dapp_canister_id = CanisterId::from_u64(9999);
     let mut dapp_canisters = sns_initialization_flow_test
