@@ -828,23 +828,35 @@ impl State {
     }
 
     /// Derive the deposit address for `account` from the minter's master threshold-ECDSA
-    /// public key and add the `(account, asset)` pair to the watchlist of automatic deposits.
+    /// public key and add the `(account, asset)` pair to the watchlist of automatic deposits, for
+    /// which the caller offers `available_cycles`.
     ///
-    /// Returns the deposit address together with the timestamp until which a
-    /// deposit to it is guaranteed to be noticed. Fails with
-    /// [`RegisterDepositError::KeyNotInitialized`] if the minter's public key
-    /// has not been fetched yet.
+    /// Returns the deposit address together with the timestamp until which a deposit to it is
+    /// guaranteed to be noticed, and the cycles the registration costs, which the caller must
+    /// accept. Fails with [`RegisterDepositError::KeyNotInitialized`] if the minter's public key
+    /// has not been fetched yet, and with [`RegisterDepositError::InsufficientCycles`] if
+    /// `available_cycles` is below the current registration price; neither arms the pair.
     pub fn register_deposit_address(
         &mut self,
         now: Timestamp,
         account: Account,
         asset: Asset,
-    ) -> Result<Entry<ScanProgress>, RegisterDepositError> {
+        available_cycles: u128,
+    ) -> Result<(Entry<ScanProgress>, u128), RegisterDepositError> {
         let address = self
             .deposit_address(&account)
             .ok_or(RegisterDepositError::KeyNotInitialized)?;
-        self.automatic_deposits
-            .watch_deposit(now, account, asset, address)
+        let price = self.automatic_deposits.next_registration_price(now);
+        if available_cycles < price {
+            return Err(RegisterDepositError::InsufficientCycles {
+                expected: price,
+                received: available_cycles,
+            });
+        }
+        let entry = self
+            .automatic_deposits
+            .watch_deposit(now, account, asset, address)?;
+        Ok((entry, price))
     }
 }
 

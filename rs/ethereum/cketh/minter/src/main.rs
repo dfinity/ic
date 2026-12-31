@@ -300,7 +300,9 @@ async fn arm_deposit(
         record_registration(&asset, "existing");
         return Ok(status);
     }
-    let registration = mutate_state(|s| s.register_deposit_address(now, account, asset));
+    let registration = mutate_state(|s| {
+        s.register_deposit_address(now, account, asset, ic_cdk::api::msg_cycles_available())
+    });
     record_registration(
         &asset,
         match &registration {
@@ -308,9 +310,16 @@ async fn arm_deposit(
             Err(RegisterDepositError::TooManyActiveDeposits) => "watchlist_full",
             Err(RegisterDepositError::TooManyAssetsForAccount) => "account_asset_limit",
             Err(RegisterDepositError::KeyNotInitialized) => "key_not_initialized",
+            Err(RegisterDepositError::InsufficientCycles { .. }) => "insufficient_cycles",
         },
     );
-    registration?;
+    // Cycles not accepted here are refunded to the caller when the call returns.
+    let (_entry, price) = registration?;
+    let accepted = ic_cdk::api::msg_cycles_accept(price);
+    assert_eq!(
+        accepted, price,
+        "BUG: accepted {accepted} cycles for a registration that costs {price}"
+    );
     Ok(
         read_state(|s| s.automatic_deposits.deposit_status(now, &request))
             .expect("BUG: a just-registered pair must report a Scanning status"),
@@ -320,12 +329,13 @@ async fn arm_deposit(
 /// The asset kinds and outcomes [`record_registration`] counts under. The metric exports every
 /// combination from zero, so the first request of each kind shows up as an increase.
 const REGISTRATION_ASSETS: [&str; 2] = ["eth", "erc20"];
-const REGISTRATION_OUTCOMES: [&str; 5] = [
+const REGISTRATION_OUTCOMES: [&str; 6] = [
     "armed",
     "existing",
     "watchlist_full",
     "account_asset_limit",
     "key_not_initialized",
+    "insufficient_cycles",
 ];
 
 /// Counts one deposit-address registration request for the
@@ -458,6 +468,11 @@ async fn get_minter_info() -> MinterInfo {
             last_deposit_with_subaccount_scraped_block_number,
             cketh_ledger_id: Some(s.cketh_ledger_id),
             evm_rpc_id: Some(s.evm_rpc_id),
+            deposit_registration_price: Some(
+                s.automatic_deposits
+                    .next_registration_price(Timestamp::from_nanos(ic_cdk::api::time()))
+                    .into(),
+            ),
         }
     })
 }
