@@ -422,12 +422,16 @@ type Asset = variant {
 
 // Argument for the deposit_eth endpoint.
 type DepositEthArg = record {
+    // Owner of the account whose deposit address is registered and to which the deposit
+    // is minted. Defaults to the caller, so a canister can register a deposit address on
+    // behalf of a user. Neither the caller nor the owner may be anonymous.
+    owner : opt principal;
+    // Subaccount of that account.
+    subaccount : opt blob;
     mode : DepositMode;
 };
 
 type DepositEthError = variant {
-    // The account already has the maximum number of assets armed.
-    TooManyTokensForAccount;
     // The maximum number of concurrently armed deposits ((account, asset) pairs) has been
     // reached.
     TooManyActiveDeposits;
@@ -441,14 +445,23 @@ type DepositErc20Arg = record {
     // Traps if it cannot be parsed as an Ethereum address. Must be a ckERC20
     // token supported by the minter.
     erc20_contract_address : text;
+    // Owner of the account whose deposit address is registered and to which the deposit
+    // is minted. Defaults to the caller, so a canister can register a deposit address on
+    // behalf of a user. Neither the caller nor the owner may be anonymous.
+    owner : opt principal;
+    // Subaccount of that account.
+    subaccount : opt blob;
     mode : DepositMode;
 };
 
 // How the fee for a deposit address registration is settled.
 type DepositMode = variant {
-    // The registration fee is deducted from the deposited amount. The deposit
-    // address is derived from the caller's principal and the given subaccount.
-    Unsponsored : record { subaccount : opt blob };
+    // The registration fee is deducted from the deposited amount.
+    Unsponsored : record {
+        // Deprecated, must be null: the call traps otherwise. The subaccount of the
+        // account is given by the subaccount field of the argument.
+        subaccount : opt blob;
+    };
     // TODO(DEFI-2927): a sponsor pays the registration fee upfront so the user
     // receives the full deposited amount.
     // Sponsored : record { from_subaccount : opt blob; max_fee : nat };
@@ -456,7 +469,7 @@ type DepositMode = variant {
 
 // Response of the deposit_erc20 endpoint.
 type DepositErc20Response = record {
-    // The Ethereum deposit address derived for the caller, the same one whatever the asset.
+    // The Ethereum deposit address derived for the account, the same one whatever the asset.
     address : text;
     // Minimum balance, in the token's own units, that the deposit address must hold for the
     // balance scan to detect it. The scan reads the address' whole balance for the token, so
@@ -474,7 +487,7 @@ type DepositErc20Response = record {
 
 // Response of the deposit_eth endpoint.
 type DepositEthResponse = record {
-    // The Ethereum deposit address derived for the caller. It is the same address as the one
+    // The Ethereum deposit address derived for the account. It is the same address as the one
     // derived by the deposit_erc20 endpoint for the same account, whatever the ERC-20 token.
     address : text;
     // Minimum balance, in wei, that the deposit address must hold for the balance scan to
@@ -540,8 +553,6 @@ type DetectedDeposit = record {
 type DepositErc20Error = variant {
     // The erc20_contract_address is not a ckERC20 token supported by the minter.
     TokenNotSupported : record {supported_tokens : vec CkErc20Token};
-    // The account already has the maximum number of ERC-20 tokens armed.
-    TooManyTokensForAccount;
     // The maximum number of concurrently armed deposits (account, token pairs) has been reached.
     TooManyActiveDeposits;
     // The minter is temporarily unavailable, retry the request.
@@ -1070,15 +1081,15 @@ service : (MinterArg) -> {
     // Withdraw the specified amount of ERC-20 tokens to the given Ethereum address.
     withdraw_erc20 : (WithdrawErc20Arg) -> (variant { Ok : RetrieveErc20Request; Err : WithdrawErc20Error });
 
-    // Derive and register the ckERC20 deposit address for the caller.
-    // The account is derived from the caller's principal and the subaccount in the argument.
+    // Derive and register the ckERC20 deposit address of the account given by `owner` (the
+    // caller if not given) and `subaccount`.
     // Returns the EIP-55 checksummed deposit address together with `valid_until`, the timestamp
     // (nanoseconds since the Unix epoch) until which a deposit to it is guaranteed to be noticed,
     // and the minimum balance of the requested token the address must hold to be noticed.
     deposit_erc20 : (DepositErc20Arg) -> (variant { Ok : DepositErc20Response; Err : DepositErc20Error });
 
-    // Derive and register the ETH deposit address for the caller.
-    // The account is derived from the caller's principal and the subaccount in the argument.
+    // Derive and register the ETH deposit address of the account given by `owner` (the caller
+    // if not given) and `subaccount`.
     // Returns the EIP-55 checksummed deposit address, which is the same address as the one
     // derived by deposit_erc20 for the same account, whatever the ERC-20 token, together with
     // `valid_until`, the timestamp (nanoseconds since the Unix epoch) until which a deposit to
