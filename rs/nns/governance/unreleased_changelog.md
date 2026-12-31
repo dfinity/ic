@@ -11,6 +11,8 @@ on the process that this file is part of, see
 
 ## Changed
 
+* `create_neuron` rejects a `controller` other than the caller.
+
 ## Deprecated
 
 ## Removed
@@ -19,5 +21,7 @@ on the process that this file is part of, see
 
 * `DisburseMaturity` now checks that the caller controls the neuron before any
   other check that depends on the neuron's state.
+* `create_neuron` now applies the same rules on which neurons can be followed
+  as `follow` and `set_following`.
 
 ## Security
