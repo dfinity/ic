@@ -2264,6 +2264,89 @@ async fn test_manage_neuron() {
     );
 }
 
+/// A proposal to merge neurons is not executed if the managers of the target
+/// neuron have changed since the proposal was made.
+#[tokio::test]
+async fn test_manage_neuron_merge_fails_if_managers_changed() {
+    let target_neuron_id = NeuronId { id: 1 };
+    let source_neuron_id = NeuronId { id: 5 };
+
+    // Neurons 2, 3, and 4 manage the target. The source has the same controller
+    // as the target, but no managers.
+    let mut governance_proto = fixture_for_manage_neuron();
+    for id in [target_neuron_id.id, source_neuron_id.id] {
+        let neuron = governance_proto.neurons.get_mut(&id).unwrap();
+        neuron.controller = Some(principal(1));
+        neuron.dissolve_state = Some(api::neuron::DissolveState::DissolveDelaySeconds(
+            ONE_YEAR_SECONDS,
+        ));
+        neuron.aging_since_timestamp_seconds = 0;
+    }
+
+    let driver = fake::FakeDriver::default();
+    let mut gov = Governance::new(
+        governance_proto,
+        driver.get_fake_env(),
+        driver.get_fake_ledger(),
+        driver.get_fake_cmc(),
+        driver.get_fake_randomness_generator(),
+    );
+
+    // Neuron 2 proposes to merge, and to remove all managers of the target.
+    let mut proposal_ids = vec![];
+    for command in [
+        manage_neuron::Command::Merge(manage_neuron::Merge {
+            source_neuron_id: Some(source_neuron_id),
+        }),
+        manage_neuron::Command::Follow(manage_neuron::Follow {
+            topic: Topic::NeuronManagement as i32,
+            followees: vec![],
+        }),
+    ] {
+        let proposal = Proposal {
+            title: Some("A Reasonable Title".to_string()),
+            action: Some(proposal::Action::ManageNeuron(Box::new(ManageNeuron {
+                neuron_id_or_subaccount: Some(NeuronIdOrSubaccount::NeuronId(target_neuron_id)),
+                id: None,
+                command: Some(command),
+            }))),
+            ..Default::default()
+        };
+        let proposal_id = gov
+            .make_proposal(&NeuronId { id: 2 }, &principal(2), &proposal)
+            .await
+            .unwrap();
+        proposal_ids.push(proposal_id);
+    }
+    let [merge_proposal_id, follow_proposal_id] = proposal_ids[..] else {
+        panic!("Expected two proposals: {proposal_ids:?}");
+    };
+
+    // Neuron 3 adopts both, starting with the removal of the managers. After
+    // that, the source and the target have the same managers: none.
+    for proposal_id in [follow_proposal_id, merge_proposal_id] {
+        fake::register_vote_assert_success(
+            &mut gov,
+            principal(3),
+            NeuronId { id: 3 },
+            proposal_id,
+            Vote::Yes,
+        );
+    }
+
+    let follow_proposal = gov.get_proposal_data(follow_proposal_id).unwrap();
+    assert_eq!(follow_proposal.status(), ProposalStatus::Executed);
+
+    let merge_proposal = gov.get_proposal_data(merge_proposal_id).unwrap();
+    assert_eq!(merge_proposal.status(), ProposalStatus::Failed);
+    let failure_reason = merge_proposal.failure_reason.as_ref().unwrap();
+    assert_eq!(failure_reason.error_type, ErrorType::NotAuthorized as i32);
+    assert!(
+        failure_reason.error_message.contains("managers"),
+        "{failure_reason:?}"
+    );
+}
+
 /// In this scenario, we test that you cannot make a manage neuron
 /// proposal if you have insufficient stake (less than the manage neuron fee).
 #[tokio::test]
