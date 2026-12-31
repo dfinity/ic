@@ -163,7 +163,7 @@ fn test(env: TestEnv) {
             sender_pubkey: Some(Blob(ii_derived_public_key.clone().into_vec())),
             sender_sig: Some(Blob(signature.signature.unwrap())),
         };
-        let body = serde_cbor::ser::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::ser::to_vec(&envelope).unwrap();
 
         let client = Client::new();
         let response = client

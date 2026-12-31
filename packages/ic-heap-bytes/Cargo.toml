@@ -12,6 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 candid = { workspace = true }
 ic-heap-bytes-derive = { path = "../ic-heap-bytes-derive" }
-paste = { workspace = true }
+pastey = { workspace = true }
 prometheus = { workspace = true }
 tempfile = { workspace = true }

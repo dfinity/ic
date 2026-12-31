@@ -1,5 +1,4 @@
-use crate::chrono_utils::last_unix_timestamp_nanoseconds;
-use chrono::NaiveDate;
+use crate::date_utils::last_unix_timestamp_nanoseconds;
 use ic_base_types::{NodeId, PrincipalId, RegistryVersion, SubnetId};
 use ic_interfaces_registry::RegistryValue;
 use ic_protobuf::registry::dc::v1::DataCenterRecord;
@@ -17,6 +16,7 @@ use rewards_calculation::types::{RewardableNode, UnixTsNanos};
 use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
 use std::sync::Arc;
+use time::Date;
 
 pub struct RegistryQuerier {
     registry_client: Arc<dyn CanisterRegistryClient>,
@@ -154,7 +154,7 @@ impl RegistryQuerier {
     /// in two prefix scans rather than doing individual lookups per node
     pub fn get_rewardable_nodes_per_provider(
         &self,
-        date: &NaiveDate,
+        date: &Date,
         provider_filter: Option<&PrincipalId>,
     ) -> Result<BTreeMap<PrincipalId, Vec<RewardableNode>>, RegistryClientError> {
         let mut rewardable_nodes_per_provider: BTreeMap<_, Vec<RewardableNode>> = BTreeMap::new();

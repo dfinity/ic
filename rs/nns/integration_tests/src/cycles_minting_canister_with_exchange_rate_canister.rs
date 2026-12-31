@@ -305,7 +305,7 @@ fn verify_cmc_certified_data<Data>(
         LookupResult::Found(certified_data) => certified_data,
         _ => panic!("Failed to find certified_data in certificate"),
     };
-    let hash_tree: HashTree = serde_cbor::from_slice(&hash_tree)
+    let hash_tree: HashTree = serde_cbor_2::from_slice(&hash_tree)
         .expect("Failed to deserialize the witness into a HashTree");
     assert_eq!(hash_tree.digest(), certified_data);
 

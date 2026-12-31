@@ -8,7 +8,6 @@ documentation.workspace = true
 
 [dependencies]
 base64 = { workspace = true }
-getrandom = { workspace = true, optional = true }
 hex = { workspace = true }
 ic-crypto-interfaces-sig-verification = { path = "../../crypto/interfaces/sig_verification" }
 ic-crypto-standalone-sig-verifier = { path = "../../crypto/standalone-sig-verifier" }
@@ -16,13 +15,6 @@ ic-crypto-utils-threshold-sig-der = { path = "../../crypto/utils/threshold_sig_d
 ic-types = { path = "../../types/types" }
 ic-validator = { path = "../../validator" }
 time = { workspace = true }
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-ic-cdk = { workspace = true, optional = true }
-
-[features]
-default = ["dep:ic-cdk"]
-js = ["time/wasm-bindgen", "getrandom/js"]
 
 [dev-dependencies]
 assert_matches = { workspace = true }

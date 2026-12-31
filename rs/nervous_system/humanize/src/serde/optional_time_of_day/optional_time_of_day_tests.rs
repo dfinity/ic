@@ -6,8 +6,8 @@ struct T {
     #[serde(default, with = "crate::serde::optional_time_of_day")]
     lunchtime: Option<GlobalTimeOfDay>,
 
-    // This is here to work around an apparent bug in serde_yaml where if you
-    // feed it an empty string, it will not return T { lunchtime: None }
+    // A field next to `lunchtime`, so that the document is not empty when
+    // `lunchtime` is absent.
     meaning_of_life: i32,
 }
 
@@ -19,7 +19,7 @@ fn test_round_trip() {
         expected_formatted_str: &str,
     ) {
         let yaml = format!("lunchtime: {original_time_of_day_str}\nmeaning_of_life: 42\n");
-        let t: T = serde_yaml::from_str(&yaml).unwrap();
+        let t: T = serde_saphyr::from_str(&yaml).unwrap();
 
         assert_eq!(
             t,
@@ -33,7 +33,7 @@ fn test_round_trip() {
         );
 
         assert_eq!(
-            serde_yaml::to_string(&t).unwrap(),
+            serde_saphyr::to_string(&t).unwrap(),
             format!("lunchtime: {expected_formatted_str}\nmeaning_of_life: 42\n"),
             "original_time_of_day_str = {:?}",
             original_time_of_day_str,
@@ -53,7 +53,7 @@ fn test_round_trip() {
 fn test_none() {
     // Case 1: lunchtime is explicitly null.
     let yaml = "lunchtime: null\nmeaning_of_life: 42\n";
-    let t: T = serde_yaml::from_str(yaml).unwrap();
+    let t: T = serde_saphyr::from_str(yaml).unwrap();
     assert_eq!(
         t,
         T {
@@ -61,11 +61,10 @@ fn test_none() {
             meaning_of_life: 42,
         },
     );
-    assert_eq!(serde_yaml::to_string(&t).unwrap(), yaml,);
+    assert_eq!(serde_saphyr::to_string(&t).unwrap(), yaml,);
 
-    // Case 2: lunchtime is absent. This case reveals the bug mentioned earlier
-    // in the comment above the meaning_of_life field.
-    let t: T = serde_yaml::from_str("meaning_of_life: 42").unwrap();
+    // Case 2: lunchtime is absent.
+    let t: T = serde_saphyr::from_str("meaning_of_life: 42").unwrap();
     assert_eq!(
         t,
         T {

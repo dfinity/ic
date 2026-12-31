@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -18,8 +18,13 @@ rust_library(
         "//rs/protobuf",
         "//rs/types/base_types",
         "@crate_index//:candid",
-        "@crate_index//:chrono_canisters",
         "@crate_index//:rust_decimal",
         "@crate_index//:serde",
+        "@crate_index//:time",
     ],
+)
+
+rust_test(
+    name = "api_test",
+    crate = ":api",
 )

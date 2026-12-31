@@ -39,9 +39,7 @@ BASE_DEPENDENCIES = [
     "@crate_index//:maplit",
     "@crate_index//:proptest",
     "@crate_index//:prost",
-    "@crate_index//:rand",
     "@crate_index//:serde",
-    "@crate_index//:serde_yaml",
 ]
 
 # Each target declared in this file may choose either these (release-ready)

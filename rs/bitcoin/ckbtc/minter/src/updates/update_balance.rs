@@ -5,7 +5,7 @@ use crate::state::{SuspendedReason, UtxoCheckStatus, mutate_state, read_state};
 use crate::tasks::{TaskType, schedule_now};
 use candid::{CandidType, Deserialize, Nat, Principal};
 use canlog::log;
-use ic_btc_checker::CheckTransactionResponse;
+use ic_btc_checker::{CheckTransactionIrrecoverableError, CheckTransactionResponse};
 use ic_btc_interface::{GetUtxosError, OutPoint, Utxo};
 use icrc_ledger_client_cdk::{CdkRuntime, ICRC1Client};
 use icrc_ledger_types::icrc1::account::{Account, Subaccount};
@@ -96,7 +96,7 @@ pub enum UpdateBalanceError {
         required_confirmations: u32,
         /// List of utxos that don't have enough confirmations yet to be processed.
         pending_utxos: Option<Vec<PendingUtxo>>,
-        /// List of utxos that are suspended, either due to a too low amount or being tainted, and cannot yet be retried.
+        /// List of utxos that are suspended, due to a too low amount, being tainted, or a failed check, and cannot yet be retried.
         suspended_utxos: Option<Vec<SuspendedUtxo>>,
     },
     GenericError {
@@ -181,6 +181,12 @@ pub async fn update_balance<R: CanisterRuntime>(
     )
     .await?
     .utxos;
+
+    // After a Bitcoin reorg, a known outpoint can be reported at a different height.
+    // Use the record the minter already has, so that the UTXO is recognized as known.
+    let (utxos, height_changed) =
+        read_state(|s| s.replace_with_known_utxos(utxos, &caller_account));
+    record_height_changes(height_changed);
 
     let now = Timestamp::from(runtime.time());
     let (processable_utxos, suspended_utxos) =
@@ -272,6 +278,10 @@ pub async fn update_balance<R: CanisterRuntime>(
     let (deposit_btc_min_amount, check_fee) =
         read_state(|s| (s.deposit_btc_min_amount, s.check_fee));
     let mut utxo_statuses: Vec<UtxoStatus> = vec![];
+    // First error of the Bitcoin checks that could not be completed. The UTXOs concerned are not
+    // reported in the result: they are checked again in a later call, either right away if the
+    // error is retriable, or after the retry delay (the UTXO is then reported as suspended).
+    let mut first_check_error: Option<UpdateBalanceError> = None;
 
     for utxo in processable_utxos {
         let ignored_reason = if utxo.value < deposit_btc_min_amount {
@@ -299,7 +309,33 @@ pub async fn update_balance<R: CanisterRuntime>(
             utxo_statuses.push(UtxoStatus::ValueTooSmall(utxo));
             continue;
         }
-        let status = check_utxo(&utxo, &args, runtime).await?;
+        let status = match check_utxo(&utxo, &args, runtime).await {
+            Ok(status) => status,
+            Err(CheckUtxoError::Retriable(error)) => {
+                log!(
+                    Priority::Info,
+                    "Failed to check UTXO {} for account {caller_account}: {error:?}",
+                    DisplayOutpoint(&utxo.outpoint),
+                );
+                first_check_error.get_or_insert(error);
+                continue;
+            }
+            Err(CheckUtxoError::Irrecoverable(error)) => {
+                log!(
+                    Priority::Info,
+                    "Suspended UTXO {} for account {caller_account} because the Bitcoin checker returned an error: {error:?}",
+                    DisplayOutpoint(&utxo.outpoint),
+                );
+                mutate_state(|s| {
+                    state::audit::suspend_unchecked_utxo(s, utxo, caller_account, now, runtime)
+                });
+                first_check_error.get_or_insert_with(|| UpdateBalanceError::GenericError {
+                    error_code: ErrorCode::KytError as u64,
+                    error_message: format!("Bitcoin checker error: {error:?}"),
+                });
+                continue;
+            }
+        };
         match status {
             // Skip utxos that are already checked but has unknown mint status
             UtxoCheckStatus::CleanButMintUnknown => continue,
@@ -378,6 +414,13 @@ pub async fn update_balance<R: CanisterRuntime>(
         scopeguard::ScopeGuard::into_inner(guard);
     }
 
+    // If no UTXO could be processed, report the first check error.
+    if utxo_statuses.is_empty()
+        && let Some(error) = first_check_error
+    {
+        return Err(error);
+    }
+
     schedule_now(TaskType::ProcessLogic, runtime);
 
     observe_update_call_latency(utxo_statuses.len(), start_time, runtime.time());
@@ -385,11 +428,52 @@ pub async fn update_balance<R: CanisterRuntime>(
     Ok(utxo_statuses)
 }
 
+enum CheckUtxoError {
+    /// The check could not be completed but may succeed if tried again.
+    Retriable(UpdateBalanceError),
+    /// The Bitcoin checker returned an error that is not expected to be resolved by retrying.
+    Irrecoverable(CheckTransactionIrrecoverableError),
+}
+
+/// Records the known UTXOs that the Bitcoin canister reported at a different height,
+/// as returned by [`CkBtcMinterState::replace_with_known_utxos`], and logs each outpoint once.
+///
+/// [`CkBtcMinterState::replace_with_known_utxos`]: crate::state::CkBtcMinterState::replace_with_known_utxos
+pub(crate) fn record_height_changes(height_changed: Vec<(Utxo, Utxo)>) {
+    if height_changed.is_empty() {
+        return;
+    }
+    // The Bitcoin canister keeps reporting the new height, so only log each outpoint once.
+    let height_changed: Vec<_> = mutate_state(|s| {
+        height_changed
+            .into_iter()
+            .filter(|(known, _reported)| s.height_changed_outpoints.insert(known.outpoint.clone()))
+            .collect()
+    });
+    if !height_changed.is_empty() {
+        log!(
+            Priority::Info,
+            "Found {} known UTXOs at a different height, likely due to a Bitcoin reorg: {}",
+            height_changed.len(),
+            height_changed
+                .iter()
+                .map(|(known, reported)| format!(
+                    "{} (known height {}, reported height {})",
+                    DisplayOutpoint(&known.outpoint),
+                    known.height,
+                    reported.height
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+}
+
 async fn check_utxo<R: CanisterRuntime>(
     utxo: &Utxo,
     args: &UpdateBalanceArgs,
     runtime: &R,
-) -> Result<UtxoCheckStatus, UpdateBalanceError> {
+) -> Result<UtxoCheckStatus, CheckUtxoError> {
     use ic_btc_checker::{CHECK_TRANSACTION_CYCLES_REQUIRED, CheckTransactionStatus};
 
     let btc_checker_principal = read_state(|s| s.btc_checker_principal.map(Principal::from));
@@ -406,9 +490,9 @@ async fn check_utxo<R: CanisterRuntime>(
             )
             .await
             .map_err(|call_err| {
-                UpdateBalanceError::TemporarilyUnavailable(format!(
+                CheckUtxoError::Retriable(UpdateBalanceError::TemporarilyUnavailable(format!(
                     "Failed to call Bitcoin checker canister: {call_err}"
-                ))
+                )))
             })? {
             CheckTransactionResponse::Failed(addresses) => {
                 log!(
@@ -435,24 +519,26 @@ async fn check_utxo<R: CanisterRuntime>(
                     "The Bitcoin checker canister is temporarily unavailable: {:?}",
                     status
                 );
-                return Err(UpdateBalanceError::TemporarilyUnavailable(format!(
-                    "The Bitcoin checker canister is temporarily unavailable: {status:?}"
-                )));
+                return Err(CheckUtxoError::Retriable(
+                    UpdateBalanceError::TemporarilyUnavailable(format!(
+                        "The Bitcoin checker canister is temporarily unavailable: {status:?}"
+                    )),
+                ));
             }
             CheckTransactionResponse::Unknown(CheckTransactionStatus::Error(error)) => {
                 log!(Priority::Debug, "Bitcoin checker error: {:?}", error);
-                return Err(UpdateBalanceError::GenericError {
-                    error_code: ErrorCode::KytError as u64,
-                    error_message: format!("Bitcoin checker error: {error:?}"),
-                });
+                return Err(CheckUtxoError::Irrecoverable(error));
             }
         }
     }
-    Err(UpdateBalanceError::GenericError {
-        error_code: ErrorCode::KytError as u64,
-        error_message: "The Bitcoin checker canister required too many calls to check_transaction"
-            .to_string(),
-    })
+    Err(CheckUtxoError::Retriable(
+        UpdateBalanceError::GenericError {
+            error_code: ErrorCode::KytError as u64,
+            error_message:
+                "The Bitcoin checker canister required too many calls to check_transaction"
+                    .to_string(),
+        },
+    ))
 }
 
 /// Mint an amount of ckBTC to an Account.

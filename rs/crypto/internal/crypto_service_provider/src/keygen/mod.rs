@@ -27,7 +27,7 @@ pub mod utils {
                 algorithm: AlgorithmIdProto::Groth20Bls12381 as i32,
                 key_value: fs_enc_pk.as_bytes().to_vec(),
                 version: 0,
-                proof_data: Some(serde_cbor::to_vec(&pop).expect(
+                proof_data: Some(serde_cbor_2::to_vec(&pop).expect(
                     "Failed to serialize DKG dealing encryption key proof of possession (PoP) to CBOR",
                 )),
                 timestamp: None

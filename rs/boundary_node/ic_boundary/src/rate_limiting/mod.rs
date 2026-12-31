@@ -273,7 +273,7 @@ mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         // Test call #1 (should work)
         let request = Request::builder()
@@ -328,7 +328,7 @@ mod test {
             sender_sig: None,
         };
 
-        let body = serde_cbor::to_vec(&envelope).unwrap();
+        let body = serde_cbor_2::to_vec(&envelope).unwrap();
 
         // Test call #1 (should work)
         let request = Request::builder()

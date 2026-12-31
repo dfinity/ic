@@ -81,6 +81,7 @@ pub struct ReplicatedStateBuilder {
     subnet_features: SubnetFeatures,
     bitcoin_adapter_requests: Vec<BitcoinAdapterRequestWrapper>,
     query_stats: RawQueryStats,
+    subnet_public_key: Vec<u8>,
 }
 
 impl ReplicatedStateBuilder {
@@ -131,6 +132,11 @@ impl ReplicatedStateBuilder {
         self
     }
 
+    pub fn with_subnet_public_key(mut self, subnet_public_key: Vec<u8>) -> Self {
+        self.subnet_public_key = subnet_public_key;
+        self
+    }
+
     pub fn build(self) -> ReplicatedState {
         let mut state = ReplicatedState::new(self.subnet_id, self.subnet_type);
 
@@ -153,7 +159,7 @@ impl ReplicatedStateBuilder {
             network_topology.subnets_mut().insert(
                 self.subnet_id,
                 SubnetTopology {
-                    public_key: vec![],
+                    public_key: self.subnet_public_key,
                     nodes: self.node_ids.into_iter().collect(),
                     subnet_type: self.subnet_type,
                     subnet_features: self.subnet_features,
@@ -211,6 +217,7 @@ impl Default for ReplicatedStateBuilder {
             subnet_features: SubnetFeatures::default(),
             bitcoin_adapter_requests: Vec::new(),
             query_stats: RawQueryStats::default(),
+            subnet_public_key: vec![],
         }
     }
 }
@@ -874,18 +881,12 @@ pub fn insert_dummy_canister(
     state.put_canister_state(canister_state);
 }
 
-/// Reject reasons encodable at `certification_version`. `EngineNotAllowed` is only encodable
-/// from V26.
+/// Reject reasons encodable at `certification_version`. All reject reasons are
+/// encodable at every supported certification version.
 pub fn reject_reasons_encodable_at(
-    certification_version: CertificationVersion,
+    _certification_version: CertificationVersion,
 ) -> Vec<RejectReason> {
     RejectReason::all()
-        .into_iter()
-        .filter(|reason| {
-            *reason != RejectReason::EngineNotAllowed
-                || certification_version >= CertificationVersion::V26
-        })
-        .collect()
 }
 
 prop_compose! {
@@ -1252,7 +1253,7 @@ prop_compose! {
         request_queues in prop::collection::vec(prop::collection::vec(arbitrary::request(), 0..=max_requests_per_canister), 0..=max_canisters),
         num_receivers in arb_num_receivers(max_receivers)
     ) -> (ReplicatedState, VecDeque<VecDeque<RequestOrResponse>>, usize) {
-        use rand::{Rng, SeedableRng};
+        use rand::{RngExt, SeedableRng};
         use rand_chacha::ChaChaRng;
 
         let (mut replicated_state, mut raw_requests, total_requests) = new_replicated_state_with_output_queues(own_subnet_id, request_queues, num_receivers);
@@ -1265,7 +1266,7 @@ prop_compose! {
 
         replicated_state.metadata.batch_time = Time::from_nanos_since_unix_epoch(time);
         let mut rng = ChaChaRng::seed_from_u64(time);
-        let rotation = rng.gen_range(0..raw_requests.len().max(1));
+        let rotation = rng.random_range(0..raw_requests.len().max(1));
         raw_requests.rotate_left(rotation);
 
         if let Some(requests) = subnet_queue_requests {

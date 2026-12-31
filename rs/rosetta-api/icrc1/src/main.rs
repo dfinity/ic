@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use axum::{
     Router,
     body::Body,
-    extract::Request,
+    extract::{DefaultBodyLimit, Request},
     routing::{get, post},
 };
 use clap::Parser;
@@ -25,7 +25,8 @@ use ic_sys::fs::write_string_using_tmp_file;
 use icrc_ledger_agent::{CallMode, Icrc1Agent};
 
 use config::{Args, ParsedConfig, Store, TokenDef};
-use rosetta_core::metrics::RosettaMetrics;
+use rosetta_core::metrics::{MAX_REQUEST_BODY_BYTES, RosettaMetrics};
+use rosetta_core::rotating_file::RotatingFile;
 use rosetta_core::watchdog::WatchdogThread;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -68,11 +69,9 @@ fn init_logs(log_level: Level, log_file_path: &PathBuf) -> anyhow::Result<Worker
         "Could not find the parent directory of {}",
         log_file_path.display()
     )))?)?;
-    let file_appender = rolling_file::RollingFileAppender::new(
-        log_file_path,
-        rolling_file::RollingConditionBasic::new().max_size(100_000_000),
-        usize::MAX,
-    )?;
+    // Rotates before a write once the file holds 100 MB or more, and keeps the 10 newest rotated
+    // files, `.1` (the newest) to `.10`.
+    let file_appender = RotatingFile::new(log_file_path, 100_000_000, 10)?;
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
     let file_layer = tracing_subscriber::fmt::Layer::default()
         .with_target(false) // instead include file and lines in the next lines
@@ -379,6 +378,9 @@ async fn main() -> Result<()> {
         .route("/construction/hash", post(construction_hash))
         .route("/construction/payloads", post(construction_payloads))
         .route("/construction/parse", post(construction_parse))
+        // The handlers' body limit must match the limit up to which the metrics middleware
+        // buffers the body, or the middleware would reject bodies the handlers accept.
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         // Apply the metrics middleware
         .layer(metrics_layer)
         // This layer creates a span for each http request and attaches

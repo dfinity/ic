@@ -40,7 +40,7 @@ rand_chacha = { workspace = true }
 registry-canister = { path = "../../registry/canister" }
 reqwest = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 slog = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

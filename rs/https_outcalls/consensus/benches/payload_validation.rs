@@ -2,9 +2,10 @@
 //! payloads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hint::black_box;
 use std::sync::Arc;
 
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
 use ic_consensus_mocks::{Dependencies, DependenciesBuilder};
 use ic_consensus_utils::{MAX_CONSENSUS_THREADS, build_thread_pool};
@@ -477,7 +478,9 @@ impl<'a> PayloadAssembler<'a> {
         };
 
         assert!(
-            payload.num_limited_responses()
+            payload.responses.len()
+                + payload.divergence_responses.len()
+                + payload.flexible_responses.len()
                 <= ic_types::canister_http::CANISTER_HTTP_MAX_RESPONSES_PER_BLOCK,
             "too many responses for a single block"
         );

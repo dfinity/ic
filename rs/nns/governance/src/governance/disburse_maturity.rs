@@ -1,5 +1,5 @@
 use crate::{
-    governance::{Governance, ledger_helper::MintIcpOperation},
+    governance::{Governance, governance_minting_account, ledger_helper::MintIcpOperation},
     neuron_store::NeuronStore,
     pb::v1::{
         Account, FinalizeDisburseMaturity, GovernanceError, MaturityDisbursement, NeuronState,
@@ -167,7 +167,17 @@ impl Destination {
             }
         };
         // We make sure we only construct a destination that can be converted to a valid account identifier.
-        let _ = destination.try_into_account_identifier()?;
+        let account_identifier = destination.try_into_account_identifier()?;
+
+        // Block if the destination is the minting account. Otherwise, when we later try to mint,
+        // Ledger will reject. (You can only mint FROM the minting account, not TO the minting
+        // account.)
+        if account_identifier == governance_minting_account() {
+            return Err(format!(
+                "Cannot disburse to the ICP ledger minting account {account_identifier}"
+            ));
+        }
+
         Ok(destination)
     }
 
@@ -288,6 +298,10 @@ pub fn initiate_maturity_disbursement(
         })
         .map_err(|_| InitiateMaturityDisbursementError::NeuronNotFound)?;
 
+    if !is_neuron_controlled_by_caller {
+        return Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController);
+    }
+
     let disbursement_maturity_e8s =
         percentage_of_maturity(maturity_e8s_equivalent, *percentage_to_disburse)?;
     if disbursement_maturity_e8s < MINIMUM_DISBURSEMENT_E8S {
@@ -299,9 +313,6 @@ pub fn initiate_maturity_disbursement(
 
     if is_neuron_spawning {
         return Err(InitiateMaturityDisbursementError::NeuronSpawning);
-    }
-    if !is_neuron_controlled_by_caller {
-        return Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController);
     }
     if num_disbursements >= MAX_NUM_DISBURSEMENTS {
         return Err(InitiateMaturityDisbursementError::TooManyDisbursements);

@@ -71,7 +71,7 @@ use ic_interfaces_state_manager::StateReader;
 use ic_limits::MAX_P2P_IO_CHANNEL_SIZE;
 use ic_logger::{ReplicaLogger, no_op_logger};
 use ic_management_canister_types_private::{
-    BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
+    BoundedGlobals, BoundedVec, CanisterIdRecord, CanisterInstallMode, CanisterSettingsArgs,
     CanisterSnapshotDataKind, CanisterSnapshotDataOffset, EcdsaCurve, EcdsaKeyId, LogVisibilityV2,
     MasterPublicKeyId, Method as Ic00Method, ProvisionalCreateCanisterWithCyclesArgs,
     ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotMetadataArgs,
@@ -89,11 +89,11 @@ use ic_nns_constants::{
     LIFELINE_CANISTER_ID, MIGRATION_CANISTER_ID, NNS_UI_CANISTER_ID, REGISTRY_CANISTER_ID,
     ROOT_CANISTER_ID, SNS_AGGREGATOR_CANISTER_ID, SNS_WASM_CANISTER_ID,
 };
-use ic_nns_delegation_manager::{NNSDelegationBuilder, NNSDelegationReader};
+use ic_nns_delegation_manager::{CanisterRangesFilter, NNSDelegationBuilder, NNSDelegationReader};
 use ic_nns_governance_api::{NetworkEconomics, Neuron, neuron::DissolveState};
 use ic_nns_governance_init::GovernanceCanisterInitPayloadBuilder;
 use ic_nns_handler_root::init::RootCanisterInitPayloadBuilder;
-use ic_registry_canister_api::GetChunkRequest;
+use ic_registry_canister_api::{Chunk, GetChunkRequest};
 use ic_registry_client::client::RegistryClientImpl;
 use ic_registry_client_helpers::routing_table::RoutingTableRegistry;
 use ic_registry_nns_data_provider::registry::registry_deltas_to_registry_records;
@@ -118,9 +118,7 @@ use ic_state_machine_tests::{
 use ic_state_manager::StateManagerImpl;
 use ic_types::batch::BlockmakerMetrics;
 use ic_types::ingress::{IngressState, IngressStatus};
-use ic_types::messages::{
-    CertificateDelegationFormat, CertificateDelegationMetadata, SignedSenderInfo,
-};
+use ic_types::messages::SignedSenderInfo;
 use ic_types::{
     CanisterId, Height, NodeId, NumInstructions, PrincipalId, RegistryVersion, SnapshotId,
     SubnetId,
@@ -135,8 +133,8 @@ use ic_types::{
     crypto::{BasicSig, BasicSigOf, CryptoResult, Signable, threshold_sig::IcRootOfTrust},
     malicious_flags::MaliciousFlags,
     messages::{
-        CertificateDelegation, HttpCallContent, HttpRequestEnvelope, MessageId as OtherMessageId,
-        QueryResponseHash, ReplicaHealthStatus,
+        HttpCallContent, HttpRequestEnvelope, MessageId as OtherMessageId, QueryResponseHash,
+        ReplicaHealthStatus,
     },
     time::GENESIS,
 };
@@ -2117,7 +2115,7 @@ impl PocketIcSubnets {
             //     record {
             //       doh_config = opt opt record {
             //         max_cache_age_secs = opt (3_600 : nat64);
-            //         allowed_domains = vec { "gmail.com"; "googlemail.com"; "outlook.com"; "hotmail.com"; "msn.com"; "live.com"; "icloud.com"; "me.com"; "mac.com"; "yahoo.com"; "ymail.com"; "aol.com"; "zoho.com"; "fastmail.com"; "fastmail.fm"; "hey.com"; "yandex.com"; "yandex.ru"; "mail.ru"; "qq.com"; "163.com"; "126.com"; "naver.com"; "daum.net";};
+            //         reserved_domains = opt vec { "gmail.com"; "outlook.com"; "hotmail.com"; "icloud.com"; "yahoo.com"; "yahoo.co.jp"; "aol.com"; "gmx.de"; "gmx.net"; "gmx.com"; "web.de"; "mail.com"; "proton.me"; "zohomail.com"; "mail.ru"; "yandex.ru"; "yandex.com"; "163.com"; "qq.com"; "naver.com";};
             //       };
             //       is_production = opt true;
             //       backend_canister_id = opt principal "rdmx6-jaaaa-aaaaa-aaadq-cai";
@@ -2764,9 +2762,13 @@ impl PocketIcSubnets {
                     deserialize_get_changes_since_response(res).unwrap();
                 let mut inlined_deltas = vec![];
                 for delta in high_capacity_deltas {
-                    let delta = self
-                        .runtime
-                        .block_on(dechunkify_delta(delta, self))
+                    // Fetching a chunk blocks on a query to the registry
+                    // canister instead of suspending, so the future completes
+                    // when polled once. The runtime does not allow such a
+                    // blocking query within `Runtime::block_on`.
+                    let delta = dechunkify_delta(delta, self)
+                        .now_or_never()
+                        .expect("Fetching chunks from the registry canister does not suspend.")
                         .unwrap();
                     inlined_deltas.push(delta);
                 }
@@ -2953,7 +2955,10 @@ impl GetChunk for PocketIcSubnets {
             )
             .unwrap();
         match wasm_result {
-            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Vec<u8>, String>).unwrap(),
+            WasmResult::Reply(bytes) => Decode!(&bytes, Result<Chunk, String>)
+                .unwrap()?
+                .content
+                .ok_or_else(|| "The registry canister returned no chunk content.".to_string()),
             WasmResult::Reject(err) => {
                 panic!("Unexpected reject from registry canister: {}", err)
             }
@@ -3461,18 +3466,27 @@ impl PocketIc {
         self.subnets.get_nns()
     }
 
-    fn get_nns_delegation_for_subnet(&self, subnet_id: SubnetId) -> Option<CertificateDelegation> {
-        let nns_subnet = match self.nns_subnet() {
-            Some(nns_subnet) => nns_subnet,
-            None => {
-                return None;
-            }
-        };
-        if nns_subnet.get_subnet_id() == subnet_id {
-            None
-        } else {
-            nns_subnet.get_delegation_for_subnet(subnet_id).ok()
-        }
+    fn nns_delegation_reader_for_subnet(&self, subnet: &StateMachine) -> NNSDelegationReader {
+        let subnet_id = subnet.get_subnet_id();
+
+        let maybe_delegation = self
+            .nns_subnet()
+            .filter(|nns_subnet| nns_subnet.get_subnet_id() != subnet_id)
+            .and_then(|nns_subnet| nns_subnet.get_delegation_for_subnet(subnet_id).ok());
+
+        let builder = maybe_delegation.map(|delegation| {
+            Arc::new(
+                NNSDelegationBuilder::try_new(
+                    delegation.certificate,
+                    subnet_id,
+                    subnet.replica_logger.clone(),
+                )
+                .unwrap(),
+            )
+        });
+
+        let (_, delegation_rx) = watch::channel(builder);
+        NNSDelegationReader::new(delegation_rx)
     }
 }
 
@@ -3861,6 +3875,7 @@ impl Operation for ProcessCanisterHttpInternal {
                 .into_iter()
                 .filter(|(id, _)| !canister_http.pending.contains(id))
                 .collect();
+            let dispatch_time = sm.get_latest_state().time();
             let client = canister_http.client.clone();
             let mut client = client.lock().unwrap();
             for (id, context) in new_requests {
@@ -3868,6 +3883,7 @@ impl Operation for ProcessCanisterHttpInternal {
                     id,
                     context,
                     socks_proxy_addrs: vec![],
+                    dispatch_time,
                 }) {
                     canister_http.pending.insert(id);
                 }
@@ -4054,6 +4070,7 @@ fn mock_canister_http_response_content(
                     id: canister_http_request_id,
                     context: context.clone(),
                     socks_proxy_addrs: vec![],
+                    dispatch_time: subnet.get_latest_state().time(),
                 })
                 .unwrap();
             loop {
@@ -4689,7 +4706,7 @@ impl Operation for CanisterSnapshotUpload {
                     canister_id: self.canister_id.into(),
                     replace_snapshot: self.replace_snapshot,
                     wasm_module_size: metadata.wasm_module_size,
-                    globals: metadata.globals,
+                    globals: BoundedGlobals::new(metadata.globals),
                     wasm_memory_size: metadata.wasm_memory_size,
                     stable_memory_size: metadata.stable_memory_size,
                     certified_data: metadata.certified_data,
@@ -4963,22 +4980,15 @@ impl Operation for Query {
         let subnet = route_call(pic, canister_call);
         match subnet {
             Ok(subnet) => {
-                let delegation = pic
-                    .get_nns_delegation_for_subnet(subnet.get_subnet_id())
-                    .map(|delegation| {
-                        (
-                            delegation,
-                            CertificateDelegationMetadata {
-                                format: CertificateDelegationFormat::Flat,
-                            },
-                        )
-                    });
+                let delegation_reader = pic.nns_delegation_reader_for_subnet(&subnet);
                 match subnet.query_as_with_delegation_and_sender_info(
                     self.0.sender,
                     self.0.canister_id,
                     self.0.method.clone(),
                     self.0.payload.clone(),
-                    delegation,
+                    // Only verify that the subnet public key matches the delegation, and serve the
+                    // latter with the flat canister ranges.
+                    delegation_reader.snapshot(CanisterRangesFilter::SubnetFlat),
                     self.0.sender_info.clone(),
                 ) {
                     Ok(result) => {
@@ -5133,7 +5143,7 @@ impl IngressPoolThrottler for PocketIngressPoolThrottler {
 impl Operation for CallRequest {
     fn compute(&self, pic: &mut PocketIc) -> OpOut {
         let is_provisional_create_canister =
-            match serde_cbor::from_slice::<HttpRequestEnvelope<HttpCallContent>>(&self.bytes) {
+            match serde_cbor_2::from_slice::<HttpRequestEnvelope<HttpCallContent>>(&self.bytes) {
                 Ok(envelope) => {
                     let HttpCallContent::Call { update: payload } = envelope.content;
                     payload.canister_id.0 == PrincipalId::default().to_vec()
@@ -5185,35 +5195,12 @@ impl Operation for CallRequest {
                 .with_additional_root_of_trust(mainnet_root_of_trust)
                 .build();
 
-                // Task that waits for call service to submit the ingress message, and
-                // forwards it to the state machine. The task will automatically terminate
-                // once it submits an ingress message received from the call service to the
-                // `StateMachine`, or if the call service is dropped (in which case `r.recv().await` returns `None`).
-                let subnet_clone = subnet.clone();
-                let ingress_proxy_task = pic.runtime.spawn(async move {
-                    if let Some(UnvalidatedArtifactMutation::Insert((msg, _node_id))) =
-                        r.recv().await
-                    {
-                        subnet_clone.push_signed_ingress(msg);
-                    }
-                });
-
                 let svc = match self.version {
                     CallRequestVersion::V2 => call_async::new_service(ingress_validator),
                     CallRequestVersion::V3
                     | CallRequestVersion::V4
                     | CallRequestVersion::SubnetV4 => {
-                        let subnet_id = subnet.get_subnet_id();
-                        let delegation = pic.get_nns_delegation_for_subnet(subnet_id);
-                        let builder = delegation.map(|delegation| {
-                            NNSDelegationBuilder::try_new(
-                                delegation.certificate,
-                                subnet_id,
-                                &subnet.replica_logger,
-                            )
-                            .unwrap()
-                        });
-                        let (_, delegation_rx) = watch::channel(builder);
+                        let delegation_reader = pic.nns_delegation_reader_for_subnet(&subnet);
                         let metrics_registry = MetricsRegistry::new();
                         let metrics = HttpHandlerMetrics::new(&metrics_registry);
 
@@ -5223,7 +5210,7 @@ impl Operation for CallRequest {
                             metrics,
                             http_handler::Config::default()
                                 .ingress_message_certificate_timeout_seconds,
-                            NNSDelegationReader::new(delegation_rx, subnet.replica_logger.clone()),
+                            delegation_reader,
                             subnet.state_manager.clone(),
                             match self.version {
                                 CallRequestVersion::V2 => unreachable!(),
@@ -5265,11 +5252,27 @@ impl Operation for CallRequest {
                 let api_resp = fut.shared();
                 let service_task = pic.runtime.spawn(api_resp.clone());
 
-                // For the sake of determinism, we need to wait until one of
-                // `service_task` or `ingress_proxy_task` terminates:
-                // then all the state modifications have been performed
-                // and we can return from the operation.
-                while !service_task.is_finished() && !ingress_proxy_task.is_finished() {}
+                // For the sake of determinism, all state modifications must be performed
+                // before returning from the operation: we wait until the call service
+                // has submitted the ingress message (to the channel `r`) and forward it to the
+                // `StateMachine`, or until the call service terminates without submitting
+                // an ingress message (e.g., because it rejected the call).
+                // The call service submits the ingress message before responding
+                // (`/api/v2` responds right after submitting it) and thus
+                // the ingress message is in the channel `r` if the call service has terminated
+                // after submitting it.
+                loop {
+                    let service_finished = service_task.is_finished();
+                    match r.try_recv() {
+                        Ok(UnvalidatedArtifactMutation::Insert((msg, _node_id))) => {
+                            subnet.push_signed_ingress(msg);
+                            break;
+                        }
+                        Ok(UnvalidatedArtifactMutation::Remove(_)) => break,
+                        Err(_) if service_finished => break,
+                        Err(_) => {}
+                    }
+                }
 
                 OpOut::RawResponse(api_resp)
             }
@@ -5277,6 +5280,10 @@ impl Operation for CallRequest {
     }
 
     fn retry_if_busy(&self) -> bool {
+        true
+    }
+
+    fn submits_ingress_message(&self) -> bool {
         true
     }
 
@@ -5329,17 +5336,7 @@ impl Operation for QueryRequest {
         match subnet {
             Err(e) => OpOut::Error(e),
             Ok(subnet) => {
-                let subnet_id = subnet.get_subnet_id();
-                let delegation = pic.get_nns_delegation_for_subnet(subnet_id);
-                let builder = delegation.map(|delegation| {
-                    NNSDelegationBuilder::try_new(
-                        delegation.certificate,
-                        subnet_id,
-                        &subnet.replica_logger,
-                    )
-                    .unwrap()
-                });
-                let (_, delegation_rx) = watch::channel(builder);
+                let delegation_reader = pic.nns_delegation_reader_for_subnet(&subnet);
                 let node = &subnet.nodes[0];
                 subnet.certify_latest_state();
                 let query_handler = subnet.query_handler.lock().unwrap().clone();
@@ -5352,9 +5349,9 @@ impl Operation for QueryRequest {
                     Arc::new(PocketNodeSigner(node.node_signing_key.clone())),
                     subnet.registry_client.clone(),
                     Arc::new(StandaloneIngressSigVerifier),
-                    NNSDelegationReader::new(delegation_rx, subnet.replica_logger.clone()),
+                    delegation_reader,
                     query_handler,
-                    subnet_id,
+                    subnet.get_subnet_id(),
                     self.version,
                 )
                 .with_malicious_flags(pic.malicious_flags.clone())
@@ -5419,23 +5416,13 @@ impl Operation for CanisterReadStateRequest {
         ) {
             Err(e) => OpOut::Error(PocketIcError::CanisterRequestRoutingError(e)),
             Ok(subnet) => {
-                let subnet_id = subnet.get_subnet_id();
-                let delegation = pic.get_nns_delegation_for_subnet(subnet_id);
+                let delegation_reader = pic.nns_delegation_reader_for_subnet(&subnet);
                 let nns_subnet_id = pic
                     .nns_subnet()
                     .map(|subnet| subnet.get_subnet_id())
                     .expect(
                         "The NNS subnet should already exist if we are already executing requests",
                     );
-                let builder = delegation.map(|delegation| {
-                    NNSDelegationBuilder::try_new(
-                        delegation.certificate,
-                        subnet_id,
-                        &subnet.replica_logger,
-                    )
-                    .unwrap()
-                });
-                let (_, delegation_rx) = watch::channel(builder);
                 subnet.certify_latest_state();
                 let metrics = HttpHandlerMetrics::new(&MetricsRegistry::new());
                 let mainnet_root_of_trust =
@@ -5446,7 +5433,7 @@ impl Operation for CanisterReadStateRequest {
                     subnet.state_manager.clone(),
                     subnet.registry_client.clone(),
                     Arc::new(StandaloneIngressSigVerifier),
-                    NNSDelegationReader::new(delegation_rx, subnet.replica_logger.clone()),
+                    delegation_reader,
                     nns_subnet_id,
                     self.version,
                     read_state::Target::Canister,
@@ -5505,23 +5492,13 @@ impl Operation for SubnetReadStateRequest {
         match route(pic, EffectivePrincipal::SubnetId(self.subnet_id), false) {
             Err(e) => OpOut::Error(PocketIcError::SubnetRequestRoutingError(e)),
             Ok(subnet) => {
-                let subnet_id = subnet.get_subnet_id();
                 let nns_subnet_id = pic
                     .nns_subnet()
                     .map(|subnet| subnet.get_subnet_id())
                     .expect(
                         "The NNS subnet should already exist if we are already executing requests",
                     );
-                let delegation = pic.get_nns_delegation_for_subnet(subnet_id);
-                let builder = delegation.map(|delegation| {
-                    NNSDelegationBuilder::try_new(
-                        delegation.certificate,
-                        subnet_id,
-                        &subnet.replica_logger,
-                    )
-                    .unwrap()
-                });
-                let (_, delegation_rx) = watch::channel(builder);
+                let delegation_reader = pic.nns_delegation_reader_for_subnet(&subnet);
                 subnet.certify_latest_state();
                 let metrics = HttpHandlerMetrics::new(&MetricsRegistry::new());
                 let mainnet_root_of_trust =
@@ -5532,7 +5509,7 @@ impl Operation for SubnetReadStateRequest {
                     subnet.state_manager.clone(),
                     subnet.registry_client.clone(),
                     Arc::new(StandaloneIngressSigVerifier),
-                    NNSDelegationReader::new(delegation_rx, subnet.replica_logger.clone()),
+                    delegation_reader,
                     nns_subnet_id,
                     self.version,
                     read_state::Target::Subnet,

@@ -1,9 +1,9 @@
-use chrono::NaiveDate;
 use ic_base_types::{NodeId, PrincipalId, SubnetId};
 use ic_protobuf::registry::node::v1::NodeRewardType;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use time::Date;
 
 pub type Region = String;
 
@@ -163,5 +163,5 @@ pub struct RewardsCalculatorResults {
     pub total_rewards_xdr_permyriad: BTreeMap<PrincipalId, u64>,
 
     /// Daily breakdown of results
-    pub daily_results: BTreeMap<NaiveDate, DailyResults>,
+    pub daily_results: BTreeMap<Date, DailyResults>,
 }

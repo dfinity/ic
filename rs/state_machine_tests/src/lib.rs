@@ -58,7 +58,7 @@ use ic_interfaces_state_manager::{
 };
 use ic_limits::{MAX_INGRESS_TTL, PERMITTED_DRIFT, SMALL_APP_SUBNET_MAX_SIZE};
 use ic_logger::replica_logger::test_logger;
-use ic_logger::{ReplicaLogger, error};
+use ic_logger::{ReplicaLogger, debug, error};
 use ic_management_canister_types_private::{
     self as ic00, CanisterIdRecord, CanisterLogRecord, CanisterSnapshotDataKind,
     CanisterSnapshotDataOffset, InstallCodeArgs, ListCanisterSnapshotArgs,
@@ -77,6 +77,7 @@ use ic_management_canister_types_private::{
 };
 use ic_messaging::SyncMessageRouting;
 use ic_metrics::MetricsRegistry;
+use ic_nns_delegation_reader::NNSDelegationSnapshot;
 use ic_protobuf::{
     registry::{
         crypto::v1::{ChainKeyEnabledSubnetList, PublicKey as PublicKeyProto, X509PublicKeyCert},
@@ -110,6 +111,7 @@ use ic_registry_provisional_whitelist::ProvisionalWhitelist;
 use ic_registry_resource_limits::ResourceLimits;
 use ic_registry_routing_table::{
     CanisterIdRange, CanisterIdRanges, RoutingTable, routing_table_insert_subnet,
+    routing_table_split_subnet_or_panic,
 };
 use ic_registry_subnet_features::{
     ChainKeyConfig, DEFAULT_ECDSA_MAX_QUEUE_SIZE, KeyConfig, SubnetFeatures,
@@ -157,6 +159,7 @@ use ic_types::{
     consensus::{
         block_maker::SubnetRecords,
         certification::{Certification, CertificationContent, SignedCertificationContent},
+        upgrade::UpgradePermitAction,
     },
     crypto::{
         AlgorithmId, CombinedThresholdSig, CombinedThresholdSigOf, KeyPurpose, Signable, Signed,
@@ -171,11 +174,11 @@ use ic_types::{
     ingress::{IngressState, IngressStatus},
     malicious_flags::MaliciousFlags,
     messages::{
-        Blob, CallbackId, Certificate, CertificateDelegation, CertificateDelegationMetadata,
-        EXPECTED_MESSAGE_ID_LENGTH, HttpCallContent, HttpCanisterUpdate, HttpRequestContent,
-        HttpRequestEnvelope, MessageId, Payload as MsgPayload, Query, QuerySource,
-        RawSignedSenderInfo, RejectContext, RequestOrResponse, Response, SignedIngress,
-        SignedSenderInfo, extract_effective_canister_id,
+        Blob, CallbackId, Certificate, CertificateDelegation, EXPECTED_MESSAGE_ID_LENGTH,
+        HttpCallContent, HttpCanisterUpdate, HttpRequestContent, HttpRequestEnvelope, MessageId,
+        Payload as MsgPayload, Query, QuerySource, RawSignedSenderInfo, RejectContext,
+        RequestOrResponse, Response, SignedIngress, SignedSenderInfo,
+        extract_effective_canister_id,
     },
     signature::ThresholdSignature,
     state_manager::StateManagerResult,
@@ -189,7 +192,7 @@ use ic_xnet_payload_builder::{
 };
 
 use maplit::btreemap;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use rcgen::{CertificateParams, KeyPair};
 use serde::{Deserialize, Serialize};
 use slog::Level;
@@ -664,7 +667,7 @@ fn make_fresh_registry_cup(
 
 /// Convert an object into CBOR binary.
 fn into_cbor<R: Serialize>(r: &R) -> Vec<u8> {
-    let mut ser = serde_cbor::Serializer::new(Vec::new());
+    let mut ser = serde_cbor_2::Serializer::new(Vec::new());
     ser.self_describe().expect("Could not write magic tag.");
     r.serialize(&mut ser).expect("Serialization failed.");
     ser.into_inner()
@@ -730,7 +733,7 @@ impl IngressPool for PocketIngressPool {
         unimplemented!("PocketIngressPool has no unvalidated pool")
     }
 
-    fn exceeds_limit(&self, _peer_id: &NodeId) -> bool {
+    fn exceeds_limit(&self, _ingress_object: &IngressPoolObject) -> bool {
         false
     }
 }
@@ -979,10 +982,10 @@ impl BatchPayloadBuilder for PocketQueryStatsPayloadBuilderImpl {
         &self,
         _height: Height,
         _proposal_context: &ProposalContext,
-        _payload: &[u8],
+        payload: &[u8],
         _past_payloads: &[PastPayload],
-    ) -> Result<(), PayloadValidationError> {
-        Ok(())
+    ) -> Result<NumBytes, PayloadValidationError> {
+        Ok(NumBytes::new(payload.len() as u64))
     }
 }
 
@@ -1000,17 +1003,17 @@ pub struct StateMachineNode {
 
 impl StateMachineNode {
     fn new(rng: &mut StdRng) -> Self {
-        let node_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let committee_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let dkg_dealing_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let idkg_mega_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
-        let mut http_ip_addr_bytes = rng.r#gen::<[u8; 16]>();
+        let node_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let committee_signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let dkg_dealing_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let idkg_mega_encryption_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
+        let mut http_ip_addr_bytes = rng.random::<[u8; 16]>();
         http_ip_addr_bytes[0] = 0xe0; // make sure the ipv6 address has no special form
         let http_ip_addr = Ipv6Addr::from(http_ip_addr_bytes);
-        let mut xnet_ip_addr_bytes = rng.r#gen::<[u8; 16]>();
+        let mut xnet_ip_addr_bytes = rng.random::<[u8; 16]>();
         xnet_ip_addr_bytes[0] = 0xe0; // make sure the ipv6 address has no special form
         let xnet_ip_addr = Ipv6Addr::from(xnet_ip_addr_bytes);
-        let signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.r#gen());
+        let signing_key = ic_ed25519::PrivateKey::deserialize_raw_32(&rng.random());
         let pkcs8_bytes = signing_key.serialize_pkcs8(ic_ed25519::PrivateKeyFormat::Pkcs8v1);
         let root_key_pair: KeyPair = pkcs8_bytes.try_into().unwrap();
         Self {
@@ -1718,7 +1721,12 @@ impl StateMachineBuilder {
         let sm = self.build_internal();
         let subnet_id = sm.get_subnet_id();
         if routing_table.is_empty() {
-            routing_table_insert_subnet(&mut routing_table, subnet_id).unwrap();
+            routing_table_insert_subnet(
+                &mut routing_table,
+                subnet_id,
+                /* next_unallocated_canister_index = */ 0,
+            )
+            .unwrap();
         }
         if let Some(id_range) = extra_canister_range {
             routing_table
@@ -2050,6 +2058,12 @@ impl StateMachine {
         self.execute_payload(payload);
         self.local_query_execution_stats
             .set_epoch_from_height(self.state_manager.latest_state_height());
+
+        // Certify the state resulting from the round so that its outcome
+        // (e.g., the status of ingress messages processed in the round)
+        // is available to synchronous update calls (`/api/v4/.../call`)
+        // without waiting for another round.
+        self.certify_latest_state();
     }
 
     /// Reload registry derived from a *shared* registry data provider
@@ -2845,10 +2859,15 @@ impl StateMachine {
     /// in `Self::execute_round`. This method does not perform any validation
     /// and thus it should only be called on already validated `SignedIngress`.
     pub fn push_signed_ingress(&self, msg: SignedIngress) {
+        let message_id = msg.id();
         self.ingress_pool
             .write()
             .unwrap()
             .push(msg, self.get_time(), self.nodes[0].node_id);
+        debug!(
+            self.replica_logger,
+            "Pushed ingress message {} to the ingress pool.", message_id
+        );
     }
 
     /// Injects one response share per entry of `responses`, signed by the node it
@@ -2947,11 +2966,7 @@ impl StateMachine {
                 // Unlike `ic_secp256r1`, the IC normalizes `s` for all curves.
                 let signature = p256::ecdsa::Signature::from_slice(&signature)
                     .expect("a freshly produced signature is well-formed");
-                signature
-                    .normalize_s()
-                    .unwrap_or(signature)
-                    .to_bytes()
-                    .to_vec()
+                signature.normalize_s().to_bytes().to_vec()
             }
             _ => {
                 return Err(UserError::new(
@@ -3224,6 +3239,7 @@ impl StateMachine {
                     .map(|p| p.get().to_vec())
                     .unwrap_or_default(),
                 query_stats: payload.query_stats,
+                upgrade_actions: payload.upgrade_actions,
             },
             chain_key_data: ChainKeyData {
                 master_public_keys: self.chain_key_subnet_public_keys.clone(),
@@ -3587,10 +3603,16 @@ impl StateMachine {
 
         let (_h, mut state) = self.state_manager.take_tip();
 
-        // Repartition input schedules; Required step for migrating canisters.
+        // Include the incoming canister itself when repartitioning its sender schedules.
+        let local_senders = state
+            .canister_states()
+            .all_keys()
+            .copied()
+            .chain([canister_id, self.subnet_id.into()])
+            .collect();
         canister_state
             .system_state
-            .split_input_schedules(&canister_id, state.canister_states());
+            .split_input_schedules(&local_senders);
 
         state.put_canister_state(canister_state);
 
@@ -3724,10 +3746,16 @@ impl StateMachine {
             .expect("malformed routing table")
             .expect("missing routing table");
 
-        routing_table_insert_subnet(&mut routing_table, subnet_id).unwrap();
-        routing_table
-            .assign_ranges(ranges.clone(), subnet_id)
-            .expect("ranges are not well formed");
+        // This test registry does not track the canister ID allocation (unlike the
+        // registry canister), so the fresh ranges of both subnets come directly
+        // after the last range in the routing table.
+        routing_table_split_subnet_or_panic(
+            &mut routing_table,
+            self.get_subnet_id(),
+            subnet_id,
+            ranges.clone(),
+            /* next_unallocated_canister_index = */ 0,
+        );
 
         let pb_routing_table = PbRoutingTable::from(routing_table);
         self.registry_data_provider
@@ -4676,20 +4704,20 @@ impl StateMachine {
             receiver,
             method,
             method_payload,
-            None,
+            NNSDelegationSnapshot::none(),
             None,
         )
     }
 
-    /// Queries the canister with the specified ID and with an optional subnet delegation from the NNS
-    /// and sender info.
+    /// Queries the canister with the specified ID, with sender info and the NNS delegation held by
+    /// `delegation_snapshot`.
     pub fn query_as_with_delegation_and_sender_info(
         &self,
         sender: PrincipalId,
         receiver: CanisterId,
         method: impl ToString,
         method_payload: Vec<u8>,
-        delegation: Option<(CertificateDelegation, CertificateDelegationMetadata)>,
+        delegation_snapshot: NNSDelegationSnapshot,
         sender_info: Option<SignedSenderInfo>,
     ) -> Result<WasmResult, UserError> {
         self.certify_latest_state();
@@ -4707,7 +4735,7 @@ impl StateMachine {
         let query_svc = self.query_handler.lock().unwrap().clone();
         let input = QueryExecutionInput {
             query: user_query,
-            certificate_delegation_with_metadata: delegation,
+            nns_delegation: delegation_snapshot,
         };
         if let Ok((result, _)) = self.runtime.block_on(query_svc.oneshot(input)).unwrap() {
             result
@@ -5294,7 +5322,7 @@ impl StateMachine {
             .unwrap_or_else(|| panic!("Canister {canister_id} not found"))
             .system_state
             .canister_metrics()
-            .consumed_cycles_by_use_cases()
+            .consumed_cycles_by_use_cases_monotonic()
             .clone()
     }
 
@@ -5568,6 +5596,7 @@ pub struct PayloadBuilder {
     query_stats: Option<QueryStatsPayload>,
     self_validating: Option<SelfValidatingPayload>,
     blockmaker_metrics: Option<BlockmakerMetrics>,
+    upgrade_actions: Vec<UpgradePermitAction>,
 }
 
 impl Default for PayloadBuilder {
@@ -5582,6 +5611,7 @@ impl Default for PayloadBuilder {
             query_stats: Default::default(),
             self_validating: Default::default(),
             blockmaker_metrics: Default::default(),
+            upgrade_actions: Default::default(),
         }
         .with_max_expiry_time_from_now(GENESIS.into())
     }
@@ -5595,6 +5625,13 @@ impl PayloadBuilder {
     pub fn with_blockmaker_metrics(self, blockmaker_metrics: BlockmakerMetrics) -> Self {
         Self {
             blockmaker_metrics: Some(blockmaker_metrics),
+            ..self
+        }
+    }
+
+    pub fn with_upgrade(self, upgrade_actions: Vec<UpgradePermitAction>) -> Self {
+        Self {
+            upgrade_actions,
             ..self
         }
     }
@@ -5801,8 +5838,18 @@ pub fn two_subnets_with_config(
     let subnet_id2 = env2.get_subnet_id();
 
     let mut routing_table = RoutingTable::new();
-    routing_table_insert_subnet(&mut routing_table, subnet_id1).unwrap();
-    routing_table_insert_subnet(&mut routing_table, subnet_id2).unwrap();
+    let next_unallocated_canister_index = routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_id1,
+        /* next_unallocated_canister_index = */ 0,
+    )
+    .unwrap();
+    routing_table_insert_subnet(
+        &mut routing_table,
+        subnet_id2,
+        next_unallocated_canister_index,
+    )
+    .unwrap();
 
     // Set up subnet list for registry.
     let subnet_list = vec![subnet_id1, subnet_id2];

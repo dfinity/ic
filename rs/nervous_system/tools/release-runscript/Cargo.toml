@@ -12,8 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 colored = { workspace = true }
 itertools = { workspace = true }
+time = { workspace = true }
 url = { workspace = true }

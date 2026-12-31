@@ -7,6 +7,7 @@ pub use heap::{Heap, HeapAccessCheck, valid_subslice};
 use ic_base_types::NumBytes;
 use ic_error_types::UserError;
 use ic_management_canister_types_private::MasterPublicKeyId;
+pub use ic_nns_delegation_reader::{DelegationVerificationError, NNSDelegationSnapshot};
 use ic_registry_provisional_whitelist::ProvisionalWhitelist;
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{
@@ -14,9 +15,7 @@ use ic_types::{
     Time,
     batch::ChainKeyData,
     ingress::{IngressStatus, WasmResult},
-    messages::{
-        CertificateDelegation, CertificateDelegationMetadata, MessageId, Query, SignedIngress,
-    },
+    messages::{MessageId, Query, SignedIngress},
 };
 use ic_types_cycles::Cycles;
 use serde::{Deserialize, Serialize};
@@ -26,7 +25,10 @@ use std::{
     convert::{Infallible, TryFrom},
     fmt,
     ops::{AddAssign, SubAssign},
-    sync::{Arc, atomic::AtomicU64},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use strum_macros::EnumIter;
@@ -70,6 +72,15 @@ pub struct InstanceStats {
     /// Total time spent in SIGSEGV handler for heap.
     pub wasm_sigsegv_handler_duration: Duration,
 
+    /// How often a heap access was refused because of the accessed page
+    /// limit, by the component that detected it.
+    pub wasm_page_limit_refusals: HeapPageLimitRefusals,
+
+    /// Number of bulk memory operations and stable memory copies whose
+    /// page bound did not fit into the remaining budget, so that the host had
+    /// to count the pages exactly.
+    pub wasm_bulk_check_slow_path_calls: usize,
+
     /// Number of accessed OS pages (4KiB) in stable memory.
     pub stable_accessed_pages: usize,
 
@@ -90,6 +101,24 @@ pub struct InstanceStats {
 
     /// Total time spent in SIGSEGV handler for stable memory.
     pub stable_sigsegv_handler_duration: Duration,
+}
+
+/// Which checks detected a heap access beyond the accessed page limit during
+/// an execution.
+///
+/// With the `wasm_memory_accessed_page_limit` feature enabled the first
+/// detection refuses the access and fails the execution, so at most one
+/// detector is set. With the feature disabled nothing is refused and every
+/// detector that would have refused an access is set.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Deserialize, Serialize)]
+pub struct HeapPageLimitRefusals {
+    /// A Wasm load or store, detected by the memory tracker's signal handler.
+    pub handler: bool,
+    /// A heap range touched by a host function, detected by the heap accessor.
+    pub host_accessor: bool,
+    /// A bulk memory operation or stable memory copy, detected by the
+    /// pre-check injected into the Wasm code.
+    pub bulk_check: bool,
 }
 
 impl InstanceStats {
@@ -535,6 +564,8 @@ pub type IngressFilterService =
 pub enum QueryExecutionError {
     #[error("Certified state is not available yet")]
     CertifiedStateUnavailable,
+    #[error("The NNS delegation could not be verified to be consistent with the certified state")]
+    DelegationInconsistentWithState(DelegationVerificationError),
 }
 
 /// The response type to a `call()` request in [`QueryExecutionService`].
@@ -546,8 +577,7 @@ pub type QueryExecutionResponse =
 #[derive(Debug)]
 pub struct QueryExecutionInput {
     pub query: Query,
-    pub certificate_delegation_with_metadata:
-        Option<(CertificateDelegation, CertificateDelegationMetadata)>,
+    pub nns_delegation: NNSDelegationSnapshot,
 }
 
 /// Interface for the component to execute queries.
@@ -560,6 +590,19 @@ pub struct TransformExecutionInput {
     pub query: Query,
     pub instruction_observation: Arc<AtomicU64>,
     pub max_instructions: NumInstructions,
+    pub start: TransformStart,
+}
+
+/// Decides once whether a transform runs: the query handler claims it to start
+/// it, the caller to cancel it, and only the first claim succeeds.
+#[derive(Clone, Debug, Default)]
+pub struct TransformStart(Arc<AtomicBool>);
+
+impl TransformStart {
+    /// Returns whether this is the first claim.
+    pub fn claim(&self) -> bool {
+        !self.0.swap(true, Ordering::Relaxed)
+    }
 }
 
 /// Interface for the component to execute canister http transform.
@@ -731,7 +774,7 @@ pub trait SystemApi {
         &self,
         name_src: usize,
         name_size: usize,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<i32>;
 
     /// Returns the size of the value for the environment variable with the given name.
@@ -747,7 +790,7 @@ pub trait SystemApi {
         &self,
         name_src: usize,
         name_size: usize,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<usize>;
 
     /// Copies the value of the environment variable with the given name into memory.
@@ -847,7 +890,7 @@ pub trait SystemApi {
         &mut self,
         src: usize,
         size: usize,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<()>;
 
     /// Replies to the sender with the data assembled using
@@ -862,7 +905,12 @@ pub trait SystemApi {
     fn ic0_msg_reject_code(&self) -> HypervisorResult<i32>;
 
     /// Replies to sender with an error message
-    fn ic0_msg_reject(&mut self, src: usize, size: usize, heap: &Heap<'_>) -> HypervisorResult<()>;
+    fn ic0_msg_reject(
+        &mut self,
+        src: usize,
+        size: usize,
+        heap: &mut Heap<'_>,
+    ) -> HypervisorResult<()>;
 
     /// Returns the length of the reject message in bytes.
     ///
@@ -901,10 +949,11 @@ pub trait SystemApi {
     ) -> HypervisorResult<()>;
 
     /// Outputs the specified bytes on the heap as a string on STDOUT.
-    fn ic0_debug_print(&self, src: usize, size: usize, heap: &Heap<'_>) -> HypervisorResult<()>;
+    fn ic0_debug_print(&self, src: usize, size: usize, heap: &mut Heap<'_>)
+    -> HypervisorResult<()>;
 
     /// Traps, with a possibly helpful message
-    fn ic0_trap(&self, src: usize, size: usize, heap: &Heap<'_>) -> HypervisorResult<()>;
+    fn ic0_trap(&self, src: usize, size: usize, heap: &mut Heap<'_>) -> HypervisorResult<()>;
 
     /// Begins assembling a call to the canister specified by
     /// callee_src/callee_size at method name_src/name_size. Two mandatory
@@ -926,7 +975,7 @@ pub trait SystemApi {
         reply_env: u64,
         reject_fun: u32,
         reject_env: u64,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<()>;
 
     /// Appends the specified bytes to the argument of the call. Initially, the
@@ -936,7 +985,7 @@ pub trait SystemApi {
         &mut self,
         src: usize,
         size: usize,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<()>;
 
     /// Relaxes the response delivery guarantee to be best effort, asking the system to respond at the
@@ -999,19 +1048,6 @@ pub trait SystemApi {
     /// After `ic0.call_perform` and before the next `ic0.call_new`, all other
     /// `ic0.call_*` calls trap.
     fn ic0_call_perform(&mut self) -> HypervisorResult<i32>;
-
-    /// Same implementation as `ic0_stable_read`, but doesn't do any bounds
-    /// checks on the stable memory size. This is part of the hidden API and
-    /// should only be called from instrumented code that has already done the
-    /// bounds checks within Wasm code. Calls that access pages outsize of
-    /// the current stable memory size will get zeros for those pages.
-    fn stable_read_without_bounds_checks(
-        &self,
-        dst: u64,
-        offset: u64,
-        size: u64,
-        heap: &mut Heap<'_>,
-    ) -> HypervisorResult<()>;
 
     /// The canister can query the IC for the current time.
     fn ic0_time(&mut self) -> HypervisorResult<Time>;
@@ -1210,7 +1246,7 @@ pub trait SystemApi {
         &mut self,
         src: usize,
         size: usize,
-        heap: &Heap<'_>,
+        heap: &mut Heap<'_>,
     ) -> HypervisorResult<()>;
 
     /// If run in non-replicated execution (i.e. query),
@@ -1260,7 +1296,12 @@ pub trait SystemApi {
     /// otherwise a 0 is returned. It can be called multiple times.
     ///
     /// This system call traps if src+size exceeds the size of the WebAssembly memory.
-    fn ic0_is_controller(&self, src: usize, size: usize, heap: &Heap<'_>) -> HypervisorResult<u32>;
+    fn ic0_is_controller(
+        &self,
+        src: usize,
+        size: usize,
+        heap: &mut Heap<'_>,
+    ) -> HypervisorResult<u32>;
 
     /// If run in replicated execution (i.e. an update call or a certified
     /// query), returns 1.

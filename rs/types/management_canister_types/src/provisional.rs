@@ -1,4 +1,4 @@
-use crate::{CanisterSettingsArgs, Payload};
+use crate::{CanisterSettingsArgs, PayloadCandid};
 use candid::{CandidType, Deserialize};
 use ic_base_types::{CanisterId, PrincipalId};
 use num_traits::ToPrimitive;
@@ -42,7 +42,7 @@ impl ProvisionalCreateCanisterWithCyclesArgs {
     }
 }
 
-impl Payload<'_> for ProvisionalCreateCanisterWithCyclesArgs {}
+impl PayloadCandid<'_> for ProvisionalCreateCanisterWithCyclesArgs {}
 
 /// Struct used for encoding/decoding
 /// ```text
@@ -74,4 +74,4 @@ impl ProvisionalTopUpCanisterArgs {
     }
 }
 
-impl Payload<'_> for ProvisionalTopUpCanisterArgs {}
+impl PayloadCandid<'_> for ProvisionalTopUpCanisterArgs {}

@@ -24,7 +24,7 @@ use ic_types::messages::{
     HttpReadStateContent, HttpRequestEnvelope, HttpUserQuery,
 };
 use ic_universal_canister::wasm;
-use rand::{CryptoRng, Rng};
+use rand::{CryptoRng, RngExt};
 use slog::{debug, info};
 
 const ALL_QUERY_API_VERSIONS: &[u8] = &[2, 3];
@@ -335,12 +335,14 @@ pub fn request_signature_test(env: TestEnv) {
     });
 }
 
-pub fn random_ecdsa_secp256k1_identity<R: Rng + CryptoRng>(rng: &mut R) -> Secp256k1Identity {
-    Secp256k1Identity::from_private_key(k256::SecretKey::random(rng))
+pub fn random_ecdsa_secp256k1_identity<R: CryptoRng>(rng: &mut R) -> Secp256k1Identity {
+    let pem = ic_secp256k1::PrivateKey::generate_using_rng(rng).serialize_rfc5915_pem();
+    Secp256k1Identity::from_pem(pem.as_bytes()).unwrap()
 }
 
-pub fn random_ecdsa_secp256r1_identity<R: Rng + CryptoRng>(rng: &mut R) -> Prime256v1Identity {
-    Prime256v1Identity::from_private_key(p256::SecretKey::random(rng))
+pub fn random_ecdsa_secp256r1_identity<R: CryptoRng>(rng: &mut R) -> Prime256v1Identity {
+    let pem = ic_secp256r1::PrivateKey::generate_using_rng(rng).serialize_rfc5915_pem();
+    Prime256v1Identity::from_pem(pem.as_bytes()).unwrap()
 }
 
 // Test sending a query/update from the anonymous user that returns
@@ -405,7 +407,7 @@ async fn test_request_with_empty_signature_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/query"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -439,7 +441,7 @@ async fn test_request_with_empty_signature_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/call"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -470,7 +472,7 @@ async fn test_request_with_empty_signature_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/read_state"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -517,7 +519,7 @@ async fn test_request_signed_by_another_identity_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/query"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -552,7 +554,7 @@ async fn test_request_signed_by_another_identity_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/call"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -584,7 +586,7 @@ async fn test_request_signed_by_another_identity_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/read_state"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -631,7 +633,7 @@ async fn test_request_with_valid_signature_but_wrong_sender_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/query"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -666,7 +668,7 @@ async fn test_request_with_valid_signature_but_wrong_sender_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/call"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -698,7 +700,7 @@ async fn test_request_with_valid_signature_but_wrong_sender_fails<
                 "{url}api/v{api_version}/canister/{canister_id}/read_state"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -741,7 +743,7 @@ async fn test_request_with_empty_domain_separator_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/query"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -776,7 +778,7 @@ async fn test_request_with_empty_domain_separator_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/call"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -808,7 +810,7 @@ async fn test_request_with_empty_domain_separator_fails<T: Identity + 'static>(
                 "{url}api/v{api_version}/canister/{canister_id}/read_state"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .unwrap();
@@ -856,7 +858,7 @@ async fn test_request_with_invalid_signature_fails<T: Identity + 'static>(
                     "{url}api/v{api_version}/canister/{canister_id}/query"
                 ))
                 .header("Content-Type", "application/cbor")
-                .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+                .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
                 .send()
                 .await
                 .unwrap();
@@ -895,7 +897,7 @@ async fn test_request_with_invalid_signature_fails<T: Identity + 'static>(
                     "{url}api/v{api_version}/canister/{canister_id}/call"
                 ))
                 .header("Content-Type", "application/cbor")
-                .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+                .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
                 .send()
                 .await
                 .unwrap();
@@ -931,7 +933,7 @@ async fn test_request_with_invalid_signature_fails<T: Identity + 'static>(
                     "{url}api/v{api_version}/canister/{canister_id}/read_state"
                 ))
                 .header("Content-Type", "application/cbor")
-                .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+                .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
                 .send()
                 .await
                 .unwrap();
@@ -987,7 +989,7 @@ async fn test_request_with_too_deeply_nested_public_key_der_is_rejected(
                 "{url}api/v{api_version}/canister/{canister_id}/query"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .expect(sent);
@@ -1018,7 +1020,7 @@ async fn test_request_with_too_deeply_nested_public_key_der_is_rejected(
                 "{url}api/v{api_version}/canister/{canister_id}/call"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .expect(sent);
@@ -1046,7 +1048,7 @@ async fn test_request_with_too_deeply_nested_public_key_der_is_rejected(
                 "{url}api/v{api_version}/canister/{canister_id}/read_state"
             ))
             .header("Content-Type", "application/cbor")
-            .body(serde_cbor::ser::to_vec(&envelope).unwrap())
+            .body(serde_cbor_2::ser::to_vec(&envelope).unwrap())
             .send()
             .await
             .expect(sent);
@@ -1189,8 +1191,8 @@ fn clong_signature_with_random_bit_flipped(
 ) -> ic_agent::identity::Signature {
     let mut clone = signature.clone();
     if let Some(sig) = clone.signature.as_mut() {
-        let idx = rng.gen_range(0..sig.len());
-        sig[idx] ^= 1 << (rng.gen_range(0..8));
+        let idx = rng.random_range(0..sig.len());
+        sig[idx] ^= 1 << (rng.random_range(0..8));
         clone
     } else {
         panic!("cannot flip bit: missing signature");

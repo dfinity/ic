@@ -1,5 +1,5 @@
 pub use ic_heap_bytes_derive::{DeterministicHeapBytes, HeapBytes};
-use paste::paste;
+use pastey::paste;
 
 ////////////////////////////////////////////////////////////////////////
 // DeterministicHeapBytes

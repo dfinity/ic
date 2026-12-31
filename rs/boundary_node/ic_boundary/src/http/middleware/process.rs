@@ -108,7 +108,7 @@ pub async fn preprocess_request(
     let body = buffer_body_to_bytes(body, MAX_REQUEST_BODY_SIZE, Duration::from_secs(60)).await?;
 
     // Parse the request body
-    let envelope: ICRequestEnvelope = serde_cbor::from_slice(&body)
+    let envelope: ICRequestEnvelope = serde_cbor_2::from_slice(&body)
         .map_err(|err| ErrorCause::UnableToParseCBOR(err.to_string()))?;
     let content = envelope.content;
 
@@ -286,7 +286,7 @@ mod tests {
     use super::*;
     use candid::Principal;
     use ic_bn_lib::principal;
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
     use std::collections::BTreeMap;
 
     #[test]
@@ -302,8 +302,8 @@ mod tests {
         };
         let envelope = ICRequestEnvelope { content };
 
-        let serialized = serde_cbor::to_vec(&envelope).unwrap();
-        let deserialized: ICRequestEnvelope = serde_cbor::from_slice(&serialized).unwrap();
+        let serialized = serde_cbor_2::to_vec(&envelope).unwrap();
+        let deserialized: ICRequestEnvelope = serde_cbor_2::from_slice(&serialized).unwrap();
 
         assert_eq!(deserialized.content.method_name.unwrap(), "short");
     }
@@ -323,8 +323,8 @@ mod tests {
         };
         let envelope = ICRequestEnvelope { content };
 
-        let serialized = serde_cbor::to_vec(&envelope).unwrap();
-        let deserialized: ICRequestEnvelope = serde_cbor::from_slice(&serialized).unwrap();
+        let serialized = serde_cbor_2::to_vec(&envelope).unwrap();
+        let deserialized: ICRequestEnvelope = serde_cbor_2::from_slice(&serialized).unwrap();
 
         let method_name = deserialized.content.method_name.unwrap();
         assert_eq!(method_name.len(), 15_000);
@@ -346,8 +346,8 @@ mod tests {
         };
         let envelope = ICRequestEnvelope { content };
 
-        let serialized = serde_cbor::to_vec(&envelope).unwrap();
-        let result = serde_cbor::from_slice::<ICRequestEnvelope>(&serialized);
+        let serialized = serde_cbor_2::to_vec(&envelope).unwrap();
+        let result = serde_cbor_2::from_slice::<ICRequestEnvelope>(&serialized);
 
         assert!(result.is_err());
     }
@@ -365,8 +365,8 @@ mod tests {
         };
         let envelope = ICRequestEnvelope { content };
 
-        let serialized = serde_cbor::to_vec(&envelope).unwrap();
-        let deserialized: ICRequestEnvelope = serde_cbor::from_slice(&serialized).unwrap();
+        let serialized = serde_cbor_2::to_vec(&envelope).unwrap();
+        let deserialized: ICRequestEnvelope = serde_cbor_2::from_slice(&serialized).unwrap();
 
         assert!(deserialized.content.method_name.is_none());
     }
@@ -379,9 +379,9 @@ mod tests {
             Value::Text(Principal::anonymous().to_string()),
         );
 
-        let data = serde_cbor::to_vec(&Value::Map(map)).unwrap();
+        let data = serde_cbor_2::to_vec(&Value::Map(map)).unwrap();
 
-        let content: ICRequestContent = serde_cbor::from_slice(&data).unwrap();
+        let content: ICRequestContent = serde_cbor_2::from_slice(&data).unwrap();
         assert!(content.method_name.is_none());
     }
 

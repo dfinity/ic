@@ -61,7 +61,7 @@ impl V2CallAgent {
                 sender_sig: None,
                 sender_delegation: None,
             };
-            let body = serde_cbor::to_vec(&call_envelope).unwrap();
+            let body = serde_cbor_2::to_vec(&call_envelope).unwrap();
 
             let url = format!("https://{}/api/v2/canister/{}/call", self.addr, canister_id);
 
@@ -114,7 +114,7 @@ impl V2CallAgent {
                 sender_delegation: None,
             };
 
-            let body = serde_cbor::to_vec(&envelope).unwrap();
+            let body = serde_cbor_2::to_vec(&envelope).unwrap();
             let url = format!(
                 "https://{}/api/v2/canister/{}/read_state",
                 self.addr, canister_id
@@ -134,10 +134,10 @@ impl V2CallAgent {
             if status == StatusCode::OK {
                 let response_body = response.bytes().await.unwrap();
                 let response: HttpReadStateResponse =
-                    serde_cbor::from_slice(&response_body).unwrap();
+                    serde_cbor_2::from_slice(&response_body).unwrap();
 
                 let certificate: Certificate =
-                    serde_cbor::from_slice(response.certificate.as_ref()).unwrap();
+                    serde_cbor_2::from_slice(response.certificate.as_ref()).unwrap();
 
                 let tree = certificate.tree;
                 info!(self.logger, "Tree: {:?}", tree);

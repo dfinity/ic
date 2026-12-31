@@ -30,6 +30,11 @@ pub fn generate_prost_files(proto: ProtoPaths<'_>, out: &Path) {
         ".ic_sns_init.pb.v1",
         "#[derive(candid::CandidType, candid::Deserialize, serde::Serialize)]",
     );
+    // No leading `.`: a fully-qualified path would also match the oneof's variants.
+    config.field_attribute(
+        "ic_sns_init.pb.v1.SnsInitPayload.initial_token_distribution",
+        "#[serde(serialize_with = \"crate::serialize_initial_token_distribution\")]",
+    );
 
     config
         .compile_protos(

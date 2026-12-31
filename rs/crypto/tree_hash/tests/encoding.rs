@@ -2,7 +2,7 @@ use assert_matches::assert_matches;
 use ic_crypto_tree_hash::{Label, MixedHashTree};
 use ic_crypto_tree_hash_test_utils::arbitrary::arbitrary_mixed_hash_tree;
 use proptest::prelude::*;
-use serde_cbor::Value as Cbor;
+use serde_cbor_2::Value as Cbor;
 
 fn arbitrary_invalid_cbor_encoding() -> impl Strategy<Value = Cbor> {
     let leaf = prop_oneof![
@@ -59,21 +59,23 @@ fn arbitrary_valid_cbor_encoding() -> impl Strategy<Value = Cbor> {
 
 #[test_strategy::proptest]
 fn prop_tree_to_cbor_roundtrip(#[strategy(arbitrary_mixed_hash_tree())] t: MixedHashTree) {
-    let cbor = serde_cbor::to_vec(&t).expect("failed to encode into CBOR");
-    let decoded: MixedHashTree = serde_cbor::from_slice(&cbor[..]).expect("failed to decode CBOR");
+    let cbor = serde_cbor_2::to_vec(&t).expect("failed to encode into CBOR");
+    let decoded: MixedHashTree =
+        serde_cbor_2::from_slice(&cbor[..]).expect("failed to decode CBOR");
     assert_eq!(t, decoded);
 }
 
 #[test_strategy::proptest]
 fn prop_cbor_to_tree_roundtrip(#[strategy(arbitrary_valid_cbor_encoding())] v: Cbor) {
-    let t: MixedHashTree = serde_cbor::value::from_value(v.clone()).expect("failed to decode CBOR");
-    let v_encoded = serde_cbor::value::to_value(&t).expect("failed to encode into CBOR");
+    let t: MixedHashTree =
+        serde_cbor_2::value::from_value(v.clone()).expect("failed to decode CBOR");
+    let v_encoded = serde_cbor_2::value::to_value(&t).expect("failed to encode into CBOR");
     assert_eq!(v, v_encoded);
 }
 
 #[test_strategy::proptest]
 fn prop_encoding_fails_on_invalid_cbor(#[strategy(arbitrary_invalid_cbor_encoding())] v: Cbor) {
-    let r: Result<MixedHashTree, _> = serde_cbor::value::from_value(v.clone());
+    let r: Result<MixedHashTree, _> = serde_cbor_2::value::from_value(v.clone());
 
     assert!(
         r.is_err(),
@@ -91,7 +93,7 @@ fn prop_fails_on_extra_array_items(#[strategy(arbitrary_valid_cbor_encoding())] 
         vec.push(Cbor::Array(vec![]));
 
         let v = Cbor::Array(vec);
-        let r: Result<MixedHashTree, _> = serde_cbor::value::from_value(v.clone());
+        let r: Result<MixedHashTree, _> = serde_cbor_2::value::from_value(v.clone());
         match r {
             Ok(_) => panic!("Successfully parsed a MixedHashTree from invalid CBOR {v:?}"),
             Err(err) => assert!(
@@ -110,7 +112,7 @@ fn prop_fails_on_missing_array_items(#[strategy(arbitrary_valid_cbor_encoding())
         vec.pop();
 
         let v = Cbor::Array(vec);
-        let r: Result<MixedHashTree, _> = serde_cbor::value::from_value(v.clone());
+        let r: Result<MixedHashTree, _> = serde_cbor_2::value::from_value(v.clone());
         match r {
             Ok(_) => panic!("Successfully parsed a MixedHashTree from invalid CBOR {v:?}"),
             Err(err) => assert!(
@@ -123,12 +125,12 @@ fn prop_fails_on_missing_array_items(#[strategy(arbitrary_valid_cbor_encoding())
 
 #[test]
 fn fail_to_decode_unknown_tag() {
-    use serde_cbor::{
+    use serde_cbor_2::{
         error::Error,
         value::Value::{Array, Integer, Null},
     };
 
-    match serde_cbor::value::from_value(Array(vec![Integer(5), Null]))
+    match serde_cbor_2::value::from_value(Array(vec![Integer(5), Null]))
         as Result<MixedHashTree, Error>
     {
         Err(err) if err.to_string().contains("unknown tag: 5") => (),
@@ -151,16 +153,16 @@ fn mixed_hash_tree_cbor_decode_recursion_limit() {
     // Can decode a `MixedHashTree` of depth 127.
     {
         let tree = mixed_hash_tree_of_depth(127);
-        let buf = serde_cbor::to_vec(&tree).expect("failed to encode MixedHashTree");
-        let decoded_tree =
-            serde_cbor::from_slice::<MixedHashTree>(&buf).expect("failed to decode MixedHashTree");
+        let buf = serde_cbor_2::to_vec(&tree).expect("failed to encode MixedHashTree");
+        let decoded_tree = serde_cbor_2::from_slice::<MixedHashTree>(&buf)
+            .expect("failed to decode MixedHashTree");
         assert_eq!(decoded_tree, tree);
     }
 
     // But not a `MixedHashTree` of depth 128.
     {
         let tree = mixed_hash_tree_of_depth(128);
-        let buf = serde_cbor::to_vec(&tree).expect("failed to encode MixedHashTree");
-        assert_matches!(serde_cbor::from_slice::<MixedHashTree>(&buf), Err(_));
+        let buf = serde_cbor_2::to_vec(&tree).expect("failed to encode MixedHashTree");
+        assert_matches!(serde_cbor_2::from_slice::<MixedHashTree>(&buf), Err(_));
     }
 }

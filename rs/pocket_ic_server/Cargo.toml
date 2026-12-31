@@ -10,7 +10,6 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
 axum-server = { workspace = true }
-backon = { workspace = true }
 base64 = { workspace = true }
 bitcoin = { workspace = true }
 bytes = { workspace = true }
@@ -78,7 +77,6 @@ ic-state-manager = { path = "../state_manager" }
 ic-sys = { path = "../sys" }
 ic-types = { path = "../types/types" }
 ic-types-cycles = { path = "../types/cycles" }
-ic-utils = { workspace = true }
 ic-validator-http-request-test-utils = { path = "../validator/http_request_test_utils" }
 ic-validator-ingress-message = { path = "../validator/ingress_message" }
 icp-ledger = { path = "../ledger_suite/icp" }
@@ -89,7 +87,7 @@ pocket-ic = { path = "../../packages/pocket-ic" }
 registry-canister = { path = "../registry/canister" }
 reqwest = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
 strum = { workspace = true }
@@ -112,6 +110,7 @@ flate2 = { workspace = true }
 ic-btc-adapter-test-utils = { path = "../bitcoin/adapter/test_utils" }
 ic-config = { path = "../config" }
 ic-registry-transport = { path = "../registry/transport" }
+ic-utils = { workspace = true }
 nix = { workspace = true }
 prometheus = { workspace = true }
 rcgen = { workspace = true }

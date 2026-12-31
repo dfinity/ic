@@ -172,7 +172,16 @@ impl CanisterAccess {
             .await
             .map_err(|e| format!("In blocks: {e}"))?;
 
-        blocks.0.map_err(|e| format!("In blocks response: {e}"))
+        let blocks = blocks.0.map_err(|e| format!("In blocks response: {e}"))?;
+        // The response comes from a single replica and is not certified, so
+        // reject blocks past the requested range, which the caller cannot verify.
+        if blocks.len() as u64 > end - start {
+            return Err(format!(
+                "In blocks response: got {} blocks for range [{start}, {end})",
+                blocks.len()
+            ));
+        }
+        Ok(blocks)
     }
 
     pub async fn clear_outstanding_queries(&self) {

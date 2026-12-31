@@ -15,7 +15,7 @@ VARIABLE
     \* Manifests (hashes of checkpoints)
     \* In the implementation, they correspond to the BundledManifest stored in the StatesMetadata struct:
     \* https://sourcegraph.com/github.com/dfinity/ic@f7eb149d02031eca2a092d9dc3bbffa67b804dc5/-/blob/rs/state_manager/src/lib.rs?L686
-    \* Note that they are also stored on the disk in the states_metadata.pbuf; however, some of them may not be loaded into memory on startup.
+    \* Note that they are also stored on the disk, one file per checkpoint (see `StateLayout::manifest_file`); however, some of them may not be loaded into memory on startup.
     manifests,
     \* Subnet certifications that the node has
     \* These correspond to the certifications in the CertificationPool:

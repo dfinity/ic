@@ -14,8 +14,7 @@ fn test_parse() {
     };
 
     let contents = std::fs::read_to_string(input_path).unwrap();
-    let observed_sns_configuration_file =
-        serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+    let observed_sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
     let expected_sns_configuration_file = SnsConfigurationFile {
         name: "Daniel".to_string(),
@@ -189,8 +188,7 @@ fn test_parse_no_start_time() {
         .collect::<Vec<&str>>()
         .join("\n");
 
-    let observed_sns_configuration_file =
-        serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+    let observed_sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
     assert_eq!(observed_sns_configuration_file.swap.start_time, None);
 }
@@ -211,8 +209,7 @@ fn test_parse_no_restricted_countries() {
         .collect::<Vec<&str>>()
         .join("\n");
 
-    let observed_sns_configuration_file =
-        serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+    let observed_sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
     assert_eq!(
         observed_sns_configuration_file.swap.restricted_countries,
@@ -227,7 +224,7 @@ fn test_convert_to_create_service_nervous_system() {
     let test_root_dir = Path::new(&test_root_dir);
 
     let contents = std::fs::read_to_string(test_root_dir.join("test_sns_init_v2.yaml")).unwrap();
-    let sns_configuration_file = serde_yaml::from_str::<SnsConfigurationFile>(&contents).unwrap();
+    let sns_configuration_file = SnsConfigurationFile::from_yaml(&contents).unwrap();
 
     // Step 2: Call code under test.
     let observed_create_service_nervous_system = sns_configuration_file
@@ -452,4 +449,56 @@ fn test_convert_to_create_service_nervous_system() {
             neurons_fund_participation: Some(true),
         }
     );
+}
+
+fn read_test_file(name: &str) -> String {
+    let test_root_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    std::fs::read_to_string(Path::new(&test_root_dir).join(name)).unwrap()
+}
+
+fn replace_once(contents: &str, from: &str, to: &str) -> String {
+    assert_eq!(contents.matches(from).count(), 1, "{from:?}");
+    contents.replace(from, to)
+}
+
+#[test]
+fn test_parse_blank_and_null_like_values() {
+    let contents = read_test_file("test_sns_init_v2_blank_and_null_like_values.yaml");
+
+    let observed = SnsConfigurationFile::from_yaml(&contents).unwrap();
+
+    assert_eq!(observed.name, "null");
+    assert_eq!(observed.url, "~");
+    assert_eq!(observed.principals, vec![]);
+    assert_eq!(observed.dapp_canisters, Vec::<String>::new());
+    assert_eq!(
+        observed.proposals.additional_critical_native_action_ids,
+        vec![]
+    );
+    assert_eq!(observed.token.symbol, "NO");
+    assert_eq!(observed.swap.confirmation_text, None);
+    assert_eq!(
+        observed.swap.restricted_countries,
+        Some(vec!["NO".to_string(), "ON".to_string()])
+    );
+    assert_eq!(observed.swap.neurons_fund_participation, Some(true));
+}
+
+#[test]
+fn test_parse_rejects_unknown_and_repeated_keys() {
+    let summary = "    summary: \"This is just a short summary, but I think it's pretty good.\"\n";
+    for (extra_line, expected_error) in [
+        ("    notes: one\n", "unknown field `notes`"),
+        ("    title: Another title\n", "duplicate mapping key"),
+    ] {
+        let contents = replace_once(
+            &read_test_file("test_sns_init_v2.yaml"),
+            summary,
+            &format!("{summary}{extra_line}"),
+        );
+        let err = SnsConfigurationFile::from_yaml(&contents)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected_error), "{err}");
+    }
 }

@@ -1,12 +1,14 @@
 use crate::{
     CHECKPOINTS, DataLocation, IC_CERTIFICATIONS_PATH, IC_CHECKPOINTS_PATH, IC_CONSENSUS_POOL_PATH,
     IC_DATA_PATH, IC_JSON5_PATH, IC_REGISTRY_LOCAL_STORE, IC_STATE, NEW_IC_STATE, OLD_IC_STATE,
-    Recovery,
+    Recovery, STATES_METADATA,
     admin_helper::IcAdmin,
     cli::consent_given,
     command_helper::{confirm_exec_cmd, exec_cmd},
     error::{RecoveryError, RecoveryResult},
-    file_sync_helper::{clear_dir, create_dir, read_dir, rsync, rsync_includes},
+    file_sync_helper::{
+        clear_dir, create_dir, path_exists, read_dir, remove_dir, rsync, rsync_includes,
+    },
     get_available_nodes_heights_from_metrics, get_member_node_ids_and_ips,
     registry_helper::RegistryHelper,
     replay_helper,
@@ -20,9 +22,42 @@ use ic_config::artifact_pool::ArtifactPoolConfig;
 use ic_interfaces::certification::CertificationPool;
 use ic_metrics::MetricsRegistry;
 use ic_replay::cmd::{GetRecoveryCupCmd, SubCommand};
+use ic_state_layout::MANIFESTS_DIR;
 use ic_types::{Height, ReplicaVersion, SubnetId, consensus::certification::CertificationMessage};
 use slog::{Logger, debug, info, warn};
-use std::{collections::HashMap, net::IpAddr, path::PathBuf, process::Command, thread, time};
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    process::Command,
+    thread, time,
+};
+
+/// Stops ic-replica, then the crypto vault (`ic-crypto-csp`) and its socket.
+///
+/// The vault keeps running when only ic-replica is stopped, and may still be rewriting its key
+/// store for a request ic-replica sent before stopping, which creates and deletes temporary
+/// files in `/var/lib/ic/crypto`. Steps that stop the replica use this command, so that a node
+/// they stopped is in the state [CMD_RESTART_REPLICA] expects. The vault's socket is stopped as
+/// well, so that a connection to it can't start the vault again. The two commands are joined by
+/// `&&`, so that the vault, which ic-replica uses, is only stopped once ic-replica has stopped,
+/// and the command fails if ic-replica can't be stopped.
+pub const CMD_STOP_REPLICA: &str = "\
+    sudo systemctl stop ic-replica && \
+    sudo systemctl stop ic-crypto-csp.socket ic-crypto-csp.service;";
+
+/// Re-runs `setup-permissions`, then starts the crypto vault and ic-replica. Expects
+/// [CMD_STOP_REPLICA] to have run.
+///
+/// `setup-permissions` aborts if a file disappears while it walks `/var/lib/ic`, leaving the
+/// directories it hasn't reached yet, such as a replaced `ic_state`, with the wrong owner. So,
+/// as at boot, it must not run while the crypto vault is running. The commands are joined by `;`
+/// so that the vault and ic-replica are started even if `setup-permissions` fails.
+pub const CMD_RESTART_REPLICA: &str = "\
+    sudo systemctl restart setup-permissions;\n\
+    sudo systemctl start ic-crypto-csp.socket ic-crypto-csp.service;\n\
+    sudo systemctl start ic-replica;\n\
+    sudo systemctl status ic-replica;";
 
 /// Subnet recovery is composed of several steps. Each recovery step comprises a
 /// certain input state of which both its execution, and its description is
@@ -280,9 +315,11 @@ impl Step for MergeCertificationPoolsStep {
 pub struct DownloadIcDataStep {
     pub logger: Logger,
     pub ssh_helper: SshHelper,
-    pub backup_dir: PathBuf,
+    /// If given, the data is downloaded into this directory, and then copied
+    /// into `working_dir`, so that a pristine copy of the downloaded data is
+    /// kept. Otherwise, the data is downloaded straight into `working_dir`.
+    pub backup_dir: Option<PathBuf>,
     pub working_dir: PathBuf,
-    pub keep_downloaded_data: bool,
     pub data_includes: Vec<PathBuf>,
     pub include_config: bool,
 }
@@ -304,34 +341,35 @@ impl Step for DownloadIcDataStep {
             let config_src = self.ssh_helper.remote_path(IC_JSON5_PATH);
             descr.push_str(&format!(" and config from {}", config_src));
         }
-        if self.keep_downloaded_data {
-            descr.push_str(&format!(
+        match &self.backup_dir {
+            Some(backup_dir) => descr.push_str(&format!(
                 " to {}. Then copy to {}.",
-                self.backup_dir.display(),
+                backup_dir.display(),
                 self.working_dir.display()
-            ));
-        } else {
-            descr.push_str(&format!(" to {}.", self.working_dir.display()));
+            )),
+            None => descr.push_str(&format!(" to {}.", self.working_dir.display())),
         }
 
         descr
     }
 
     fn exec(&self) -> RecoveryResult<()> {
-        let target = if self.keep_downloaded_data {
-            &self.backup_dir
-        } else {
-            &self.working_dir
-        };
+        let target = self.backup_dir.as_ref().unwrap_or(&self.working_dir);
 
         if !self.data_includes.is_empty() {
+            if includes_checkpoint(&self.data_includes) {
+                remove_persisted_manifests(&target.join("data"))?;
+                if self.backup_dir.is_some() {
+                    remove_persisted_manifests(&self.working_dir.join("data"))?;
+                }
+            }
             self.ssh_helper.rsync_includes(
                 &self.data_includes,
                 self.ssh_helper.remote_path(PathBuf::from(IC_DATA_PATH)),
                 target.join("data").join(""),
             )?;
 
-            if self.keep_downloaded_data {
+            if self.backup_dir.is_some() {
                 rsync_includes(
                     &self.logger,
                     &self.data_includes,
@@ -352,7 +390,7 @@ impl Step for DownloadIcDataStep {
             self.ssh_helper
                 .rsync(self.ssh_helper.remote_path(IC_JSON5_PATH), target.join(""))?;
 
-            if self.keep_downloaded_data {
+            if self.backup_dir.is_some() {
                 rsync(
                     &self.logger,
                     target.join(PathBuf::from(IC_JSON5_PATH).file_name().unwrap()),
@@ -367,27 +405,53 @@ impl Step for DownloadIcDataStep {
     }
 }
 
-pub(crate) struct CopyLocalIcStateStep {
+/// Whether `data_includes` (relative to the data directory) include a checkpoint.
+fn includes_checkpoint(data_includes: &[PathBuf]) -> bool {
+    let checkpoints = PathBuf::from(IC_STATE).join(CHECKPOINTS);
+    data_includes
+        .iter()
+        .any(|path| path.starts_with(&checkpoints))
+}
+
+/// Removes the persisted manifests (see `Recovery::is_manifest_path`)
+/// that an earlier download or copy of the state left under `data_dir`: only
+/// those that the node has are transferred again, and a stale one would be
+/// used.
+fn remove_persisted_manifests(data_dir: &Path) -> RecoveryResult<()> {
+    let ic_state = data_dir.join(IC_STATE);
+    let states_metadata = ic_state.join(STATES_METADATA);
+    if path_exists(&states_metadata)? {
+        std::fs::remove_file(&states_metadata)
+            .map_err(|e| RecoveryError::file_error(&states_metadata, e))?;
+    }
+    remove_dir(&ic_state.join(MANIFESTS_DIR))
+}
+
+pub struct CopyLocalIcStateStep {
     pub logger: Logger,
     pub working_dir: PathBuf,
     pub require_confirmation: bool,
     pub data_includes: Vec<PathBuf>,
+    pub include_config: bool,
 }
 
 impl Step for CopyLocalIcStateStep {
     fn descr(&self) -> String {
-        format!(
-            "Copy node state from {} and config from {} to {}.",
-            IC_DATA_PATH,
-            IC_JSON5_PATH,
-            self.working_dir.display()
-        )
+        let mut descr = format!("Copy node state from {IC_DATA_PATH}");
+        if self.include_config {
+            descr.push_str(&format!(" and config from {IC_JSON5_PATH}"));
+        }
+        descr.push_str(&format!(" to {}.", self.working_dir.display()));
+        descr
     }
 
     fn exec(&self) -> RecoveryResult<()> {
         let log = self.require_confirmation.then_some(&self.logger);
 
         // State
+        if includes_checkpoint(&self.data_includes) {
+            remove_persisted_manifests(&self.working_dir.join("data"))?;
+        }
         for include in self.data_includes.iter() {
             let src = PathBuf::from(IC_DATA_PATH).join(include);
             let dst_parent = self
@@ -410,9 +474,11 @@ impl Step for CopyLocalIcStateStep {
         }
 
         // Config
-        let mut cp = Command::new("cp");
-        cp.arg(IC_JSON5_PATH).arg(&self.working_dir);
-        confirm_exec_cmd(&mut cp, log)?;
+        if self.include_config {
+            let mut cp = Command::new("cp");
+            cp.arg(IC_JSON5_PATH).arg(&self.working_dir);
+            confirm_exec_cmd(&mut cp, log)?;
+        }
 
         Ok(())
     }
@@ -623,26 +689,29 @@ pub struct UploadStateAndRestartStep {
 }
 
 impl UploadStateAndRestartStep {
-    const CMD_STOP_REPLICA: &str = "sudo systemctl stop ic-replica;";
-    const CMD_RESTART_REPLICA: &str = "\
-        sudo systemctl restart setup-permissions;\
-        sudo systemctl start ic-replica;\
-        sudo systemctl status ic-replica;";
-}
-impl Step for UploadStateAndRestartStep {
-    fn descr(&self) -> String {
-        let replica = match self.upload_method {
-            DataLocation::Remote(ip) => &format!("replica {ip}"),
-            DataLocation::Local => "local replica",
-        };
+    fn node(&self) -> ExecutionMode {
+        match self.upload_method {
+            DataLocation::Remote(ip) => ExecutionMode::Remote(SshHelper::new(
+                self.logger.clone(),
+                self.ssh_user.clone(),
+                ip,
+                self.require_confirmation,
+                self.key_file.clone(),
+            )),
+            DataLocation::Local => ExecutionMode::Local,
+        }
+    }
+
+    pub fn upload_description(&self) -> String {
         format!(
-            "Stopping {replica}, uploading and replacing state from {}, set access \
-            rights, restart replica.",
+            "Stop the replica and its crypto vault on {} and replace the state with the one from {}.",
+            self.node(),
             self.data_src.display()
         )
     }
 
-    fn exec(&self) -> RecoveryResult<()> {
+    /// Install the state and leave the replica stopped.
+    pub fn upload_state(&self) -> RecoveryResult<()> {
         let checkpoint_path = self.data_src.join(CHECKPOINTS);
         let checkpoints = Recovery::get_checkpoint_names(&checkpoint_path)?;
 
@@ -668,15 +737,7 @@ impl Step for UploadStateAndRestartStep {
         let ic_state_path = PathBuf::from(IC_DATA_PATH).join(IC_STATE);
 
         // Decide: remote or local recovery
-        if let DataLocation::Remote(node_ip) = self.upload_method {
-            let ssh_helper = SshHelper::new(
-                self.logger.clone(),
-                self.ssh_user.clone(),
-                node_ip,
-                self.require_confirmation,
-                self.key_file.clone(),
-            );
-
+        if let ExecutionMode::Remote(ssh_helper) = self.node() {
             // For remote recoveries, we copy the source directory via rsync.
             // To improve rsync times, we copy the latest checkpoint to the
             // upload directory.
@@ -684,7 +745,7 @@ impl Step for UploadStateAndRestartStep {
             let ic_checkpoints_path = PathBuf::from(IC_DATA_PATH).join(IC_CHECKPOINTS_PATH);
             // path of latest checkpoint on upload node
             let copy_from = ic_checkpoints_path.join(
-                ExecutionMode::Remote(&ssh_helper)
+                ExecutionMode::Remote(ssh_helper.clone())
                     .get_maybe_latest_checkpoint_name_and_height(&ic_checkpoints_path)?
                     .unwrap_or_default()
                     .0,
@@ -709,31 +770,50 @@ impl Step for UploadStateAndRestartStep {
             );
             ssh_helper.ssh(cmd_create_and_copy_checkpoint_dir)?;
 
+            // The persisted manifests are only a cache that the state manager rebuilds if
+            // it is missing, so they are uploaded only if present. For any that is absent,
+            // a copy left in the upload directory by an interrupted upload is removed. This
+            // is a command of its own, so that a failure stops the upload.
+            let (includes, absent): (Vec<_>, Vec<_>) =
+                Recovery::get_state_includes_with_given_checkpoint(max_checkpoint)
+                    .into_iter()
+                    .partition(|path| {
+                        !Recovery::is_manifest_path(path) || self.data_src.join(path).exists()
+                    });
+            if !absent.is_empty() {
+                info!(
+                    self.logger,
+                    "Removing stale persisted manifests from the remote upload directory..."
+                );
+                let paths: Vec<_> = absent
+                    .iter()
+                    .map(|path| upload_dir.join(path).display().to_string())
+                    .collect();
+                ssh_helper.ssh(format!("rm -f {}", paths.join(" ")))?;
+            }
+
             info!(self.logger, "Uploading state...");
-            let includes = Recovery::get_state_includes_with_given_checkpoint(max_checkpoint);
             ssh_helper.rsync_includes(
                 &includes,
                 &self.data_src,
                 &ssh_helper.remote_path(upload_dir.join("")),
             )?;
 
+            // With `-T`, the move fails if the state in place could not be
+            // removed, instead of moving the uploaded state inside it.
             let cmd_replace_state = format!(
-                "sudo rm -r {ic_state_path}; sudo mv {upload_dir} {ic_state_path};",
+                "sudo rm -r {ic_state_path}; sudo mv -T {upload_dir} {ic_state_path};",
                 ic_state_path = ic_state_path.display(),
                 upload_dir = upload_dir.display()
             );
 
-            info!(self.logger, "Restarting replica...");
-            ssh_helper.ssh(Self::CMD_STOP_REPLICA.to_string())?;
+            info!(self.logger, "Stopping replica and crypto vault...");
+            ssh_helper.ssh(CMD_STOP_REPLICA.to_string())?;
             ssh_helper.ssh(cmd_replace_state)?;
-            ssh_helper.ssh(Self::CMD_RESTART_REPLICA.to_string())?;
         } else {
             let log = self.require_confirmation.then_some(&self.logger);
-            info!(self.logger, "Stopping replica...");
-            confirm_exec_cmd(
-                Command::new("bash").arg("-c").arg(Self::CMD_STOP_REPLICA),
-                log,
-            )?;
+            info!(self.logger, "Stopping replica and crypto vault...");
+            confirm_exec_cmd(Command::new("bash").arg("-c").arg(CMD_STOP_REPLICA), log)?;
 
             // For local recoveries we first backup the original state, and
             // then simply `mv` the new state to the upload directory. No
@@ -744,27 +824,42 @@ impl Step for UploadStateAndRestartStep {
                 "Moving original state into {}...",
                 backup_path.display()
             );
+            // With `-T`, the move fails if the backup already holds a state,
+            // e.g. from an earlier run, instead of moving the original state
+            // inside it.
             let mut cmd_backup_state = Command::new("sudo");
-            cmd_backup_state.arg("mv");
+            cmd_backup_state.arg("mv").arg("-T");
             cmd_backup_state.arg(&ic_state_path);
             cmd_backup_state.arg(backup_path);
             confirm_exec_cmd(&mut cmd_backup_state, log)?;
 
             info!(self.logger, "Moving state locally...");
+            // `-T` never moves the new state inside a state in place.
             let mut mv_to_target = Command::new("sudo");
-            mv_to_target.arg("mv");
+            mv_to_target.arg("mv").arg("-T");
             mv_to_target.arg(&self.data_src);
             mv_to_target.arg(ic_state_path);
             confirm_exec_cmd(&mut mv_to_target, log)?;
-
-            info!(self.logger, "Restarting replica...");
-            confirm_exec_cmd(
-                Command::new("bash")
-                    .arg("-c")
-                    .arg(Self::CMD_RESTART_REPLICA),
-                log,
-            )?;
         }
+        Ok(())
+    }
+}
+
+impl Step for UploadStateAndRestartStep {
+    fn descr(&self) -> String {
+        format!(
+            "{} Set access rights and restart the crypto vault and replica.",
+            self.upload_description()
+        )
+    }
+
+    fn exec(&self) -> RecoveryResult<()> {
+        self.upload_state()?;
+        info!(self.logger, "Restarting replica...");
+        self.node().execute(
+            CMD_RESTART_REPLICA.to_string(),
+            self.require_confirmation.then_some(&self.logger),
+        )?;
         Ok(())
     }
 }
@@ -821,7 +916,7 @@ pub(crate) struct StopReplicaStep {
 
 impl Step for StopReplicaStep {
     fn descr(&self) -> String {
-        format!("Stopping replica on {}.", self.node_ip)
+        format!("Stopping replica and crypto vault on {}.", self.node_ip)
     }
 
     fn exec(&self) -> RecoveryResult<()> {
@@ -832,7 +927,7 @@ impl Step for StopReplicaStep {
             self.require_confirmation,
             self.key_file.clone(),
         );
-        ssh_helper.ssh("sudo systemctl stop ic-replica".to_string())?;
+        ssh_helper.ssh(CMD_STOP_REPLICA.to_string())?;
         Ok(())
     }
 }
@@ -955,12 +1050,10 @@ sudo chown -R "$OWNER_UID:$GROUP_UID" ic_registry_local_store;
 OWNER_UID=$(sudo stat -c '%u' /var/lib/ic/data/cups);
 GROUP_UID=$(sudo stat -c '%g' /var/lib/ic/data/cups);
 sudo chown -R "$OWNER_UID:$GROUP_UID" cup.proto;
-sudo systemctl stop ic-replica;
+{CMD_STOP_REPLICA}
 sudo rsync -a --delete ic_registry_local_store/ /var/lib/ic/data/ic_registry_local_store/;
 sudo cp cup.proto /var/lib/ic/data/cups/cup.types.v1.CatchUpPackage.pb;
-sudo systemctl restart setup-permissions;
-sudo systemctl start ic-replica;
-sudo systemctl status ic-replica;
+{CMD_RESTART_REPLICA}
 "#,
             UploadCUPAndTarStep::get_upload_dir_name().display(),
         )
@@ -1231,23 +1324,44 @@ mod tests {
 
     use super::*;
 
-    fn make_certification(height: u64, hash: Vec<u8>) -> CertificationMessage {
+    #[test]
+    fn remove_persisted_manifests_removes_both_kinds() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("data");
+        let ic_state = data_dir.join(IC_STATE);
+        std::fs::create_dir_all(ic_state.join(MANIFESTS_DIR)).unwrap();
+        std::fs::write(ic_state.join(STATES_METADATA), b"").unwrap();
+        std::fs::write(
+            ic_state.join(MANIFESTS_DIR).join("0000000000000064.pbuf"),
+            b"",
+        )
+        .unwrap();
+
+        remove_persisted_manifests(&data_dir).unwrap();
+
+        assert!(!ic_state.join(STATES_METADATA).exists());
+        assert!(!ic_state.join(MANIFESTS_DIR).exists());
+        // Nothing left to remove.
+        remove_persisted_manifests(&data_dir).unwrap();
+    }
+
+    fn make_certification(height: u64, hash: u8) -> CertificationMessage {
         CertificationMessage::Certification(Certification {
             height: Height::from(height),
             height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
-                content: CertificationContent::new(CryptoHash(hash).into()),
+                content: CertificationContent::new(CryptoHash::from([hash; 32]).into()),
                 signature: ThresholdSignature::fake(),
             },
         })
     }
 
-    fn make_share(height: u64, hash: Vec<u8>, node_id: u64) -> CertificationMessage {
+    fn make_share(height: u64, hash: u8, node_id: u64) -> CertificationMessage {
         CertificationMessage::CertificationShare(CertificationShare {
             height: Height::from(height),
             height_witness: Witness::new_for_testing(Digest([0; 32])),
             signed: Signed {
-                content: CertificationContent::new(CryptoHash(hash).into()),
+                content: CertificationContent::new(CryptoHash::from([hash; 32]).into()),
                 signature: ThresholdSignatureShare::fake(node_test_id(node_id)),
             },
         })
@@ -1297,7 +1411,7 @@ mod tests {
         let logger = crate::util::make_logger();
         let (tmp, pool1, _pool2) = setup_merge_certs(&logger);
         let work_dir = tmp.path().to_path_buf();
-        pool1.validated.insert(make_certification(1, vec![1, 2, 3]));
+        pool1.validated.insert(make_certification(1, 1));
 
         MergeCertificationPoolsStep {
             logger: logger.clone(),
@@ -1330,26 +1444,26 @@ mod tests {
 
         // Add two different certifications for height 1 to both pools,
         // only one of them should be kept after the merge.
-        let cert1 = make_certification(1, vec![1, 2, 3]);
-        let cert1_2 = make_certification(1, vec![4, 5, 6]);
+        let cert1 = make_certification(1, 1);
+        let cert1_2 = make_certification(1, 2);
         pool1.validated.insert(cert1);
         pool2.validated.insert(cert1_2);
 
         // Add the same certification for height 2 to both pools,
         // it should only exists in the merged pool once.
-        let cert2 = make_certification(2, vec![1, 2, 3]);
+        let cert2 = make_certification(2, 1);
         pool1.validated.insert(cert2.clone());
         pool2.validated.insert(cert2);
 
         // Add two more certifications for heights 3 and 4, one to each pool.
-        let cert3 = make_certification(3, vec![1, 2, 3]);
-        let cert4 = make_certification(4, vec![1, 2, 3]);
+        let cert3 = make_certification(3, 1);
+        let cert4 = make_certification(4, 1);
         pool1.validated.insert(cert4);
         pool2.validated.insert(cert3);
 
         // Add a share at height 3 to one pool. It should not be added to the
         // merged pool as it is lower than the highest full certification (4).
-        let share3 = make_share(3, vec![1], 1);
+        let share3 = make_share(3, 8, 1);
         pool1.validated.insert(share3);
 
         step.exec().expect("Failed to execute step.");
@@ -1389,16 +1503,16 @@ mod tests {
         };
 
         // Add a full certification at height 4.
-        let cert4 = make_certification(4, vec![1, 2, 3]);
+        let cert4 = make_certification(4, 1);
 
         // Shares below or equal to the highest full share should be ignored.
-        let share3 = make_share(3, vec![3], 1);
-        let share4 = make_share(4, vec![4], 2);
+        let share3 = make_share(3, 3, 1);
+        let share4 = make_share(4, 4, 2);
 
         // These shares should be included in the new pool.
-        let share5 = make_share(5, vec![5], 1);
-        let share6 = make_share(6, vec![6], 1);
-        let share6_2 = make_share(6, vec![6, 2], 2);
+        let share5 = make_share(5, 5, 1);
+        let share6 = make_share(6, 6, 1);
+        let share6_2 = make_share(6, 7, 2);
 
         pool1.validated.insert(cert4);
         pool1.validated.insert(share3);

@@ -207,6 +207,40 @@ pub fn decode_transaction(tx: &str) -> alloy_consensus::Signed<alloy_consensus::
     }
 }
 
+/// Recovers the address of the key that signed `signed`, or returns `None` if the signature
+/// does not recover to a key.
+pub fn recover_signer(
+    signed: &alloy_consensus::Signed<alloy_consensus::TxEip1559>,
+) -> Option<alloy_primitives::Address> {
+    let signature = signed.signature();
+    recover_address_from_prehash(
+        signed.signature_hash().as_slice(),
+        signature.r().to_be_bytes::<32>(),
+        signature.s().to_be_bytes::<32>(),
+        signature.v(),
+    )
+}
+
+/// Recovers the address of the key whose ECDSA signature `(r, s)` with the given y parity
+/// signs `prehash`, or returns `None` if the signature does not recover to a key.
+pub fn recover_address_from_prehash(
+    prehash: &[u8],
+    r: [u8; 32],
+    s: [u8; 32],
+    y_parity: bool,
+) -> Option<alloy_primitives::Address> {
+    let signature = k256::ecdsa::Signature::from_scalars(r, s).ok()?;
+    let key = k256::ecdsa::VerifyingKey::recover_from_prehash(
+        prehash,
+        &signature,
+        k256::ecdsa::RecoveryId::new(y_parity, false),
+    )
+    .ok()?;
+    Some(alloy_primitives::Address::from_raw_public_key(
+        &key.to_sec1_point(false).as_bytes()[1..],
+    ))
+}
+
 pub fn hash_transaction(
     tx: alloy_consensus::TxEip1559,
     sig: alloy_primitives::Signature,

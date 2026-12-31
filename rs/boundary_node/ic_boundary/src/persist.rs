@@ -142,12 +142,11 @@ impl Persist for Persister {
         let mut subnet_map = HashMap::with_capacity(subnets.len());
 
         for mut subnet in subnets {
-            // Sort nodes by an average latency before publishing
-            subnet.nodes.sort_by(|a, b| {
-                a.avg_latency_us
-                    .load(Ordering::SeqCst)
-                    .cmp(&b.avg_latency_us.load(Ordering::SeqCst))
-            });
+            // Sort nodes by an average latency before publishing. Health check actors update
+            // the latencies concurrently, so each is loaded only once.
+            subnet
+                .nodes
+                .sort_by_cached_key(|node| node.avg_latency_us.load(Ordering::SeqCst));
 
             let subnet = Arc::new(subnet);
             subnet_map.insert(subnet.id, subnet.clone());

@@ -7,7 +7,7 @@ name = "ic-canister-sandbox-backend-lib"
 version.workspace = true
 
 [build-dependencies]
-cc = "1.0"
+cc = "1.11"
 
 [dependencies]
 bincode = { workspace = true }
@@ -54,7 +54,7 @@ ic-test-utilities-metrics = { path = "../test_utilities/metrics" }
 ic-test-utilities-types = { path = "../test_utilities/types" }
 ic-types-cycles = { path = "../types/cycles" }
 mockall = { workspace = true }
-rand = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 rstest = { workspace = true }
 slog-async = { workspace = true }
 slog-term = { workspace = true }

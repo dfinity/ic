@@ -44,6 +44,7 @@ ic-logger = { path = "../monitoring/logger" }
 ic-management-canister-types-private = { path = "../types/management_canister_types" }
 ic-messaging = { path = "../messaging" }
 ic-metrics = { path = "../monitoring/metrics" }
+ic-nns-delegation-reader = { path = "../http_endpoints/nns_delegation_reader" }
 ic-protobuf = { path = "../protobuf" }
 ic-query-stats = { path = "../query_stats" }
 ic-registry-client-fake = { path = "../registry/fake" }
@@ -74,7 +75,7 @@ p256 = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 slog = { workspace = true }
 slog-term = { workspace = true }
 tempfile = { workspace = true }

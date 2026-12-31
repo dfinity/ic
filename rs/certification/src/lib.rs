@@ -421,7 +421,7 @@ pub fn verify_delegation_certificate(
 
         // Check `/subnet/<subnet_id>/canister_ranges`
         if let Some(canister_ranges) = &subnet_info.canister_ranges {
-            let canister_id_ranges = serde_cbor::from_slice(canister_ranges).map_err(|err| {
+            let canister_id_ranges = serde_cbor_2::from_slice(canister_ranges).map_err(|err| {
                 CertificateValidationError::DeserError(format!(
                     "failed to unpack canister range: {err}"
                 ))
@@ -454,7 +454,7 @@ pub fn verify_delegation_certificate(
                 return Err(CertificateValidationError::CanisterIdOutOfRange);
             };
 
-            let canister_id_ranges = serde_cbor::from_slice(canister_ranges).map_err(|err| {
+            let canister_id_ranges = serde_cbor_2::from_slice(canister_ranges).map_err(|err| {
                 CertificateValidationError::DeserError(format!(
                     "failed to unpack canister range: {err}",
                 ))
@@ -504,7 +504,7 @@ pub fn validate_subnet_delegation_certificate_with_cache(
 }
 
 fn parse_certificate(certificate: &[u8]) -> Result<Certificate, CertificateValidationError> {
-    serde_cbor::from_slice(certificate).map_err(|err| {
+    serde_cbor_2::from_slice(certificate).map_err(|err| {
         CertificateValidationError::DeserError(format!("failed to decode certificate: {err}"))
     })
 }
@@ -522,7 +522,7 @@ fn verify_certificate_signature(
     key: &ThresholdSigPublicKey,
     use_signature_cache: bool,
 ) -> Result<(), CertificateValidationError> {
-    let digest = CryptoHashOfPartialState::from(CryptoHash(certificate.tree.digest().to_vec()));
+    let digest = CryptoHashOfPartialState::from(CryptoHash::from(certificate.tree.digest().0));
     let content = CertificationContent::new(digest.clone());
     let sig = CombinedThresholdSigOf::new(CombinedThresholdSig(certificate.signature.to_vec()));
     let threshold_sig_verification_fn = if use_signature_cache {

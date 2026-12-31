@@ -11,6 +11,7 @@ use ic_types::{
     },
 };
 use serde::ser::Serialize;
+use std::{fmt, sync::Arc};
 use tokio::sync::watch;
 
 use crate::validation::{
@@ -18,34 +19,42 @@ use crate::validation::{
     StateForDelegationVerification, is_tree_consistent_with,
 };
 
+/// Which canister ranges an NNS delegation is served with. Each variant determines what is
+/// verified against the certified state.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
-/// Filter for the canister ranges in the NNS delegation.
 pub enum CanisterRangesFilter {
-    /// Keep the `/subnet/<subnet_id>/canister_ranges` leaf and purge
-    /// the whole `/canister_ranges` subtree.
-    Flat,
-    /// Keep only the `/canister_ranges/<subnet_id>/<canister_id_lower_bound>` leaf,
-    /// where `canister_id_lower_bound` is the largest label in the `/canister_ranges/<subnet_id>/`
-    /// subtree which is not greater than `CanisterId`, and purge all other leaves under
-    /// `/canister_ranges/<subnet_id>` and the `/subnet/<subnet_id>/canister_ranges` leaf.
-    Tree(CanisterId),
-    /// Purge both the `/canister_ranges` subtree and the `/subnet/<subnet_id>/canister_ranges`
-    /// leaf.
-    None,
+    /// For requests targeting a canister. Serve only the "flat ranges" leaf.
+    /// Verified: the leaf covers the canister ID iff the state assigns it to the subnet.
+    CanisterFlat(CanisterId),
+    /// For requests targeting a canister. Serve only the "tree ranges" leaf which covers the
+    /// canister.
+    /// Verified: that leaf covers the canister ID iff the state assigns it to the subnet.
+    CanisterTree(CanisterId),
+    /// For requests targeting a subnet, on legacy endpoints which have always served the
+    /// "flat ranges" leaf. Serve only that leaf.
+    /// Verified: nothing.
+    SubnetFlat,
+    /// For requests targeting a subnet. Serve no canister ranges.
+    /// Verified: nothing
+    SubnetPruned,
 }
 
-/// The canister ranges to serve a delegation with after the given check passed: the
-/// location which was checked, or the explicitly requested ranges for
-/// [`CanisterRangesCheck::NoCheck`].
-impl From<CanisterRangesCheck> for CanisterRangesFilter {
-    fn from(ranges_check: CanisterRangesCheck) -> Self {
-        match ranges_check {
-            CanisterRangesCheck::AllSubnetRanges => CanisterRangesFilter::Flat,
-            CanisterRangesCheck::CanisterInFlat(_canister_id) => CanisterRangesFilter::Flat,
-            CanisterRangesCheck::CanisterInTree(canister_id) => {
-                CanisterRangesFilter::Tree(canister_id)
-            }
-            CanisterRangesCheck::NoCheck(canister_ranges_filter) => canister_ranges_filter,
+impl CanisterRangesFilter {
+    /// The check which the delegation must pass to be served with these canister ranges.
+    fn check(self) -> CanisterRangesCheck {
+        match self {
+            Self::CanisterFlat(canister_id) => CanisterRangesCheck::CanisterInFlat(canister_id),
+            Self::CanisterTree(canister_id) => CanisterRangesCheck::CanisterInTree(canister_id),
+            Self::SubnetFlat | Self::SubnetPruned => CanisterRangesCheck::NoCheck,
+        }
+    }
+
+    /// The format of a delegation served with these canister ranges.
+    fn format(self) -> CertificateDelegationFormat {
+        match self {
+            Self::CanisterFlat(_) | Self::SubnetFlat => CertificateDelegationFormat::Flat,
+            Self::CanisterTree(_) => CertificateDelegationFormat::Tree,
+            Self::SubnetPruned => CertificateDelegationFormat::Pruned,
         }
     }
 }
@@ -54,56 +63,77 @@ impl From<CanisterRangesCheck> for CanisterRangesFilter {
 /// Wrapper around [`tokio::sync::watch::Receiver`] with some utility methods.
 // TODO(CON-1487): Consider caching the delegations per canister range.
 pub struct NNSDelegationReader {
-    receiver: watch::Receiver<Option<NNSDelegationBuilder>>,
-    logger: ReplicaLogger,
+    receiver: watch::Receiver<Option<Arc<NNSDelegationBuilder>>>,
 }
 
 impl NNSDelegationReader {
-    pub fn new(
-        receiver: watch::Receiver<Option<NNSDelegationBuilder>>,
-        logger: ReplicaLogger,
-    ) -> Self {
-        Self { receiver, logger }
+    pub fn new(receiver: watch::Receiver<Option<Arc<NNSDelegationBuilder>>>) -> Self {
+        Self { receiver }
     }
 
-    /// Returns the most recent NNS delegation known to the replica.
+    /// Returns a snapshot of the most recent NNS delegation known to the replica, which will
+    /// be served with `canister_ranges_filter`.
     /// Consecutive calls might return different delegations.
-    /// Note: on the NNS subnet this always returns `None`.
-    pub fn get_delegation(
-        &self,
-        canister_ranges_filter: CanisterRangesFilter,
-    ) -> Option<CertificateDelegation> {
-        self.receiver
-            .borrow()
-            .as_ref()
-            .map(|builder| builder.build_unverified(canister_ranges_filter, &self.logger))
-    }
-
-    /// Returns the most recent NNS delegation known to the replica together with some metadata.
-    /// Consecutive calls might return different delegations.
-    /// Note: on the NNS subnet this always returns `None`.
-    pub fn get_delegation_with_metadata(
-        &self,
-        canister_ranges_filter: CanisterRangesFilter,
-    ) -> Option<(CertificateDelegation, CertificateDelegationMetadata)> {
-        let metadata = CertificateDelegationMetadata {
-            format: match canister_ranges_filter {
-                CanisterRangesFilter::Flat => CertificateDelegationFormat::Flat,
-                CanisterRangesFilter::Tree(_canister_id) => CertificateDelegationFormat::Tree,
-                CanisterRangesFilter::None => CertificateDelegationFormat::Pruned,
-            },
-        };
-
-        self.receiver.borrow().as_ref().map(|builder| {
-            (
-                builder.build_unverified(canister_ranges_filter, &self.logger),
-                metadata,
-            )
-        })
+    pub fn snapshot(&self, canister_ranges_filter: CanisterRangesFilter) -> NNSDelegationSnapshot {
+        NNSDelegationSnapshot(
+            self.receiver
+                .borrow()
+                .clone()
+                .map(|builder| (builder, canister_ranges_filter)),
+        )
     }
 
     pub async fn wait_until_updated(&mut self) -> Result<(), watch::error::RecvError> {
         self.receiver.changed().await
+    }
+}
+
+/// An immutable snapshot of the NNS delegation to serve, together with the
+/// [`CanisterRangesFilter`] it will be served with, which also determines what is verified
+/// before serving it.
+///
+/// It holds no delegation on the NNS subnet.
+#[derive(Clone, Debug)]
+pub struct NNSDelegationSnapshot(Option<(Arc<NNSDelegationBuilder>, CanisterRangesFilter)>);
+
+impl NNSDelegationSnapshot {
+    /// A snapshot holding no delegation, e.g. on the NNS subnet.
+    pub fn none() -> Self {
+        Self(None)
+    }
+
+    /// Verifies the delegation, if any, against the given replicated state and, only if it is
+    /// consistent, builds and returns it (see [`NNSDelegationBuilder::build_verified`]), together
+    /// with the metadata describing its format.
+    /// Returns `Ok(None)` when the snapshot holds no delegation.
+    pub fn get_delegation_with_metadata(
+        &self,
+        state: &dyn StateForDelegationVerification,
+    ) -> Result<
+        Option<(CertificateDelegation, CertificateDelegationMetadata)>,
+        DelegationVerificationError,
+    > {
+        let (builder, canister_ranges_filter) = match &self.0 {
+            Some((builder, canister_ranges_filter)) => (builder, *canister_ranges_filter),
+            None => return Ok(None),
+        };
+
+        let delegation = builder.build_verified(canister_ranges_filter, state)?;
+
+        let metadata = CertificateDelegationMetadata {
+            format: canister_ranges_filter.format(),
+        };
+
+        Ok(Some((delegation, metadata)))
+    }
+
+    /// Same as `[Self::get_delegation_with_metadata]`, but just returns the delegation.
+    pub fn get_delegation(
+        &self,
+        state: &dyn StateForDelegationVerification,
+    ) -> Result<Option<CertificateDelegation>, DelegationVerificationError> {
+        self.get_delegation_with_metadata(state)
+            .map(|opt| opt.map(|(delegation, _metadata)| delegation))
     }
 }
 
@@ -118,9 +148,9 @@ impl NNSDelegationBuilder {
     pub fn try_new(
         raw_certificate: Blob,
         subnet_id: SubnetId,
-        logger: &ReplicaLogger,
+        logger: ReplicaLogger,
     ) -> Result<Self, String> {
-        let full_certificate: Certificate = serde_cbor::from_slice(&raw_certificate)
+        let full_certificate: Certificate = serde_cbor_2::from_slice(&raw_certificate)
             .map_err(|err| format!("Failed to parse delegation certificate: {err}"))?;
 
         let full_labeled_tree = LabeledTree::try_from(full_certificate.tree.clone())
@@ -140,18 +170,19 @@ impl NNSDelegationBuilder {
         full_labeled_tree: LabeledTree<Vec<u8>>,
         raw_certificate: Blob,
         subnet_id: SubnetId,
-        logger: &ReplicaLogger,
+        logger: ReplicaLogger,
     ) -> Self {
         let builder = NNSDelegationBuilderInner::new(
             full_certificate,
             full_labeled_tree,
             raw_certificate,
             subnet_id,
+            logger,
         );
         let precomputed_delegation_without_canister_ranges =
-            builder.build_uncached_or_original(CanisterRangesFilter::None, logger);
+            builder.build_uncached_or_original(CanisterRangesFilter::SubnetPruned);
         let precomputed_delegation_with_flat_canister_ranges =
-            builder.build_uncached_or_original(CanisterRangesFilter::Flat, logger);
+            builder.build_uncached_or_original(CanisterRangesFilter::SubnetFlat);
 
         Self {
             builder,
@@ -160,19 +191,16 @@ impl NNSDelegationBuilder {
         }
     }
 
-    /// Verifies that the delegation is consistent with the given replicated state and, only if it
-    /// is, builds it according to the ranges check to be applied and returns it.
-    ///
-    /// `ranges_check` specifies what to check the certified canister ranges against
-    /// (see [`CanisterRangesCheck`]).
+    /// Verifies that the delegation is consistent with the given replicated state, as far as
+    /// `canister_ranges_filter` requires (see [`CanisterRangesFilter`]), and, only if it is,
+    /// builds it with the canister ranges selected by `canister_ranges_filter` and returns it.
     pub fn build_verified(
         &self,
-        ranges_check: CanisterRangesCheck,
+        canister_ranges_filter: CanisterRangesFilter,
         state: &dyn StateForDelegationVerification,
-        logger: &ReplicaLogger,
     ) -> Result<CertificateDelegation, DelegationVerificationError> {
-        match self.is_consistent_with(ranges_check, state) {
-            Ok(true) => Ok(self.build_unverified(ranges_check.into(), logger)),
+        match self.is_consistent_with(canister_ranges_filter.check(), state) {
+            Ok(true) => Ok(self.build_unverified(canister_ranges_filter)),
             Ok(false) => Err(DelegationVerificationError::Inconsistent),
             Err(err) => Err(DelegationVerificationError::Validation(err)),
         }
@@ -201,21 +229,20 @@ impl NNSDelegationBuilder {
     /// If for some reasons the delegation cannot be built, it returns the full delegation
     /// as received from the NNS. This means the returned delegation might contain
     /// both formats of the canister ranges.
-    pub fn build_unverified(
+    fn build_unverified(
         &self,
         canister_ranges_filter: CanisterRangesFilter,
-        logger: &ReplicaLogger,
     ) -> CertificateDelegation {
         match canister_ranges_filter {
-            CanisterRangesFilter::Flat => self
+            CanisterRangesFilter::CanisterFlat(_) | CanisterRangesFilter::SubnetFlat => self
                 .precomputed_delegation_with_flat_canister_ranges
                 .clone(),
-            CanisterRangesFilter::None => {
+            CanisterRangesFilter::SubnetPruned => {
                 self.precomputed_delegation_without_canister_ranges.clone()
             }
-            CanisterRangesFilter::Tree(_canister_id) => self
+            CanisterRangesFilter::CanisterTree(_canister_id) => self
                 .builder
-                .build_uncached_or_original(canister_ranges_filter, logger),
+                .build_uncached_or_original(canister_ranges_filter),
         }
     }
 
@@ -241,13 +268,27 @@ impl NNSDelegationBuilder {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct NNSDelegationBuilderInner {
     full_certificate: Certificate,
     full_labeled_tree: LabeledTree<Vec<u8>>,
     full_filter_builder: FilterBuilder,
     subnet_id: SubnetId,
     original_delegation: CertificateDelegation,
+    logger: ReplicaLogger,
+}
+
+/// Manual implementation because [`ReplicaLogger`] does not implement [`fmt::Debug`].
+impl fmt::Debug for NNSDelegationBuilderInner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NNSDelegationBuilderInner")
+            .field("full_certificate", &self.full_certificate)
+            .field("full_labeled_tree", &self.full_labeled_tree)
+            .field("full_filter_builder", &self.full_filter_builder)
+            .field("subnet_id", &self.subnet_id)
+            .field("original_delegation", &self.original_delegation)
+            .finish_non_exhaustive()
+    }
 }
 
 impl NNSDelegationBuilderInner {
@@ -256,6 +297,7 @@ impl NNSDelegationBuilderInner {
         full_labeled_tree: LabeledTree<Vec<u8>>,
         raw_certificate: Blob,
         subnet_id: SubnetId,
+        logger: ReplicaLogger,
     ) -> Self {
         Self {
             full_filter_builder: full_certificate.tree.filter_builder(),
@@ -266,21 +308,18 @@ impl NNSDelegationBuilderInner {
                 subnet_id: Blob(subnet_id.get().to_vec()),
                 certificate: raw_certificate,
             },
+            logger,
         }
     }
 
     /// Builds the delegation from scratch instead of consulting the precomputed delegations.
-    fn build_uncached_or_original(
-        &self,
-        filter: CanisterRangesFilter,
-        logger: &ReplicaLogger,
-    ) -> CertificateDelegation {
+    fn build_uncached_or_original(&self, filter: CanisterRangesFilter) -> CertificateDelegation {
         match self.try_build(filter) {
             Ok(delegation) => delegation,
             Err(err) => {
                 warn!(
                     every_n_seconds => 30,
-                    logger,
+                    self.logger,
                     "Failed to build an NNS delegation with filter {filter:?}: {err}. \
                     Returning the original delegation."
                 );
@@ -311,9 +350,9 @@ impl NNSDelegationBuilderInner {
 
         match filter {
             // Don't include any extra paths.
-            CanisterRangesFilter::None => {}
+            CanisterRangesFilter::SubnetPruned => {}
             // Additionally include `/subnet/<subnet_id>/canister_ranges`
-            CanisterRangesFilter::Flat => {
+            CanisterRangesFilter::CanisterFlat(_) | CanisterRangesFilter::SubnetFlat => {
                 paths.push(Path::new(vec![
                     b"subnet".into(),
                     self.subnet_id.get().into(),
@@ -321,7 +360,7 @@ impl NNSDelegationBuilderInner {
                 ]));
             }
             // Additionally include `/canister_ranges/<subnet_id>/<canister_id_lower_bound>`
-            CanisterRangesFilter::Tree(canister_id) => {
+            CanisterRangesFilter::CanisterTree(canister_id) => {
                 match lookup_lower_bound(
                     &self.full_labeled_tree,
                     &[b"canister_ranges".as_ref(), &self.subnet_id.get().to_vec()],
@@ -381,7 +420,7 @@ impl NNSDelegationBuilderInner {
 }
 
 fn into_cbor(certificate: &Certificate) -> Result<Vec<u8>, String> {
-    let mut serializer = serde_cbor::Serializer::new(Vec::new());
+    let mut serializer = serde_cbor_2::Serializer::new(Vec::new());
     serializer
         .self_describe()
         .map_err(|err| format!("Could not write magic tag: {err}"))?;
@@ -407,24 +446,14 @@ mod tests {
 
     fn path_exists(delegation: &CertificateDelegation, path: &[&[u8]]) -> bool {
         let parsed_delegation: Certificate =
-            serde_cbor::from_slice(&delegation.certificate).unwrap();
+            serde_cbor_2::from_slice(&delegation.certificate).unwrap();
 
         let labeled_tree = LabeledTree::try_from(parsed_delegation.tree.clone()).unwrap();
         lookup_path(&labeled_tree, path).is_some()
     }
 
     fn create_builder(delegation: CertificateDelegation) -> NNSDelegationBuilder {
-        NNSDelegationBuilder::try_new(delegation.certificate, SUBNET_0, &no_op_logger()).unwrap()
-    }
-
-    fn create_reader(delegation: Option<CertificateDelegation>) -> NNSDelegationReader {
-        let builder = delegation.map(create_builder);
-        let (_sender, receiver) = watch::channel(builder);
-
-        NNSDelegationReader {
-            receiver,
-            logger: no_op_logger(),
-        }
+        NNSDelegationBuilder::try_new(delegation.certificate, SUBNET_0, no_op_logger()).unwrap()
     }
 
     #[test]
@@ -436,11 +465,9 @@ mod tests {
             ],
             SUBNET_0,
         );
-        let reader = create_reader(Some(full_delegation));
+        let builder = create_builder(full_delegation);
 
-        let delegation = reader
-            .get_delegation(CanisterRangesFilter::None)
-            .expect("Should succeed");
+        let delegation = builder.build_unverified(CanisterRangesFilter::SubnetPruned);
 
         assert!(
             !path_exists(&delegation, &[b"canister_ranges"]),
@@ -472,11 +499,9 @@ mod tests {
             ],
             SUBNET_0,
         );
-        let reader = create_reader(Some(full_delegation));
+        let builder = create_builder(full_delegation);
 
-        let delegation = reader
-            .get_delegation(CanisterRangesFilter::Flat)
-            .expect("Should succeed");
+        let delegation = builder.build_unverified(CanisterRangesFilter::SubnetFlat);
 
         assert!(
             !path_exists(&delegation, &[b"canister_ranges"]),
@@ -512,11 +537,10 @@ mod tests {
             ],
             SUBNET_0,
         );
-        let reader = create_reader(Some(full_delegation));
+        let builder = create_builder(full_delegation);
 
-        let delegation = reader
-            .get_delegation(CanisterRangesFilter::Tree(CanisterId::from(150)))
-            .expect("Should succeed");
+        let delegation =
+            builder.build_unverified(CanisterRangesFilter::CanisterTree(CanisterId::from(150)));
 
         assert!(
             path_exists(&delegation, &[b"canister_ranges"]),
@@ -563,11 +587,10 @@ mod tests {
             ],
             SUBNET_0,
         );
-        let reader = create_reader(Some(full_delegation));
+        let builder = create_builder(full_delegation);
 
-        let delegation = reader
-            .get_delegation(CanisterRangesFilter::Tree(CanisterId::from(0)))
-            .expect("Should succeed");
+        let delegation =
+            builder.build_unverified(CanisterRangesFilter::CanisterTree(CanisterId::from(0)));
 
         assert!(
             !path_exists(&delegation, &[b"canister_ranges"]),
@@ -691,9 +714,8 @@ mod tests {
 
         let delegation = builder
             .build_verified(
-                CanisterRangesCheck::AllSubnetRanges,
+                CanisterRangesFilter::CanisterFlat(CanisterId::from(150)),
                 &state_with(RANGES, Some(&public_key)),
-                &no_op_logger(),
             )
             .expect("the delegation should be consistent with the state view");
 
@@ -712,25 +734,12 @@ mod tests {
     }
 
     #[rstest]
-    #[case::canister_in_flat(
-        CanisterRangesCheck::CanisterInFlat(CanisterId::from(150)),
-        false,
-        true
-    )]
-    #[case::canister_in_tree(
-        CanisterRangesCheck::CanisterInTree(CanisterId::from(150)),
-        true,
-        false
-    )]
-    #[case::no_check_flat(CanisterRangesCheck::NoCheck(CanisterRangesFilter::Flat), false, true)]
-    #[case::no_check_tree(
-        CanisterRangesCheck::NoCheck(CanisterRangesFilter::Tree(CanisterId::from(150))),
-        true,
-        false
-    )]
-    #[case::no_check_none(CanisterRangesCheck::NoCheck(CanisterRangesFilter::None), false, false)]
+    #[case::canister_flat(CanisterRangesFilter::CanisterFlat(CanisterId::from(150)), false, true)]
+    #[case::canister_tree(CanisterRangesFilter::CanisterTree(CanisterId::from(150)), true, false)]
+    #[case::subnet_flat(CanisterRangesFilter::SubnetFlat, false, true)]
+    #[case::subnet_pruned(CanisterRangesFilter::SubnetPruned, false, false)]
     fn build_verified_serves_the_requested_ranges(
-        #[case] canister_ranges_check: CanisterRangesCheck,
+        #[case] canister_ranges_filter: CanisterRangesFilter,
         #[case] expects_tree_ranges: bool,
         #[case] expects_flat_ranges: bool,
     ) {
@@ -738,9 +747,8 @@ mod tests {
 
         let delegation = builder
             .build_verified(
-                canister_ranges_check,
+                canister_ranges_filter,
                 &state_with(RANGES, Some(&public_key)),
-                &no_op_logger(),
             )
             .expect("the delegation should be consistent with the state view");
 
@@ -759,35 +767,119 @@ mod tests {
         );
     }
 
-    #[test]
-    fn build_verified_on_an_inconsistent_delegation_is_an_error() {
+    /// Only the filters for requests targeting a canister verify the canister ranges.
+    #[rstest]
+    #[case::canister_flat(CanisterRangesFilter::CanisterFlat(CanisterId::from(350)), false)]
+    #[case::canister_tree(CanisterRangesFilter::CanisterTree(CanisterId::from(350)), false)]
+    #[case::subnet_flat(CanisterRangesFilter::SubnetFlat, true)]
+    #[case::subnet_pruned(CanisterRangesFilter::SubnetPruned, true)]
+    fn build_verified_checks_the_ranges_only_for_canister_filters(
+        #[case] canister_ranges_filter: CanisterRangesFilter,
+        #[case] expects_success: bool,
+    ) {
+        let (builder, public_key) = create_consistency_check_fixture();
+        // The state assigns canister 350 to the subnet, but the delegation does not certify it.
+        let state = state_with(&[(0, 10), (100, 200), (300, 400)], Some(&public_key));
+
+        let result = builder.build_verified(canister_ranges_filter, &state);
+
+        if expects_success {
+            assert_matches!(result, Ok(_));
+        } else {
+            assert_matches!(result, Err(DelegationVerificationError::Inconsistent));
+        }
+    }
+
+    /// The public key is verified with every filter.
+    #[rstest]
+    fn build_verified_checks_the_public_key(
+        #[values(
+            CanisterRangesFilter::CanisterFlat(CanisterId::from(150)),
+            CanisterRangesFilter::CanisterTree(CanisterId::from(150)),
+            CanisterRangesFilter::SubnetFlat,
+            CanisterRangesFilter::SubnetPruned
+        )]
+        canister_ranges_filter: CanisterRangesFilter,
+    ) {
         let (builder, _public_key) = create_consistency_check_fixture();
 
         // A public key which does not match the certified one.
         let different_public_key = vec![9, 9, 9];
         assert_matches!(
             builder.build_verified(
-                CanisterRangesCheck::AllSubnetRanges,
+                canister_ranges_filter,
                 &state_with(RANGES, Some(&different_public_key)),
-                &no_op_logger(),
             ),
             Err(DelegationVerificationError::Inconsistent)
         );
     }
 
-    #[test]
-    fn build_verified_with_an_unknown_subnet_is_an_error() {
+    #[rstest]
+    fn build_verified_with_an_unknown_subnet_is_an_error(
+        #[values(
+            CanisterRangesFilter::CanisterFlat(CanisterId::from(150)),
+            CanisterRangesFilter::CanisterTree(CanisterId::from(150)),
+            CanisterRangesFilter::SubnetFlat,
+            CanisterRangesFilter::SubnetPruned
+        )]
+        canister_ranges_filter: CanisterRangesFilter,
+    ) {
         let (builder, _public_key) = create_consistency_check_fixture();
 
         assert_matches!(
             builder.build_verified(
-                CanisterRangesCheck::AllSubnetRanges,
+                canister_ranges_filter,
                 &state_with(RANGES, None),
-                &no_op_logger(),
             ),
             Err(DelegationVerificationError::Validation(
                 DelegationValidationError::UnknownSubnet(subnet_id)
             )) if subnet_id == SUBNET_0
+        );
+    }
+
+    #[rstest]
+    #[case::canister_flat(
+        CanisterRangesFilter::CanisterFlat(CanisterId::from(150)),
+        CertificateDelegationFormat::Flat
+    )]
+    #[case::canister_tree(
+        CanisterRangesFilter::CanisterTree(CanisterId::from(150)),
+        CertificateDelegationFormat::Tree
+    )]
+    #[case::subnet_flat(CanisterRangesFilter::SubnetFlat, CertificateDelegationFormat::Flat)]
+    #[case::subnet_pruned(
+        CanisterRangesFilter::SubnetPruned,
+        CertificateDelegationFormat::Pruned
+    )]
+    fn snapshot_serves_the_verified_delegation_with_its_format(
+        #[case] canister_ranges_filter: CanisterRangesFilter,
+        #[case] expected_format: CertificateDelegationFormat,
+    ) {
+        let (builder, public_key) = create_consistency_check_fixture();
+        let builder = Arc::new(builder);
+        let snapshot = NNSDelegationSnapshot(Some((builder.clone(), canister_ranges_filter)));
+        let state = state_with(RANGES, Some(&public_key));
+        let expected_delegation = builder
+            .build_verified(canister_ranges_filter, &state)
+            .expect("the delegation should be consistent with the state view");
+
+        let (delegation, metadata) = snapshot
+            .get_delegation_with_metadata(&state)
+            .expect("the delegation should be consistent with the state view")
+            .expect("the snapshot holds a delegation");
+
+        assert_eq!(
+            delegation, expected_delegation,
+            "The snapshot should serve the delegation built with its canister ranges filter"
+        );
+        assert_eq!(
+            snapshot.get_delegation(&state).unwrap(),
+            Some(expected_delegation),
+            "The snapshot should serve the same verified delegation with or without metadata"
+        );
+        assert_eq!(
+            metadata.format, expected_format,
+            "The metadata should report the format of the served delegation"
         );
     }
 }

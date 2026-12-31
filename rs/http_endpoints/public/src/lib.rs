@@ -15,6 +15,7 @@ pub mod query;
 pub mod read_state;
 mod status;
 mod tracing_flamegraph;
+mod verified_delegation_source;
 
 cfg_if::cfg_if! {
     if #[cfg(feature = "fuzzing_code")] {
@@ -799,7 +800,7 @@ pub(crate) mod tests {
     use tower::ServiceExt;
 
     fn empty_cbor() -> Bytes {
-        Bytes::from(serde_cbor::to_vec(&()).unwrap())
+        Bytes::from(serde_cbor_2::to_vec(&()).unwrap())
     }
 
     fn dummy_router(config: Config) -> Router {

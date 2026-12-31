@@ -15,7 +15,7 @@ fn test_round_trip() {
         }
 
         let yaml = format!("homelessness_rate: {original_percentage_str}");
-        let t: T = serde_yaml::from_str(&yaml).unwrap();
+        let t: T = serde_saphyr::from_str(&yaml).unwrap();
 
         assert_eq!(
             t,
@@ -28,7 +28,7 @@ fn test_round_trip() {
         );
 
         assert_eq!(
-            serde_yaml::to_string(&t).unwrap(),
+            serde_saphyr::to_string(&t).unwrap(),
             format!("homelessness_rate: {expected_formatted_str}\n"),
             "original_percentage_str = {:?}",
             original_percentage_str,

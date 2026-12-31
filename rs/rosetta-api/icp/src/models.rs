@@ -38,8 +38,8 @@ impl FromStr for SignedTransaction {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bytes = hex::decode(s).map_err(|err| format!("{err:?}"))?;
-        serde_cbor::from_slice(bytes.as_slice()).or_else(|first_err| {
-            serde_cbor::from_slice::<LegacySignedTransaction>(bytes.as_slice())
+        serde_cbor_2::from_slice(bytes.as_slice()).or_else(|first_err| {
+            serde_cbor_2::from_slice::<LegacySignedTransaction>(bytes.as_slice())
                 .map(|legacy_requests| SignedTransaction {
                     requests: legacy_requests,
                 })
@@ -49,7 +49,7 @@ impl FromStr for SignedTransaction {
 }
 impl std::fmt::Display for SignedTransaction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", hex::encode(serde_cbor::to_vec(self).unwrap()))
+        write!(f, "{}", hex::encode(serde_cbor_2::to_vec(self).unwrap()))
     }
 }
 
@@ -182,13 +182,13 @@ impl TryFrom<ConstructionParseRequest> for ParsedTransaction {
     fn try_from(value: ConstructionParseRequest) -> Result<Self, Self::Error> {
         if value.signed {
             Ok(ParsedTransaction::Signed(
-                serde_cbor::from_slice(&from_hex(&value.transaction)?).map_err(|e| {
+                serde_cbor_2::from_slice(&from_hex(&value.transaction)?).map_err(|e| {
                     ApiError::invalid_request(format!("Could not decode signed transaction: {e}"))
                 })?,
             ))
         } else {
             Ok(ParsedTransaction::Unsigned(
-                serde_cbor::from_slice(&from_hex(&value.transaction)?).map_err(|e| {
+                serde_cbor_2::from_slice(&from_hex(&value.transaction)?).map_err(|e| {
                     ApiError::invalid_request(format!("Could not decode unsigned transaction: {e}"))
                 })?,
             ))
@@ -256,14 +256,14 @@ pub struct UnsignedTransaction {
 
 impl std::fmt::Display for UnsignedTransaction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", hex::encode(serde_cbor::to_vec(self).unwrap()))
+        write!(f, "{}", hex::encode(serde_cbor_2::to_vec(self).unwrap()))
     }
 }
 
 impl FromStr for UnsignedTransaction {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        serde_cbor::from_slice(hex::decode(s).map_err(|err| format!("{err:?}"))?.as_slice())
+        serde_cbor_2::from_slice(hex::decode(s).map_err(|err| format!("{err:?}"))?.as_slice())
             .map_err(|err| format!("{err:?}"))
     }
 }

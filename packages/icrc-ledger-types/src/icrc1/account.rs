@@ -5,6 +5,7 @@ use std::{
 };
 
 use candid::{CandidType, Deserialize, Principal, types::principal::PrincipalError};
+#[cfg(feature = "cbor")]
 use minicbor::{Decode, Encode};
 use serde::Serialize;
 
@@ -19,11 +20,12 @@ pub const DEFAULT_SUBACCOUNT: &Subaccount = &[0; 32];
 
 /// [Account](https://github.com/dfinity/ICRC-1/blob/main/standards/ICRC-3/README.md#value)
 /// representation of ledgers supporting the ICRC-1 standard.
-#[derive(Serialize, CandidType, Deserialize, Clone, Debug, Copy, Encode, Decode)]
+#[derive(Serialize, CandidType, Deserialize, Clone, Debug, Copy)]
+#[cfg_attr(feature = "cbor", derive(Encode, Decode))]
 pub struct Account {
-    #[cbor(n(0), with = "icrc_cbor::principal")]
+    #[cfg_attr(feature = "cbor", cbor(n(0), with = "icrc_cbor::principal"))]
     pub owner: Principal,
-    #[cbor(n(1), with = "minicbor::bytes")]
+    #[cfg_attr(feature = "cbor", cbor(n(1), with = "minicbor::bytes"))]
     pub subaccount: Option<Subaccount>,
 }
 

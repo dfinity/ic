@@ -11,3 +11,7 @@ token standards.
 By default, the library does not include `impl Storable for Account` and has no dependency on
 `ic-stable-structures`. Enable the `storable` feature to opt in to both. This allows users of this
 library to independently choose the version of `ic-stable-structures` to depend on (if any).
+
+Similarly, `Account` implements the `Encode` and `Decode` traits of `minicbor` only with the `cbor`
+feature, which adds the dependencies on `minicbor` and `icrc-cbor`. The `storable` feature enables
+the `cbor` feature, since `impl Storable for Account` uses this CBOR encoding.

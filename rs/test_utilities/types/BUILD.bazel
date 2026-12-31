@@ -24,6 +24,6 @@ rust_test(
     deps = [
         # Keep sorted.
         "@crate_index//:bincode",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )

@@ -176,7 +176,7 @@ pub fn initial_ni_dkg_transcript_from_registry_record(
             error: format!("invalid committee: {err}"),
         })?,
         registry_version: RegistryVersion::new(dkg_transcript_record.registry_version),
-        internal_csp_transcript: serde_cbor::from_slice(
+        internal_csp_transcript: serde_cbor_2::from_slice(
             dkg_transcript_record.internal_csp_transcript.as_slice(),
         )
         .map_err(|err| DecodeError {

@@ -1,7 +1,6 @@
-use crate::chrono_utils::last_unix_timestamp_nanoseconds;
+use crate::date_utils::{date_from_ymd, last_unix_timestamp_nanoseconds};
 use crate::metrics::{MetricsManager, UnixTsNanos};
 use crate::pb::v1::SubnetMetricsKey;
-use chrono::{Days, NaiveDate};
 use ic_base_types::{NodeId, PrincipalId, SubnetId};
 use ic_cdk::call::{CallPerformFailed, CallResult, Error as CallError};
 use ic_cdk_management_canister::{NodeMetrics, NodeMetricsHistoryArgs, NodeMetricsHistoryRecord};
@@ -10,6 +9,7 @@ use ic_stable_structures::memory_manager::{MemoryId, VirtualMemory};
 use rewards_calculation::types::NodeMetricsDailyRaw;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use time::Date;
 
 pub mod mock {
     use super::{CallResult, NodeMetricsHistoryArgs, NodeMetricsHistoryRecord};
@@ -48,8 +48,8 @@ impl MetricsManager<VM> {
     }
 }
 
-fn add_days(date: &NaiveDate, days: u64) -> NaiveDate {
-    date.checked_add_days(Days::new(days)).unwrap()
+fn add_days(date: &Date, days: u64) -> Date {
+    date.checked_add(time::Duration::days(days as i64)).unwrap()
 }
 
 fn node_metrics_history_gen(days: u64) -> Vec<NodeMetricsHistoryRecord> {
@@ -179,7 +179,7 @@ impl NodeMetricsHistoryResponseTracker {
     fn add_node_metrics(
         mut self,
         node_id: NodeId,
-        metrics: Vec<(NaiveDate, Vec<(Proposed, Failed)>)>,
+        metrics: Vec<(Date, Vec<(Proposed, Failed)>)>,
     ) -> Self {
         for (mut from, proposed_failed) in metrics {
             for (proposed, failed) in proposed_failed {
@@ -194,7 +194,7 @@ impl NodeMetricsHistoryResponseTracker {
                     num_block_failures_total: failed,
                     node_id: node_id.get().0,
                 });
-                from = from.succ_opt().unwrap();
+                from = from.next_day().unwrap();
             }
         }
         self
@@ -229,7 +229,7 @@ impl NodeMetricsHistoryResponseTracker {
 }
 
 async fn _daily_metrics_correct_different_update_size(size: usize) {
-    let day_start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day_start = date_from_ymd(2025, 1, 1).unwrap();
     let tracker = NodeMetricsHistoryResponseTracker::new()
         .with_subnet(subnet_id(1))
         .add_node_metrics(
@@ -263,7 +263,7 @@ async fn _daily_metrics_correct_different_update_size(size: usize) {
     assert_eq!(daily_metrics[0][1].num_blocks_failed, 21);
 
     let daily_metrics: Vec<Vec<NodeMetricsDailyRaw>> = mm
-        .metrics_by_subnet(&day_start.succ_opt().unwrap())
+        .metrics_by_subnet(&day_start.next_day().unwrap())
         .into_values()
         .collect();
 
@@ -311,7 +311,7 @@ async fn daily_metrics_correct_2_subs() {
     let subnet_2 = subnet_id(2);
 
     let node_1 = node_id(1);
-    let day_start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day_start = date_from_ymd(2025, 1, 1).unwrap();
 
     let tracker = NodeMetricsHistoryResponseTracker::new()
         .with_subnet(subnet_1)
@@ -405,7 +405,7 @@ async fn daily_metrics_correct_overlapping_days() {
 
     let node_1 = node_id(1);
     let node_2 = node_id(2);
-    let day_start = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+    let day_start = date_from_ymd(2025, 1, 1).unwrap();
 
     let tracker = NodeMetricsHistoryResponseTracker::new()
         .with_subnet(subnet_1)

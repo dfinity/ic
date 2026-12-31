@@ -9,6 +9,7 @@ use crate::{
         RequestType, SetDissolveTimestamp, Spawn, Stake, StakeMaturity, StartDissolve,
         StopDissolve,
     },
+    signed_target::{representative_envelope, verify_signed_target},
 };
 use rosetta_core::objects::ObjectMap;
 
@@ -20,7 +21,7 @@ use ic_nns_governance_api::{
 use crate::{models::seconds::Seconds, request::Request};
 use ic_types::{
     PrincipalId,
-    messages::{Blob, HttpCallContent, HttpCanisterUpdate},
+    messages::{Blob, HttpCanisterUpdate},
 };
 use icp_ledger::{AccountIdentifier, Operation, SendArgs};
 use std::convert::TryFrom;
@@ -38,12 +39,13 @@ impl RosettaRequestHandler {
             ParsedTransaction::Signed(signed_transaction) => signed_transaction
                 .requests
                 .iter()
-                .map(
-                    |(request_type, updates)| match updates[0].update.content.clone() {
-                        HttpCallContent::Call { update } => (request_type.clone(), update),
-                    },
-                )
-                .collect(),
+                .map(|(request_type, envelopes)| {
+                    Ok((
+                        request_type.clone(),
+                        representative_envelope(envelopes)?.clone(),
+                    ))
+                })
+                .collect::<Result<Vec<_>, ApiError>>()?,
             ParsedTransaction::Unsigned(unsigned_transaction) => unsigned_transaction.updates,
         };
 
@@ -51,7 +53,15 @@ impl RosettaRequestHandler {
         let mut from_ai = vec![];
         let mut metadata = serde_json::Map::new();
 
-        for (request_type, HttpCanisterUpdate { arg, sender, .. }) in updates {
+        for (request_type, update) in updates {
+            verify_signed_target(
+                &request_type,
+                &update,
+                self.ledger.ledger_canister_id(),
+                self.ledger.governance_canister_id(),
+            )?;
+
+            let HttpCanisterUpdate { arg, sender, .. } = update;
             let from = PrincipalId::try_from(sender.0)
                 .map_err(|e| ApiError::internal_error(e.to_string()))?
                 .into();
@@ -166,9 +176,10 @@ fn stake(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let _: ClaimOrRefreshNeuronFromAccount = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode Create Stake argument: {e:?}"))
-    })?;
+    let _: ClaimOrRefreshNeuronFromAccount = convert::decode_canister_method_arg(arg.0.as_ref())
+        .map_err(|e| {
+            ApiError::internal_error(format!("Could not decode Create Stake argument: {e:#}"))
+        })?;
     requests.push(Request::Stake(Stake {
         account: from,
         neuron_index,
@@ -182,11 +193,12 @@ fn change_auto_stake_maturity(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!(
-            "Could not decode Change Auto Stake Maturity argument: {e:?}"
-        ))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!(
+                "Could not decode Change Auto Stake Maturity argument: {e:#}"
+            ))
+        })?;
     let requested_setting_for_auto_stake_maturity = match manage.command {
         Some(ManageNeuronCommandRequest::Configure(manage_neuron::Configure {
             operation: Some(manage_neuron::configure::Operation::ChangeAutoStakeMaturity(d)),
@@ -213,11 +225,12 @@ fn set_dissolve_timestamp(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!(
-            "Could not decode Set Dissolve Timestamp argument: {e:?}"
-        ))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!(
+                "Could not decode Set Dissolve Timestamp argument: {e:#}"
+            ))
+        })?;
     let timestamp = Seconds(match manage.command {
         Some(ManageNeuronCommandRequest::Configure(manage_neuron::Configure {
             operation: Some(manage_neuron::configure::Operation::SetDissolveTimestamp(d)),
@@ -244,9 +257,10 @@ fn start_dissolve(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode Start Dissolve argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode Start Dissolve argument: {e:#}"))
+        })?;
     if !matches!(
         manage.command,
         Some(ManageNeuronCommandRequest::Configure(
@@ -275,9 +289,10 @@ fn stop_dissolve(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode Stop Dissolve argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode Stop Dissolve argument: {e:#}"))
+        })?;
     if !matches!(
         manage.command,
         Some(ManageNeuronCommandRequest::Configure(
@@ -306,9 +321,10 @@ fn disburse(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let ManageNeuronRequest {
         command:
             Some(ManageNeuronCommandRequest::Disburse(manage_neuron::Disburse { to_account, amount })),
@@ -344,9 +360,10 @@ fn disburse_maturity(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let ManageNeuronRequest {
         command:
             Some(ManageNeuronCommandRequest::DisburseMaturity(manage_neuron::DisburseMaturity {
@@ -380,9 +397,10 @@ fn add_hotkey(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::Configure(manage_neuron::Configure {
         operation:
             Some(manage_neuron::configure::Operation::AddHotKey(manage_neuron::AddHotKey {
@@ -410,9 +428,10 @@ fn remove_hotkey(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::Configure(manage_neuron::Configure {
         operation:
             Some(manage_neuron::configure::Operation::RemoveHotKey(manage_neuron::RemoveHotKey {
@@ -440,9 +459,10 @@ fn spawn(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::Spawn(manage_neuron::Spawn {
         new_controller,
         nonce,
@@ -476,9 +496,10 @@ fn register_vote(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::RegisterVote(manage_neuron::RegisterVote {
         proposal,
         vote,
@@ -505,9 +526,10 @@ fn stake_maturity(
     from: AccountIdentifier,
     neuron_index: u64,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::StakeMaturity(manage_neuron::StakeMaturity {
         percentage_to_stake,
     })) = manage.command
@@ -533,9 +555,10 @@ fn neuron_info(
     neuron_index: u64,
     controller: Option<PublicKeyOrPrincipal>,
 ) -> Result<(), ApiError> {
-    let _: NeuronIdOrSubaccount = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode neuron info argument: {e:?}"))
-    })?;
+    let _: NeuronIdOrSubaccount =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode neuron info argument: {e:#}"))
+        })?;
 
     match controller.map(convert::principal_id_from_public_key_or_principal) {
         None => {
@@ -581,9 +604,10 @@ fn follow(
     neuron_index: u64,
     controller: Option<PublicKeyOrPrincipal>,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::Follow(manage_neuron::Follow { topic, followees })) =
         manage.command
     {
@@ -626,9 +650,10 @@ fn refresh_voting_power(
     neuron_index: u64,
     controller: Option<PublicKeyOrPrincipal>,
 ) -> Result<(), ApiError> {
-    let manage: ManageNeuronRequest = candid::decode_one(arg.0.as_ref()).map_err(|e| {
-        ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:?}"))
-    })?;
+    let manage: ManageNeuronRequest =
+        convert::decode_canister_method_arg(arg.0.as_ref()).map_err(|e| {
+            ApiError::internal_error(format!("Could not decode ManageNeuron argument: {e:#}"))
+        })?;
     if let Some(ManageNeuronCommandRequest::RefreshVotingPower(
         manage_neuron::RefreshVotingPower {},
     )) = manage.command
@@ -655,354 +680,4 @@ fn refresh_voting_power(
     Ok(())
 }
 #[cfg(test)]
-mod tests {
-    use ic_base_types::CanisterId;
-    use proptest::{
-        prop_assert, prop_assert_eq, proptest, strategy::Strategy, test_runner::TestCaseError,
-    };
-    use rand_chacha::rand_core::OsRng;
-    use rosetta_core::metrics::RosettaMetrics;
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::{str::FromStr, time::SystemTime};
-    use url::Url;
-
-    use crate::{
-        ledger_client::LedgerClient,
-        models::{
-            Amount, ConstructionCombineRequest, ConstructionDeriveRequest,
-            ConstructionParseRequest, ConstructionPayloadsRequest,
-            ConstructionPayloadsRequestMetadata, Currency, CurveType, NetworkIdentifier, Operation,
-            OperationIdentifier, PublicKey, Signature, SignatureType, operation::OperationType,
-        },
-        request_handler::RosettaRequestHandler,
-    };
-    use rosetta_core::objects::ObjectMap;
-
-    #[test]
-    fn test_payloads_parse_identity() {
-        let (handler, network_identifier, operations, pub_key, key) = setup_transfer_test();
-
-        let gen_opt_u64 = proptest::option::of(proptest::prelude::any::<u64>());
-        const ONE_HOUR_NANOS: u64 = 60 * 60 * 1_000_000_000;
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("Could not get system time")
-            .as_nanos() as u64;
-        // `ingress_start` is kept within a realistic window around `now`: the
-        // ingress window is now bounded to 24h, and this
-        // also avoids overflowing `ingress_start + ingress_interval` below.
-        let gen_ingress_start = proptest::option::of(now..(now + ONE_HOUR_NANOS));
-        let gen_metadata = proptest::option::of(
-            (gen_opt_u64.clone(), gen_ingress_start, gen_opt_u64).prop_flat_map(
-                |(created_at_time, ingress_start, memo)| {
-                    proptest::option::of(1..ONE_HOUR_NANOS).prop_map(move |ingress_interval| {
-                        let ingress_end = ingress_interval.map(|ingress_interval| {
-                            ingress_start.unwrap_or(now) + ingress_interval
-                        });
-                        ConstructionPayloadsRequestMetadata {
-                            created_at_time,
-                            ingress_start,
-                            ingress_end,
-                            memo,
-                        }
-                    })
-                },
-            ),
-        );
-
-        fn check_metadata(
-            expected_metadata: Option<ConstructionPayloadsRequestMetadata>,
-            actual_metadata: ObjectMap,
-        ) -> std::result::Result<(), TestCaseError> {
-            match expected_metadata {
-                None => {
-                    // memo and created_at_time are always populated by construction_payloads
-                    // (memo defaults to 0, created_at_time to the current time)
-                    prop_assert!(
-                        actual_metadata.contains_key("memo"),
-                        "Metadata should always contain a memo"
-                    );
-                    prop_assert!(
-                        actual_metadata.contains_key("created_at_time"),
-                        "Metadata should always contain a created_at_time"
-                    );
-                }
-                Some(expected_metadata) => {
-                    let expected_metadata = serde_json::to_value(expected_metadata).unwrap();
-                    let expected_metadata = expected_metadata.as_object().unwrap();
-                    if let Some(memo) = expected_metadata.get("memo") {
-                        prop_assert_eq!(Some(memo), actual_metadata.get("memo"));
-                    } else {
-                        prop_assert!(
-                            actual_metadata.contains_key("memo"),
-                            "Metadata should always contain a memo"
-                        );
-                    }
-                    if let Some(created_at_time) = expected_metadata.get("created_at_time") {
-                        prop_assert_eq!(
-                            Some(created_at_time),
-                            actual_metadata.get("created_at_time")
-                        );
-                    } else {
-                        prop_assert!(
-                            actual_metadata.contains_key("created_at_time"),
-                            "Metadata should always contain a created_at_time"
-                        );
-                    }
-                }
-            }
-            Ok(())
-        }
-
-        // check parse unsigned transaction
-        proptest!(|(metadata in gen_metadata.clone())| {
-            let handler = handler.clone();
-            let construction_payloads_result = handler.construction_payloads(ConstructionPayloadsRequest {
-                network_identifier: network_identifier.clone(),
-                operations: operations.clone(),
-                metadata: metadata.clone().map(|m|m.try_into().unwrap()),
-                public_keys: Some(vec![pub_key.clone()]),
-            }).unwrap();
-            let unsigned_transaction = construction_payloads_result.unsigned_transaction;
-
-            // parse the unsigned transaction and check the result
-            let parsed = handler.construction_parse(ConstructionParseRequest {
-                network_identifier: network_identifier.clone(),
-                signed: false,
-                transaction: unsigned_transaction,
-            }).unwrap();
-
-            prop_assert_eq!(operations.clone(), parsed.operations);
-
-            // metadata must always be present
-            prop_assert!(parsed.metadata.is_some(), "Metadata should always be returned");
-
-            check_metadata(metadata, parsed.metadata.unwrap()).unwrap()
-        });
-
-        // check parse signed transaction
-        // signing is slow => use less test cases
-        let conf = proptest::test_runner::Config {
-            cases: 32,
-            ..Default::default()
-        };
-        proptest!(conf, |(metadata in gen_metadata.clone())| {
-            let construction_payloads_result = handler.construction_payloads(ConstructionPayloadsRequest {
-                network_identifier: network_identifier.clone(),
-                operations: operations.clone(),
-                metadata: metadata.clone().map(|m|m.try_into().unwrap()),
-                public_keys: Some(vec![pub_key.clone()]),
-            }).unwrap();
-            let unsigned_transaction = construction_payloads_result.unsigned_transaction;
-
-            // create the signed transaction
-            let mut signatures = vec![];
-            for payload in construction_payloads_result.payloads {
-                let bytes = hex::decode(payload.clone().hex_bytes).unwrap();
-                let signature = key.sign_message(&bytes);
-                let signature = Signature {
-                    signing_payload: payload,
-                    public_key: PublicKey::new(hex::encode(key.public_key().serialize_raw()), CurveType::Edwards25519),
-                    signature_type: SignatureType::Ed25519,
-                    hex_bytes: hex::encode(signature),
-                };
-                signatures.push(signature);
-            }
-
-            let signed_transaction = handler.construction_combine(ConstructionCombineRequest {
-                network_identifier:network_identifier.clone(),
-                unsigned_transaction,
-                signatures,
-            }).unwrap().signed_transaction;
-
-            // parse the signed transaction and check the result
-            let parsed = handler.construction_parse(ConstructionParseRequest {
-                network_identifier:network_identifier.clone(),
-                signed: true,
-                transaction: signed_transaction,
-            }).unwrap();
-
-            prop_assert_eq!(operations.clone(), parsed.operations);
-
-            // metadata must always be present
-            prop_assert!(parsed.metadata.is_some(), "Metadata should always be returned");
-
-            check_metadata(metadata, parsed.metadata.unwrap()).unwrap()
-        });
-    }
-
-    /// Builds a `RosettaRequestHandler` together with a single ICP transfer
-    /// (debit + credit + fee) and the signer's public and private keys, shared
-    /// by the construction tests below.
-    fn setup_transfer_test() -> (
-        RosettaRequestHandler,
-        NetworkIdentifier,
-        Vec<Operation>,
-        PublicKey,
-        ic_ed25519::PrivateKey,
-    ) {
-        let key = ic_ed25519::PrivateKey::generate_using_rng(&mut OsRng);
-        let ledger_client = futures::executor::block_on(LedgerClient::new(
-            Url::from_str("http://localhost:1234").unwrap(),
-            CanisterId::from_u64(1),
-            "TKN".into(),
-            CanisterId::from_u64(2),
-            None,
-            None,
-            true,
-            None,
-            false,
-            false, // optimize_search_indexes: disabled for tests
-        ))
-        .unwrap();
-        let mock_canister_id_hex = "00000000000000000101";
-        let initial_sync_complete = AtomicBool::new(true);
-        let handler = RosettaRequestHandler::new(
-            "Internet Computer".into(),
-            ledger_client.into(),
-            RosettaMetrics::new("TKN".into(), mock_canister_id_hex.into()),
-            Arc::new(initial_sync_complete),
-        );
-
-        let network_identifier = handler.network_id();
-        let currency = Currency {
-            symbol: "TKN".into(),
-            decimals: 8,
-            metadata: None,
-        };
-
-        let pub_key = PublicKey {
-            hex_bytes: hex::encode(key.public_key().serialize_raw()),
-            curve_type: CurveType::Edwards25519,
-        };
-        let account = handler
-            .construction_derive(ConstructionDeriveRequest {
-                network_identifier: network_identifier.clone(),
-                public_key: pub_key.clone(),
-                metadata: None,
-            })
-            .unwrap()
-            .account_identifier;
-
-        let operations = vec![
-            Operation {
-                operation_identifier: OperationIdentifier {
-                    index: 0,
-                    network_index: None,
-                },
-                related_operations: None,
-                type_: OperationType::Transaction.to_string(),
-                status: None,
-                account: account.clone(),
-                amount: Some(Amount {
-                    value: "-100000000".into(),
-                    currency: currency.clone(),
-                    metadata: None,
-                }),
-                coin_change: None,
-                metadata: None,
-            },
-            Operation {
-                operation_identifier: OperationIdentifier {
-                    index: 1,
-                    network_index: None,
-                },
-                related_operations: None,
-                type_: OperationType::Transaction.to_string(),
-                status: None,
-                account: account.clone(),
-                amount: Some(Amount {
-                    value: "100000000".into(),
-                    currency: currency.clone(),
-                    metadata: None,
-                }),
-                coin_change: None,
-                metadata: None,
-            },
-            Operation {
-                operation_identifier: OperationIdentifier {
-                    index: 2,
-                    network_index: None,
-                },
-                related_operations: None,
-                type_: OperationType::Fee.to_string(),
-                status: None,
-                account,
-                amount: Some(Amount {
-                    value: "-1000000".into(),
-                    currency,
-                    metadata: None,
-                }),
-                coin_change: None,
-                metadata: None,
-            },
-        ];
-
-        (handler, network_identifier, operations, pub_key, key)
-    }
-
-    // When the caller does not specify a memo, `construction_payloads` uses a
-    // deterministic memo of 0 instead of a random one. With the time-based
-    // inputs pinned, reconstructing
-    // the same transfer must therefore produce a byte-identical unsigned
-    // transaction every time -- and hence the same transaction hash -- so that
-    // the ledger's `created_at_time` based deduplication can catch a retried
-    // transfer. This test reconstructs the same transfer three times and checks
-    // both that the unsigned transactions are identical and that the embedded
-    // memo is 0.
-    #[test]
-    fn test_payloads_without_memo_is_deterministic() {
-        let (handler, network_identifier, operations, pub_key, _key) = setup_transfer_test();
-
-        // Pin all time-based inputs so that the only thing that could vary
-        // across reconstructions is the (previously random) memo.
-        const NANOS: u64 = 1_000_000_000;
-        let created_at_time = 1_700_000_000 * NANOS;
-        let metadata = ConstructionPayloadsRequestMetadata {
-            memo: None,
-            created_at_time: Some(created_at_time),
-            ingress_start: Some(created_at_time),
-            ingress_end: Some(created_at_time + 600 * NANOS),
-        };
-
-        let reconstruct = || {
-            handler
-                .construction_payloads(ConstructionPayloadsRequest {
-                    network_identifier: network_identifier.clone(),
-                    operations: operations.clone(),
-                    metadata: Some(metadata.clone().try_into().unwrap()),
-                    public_keys: Some(vec![pub_key.clone()]),
-                })
-                .unwrap()
-                .unsigned_transaction
-        };
-
-        let unsigned_transactions: Vec<String> = (0..3).map(|_| reconstruct()).collect();
-
-        // Reconstruction must be deterministic: identical bytes => identical
-        // transaction hash, which is what lets the ledger deduplicate retries.
-        assert!(
-            unsigned_transactions
-                .iter()
-                .all(|tx| *tx == unsigned_transactions[0]),
-            "expected identical unsigned transactions across reconstructions, got {unsigned_transactions:?}"
-        );
-
-        // And the memo embedded in the (memo-less) transfer must be 0.
-        let parsed = handler
-            .construction_parse(ConstructionParseRequest {
-                network_identifier: network_identifier.clone(),
-                signed: false,
-                transaction: unsigned_transactions[0].clone(),
-            })
-            .unwrap();
-        let memo = parsed
-            .metadata
-            .expect("metadata should always be returned")
-            .get("memo")
-            .expect("memo should always be present")
-            .clone();
-        assert_eq!(memo, serde_json::json!(0), "expected a memo of 0");
-    }
-}
+mod tests;

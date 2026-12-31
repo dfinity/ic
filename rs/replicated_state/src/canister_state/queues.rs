@@ -1658,24 +1658,22 @@ impl CanisterQueues {
         }
     }
 
-    /// Re-partitions the local sender schedule and remote sender schedule based on
-    /// the set of all local canisters plus `own_canister_id` (since Rust's
-    /// ownership rules would prevent us from mutating `self` if it was still under
-    /// `local_canisters`).
+    /// Repartitions the local and remote sender schedules, treating exactly the
+    /// senders in `local_senders` as local.
     ///
-    /// For use after a subnet split or other kind of canister migration. While an
-    /// input queue that finds itself in the wrong schedule would get removed from
-    /// said schedule as soon as it became empty (and would then get enqueued into
-    /// the correct schedule), there is no guarantee that a given queue will ever
-    /// become empty. Because of that, we explicitly re-partition schedules during
-    /// canister migrations.
-    pub(crate) fn split_input_schedules(
-        &mut self,
-        own_canister_id: &CanisterId,
-        local_canisters: &CanisterStates,
-    ) {
-        let input_queue_type_fn = input_queue_type_fn(own_canister_id, local_canisters);
-        self.input_schedule.split(&input_queue_type_fn);
+    /// For use whenever the set of local senders changes, i.e. after a subnet split
+    /// or a subnet merge. This must be done eagerly: a busy input queue can remain
+    /// scheduled indefinitely; and an empty queue can also remain scheduled after
+    /// its messages expire or are shed.
+    pub(crate) fn split_input_schedules(&mut self, local_senders: &BTreeSet<CanisterId>) {
+        let input_queue_type_fn = |sender: &CanisterId| {
+            if local_senders.contains(sender) {
+                InputQueueType::LocalSubnet
+            } else {
+                InputQueueType::RemoteSubnet
+            }
+        };
+        self.input_schedule.split(input_queue_type_fn);
 
         debug_assert_eq!(Ok(()), self.schedules_ok(&input_queue_type_fn));
     }

@@ -9,7 +9,7 @@ use ic_types::{
     },
     time::expiry_time_from_now,
 };
-use serde_cbor::value::Value as CBOR;
+use serde_cbor_2::value::Value as CBOR;
 use std::convert::TryFrom;
 use std::error::Error;
 
@@ -393,8 +393,8 @@ mod tests {
             },
         };
         // Workaround because HttpQueryContent is not cloneable
-        let content_copy = serde_cbor::value::from_value::<HttpQueryContent>(
-            serde_cbor::value::to_value(&content).unwrap(),
+        let content_copy = serde_cbor_2::value::from_value::<HttpQueryContent>(
+            serde_cbor_2::value::to_value(&content).unwrap(),
         )
         .unwrap();
 
@@ -438,8 +438,8 @@ mod tests {
             },
         };
         // Workaround because HttpQueryContent is not cloneable
-        let content_copy = serde_cbor::value::from_value::<HttpQueryContent>(
-            serde_cbor::value::to_value(&content).unwrap(),
+        let content_copy = serde_cbor_2::value::from_value::<HttpQueryContent>(
+            serde_cbor_2::value::to_value(&content).unwrap(),
         )
         .unwrap();
 

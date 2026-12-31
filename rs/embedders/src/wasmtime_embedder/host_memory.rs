@@ -13,7 +13,7 @@ use libc::MAP_FAILED;
 use libc::c_void;
 use libc::{MAP_ANON, MAP_PRIVATE, PROT_NONE};
 use libc::{mmap, munmap};
-use wasmtime::{LinearMemory, MemoryType, bail};
+use wasmtime::{LinearMemory, MemoryRequest, bail};
 
 use crate::{MAX_WASM_MEMORY_IN_BYTES, MIN_GUARD_REGION_SIZE, WASM_PAGE_SIZE};
 
@@ -51,21 +51,15 @@ impl WasmtimeMemoryCreator {
 unsafe impl wasmtime::MemoryCreator for WasmtimeMemoryCreator {
     /// Our Wasmtime configuration should use a `memory_reservation` that is
     /// larger than our maximum allowed heap or stable memory. This means that
-    /// `reserved_size_in_bytes` should always be `Some`. Instrumentation is
+    /// `reserved_size_in_bytes` should never be zero. Instrumentation is
     /// also responsible for setting the maximum limit for all memories and this
     /// maximum should be below the `reserved_size_in_bytes` value.
     ///
     /// So we can just allocate the reseverd_size and allow all grows to
     /// succeed, relying on instrumentation to have set maximum limits to what
     /// the system allows.
-    fn new_memory(
-        &self,
-        ty: MemoryType,
-        _minimum: usize,
-        _maximum: Option<usize>,
-        reserved_size_in_bytes: Option<usize>,
-        guard_size: usize,
-    ) -> Result<Box<dyn LinearMemory>, String> {
+    fn new_memory(&self, request: &MemoryRequest<'_>) -> wasmtime::Result<Box<dyn LinearMemory>> {
+        let ty = request.ty();
         let max_pages = if ty.is_64() {
             MAX_STABLE_MEMORY_IN_BYTES / (WASM_PAGE_SIZE as u64)
         } else {
@@ -73,15 +67,16 @@ unsafe impl wasmtime::MemoryCreator for WasmtimeMemoryCreator {
         };
         let min = ty.minimum().min(max_pages) as usize;
         let Some(max) = ty.maximum() else {
-            return Err("Instrumentation should add a maximum limit for all memories".to_string());
+            bail!("Instrumentation should add a maximum limit for all memories");
         };
         let max = max as usize;
 
-        let Some(reserved_size_in_bytes) = reserved_size_in_bytes else {
+        let reserved_size_in_bytes = request.reserved_size_in_bytes();
+        if reserved_size_in_bytes == 0 {
             panic!(
                 "Wasmtime issued request to create a memory without specifying a reserved size."
             );
-        };
+        }
         assert!(
             reserved_size_in_bytes <= MAX_STABLE_MEMORY_IN_BYTES as usize,
             "Reserved bytes for wasm memory {reserved_size_in_bytes} exceeds the maximum expected {MAX_STABLE_MEMORY_IN_BYTES}"
@@ -91,10 +86,10 @@ unsafe impl wasmtime::MemoryCreator for WasmtimeMemoryCreator {
             "Reserved size {reserved_size_in_bytes} in bytes is smaller than expected max size {max} in wasm pages"
         );
 
-        let mem = MmapMemory::new(reserved_size_in_bytes, guard_size);
+        let mem = MmapMemory::new(reserved_size_in_bytes, request.guard_size_in_bytes());
 
         match self.created_memories.lock() {
-            Err(err) => Err(format!("Error locking map of created memories: {err:?}")),
+            Err(err) => bail!("Error locking map of created memories: {err:?}"),
             Ok(mut created_memories) => {
                 let new_memory = WasmtimeMemory::new(mem, min, reserved_size_in_bytes);
                 created_memories.insert(

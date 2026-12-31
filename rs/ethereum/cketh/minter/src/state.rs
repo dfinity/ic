@@ -140,6 +140,11 @@ pub struct State {
     /// What the sweep pipeline's chain reads looked like since the last upgrade. Not event-sourced,
     /// so it is deliberately left out of [`Self::is_equivalent_to`].
     pub sweep_observations: SweepObservations,
+
+    /// Deposit-address registration requests since the last upgrade, keyed by asset kind and
+    /// outcome label. Not event-sourced, so it is deliberately left out of
+    /// [`Self::is_equivalent_to`].
+    pub deposit_registrations: BTreeMap<(&'static str, &'static str), u64>,
 }
 
 #[derive(Eq, PartialEq, Debug)]

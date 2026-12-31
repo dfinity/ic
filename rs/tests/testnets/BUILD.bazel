@@ -174,7 +174,7 @@ system_test_nns(
         "IC_ICRC1_LEDGER_WASM_PATH": "//rs/ledger_suite/icrc1/ledger:ledger_canister",
         "II_BACKEND_WASM_PATH": "@mainnet_canisters//:internet_identity_backend.wasm.gz",
         "II_FRONTEND_WASM_PATH": "@mainnet_canisters//:internet_identity_frontend.wasm.gz",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [
@@ -198,7 +198,7 @@ system_test_nns(
     ],
     runtime_deps = IC_GATEWAY_RUNTIME_DEPS | {
         "IC_ICRC1_LEDGER_WASM_PATH": "//rs/ledger_suite/icrc1/ledger:ledger_canister",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [
@@ -222,8 +222,8 @@ system_test_nns(
     runtime_deps = IC_GATEWAY_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
         "II_BACKEND_WASM_PATH": "@mainnet_canisters//:internet_identity_backend.wasm.gz",
         "II_FRONTEND_WASM_PATH": "@mainnet_canisters//:internet_identity_frontend.wasm.gz",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [
@@ -311,8 +311,8 @@ system_test_nns(
     runtime_deps = IC_GATEWAY_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
         "II_BACKEND_WASM_PATH": "@mainnet_canisters//:internet_identity_backend.wasm.gz",
         "II_FRONTEND_WASM_PATH": "@mainnet_canisters//:internet_identity_frontend.wasm.gz",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [
@@ -393,8 +393,8 @@ system_test_nns(
         "XRC_WASM_PATH": "//rs/rust_canisters/xrc_mock:xrc_mock_canister",
         "II_BACKEND_WASM_PATH": "@mainnet_canisters//:internet_identity_backend.wasm.gz",
         "II_FRONTEND_WASM_PATH": "@mainnet_canisters//:internet_identity_frontend.wasm.gz",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [

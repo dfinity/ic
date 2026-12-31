@@ -41,8 +41,8 @@ const INSTRUCTION_OVERHEAD_PER_EXECUTION: NumInstructions = NumInstructions::new
 // to prepare execution of a canister.
 const INSTRUCTION_OVERHEAD_PER_CANISTER: NumInstructions = NumInstructions::new(8 * M);
 
-// Metrics show that finalization can take 13ms when there were 5000 canisters
-// in a subnet. This comes out to about 3us per canister which comes out to
+// Charged per hot canister at the end of each inner-round iteration. Calibrated
+// on finalization taking 13ms for 5000 canisters: about 3us per canister, or
 // 6_000 instructions based on the 1 cycles unit ≅ 1 CPU cycle, 2 GHz CPU
 // calculations. Round this up to 12_000 to be on the safe side.
 const INSTRUCTION_OVERHEAD_PER_CANISTER_FOR_FINALIZATION: NumInstructions =
@@ -225,11 +225,11 @@ pub struct SchedulerConfig {
     /// measured in instructions that are counted towards the round limit.
     pub instruction_overhead_per_canister: NumInstructions,
 
-    /// The overhead (per canister) of running the finalization code at the end
-    /// of an iteration. This overhead is counted toward the round limit at the
-    /// end of each iteration. Since finalization is mostly looping over all
-    /// canisters, we estimate the cost per canister and multiply by the number
-    /// of active canisters to get the total overhead.
+    /// The overhead (per hot canister) of the bookkeeping at the end of an
+    /// inner-round iteration. It is counted toward the round limit at the end of
+    /// each iteration, multiplied by the number of hot canisters (see
+    /// `CanisterStates`): scheduling, same-subnet induction and memory
+    /// accounting only visit those, so cold canisters add no per-iteration cost.
     pub instruction_overhead_per_canister_for_finalization: NumInstructions,
 
     /// Maximum number of instructions an `install_code` message can consume.
@@ -342,9 +342,7 @@ impl SchedulerConfig {
             scheduler_cores: NUMBER_OF_EXECUTION_THREADS,
             max_paused_executions: MAX_PAUSED_EXECUTIONS,
             subnet_heap_delta_capacity: SUBNET_HEAP_DELTA_CAPACITY,
-            // TODO(RUN-993): Enable heap delta rate limiting for system subnets.
-            // Setting initial reserve to capacity effectively disables the rate limiting.
-            heap_delta_initial_reserve: SUBNET_HEAP_DELTA_CAPACITY,
+            heap_delta_initial_reserve: HEAP_DELTA_INITIAL_RESERVE,
             // Round limit is set to allow on average 2B instructions.
             // See also comment about `MAX_INSTRUCTIONS_PER_ROUND`.
             max_instructions_per_round: max_instructions_per_slice

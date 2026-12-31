@@ -107,6 +107,9 @@ impl HostSevCertificateProviderImpl {
                 sev::certs::snp::builtin::turin::ASK,
                 sev::certs::snp::builtin::turin::ARK,
             ),
+            Generation::Venice => {
+                anyhow::bail!("SEV-SNP certificate chain is not supported on Venice")
+            }
         };
 
         let chain_pem = format!(
@@ -140,7 +143,7 @@ impl HostSevCertificateProviderImpl {
             .get_identifier()
             .context("Failed to get chip identifier")?;
 
-        let cache_filename = Self::get_cache_filename(&chip_id, &status);
+        let cache_filename = Self::get_cache_filename(&chip_id, &status)?;
         let cache_path = self.certificate_cache_dir.join(&cache_filename);
 
         // Return VCEK from file cache if available.
@@ -188,17 +191,27 @@ impl HostSevCertificateProviderImpl {
         chip_id.0.iter().map(|x| format!("{x:02x}")).collect()
     }
 
-    fn get_cache_filename(chip_id: &Identifier, status: &SnpPlatformStatus) -> String {
+    /// Returns the bootloader and microcode SVNs of the reported TCB. Both are present on
+    /// Milan, Genoa and Turin.
+    fn reported_bootloader_and_microcode(status: &SnpPlatformStatus) -> Result<(u8, u8)> {
+        let reported_tcb = status.reported_tcb_version;
+        let bootloader = reported_tcb
+            .bootloader
+            .context("Reported TCB has no bootloader SVN")?;
+        let microcode = reported_tcb
+            .microcode
+            .context("Reported TCB has no microcode SVN")?;
+        Ok((bootloader, microcode))
+    }
+
+    fn get_cache_filename(chip_id: &Identifier, status: &SnpPlatformStatus) -> Result<String> {
         let hw_id = Self::get_hw_id_string(chip_id);
         let reported_tcb = status.reported_tcb_version;
-        format!(
+        let (bootloader, microcode) = Self::reported_bootloader_and_microcode(status)?;
+        Ok(format!(
             "vcek_{}_bl{:02}_tee{:02}_snp{:02}_ucode{:02}.der",
-            hw_id,
-            reported_tcb.bootloader,
-            reported_tcb.tee,
-            reported_tcb.snp,
-            reported_tcb.microcode
-        )
+            hw_id, bootloader, reported_tcb.tee, reported_tcb.snp, microcode
+        ))
     }
 
     async fn load_vcek_from_amd_key_server_with_retry(
@@ -230,7 +243,7 @@ impl HostSevCertificateProviderImpl {
         chip_id: &Identifier,
         status: &SnpPlatformStatus,
     ) -> Result<Vec<u8>> {
-        let url = Self::get_kds_url(chip_id, status, self.generation);
+        let url = Self::get_kds_url(chip_id, status, self.generation)?;
 
         let response = match Self::load_url(&url, false).await {
             Ok(response) => Ok(response),
@@ -272,20 +285,21 @@ impl HostSevCertificateProviderImpl {
         chip_id: &Identifier,
         status: &SnpPlatformStatus,
         generation: Generation,
-    ) -> String {
+    ) -> Result<String> {
         const KDS_CERT_SITE: &str = "https://kdsintf.amd.com";
         const KDS_VCEK: &str = "/vcek/v1";
 
         let hw_id = Self::get_hw_id_string(chip_id);
         let reported_tcb = status.reported_tcb_version;
-        format!(
+        let (bootloader, microcode) = Self::reported_bootloader_and_microcode(status)?;
+        Ok(format!(
             "{KDS_CERT_SITE}{KDS_VCEK}/{}/{hw_id}?blSPL={:02}&teeSPL={:02}&snpSPL={:02}&ucodeSPL={:02}",
             generation.titlecase(),
-            reported_tcb.bootloader,
+            bootloader,
             reported_tcb.tee,
             reported_tcb.snp,
-            reported_tcb.microcode,
-        )
+            microcode,
+        ))
     }
 }
 
@@ -293,7 +307,11 @@ impl HostSevCertificateProviderImpl {
 mod tests {
     use super::*;
     use crate::firmware::MockSevHostFirmware;
-    use crate::testing::{MOCK_AMD_KEY_SERVER_URL, MOCK_CACHE_FILENAME};
+    use crate::testing::{
+        MOCK_AMD_KEY_SERVER_RESPONSE, MOCK_AMD_KEY_SERVER_URL, MOCK_CACHE_FILENAME,
+        mock_host_sev_certificate_provider,
+    };
+    use sev::certs::snp::{Certificate, Chain, Verifiable, ca};
     use std::fs;
     use tempfile::TempDir;
     use testing::{mock_chip_id, mock_sev_host_firmware, mock_snp_platform_status};
@@ -304,12 +322,13 @@ mod tests {
         let status = mock_snp_platform_status();
 
         assert_eq!(
-            HostSevCertificateProviderImpl::get_cache_filename(&chip_id, &status),
+            HostSevCertificateProviderImpl::get_cache_filename(&chip_id, &status).unwrap(),
             MOCK_CACHE_FILENAME
         );
 
         assert_eq!(
-            HostSevCertificateProviderImpl::get_kds_url(&chip_id, &status, Generation::Milan),
+            HostSevCertificateProviderImpl::get_kds_url(&chip_id, &status, Generation::Milan)
+                .unwrap(),
             MOCK_AMD_KEY_SERVER_URL
         );
     }
@@ -330,7 +349,8 @@ mod tests {
         let cache_filename = HostSevCertificateProviderImpl::get_cache_filename(
             &non_existing_chip_id,
             &mock_snp_platform_status(),
-        );
+        )
+        .unwrap();
         let cache_path = cache_dir.join(cache_filename);
         fs::create_dir_all(&cache_dir).unwrap();
         fs::write(
@@ -390,6 +410,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_venice_is_rejected_before_firmware_access() {
+        let temp_dir = TempDir::new().unwrap();
+        let cache_dir = temp_dir.path().to_path_buf();
+
+        // The mock has no expectations, so any firmware call panics. Without the firmware's chip
+        // id and TCB, the provider can't query the AMD key server either.
+        let firmware = MockSevHostFirmware::new();
+
+        assert!(
+            HostSevCertificateProvider::new_for_test(
+                cache_dir,
+                Box::new(firmware),
+                Generation::Venice,
+            )
+            .load_certificate_chain_pem()
+            .await
+            .expect_err("Expected error")
+            .to_string()
+            .contains("SEV-SNP certificate chain is not supported on Venice")
+        );
+    }
+
+    #[tokio::test]
     async fn test_invalid_cached_certificate() {
         let temp_dir = TempDir::new().unwrap();
         let cache_dir = temp_dir.path().to_path_buf();
@@ -398,7 +441,8 @@ mod tests {
         let cache_filename = HostSevCertificateProviderImpl::get_cache_filename(
             &mock_chip_id(),
             &mock_snp_platform_status(),
-        );
+        )
+        .unwrap();
         let cache_path = cache_dir.join(cache_filename);
         fs::write(&cache_path, b"invalid der data").unwrap();
 
@@ -445,6 +489,73 @@ mod tests {
         let cached_data =
             fs::read(cache_dir.join(MOCK_CACHE_FILENAME)).expect("Could not read cached data");
         assert!(!cached_data.is_empty(), "Cached VCEK should not be empty");
+    }
+
+    /// Parses a certificate chain in the order `load_certificate_chain_pem` returns it: VCEK,
+    /// ASK, ARK.
+    fn parse_chain_pem(chain_pem: &str) -> Chain {
+        let pems = pem::parse_many(chain_pem).expect("Parsing PEMs failed");
+        let [vcek, ask, ark] = pems.as_slice() else {
+            panic!(
+                "Expected a VCEK, an ASK and an ARK, got {} PEMs",
+                pems.len()
+            );
+        };
+        let certificate =
+            |pem: &pem::Pem| Certificate::from_der(pem.contents()).expect("Invalid certificate");
+        Chain {
+            ca: ca::Chain {
+                ark: certificate(ark),
+                ask: certificate(ask),
+            },
+            vek: certificate(vcek),
+        }
+    }
+
+    // MOCK_AMD_KEY_SERVER_RESPONSE is a real VCEK from AMD's key server, so the chain built
+    // from it passes the checks that attestation verification runs: the ARK is self-signed,
+    // the ARK signs the ASK and the ASK signs the VCEK.
+    #[tokio::test]
+    async fn test_certificate_chain_with_real_vcek_verifies() {
+        let (mut provider, _cache_dir) = mock_host_sev_certificate_provider().unwrap();
+
+        let chain_pem = provider
+            .load_certificate_chain_pem()
+            .await
+            .expect("Failed to load certificate chain")
+            .expect("No certificate chain");
+
+        parse_chain_pem(&chain_pem)
+            .verify()
+            .expect("The real VCEK should verify against the built-in Milan chain");
+    }
+
+    #[test]
+    fn test_real_vcek_does_not_verify_with_wrong_signature_or_chain() {
+        let vcek = Certificate::from_der(MOCK_AMD_KEY_SERVER_RESPONSE).unwrap();
+
+        // The last byte of the DER encoding belongs to the ASK's signature over the VCEK.
+        let mut tampered_der = MOCK_AMD_KEY_SERVER_RESPONSE.to_vec();
+        *tampered_der.last_mut().unwrap() ^= 1;
+        let tampered_vcek = Certificate::from_der(&tampered_der).unwrap();
+
+        for (ca, vek, description) in [
+            (
+                ca::Chain::from(Generation::Milan),
+                tampered_vcek,
+                "tampered VCEK",
+            ),
+            (
+                ca::Chain::from(Generation::Genoa),
+                vcek,
+                "VCEK under the Genoa chain",
+            ),
+        ] {
+            assert!(
+                Chain { ca, vek }.verify().is_err(),
+                "Verification should fail for the {description}"
+            );
+        }
     }
 
     #[test]

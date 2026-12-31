@@ -234,6 +234,7 @@ pub struct SnsInitPayload {
     /// to the strategy and configuration picked via the initial_token_distribution
     /// parameter.
     #[prost(oneof = "sns_init_payload::InitialTokenDistribution", tags = "6")]
+    #[serde(serialize_with = "crate::serialize_initial_token_distribution")]
     pub initial_token_distribution:
         ::core::option::Option<sns_init_payload::InitialTokenDistribution>,
 }

@@ -18,7 +18,7 @@ base64 = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 simple_asn1 = { workspace = true }
 
 [dev-dependencies]

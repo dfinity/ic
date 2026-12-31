@@ -75,14 +75,14 @@ mod stability {
         let secret_key_bytes = SecretKeyBytes::from(&secret_key);
 
         assert_eq!(
-            hex::encode(serde_cbor::to_vec(&secret_key_bytes).unwrap()),
+            hex::encode(serde_cbor_2::to_vec(&secret_key_bytes).unwrap()),
             "582073481d06d01187a77fe0752b5d8ddffda57f1bbda3bd455b25a661290beafa49"
         );
 
         let public_key_bytes = PublicKeyBytes::from(&public_key);
 
         assert_eq!(
-            hex::encode(serde_cbor::to_vec(&public_key_bytes).unwrap()),
+            hex::encode(serde_cbor_2::to_vec(&public_key_bytes).unwrap()),
             "5860a0006d9c7a98d3267552f132cf2ddc9ebd13ff5913dbb02d756275edb9bdedb474ac511e911f544d5a892ede57db614f035c72f5c11f95ca1417be429ad2a5d7c4e4cd3a03fffb106d4e8fcc847955f11913a46cc65a9a8e012f61df9aa8b9bd"
         )
     }

@@ -18,5 +18,5 @@ ic-metrics-assert = { path = "../../../../packages/ic-metrics-assert", features 
 ic-types-cycles = { path = "../../../types/cycles" }
 ic-universal-canister = { path = "../../../universal_canister/lib" }
 icrc-ledger-types = { path = "../../../../packages/icrc-ledger-types" }
-paste = { workspace = true }
+pastey = { workspace = true }
 pocket-ic = { path = "../../../../packages/pocket-ic" }

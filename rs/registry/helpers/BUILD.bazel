@@ -21,7 +21,7 @@ rust_library(
         "//rs/types/base_types",
         "//rs/types/management_canister_types",
         "//rs/types/types",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )
@@ -47,7 +47,7 @@ rust_test(
         "//rs/types/management_canister_types",
         "//rs/types/types",
         "@crate_index//:assert_matches",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )
@@ -74,7 +74,7 @@ rust_test_suite(
         "//rs/types/management_canister_types",
         "//rs/types/types",
         "@crate_index//:assert_matches",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
         "@crate_index//:thiserror",
     ],
 )

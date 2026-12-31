@@ -1,0 +1,21 @@
+[package]
+name = "ic-state-manifest"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+description.workspace = true
+documentation.workspace = true
+
+[dependencies]
+hex = { workspace = true }
+ic-crypto-sha2 = { path = "../../crypto/sha2" }
+ic-protobuf = { path = "../../protobuf" }
+ic-types = { path = "../../types/types" }
+ic-utils = { path = "../../utils" }
+prost = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+assert_matches = { workspace = true }
+ic-base-types = { path = "../../types/base_types" }
+ic-state-layout = { path = "../../state_layout" }

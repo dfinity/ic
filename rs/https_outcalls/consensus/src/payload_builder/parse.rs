@@ -11,28 +11,29 @@ use ic_types::{
         CanisterHttpOutOfCycles, CanisterHttpPayload, FlexibleCanisterHttpError,
         FlexibleCanisterHttpResponses, iterator_to_bytes, slice_to_messages,
     },
-    canister_http::CanisterHttpResponseShare,
+    canister_http::{
+        CanisterHttpResponseDivergence, CanisterHttpResponseShare,
+        CanisterHttpResponseWithConsensus,
+    },
     messages::CallbackId,
 };
 use prost::Message;
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) fn bytes_to_payload(data: &[u8]) -> Result<CanisterHttpPayload, ProxyDecodeError> {
-    messages_to_payload(slice_to_messages(data).map_err(ProxyDecodeError::DecodeError)?)
+    slice_to_messages::<CanisterHttpResponseMessage>(data)
+        .map_err(ProxyDecodeError::DecodeError)?
+        .into_iter()
+        .map(PayloadMessage::try_from)
+        .collect::<Result<_, _>>()
+        .map(messages_to_payload)
 }
 
-/// Like [`bytes_to_payload`], but fails unless `data` is exactly what
-/// [`payload_to_bytes`] writes, i.e. unless every message encodes to the very bytes
-/// it was decoded from.
-pub(crate) fn canonical_bytes_to_payload(
+/// Decodes the messages of a payload, and fails unless every message encodes to the very
+/// bytes it was decoded from, as [`messages_to_bytes`] writes it.
+pub(crate) fn canonical_bytes_to_messages(
     data: &[u8],
-) -> Result<CanisterHttpPayload, ProxyDecodeError> {
-    messages_to_payload(slice_to_canonical_messages(data)?)
-}
-
-fn slice_to_canonical_messages(
-    data: &[u8],
-) -> Result<Vec<CanisterHttpResponseMessage>, ProxyDecodeError> {
+) -> Result<Vec<PayloadMessage>, ProxyDecodeError> {
     let mut messages = vec![];
     let mut remaining = data;
     let mut encoding = vec![];
@@ -52,114 +53,94 @@ fn slice_to_canonical_messages(
                 "The canister http message at byte {start} is not canonically encoded"
             )));
         }
-        messages.push(message);
+        messages.push(PayloadMessage::try_from(message)?);
     }
 
     Ok(messages)
 }
 
-fn messages_to_payload(
-    messages: Vec<CanisterHttpResponseMessage>,
-) -> Result<CanisterHttpPayload, ProxyDecodeError> {
+/// The payload made up of the given messages.
+pub(crate) fn messages_to_payload(messages: Vec<PayloadMessage>) -> CanisterHttpPayload {
     let mut payload = CanisterHttpPayload::default();
-
     for message in messages {
-        match message.message_type {
-            Some(MessageType::Timeout(timeout)) => payload.timeouts.push(CallbackId::new(timeout)),
-            Some(MessageType::Response(response)) => payload.responses.push(response.try_into()?),
-            Some(MessageType::DivergenceResponse(response)) => {
-                payload.divergence_responses.push(response.try_into()?)
-            }
-            Some(MessageType::FlexibleResponses(flex_responses)) => payload
-                .flexible_responses
-                .push(FlexibleCanisterHttpResponses::try_from(flex_responses)?),
-            Some(MessageType::FlexibleError(flex_error)) => payload
-                .flexible_errors
-                .push(FlexibleCanisterHttpError::try_from(flex_error)?),
-            Some(MessageType::OutOfCycles(out_of_cycles)) => payload
-                .out_of_cycles
-                .push(CanisterHttpOutOfCycles::try_from(out_of_cycles)?),
-            Some(MessageType::AsyncReceipt(share)) => payload
-                .async_receipts
-                .push(CanisterHttpResponseShare::try_from(share)?),
-            None => return Err(ProxyDecodeError::MissingField("message_type")),
+        match message {
+            PayloadMessage::Timeout(callback_id) => payload.timeouts.push(callback_id),
+            PayloadMessage::Divergence(divergence) => payload.divergence_responses.push(divergence),
+            PayloadMessage::Response(response) => payload.responses.push(response),
+            PayloadMessage::FlexibleResponses(group) => payload.flexible_responses.push(group),
+            PayloadMessage::FlexibleError(error) => payload.flexible_errors.push(error),
+            PayloadMessage::OutOfCycles(error) => payload.out_of_cycles.push(error),
+            PayloadMessage::AsyncReceipt(share) => payload.async_receipts.push(share),
         }
     }
-
-    Ok(payload)
+    payload
 }
 
-pub(crate) fn payload_to_bytes(payload: CanisterHttpPayload, max_size: NumBytes) -> Vec<u8> {
-    let CanisterHttpPayload {
-        timeouts,
-        divergence_responses,
-        out_of_cycles,
-        responses,
-        flexible_responses,
-        flexible_errors,
-        async_receipts,
-    } = payload;
+/// A message of a canister http payload.
+pub(crate) enum PayloadMessage {
+    Timeout(CallbackId),
+    Divergence(CanisterHttpResponseDivergence),
+    Response(CanisterHttpResponseWithConsensus),
+    FlexibleResponses(FlexibleCanisterHttpResponses),
+    FlexibleError(FlexibleCanisterHttpError),
+    OutOfCycles(CanisterHttpOutOfCycles),
+    AsyncReceipt(CanisterHttpResponseShare),
+}
 
-    let message_iterator =
-        timeouts
-            .into_iter()
-            .map(|timeout| CanisterHttpResponseMessage {
-                message_type: Some(MessageType::Timeout(timeout.get())),
-            })
-            .chain(
-                divergence_responses
-                    .into_iter()
-                    .map(|response| CanisterHttpResponseMessage {
-                        message_type: Some(MessageType::DivergenceResponse(
-                            pb::CanisterHttpResponseDivergence::from(response),
-                        )),
-                    }),
-            )
-            .chain(
-                responses
-                    .into_iter()
-                    .map(|response| CanisterHttpResponseMessage {
-                        message_type: Some(MessageType::Response(
-                            pb::CanisterHttpResponseWithConsensus::from(response),
-                        )),
-                    }),
-            )
-            .chain(flexible_responses.into_iter().map(|flex_responses| {
-                CanisterHttpResponseMessage {
-                    message_type: Some(MessageType::FlexibleResponses(
-                        pb::FlexibleCanisterHttpResponses::from(flex_responses),
-                    )),
+impl TryFrom<CanisterHttpResponseMessage> for PayloadMessage {
+    type Error = ProxyDecodeError;
+
+    fn try_from(message: CanisterHttpResponseMessage) -> Result<Self, Self::Error> {
+        Ok(
+            match message
+                .message_type
+                .ok_or(ProxyDecodeError::MissingField("message_type"))?
+            {
+                MessageType::Timeout(callback_id) => Self::Timeout(CallbackId::new(callback_id)),
+                MessageType::Response(response) => Self::Response(response.try_into()?),
+                MessageType::DivergenceResponse(divergence) => {
+                    Self::Divergence(divergence.try_into()?)
                 }
-            }))
-            .chain(
-                flexible_errors
-                    .into_iter()
-                    .map(|flex_error| CanisterHttpResponseMessage {
-                        message_type: Some(MessageType::FlexibleError(
-                            pb::FlexibleCanisterHttpError::from(flex_error),
-                        )),
-                    }),
-            )
-            .chain(
-                out_of_cycles
-                    .into_iter()
-                    .map(|out_of_cycles| CanisterHttpResponseMessage {
-                        message_type: Some(MessageType::OutOfCycles(
-                            pb::CanisterHttpOutOfCycles::from(out_of_cycles),
-                        )),
-                    }),
-            )
-            .chain(
-                async_receipts
-                    .into_iter()
-                    .map(|share| CanisterHttpResponseMessage {
-                        message_type: Some(MessageType::AsyncReceipt(pb::CanisterHttpShare::from(
-                            share,
-                        ))),
-                    }),
-            );
+                MessageType::FlexibleResponses(group) => Self::FlexibleResponses(group.try_into()?),
+                MessageType::FlexibleError(error) => Self::FlexibleError(error.try_into()?),
+                MessageType::OutOfCycles(error) => Self::OutOfCycles(error.try_into()?),
+                MessageType::AsyncReceipt(share) => Self::AsyncReceipt(share.try_into()?),
+            },
+        )
+    }
+}
 
-    iterator_to_bytes(message_iterator, max_size)
+impl From<PayloadMessage> for CanisterHttpResponseMessage {
+    fn from(message: PayloadMessage) -> Self {
+        let message_type = match message {
+            PayloadMessage::Timeout(callback_id) => MessageType::Timeout(callback_id.get()),
+            PayloadMessage::Divergence(divergence) => {
+                MessageType::DivergenceResponse(divergence.into())
+            }
+            PayloadMessage::Response(response) => MessageType::Response(response.into()),
+            PayloadMessage::FlexibleResponses(group) => {
+                MessageType::FlexibleResponses(group.into())
+            }
+            PayloadMessage::FlexibleError(error) => MessageType::FlexibleError(error.into()),
+            PayloadMessage::OutOfCycles(error) => MessageType::OutOfCycles(error.into()),
+            PayloadMessage::AsyncReceipt(share) => MessageType::AsyncReceipt(share.into()),
+        };
+        Self {
+            message_type: Some(message_type),
+        }
+    }
+}
+
+/// Serializes the messages in the given order, leaving out every message that does not
+/// fit within `max_size`.
+pub(crate) fn messages_to_bytes(
+    messages: impl IntoIterator<Item = PayloadMessage>,
+    max_size: NumBytes,
+) -> Vec<u8> {
+    iterator_to_bytes(
+        messages.into_iter().map(CanisterHttpResponseMessage::from),
+        max_size,
+    )
 }
 
 /// Relevant data of payloads between the certified height and the block being built.
@@ -242,6 +223,7 @@ fn get_id_from_message(message: CanisterHttpResponseMessage) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ic_types_cycles::Cycles;
     use prost::encoding::{WireType, encode_key, encode_varint};
 
     fn bytes_field(tag: u32, value: &[u8]) -> Vec<u8> {
@@ -269,8 +251,17 @@ mod tests {
         framed
     }
 
+    fn response() -> Vec<u8> {
+        let content = bytes_field(3, b"body");
+        bytes_field(1, &[varint_field(1, 4), bytes_field(3, &content)].concat())
+    }
+
     fn hash() -> Vec<u8> {
         bytes_field(2, &[7; 32])
+    }
+
+    fn replica_version() -> Vec<u8> {
+        bytes_field(8, b"1")
     }
 
     fn content_size() -> Vec<u8> {
@@ -281,16 +272,37 @@ mod tests {
         varint_field(10, value)
     }
 
+    fn initial_spent() -> Vec<u8> {
+        bytes_field(11, &bytes_field(2, &[0; 16]))
+    }
+
     fn canonical() -> Vec<u8> {
-        response_message(&[hash(), content_size(), is_reject(1)])
+        response_message(&[
+            response(),
+            hash(),
+            replica_version(),
+            content_size(),
+            is_reject(1),
+            initial_spent(),
+        ])
     }
 
     #[test]
     fn canonical_messages_are_accepted_test() {
         let with_consensus = pb::CanisterHttpResponseWithConsensus {
+            response: Some(pb::CanisterHttpResponse {
+                id: 4,
+                content: Some(pb::CanisterHttpResponseContent {
+                    status: Some(pb::canister_http_response_content::Status::Success(
+                        b"body".to_vec(),
+                    )),
+                }),
+            }),
             hash: vec![7; 32],
+            replica_version: "1".to_string(),
             content_size: 5,
             is_reject: true,
+            initial_spent: Some(Cycles::new(0).into()),
             ..Default::default()
         };
         let canonical = canonical();
@@ -312,9 +324,11 @@ mod tests {
             )
         );
         let payload = [canonical, timeout].concat();
+        let messages = canonical_bytes_to_messages(&payload).unwrap();
+        assert_eq!(messages.len(), 2);
         assert_eq!(
-            slice_to_canonical_messages(&payload).unwrap(),
-            slice_to_messages::<CanisterHttpResponseMessage>(&payload).unwrap()
+            messages_to_payload(messages),
+            bytes_to_payload(&payload).unwrap()
         );
     }
 
@@ -329,22 +343,52 @@ mod tests {
         for (name, non_canonical, same_length) in [
             (
                 "fields out of tag order",
-                response_message(&[content_size(), hash(), is_reject(1)]),
+                response_message(&[
+                    response(),
+                    content_size(),
+                    hash(),
+                    replica_version(),
+                    is_reject(1),
+                    initial_spent(),
+                ]),
                 true,
             ),
             (
                 "a bool other than 0 and 1",
-                response_message(&[hash(), content_size(), is_reject(2)]),
+                response_message(&[
+                    response(),
+                    hash(),
+                    replica_version(),
+                    content_size(),
+                    is_reject(2),
+                    initial_spent(),
+                ]),
                 true,
             ),
             (
                 "an unknown field",
-                response_message(&[hash(), content_size(), is_reject(1), varint_field(15, 0)]),
+                response_message(&[
+                    response(),
+                    hash(),
+                    replica_version(),
+                    content_size(),
+                    is_reject(1),
+                    initial_spent(),
+                    varint_field(15, 0),
+                ]),
                 false,
             ),
             (
                 "a repeated field",
-                response_message(&[hash(), content_size(), is_reject(1), content_size()]),
+                response_message(&[
+                    response(),
+                    hash(),
+                    replica_version(),
+                    content_size(),
+                    is_reject(1),
+                    initial_spent(),
+                    content_size(),
+                ]),
                 false,
             ),
             ("a non-minimal length prefix", non_minimal_length, false),
@@ -361,7 +405,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    slice_to_canonical_messages(&non_canonical),
+                    canonical_bytes_to_messages(&non_canonical),
                     Err(ProxyDecodeError::Other(_))
                 ),
                 "{name}"
@@ -372,7 +416,7 @@ mod tests {
     #[test]
     fn undecodable_payloads_are_rejected_test() {
         assert!(matches!(
-            slice_to_canonical_messages(&[0xff; 16]),
+            canonical_bytes_to_messages(&[0xff; 16]),
             Err(ProxyDecodeError::DecodeError(_))
         ));
     }

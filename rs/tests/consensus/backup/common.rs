@@ -273,6 +273,7 @@ pub fn test(env: TestEnv) {
         replay_period_secs: 30,
         thread_id: 0,
         disable_cold_storage: false,
+        cold_storage_retention_policy: None,
     };
     let cold_storage = Some(ColdStorage {
         cold_storage_dir: cold_storage_dir.clone(),
@@ -397,7 +398,7 @@ pub fn test(env: TestEnv) {
     child.wait().expect("Error waiting for backup process");
 
     let checkpoint =
-        some_checkpoint_dir(&backup_dir, &subnet_id).expect("Checkpoint doesn't exist");
+        some_checkpoint_dir(&log, &backup_dir, &subnet_id).expect("Checkpoint doesn't exist");
 
     let canister_dir = checkpoint.join("canister_states").join(canister_id_hex);
     // Remove ALL vmemory_0 overlays to guarantee the state hash changes.
@@ -485,7 +486,7 @@ pub fn test(env: TestEnv) {
     info!(log, "There was a divergence of the state");
 }
 
-fn some_checkpoint_dir(backup_dir: &Path, subnet_id: &SubnetId) -> Option<PathBuf> {
+fn some_checkpoint_dir(log: &Logger, backup_dir: &Path, subnet_id: &SubnetId) -> Option<PathBuf> {
     let dir = backup_dir
         .join("data")
         .join(subnet_id.to_string())
@@ -493,7 +494,7 @@ fn some_checkpoint_dir(backup_dir: &Path, subnet_id: &SubnetId) -> Option<PathBu
     if !dir.exists() {
         return None;
     }
-    let lcp = last_checkpoint(&dir);
+    let lcp = last_checkpoint(log, &dir).expect("Failed to read the checkpoints");
     if lcp == 0 {
         return None;
     }

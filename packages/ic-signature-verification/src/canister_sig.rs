@@ -82,7 +82,7 @@ fn parse_signature_cbor(signature_cbor: &[u8]) -> Result<CanisterSignature, Stri
     if signature_cbor.len() < 3 || signature_cbor[0..3] != [0xd9, 0xd9, 0xf7] {
         return Err("signature CBOR doesn't have a self-describing tag".to_string());
     }
-    serde_cbor::from_slice::<CanisterSignature>(signature_cbor)
+    serde_cbor_2::from_slice::<CanisterSignature>(signature_cbor)
         .map_err(|e| format!("failed to parse signature CBOR: {e}"))
 }
 
@@ -92,7 +92,7 @@ fn parse_certificate_cbor(certificate_cbor: &[u8]) -> Result<Certificate, String
     if certificate_cbor.len() < 3 || certificate_cbor[0..3] != [0xd9, 0xd9, 0xf7] {
         return Err("certificate CBOR doesn't have a self-describing tag".to_string());
     }
-    serde_cbor::from_slice::<Certificate>(certificate_cbor)
+    serde_cbor_2::from_slice::<Certificate>(certificate_cbor)
         .map_err(|e| format!("failed to parse certificate CBOR: {e}"))
 }
 
@@ -132,7 +132,7 @@ fn verify_delegation(
             match find_leaf_for_principal(subnet_tree.as_ref(), signing_canister_id.as_slice()) {
                 Some(range_data) => {
                     let subnet_ranges: Vec<(Principal, Principal)> =
-                        serde_cbor::from_slice(range_data)
+                        serde_cbor_2::from_slice(range_data)
                             .map_err(|e| format!("invalid canister range: {e}"))?;
                     principal_is_within_ranges(&signing_canister_id, &subnet_ranges)
                 }
@@ -148,7 +148,7 @@ fn verify_delegation(
             match cert.tree.lookup_path(&old_canister_ranges_path) {
                 LookupResult::Found(old_range_data) => {
                     let canister_ranges: Vec<(Principal, Principal)> =
-                        serde_cbor::from_slice(old_range_data)
+                        serde_cbor_2::from_slice(old_range_data)
                             .map_err(|e| format!("invalid canister range: {e}"))?;
                     principal_is_within_ranges(&signing_canister_id, &canister_ranges)
                 }

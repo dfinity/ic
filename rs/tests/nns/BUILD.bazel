@@ -18,7 +18,7 @@ system_test_nns(
         "IC_ICRC1_LEDGER_WASM_PATH": "//rs/ledger_suite/icrc1/ledger:ledger_canister",
         "II_BACKEND_WASM_PATH": "@mainnet_canisters//:internet_identity_backend.wasm.gz",
         "II_FRONTEND_WASM_PATH": "@mainnet_canisters//:internet_identity_frontend.wasm.gz",
-        "NNS_DAPP_WASM_PATH": "@nns_dapp_canister//file",
+        "NNS_DAPP_WASM_PATH": "@mainnet_canisters//:nns_dapp_test.wasm.gz",
         "SUBNET_RENTAL_WASM_PATH": "@mainnet_canisters//:subnet_rental.wasm.gz",
     },
     deps = [
@@ -202,7 +202,7 @@ system_test(
     name = "bitcoin_set_config_proposal_test",
     cpus = MIN_LOCAL_CPUS + DEFAULT_VCPUS_PER_VM,  # 1 System IC Node VM * 6 vCPUs.
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
     },
     deps = [
         # Keep sorted.

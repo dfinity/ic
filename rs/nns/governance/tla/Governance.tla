@@ -1,6 +1,6 @@
 ---- MODULE Governance ----
 
-EXTENDS TLC, FiniteSetsExt, Naturals, Variants, Sequences
+EXTENDS TLC, FiniteSetsExt, Functions, Naturals, Variants, Sequences
 
 \*******************************************************************************
 \* Behavior described in the submodules

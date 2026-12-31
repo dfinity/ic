@@ -27,7 +27,7 @@ rust_test(
     crate = ":cycles",
     deps = [
         # Keep sorted.
-        "@crate_index//:serde_cbor",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 

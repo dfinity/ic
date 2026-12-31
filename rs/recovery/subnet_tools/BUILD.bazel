@@ -2,6 +2,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 DEPENDENCIES = [
     # Keep sorted.
+    "//rs/certification",
     "//rs/crypto/utils/threshold_sig",
     "//rs/crypto/utils/threshold_sig_der",
     "//rs/protobuf",
@@ -14,7 +15,8 @@ DEPENDENCIES = [
     "//rs/types/types",
     "@crate_index//:hex",
     "@crate_index//:ic-agent",
-    "@crate_index//:serde_cbor",
+    "@crate_index//:leb128",
+    "@crate_index//:serde_cbor_2",
     "@crate_index//:slog",
     "@crate_index//:url",
 ]
@@ -24,7 +26,10 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     crate_name = "ic_subnet_tools",
     version = "0.1.0",
-    visibility = ["//rs/recovery:__subpackages__"],
+    visibility = [
+        "//rs/recovery:__subpackages__",
+        "//rs/tests/message_routing:__pkg__",
+    ],
     deps = DEPENDENCIES,
 )
 
@@ -34,6 +39,8 @@ rust_test(
     crate = "subnet_tools",
     deps = DEPENDENCIES + [
         # Keep sorted.
+        "//rs/certification/test-utils",
+        "//rs/crypto/tree_hash",
         "//rs/test_utilities/tmpdir",
     ],
 )

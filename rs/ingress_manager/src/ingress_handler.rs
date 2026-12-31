@@ -12,8 +12,10 @@ use ic_limits::MAX_INGRESS_TTL;
 use ic_logger::{debug, error};
 use ic_registry_client_helpers::subnet::IngressMessageSettings;
 use ic_types::{
-    CountBytes, RegistryVersion, Time, artifact::IngressMessageId, ingress::IngressStatus,
-    messages::MessageId,
+    CountBytes, RegistryVersion, Time,
+    artifact::IngressMessageId,
+    ingress::IngressStatus,
+    messages::{Authentication, MessageId, SignedIngress},
 };
 use ic_validator::RequestValidationError;
 
@@ -62,16 +64,16 @@ impl<T: IngressPool> PoolMutationsProducer<T> for IngressManager {
 
                 // If the ingress pool is full, discard the message.
                 // Note: since here we don't remove ingress messages from the ingress pool directly,
-                // if `exceeds_limit` returns `true` for a peer `p`, we will remove *all*
-                // unvalidated ingress messages originating from that peer. Conversely, we will
-                // add all unvalidated ingress message from that peer. This should be okay, as
+                // the decisions for unvalidated messages from the same peer don't account for each
+                // other. We may remove all of them although some would fit, or let the peer exceed
+                // its limit by one message. This should be okay, as
                 // we don't expect to have many unvalidated ingress messages in the pool at any
                 // time, because we call `on_state_change` at most every 200ms and every time we
                 // receive an ingress message from a peer. Historically, we have had at most 2
                 // unvalidated ingress messages in the pool.
                 // Since we plan(IC-1718) to have only one section in the Ingress Pool and to
                 // validate ingress messages on-the-fly, this problem will eventually go away.
-                if pool.exceeds_limit(&ingress_object.originator_id) {
+                if pool.exceeds_limit(ingress_object) {
                     return RemoveFromUnvalidated(IngressMessageId::from(ingress_object));
                 }
 
@@ -110,22 +112,28 @@ impl<T: IngressPool> PoolMutationsProducer<T> for IngressManager {
         change_set.extend(unvalidated_artifacts_changeset);
 
         // Check validated messages and remove if they are not required anymore (i.e.
-        // IngressHistoryReader returns status other than Unknown).
+        // IngressHistoryReader returns status other than Unknown), or can never be included
+        // in a block because a sender delegation expired.
         for validated_artifact in pool.validated().get_all_by_expiry_range(expiry_range) {
             let ingress_object = &validated_artifact.msg;
 
             // Check status of the ingress message against IngressHistoryReader,
             // If Unknown, consider the ingress message valid
             let status = get_status(&ingress_object.message_id);
-            if status != IngressStatus::Unknown {
-                debug!(
-                    self.log,
-                    "ingress_message_remove_validated";
-                    ingress_message.message_id => format!("{}", ingress_object.message_id),
-                    ingress_message.reason => format!("{:?}", status),
-                );
-                change_set.push(RemoveFromValidated(IngressMessageId::from(ingress_object)));
-            }
+            let reason = if status != IngressStatus::Unknown {
+                format!("{status:?}")
+            } else if has_expired_delegation(ingress_object.signed_ingress(), consensus_time) {
+                "expired sender delegation".to_string()
+            } else {
+                continue;
+            };
+            debug!(
+                self.log,
+                "ingress_message_remove_validated";
+                ingress_message.message_id => format!("{}", ingress_object.message_id),
+                ingress_message.reason => reason,
+            );
+            change_set.push(RemoveFromValidated(IngressMessageId::from(ingress_object)));
         }
 
         // Also include finalized messages that were requested to purge.
@@ -137,6 +145,19 @@ impl<T: IngressPool> PoolMutationsProducer<T> for IngressManager {
         }
 
         change_set
+    }
+}
+
+/// Whether any sender delegation of `ingress` expired before `consensus_time`. Block times
+/// don't go below the consensus time, so such a message fails validation in every future block.
+fn has_expired_delegation(ingress: &SignedIngress, consensus_time: Time) -> bool {
+    match ingress.authentication() {
+        Authentication::Authenticated(signature) => signature
+            .sender_delegation
+            .iter()
+            .flatten()
+            .any(|delegation| delegation.delegation().expiration() < consensus_time),
+        Authentication::Anonymous => false,
     }
 }
 
@@ -195,7 +216,7 @@ impl IngressManager {
         // in order to be consistent with expiry_range, which imposes
         // a precondition that all messages processed here are in range.
         if let Err(err) = self.request_validator.validate_request(
-            ingress_object.signed_ingress.as_ref(),
+            ingress_object.signed_ingress().as_ref(),
             consensus_time,
             &self.registry_root_of_trust_provider(registry_version),
         ) {
@@ -227,7 +248,7 @@ mod tests {
     use ic_types::time::UNIX_EPOCH;
     use ic_types::{
         ingress::{IngressState, IngressStatus},
-        messages::SignedIngress,
+        messages::{Delegation, SignedDelegation, SignedIngress},
     };
     use std::time::Duration;
     use std::{collections::HashSet, sync::Arc};
@@ -268,8 +289,12 @@ mod tests {
         )
     }
 
-    #[test]
-    fn test_ingress_on_state_change_too_many_get_removed() {
+    /// Runs `on_state_change` with a limit of one message per peer, after `peer_0` got
+    /// `num_validated` validated messages and each of `peer_0` and `peer_1` an unvalidated one.
+    /// Returns the mutations and the ids of the unvalidated messages of `peer_0` and `peer_1`.
+    fn on_state_change_with_validated_from_peer_0(
+        num_validated: u64,
+    ) -> (HashSet<ChangeAction>, IngressMessageId, IngressMessageId) {
         let time = UNIX_EPOCH;
         let mut consensus_time = MockConsensusTime::new();
         consensus_time
@@ -285,55 +310,71 @@ mod tests {
             None,
             Some(Arc::new(consensus_time)),
             None,
-            Some(1),
+            /*ingress_pool_max_count=*/ Some(1),
             |ingress_manager, ingress_pool| {
-                let peer_id = node_test_id(0);
-                let peer_id_2 = node_test_id(1);
+                let peer_0 = node_test_id(0);
+                let peer_1 = node_test_id(1);
 
-                let (ingress_message_1, message_id_1) =
-                    fake_ingress_message(time + MAX_INGRESS_TTL, 1);
-                let (ingress_message_2, message_id_2) =
-                    fake_ingress_message(time + MAX_INGRESS_TTL, 2);
-                let (ingress_message_3, message_id_3) =
-                    fake_ingress_message(time + MAX_INGRESS_TTL, 3);
+                for nonce in 0..num_validated {
+                    let (message, message_id) = fake_ingress_message(time + MAX_INGRESS_TTL, nonce);
+                    access_ingress_pool(&ingress_pool, |ingress_pool| {
+                        ingress_pool.insert(UnvalidatedArtifact {
+                            message,
+                            peer_id: peer_0,
+                            timestamp: time,
+                        });
+                        ingress_pool.apply(vec![ChangeAction::MoveToValidated(message_id)]);
+                    });
+                }
 
-                ingress_pool.write().unwrap().insert(UnvalidatedArtifact {
-                    message: ingress_message_1,
-                    peer_id,
-                    timestamp: time,
-                });
-                ingress_pool
-                    .write()
-                    .unwrap()
-                    .apply(vec![ChangeAction::MoveToValidated(message_id_1)]);
-
+                let (message_0, message_id_0) =
+                    fake_ingress_message(time + MAX_INGRESS_TTL, num_validated);
+                let (message_1, message_id_1) =
+                    fake_ingress_message(time + MAX_INGRESS_TTL, num_validated + 1);
                 let change_set = access_ingress_pool(&ingress_pool, |ingress_pool| {
                     ingress_pool.insert(UnvalidatedArtifact {
-                        message: ingress_message_2,
-                        peer_id,
+                        message: message_0,
+                        peer_id: peer_0,
                         timestamp: time,
                     });
                     ingress_pool.insert(UnvalidatedArtifact {
-                        message: ingress_message_3,
-                        peer_id: peer_id_2,
+                        message: message_1,
+                        peer_id: peer_1,
                         timestamp: time,
                     });
-
                     ingress_manager.on_state_change(ingress_pool)
                 });
-                let change_set = HashSet::from_iter(change_set);
 
-                let expected_change_set = HashSet::from([
-                    // `message_3` is valid and there is still space in the ingress pool for it
-                    ChangeAction::MoveToValidated(message_id_3),
-                    // `message_2` is removed because we already have too many ingresses from
-                    // `peer_0`.
-                    ChangeAction::RemoveFromUnvalidated(message_id_2),
-                ]);
-
-                assert_eq!(change_set, expected_change_set);
+                (HashSet::from_iter(change_set), message_id_0, message_id_1)
             },
         )
+    }
+
+    #[test]
+    fn test_ingress_on_state_change_too_many_get_removed() {
+        let (change_set, message_id_0, message_id_1) =
+            on_state_change_with_validated_from_peer_0(2);
+
+        let expected_change_set = HashSet::from([
+            // `peer_1` has space for its message.
+            ChangeAction::MoveToValidated(message_id_1),
+            // `peer_0` already exceeds its limit.
+            ChangeAction::RemoveFromUnvalidated(message_id_0),
+        ]);
+        assert_eq!(change_set, expected_change_set);
+    }
+
+    #[test]
+    fn test_ingress_on_state_change_keeps_message_admitted_at_limit() {
+        // `peer_0` is exactly at its limit, where the ingress pool throttler still admits messages.
+        let (change_set, message_id_0, message_id_1) =
+            on_state_change_with_validated_from_peer_0(1);
+
+        let expected_change_set = HashSet::from([
+            ChangeAction::MoveToValidated(message_id_0),
+            ChangeAction::MoveToValidated(message_id_1),
+        ]);
+        assert_eq!(change_set, expected_change_set);
     }
 
     #[test]
@@ -482,6 +523,64 @@ mod tests {
 
                 let expected_change_action = ChangeAction::RemoveFromValidated(message_id);
                 assert!(change_set.contains(&expected_change_action));
+            },
+        )
+    }
+
+    #[test]
+    fn test_ingress_on_state_change_remove_validated_with_expired_delegation() {
+        let time = UNIX_EPOCH + Duration::from_secs(10);
+        let mut consensus_time = MockConsensusTime::new();
+        consensus_time
+            .expect_consensus_time()
+            .return_const(Some(time));
+        let mut ingress_hist_reader = Box::new(MockIngressHistory::new());
+        ingress_hist_reader
+            .expect_get_latest_status()
+            .returning(|| Box::new(|_| IngressStatus::Unknown));
+
+        setup_with_params(
+            Some(ingress_hist_reader),
+            None,
+            Some(Arc::new(consensus_time)),
+            None,
+            /*ingress_pool_max_count=*/ None,
+            |ingress_manager, ingress_pool| {
+                let message_with_delegation = |nonce, delegation_expiration| {
+                    let message = SignedIngressBuilder::new()
+                        .expiry_time(UNIX_EPOCH + MAX_INGRESS_TTL)
+                        .nonce(nonce)
+                        .sender_delegation(vec![SignedDelegation::new(
+                            Delegation::new(vec![], delegation_expiration),
+                            vec![],
+                        )])
+                        .sign_for_randomly_generated_sender()
+                        .build();
+                    let message_id = IngressMessageId::from(&message);
+                    (message, message_id)
+                };
+                let (expired, expired_id) = message_with_delegation(
+                    1,
+                    UNIX_EPOCH + (Duration::from_secs(10) - Duration::from_nanos(1)),
+                );
+                let (valid, valid_id) = message_with_delegation(2, time);
+
+                let change_set = access_ingress_pool(&ingress_pool, |ingress_pool| {
+                    for (message, message_id) in
+                        [(expired, expired_id.clone()), (valid, valid_id.clone())]
+                    {
+                        ingress_pool.insert(UnvalidatedArtifact {
+                            message,
+                            peer_id: node_test_id(0),
+                            timestamp: UNIX_EPOCH,
+                        });
+                        ingress_pool.apply(vec![ChangeAction::MoveToValidated(message_id)]);
+                    }
+                    ingress_manager.on_state_change(ingress_pool)
+                });
+
+                assert!(change_set.contains(&ChangeAction::RemoveFromValidated(expired_id)));
+                assert!(!change_set.contains(&ChangeAction::RemoveFromValidated(valid_id)));
             },
         )
     }

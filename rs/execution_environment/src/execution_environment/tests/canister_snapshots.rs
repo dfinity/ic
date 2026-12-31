@@ -1,18 +1,19 @@
-use crate::units::MIB;
+use crate::units::{KIB, MIB};
 use assert_matches::assert_matches;
 use candid::{Decode, Encode, Reserved};
 use ic_base_types::NumBytes;
 use ic_config::subnet_config::SubnetConfig;
 use ic_error_types::{ErrorCode, RejectCode, UserError};
 use ic_management_canister_types_private::{
-    self as ic00, CanisterChange, CanisterChangeDetails, CanisterSettingsArgsBuilder,
-    CanisterSnapshotDataKind, CanisterSnapshotDataOffset, CanisterSnapshotResponse, ChunkHash,
-    ClearChunkStoreArgs, DeleteCanisterSnapshotArgs, Global, GlobalTimer, ListCanisterSnapshotArgs,
-    LoadCanisterSnapshotArgs, Method, OnLowWasmMemoryHookStatus, Payload as Ic00Payload,
-    ReadCanisterSnapshotDataArgs, ReadCanisterSnapshotDataResponse,
-    ReadCanisterSnapshotMetadataArgs, ReadCanisterSnapshotMetadataResponse, SnapshotSource,
-    TakeCanisterSnapshotArgs, UpdateSettingsArgs, UploadCanisterSnapshotDataArgs,
-    UploadCanisterSnapshotMetadataArgs, UploadCanisterSnapshotMetadataResponse, UploadChunkArgs,
+    self as ic00, BoundedGlobals, CanisterChange, CanisterChangeDetails,
+    CanisterSettingsArgsBuilder, CanisterSnapshotDataKind, CanisterSnapshotDataOffset,
+    CanisterSnapshotResponse, ChunkHash, ClearChunkStoreArgs, DeleteCanisterSnapshotArgs, Global,
+    GlobalTimer, ListCanisterSnapshotArgs, LoadCanisterSnapshotArgs, Method,
+    OnLowWasmMemoryHookStatus, Payload as Ic00Payload, ReadCanisterSnapshotDataArgs,
+    ReadCanisterSnapshotDataResponse, ReadCanisterSnapshotMetadataArgs,
+    ReadCanisterSnapshotMetadataResponse, SnapshotSource, TakeCanisterSnapshotArgs,
+    UpdateSettingsArgs, UploadCanisterSnapshotDataArgs, UploadCanisterSnapshotMetadataArgs,
+    UploadCanisterSnapshotMetadataResponse, UploadChunkArgs,
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
@@ -40,7 +41,6 @@ use ic_types_test_utils::ids::user_test_id;
 use ic_universal_canister::{UNIVERSAL_CANISTER_WASM, wasm};
 use more_asserts::{assert_gt, assert_lt};
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
 
 #[test]
 fn take_canister_snapshot_decode_round_trip() {
@@ -488,6 +488,25 @@ fn grow_stable_memory(
     assert_eq!(result, WasmResult::Reply(vec![]));
 }
 
+/// Writes `length` bytes of non-zero data to the start of the canister's stable memory.
+fn fill_stable_memory(test: &mut ExecutionTest, canister_id: CanisterId, length: u64) {
+    // The universal canister builds each fill in its heap, so fill in chunks to keep the
+    // number of heap pages it touches small.
+    const CHUNK: u64 = 16 * KIB;
+    let mut payload = wasm();
+    for offset in (0..length).step_by(CHUNK as usize) {
+        payload = payload.stable64_fill(offset, 0xff, CHUNK.min(length - offset));
+    }
+    let result = test
+        .ingress(
+            canister_id,
+            "update",
+            payload.push_bytes(&[]).append_and_reply().build(),
+        )
+        .unwrap();
+    assert_eq!(result, WasmResult::Reply(vec![]));
+}
+
 #[test]
 fn canister_snapshot_reserves_cycles_difference() {
     cycles_reserved_for_app_and_verified_app_subnets(|subnet_type| {
@@ -747,9 +766,13 @@ fn take_canister_snapshot_fails_when_heap_delta_rate_limited() {
     const THRESHOLD: u64 = CAPACITY / 2;
     const WASM_PAGE_SIZE: u64 = 65_536;
     const NUM_PAGES: u64 = 2_400;
+    const STABLE_DATA: u64 = MIB;
 
+    // Taking a snapshot adds the canister's modified pages to its heap delta debit: the
+    // `STABLE_DATA` bytes written below plus the universal canister's own pages. So the
+    // first snapshot succeeds and brings the debit above the limit.
     let mut test = ExecutionTestBuilder::new()
-        .with_heap_delta_rate_limit(NumBytes::new(80_000))
+        .with_heap_delta_rate_limit(NumBytes::new(STABLE_DATA))
         .with_subnet_execution_memory(CAPACITY)
         .with_subnet_memory_reservation(0)
         .with_subnet_memory_threshold(THRESHOLD)
@@ -767,6 +790,7 @@ fn take_canister_snapshot_fails_when_heap_delta_rate_limited() {
 
     // Increase memory usage.
     grow_stable_memory(&mut test, canister_id, WASM_PAGE_SIZE, NUM_PAGES);
+    fill_stable_memory(&mut test, canister_id, STABLE_DATA);
 
     // Take a snapshot of the canister.
     let args: TakeCanisterSnapshotArgs =
@@ -1502,9 +1526,14 @@ fn load_canister_snapshot_fails_when_heap_delta_rate_limited() {
     const THRESHOLD: u64 = CAPACITY / 2;
     const WASM_PAGE_SIZE: u64 = 65_536;
     const NUM_PAGES: u64 = 2_400;
+    const STABLE_DATA: u64 = MIB;
 
+    // Taking or loading a snapshot adds the canister's modified pages to its heap delta
+    // debit: the `STABLE_DATA` bytes written below plus the universal canister's own pages,
+    // which are far fewer than `STABLE_DATA / 2`. So the limit allows taking the snapshot
+    // and loading it once, but not loading it a second time.
     let mut test = ExecutionTestBuilder::new()
-        .with_heap_delta_rate_limit(NumBytes::new(150_000))
+        .with_heap_delta_rate_limit(NumBytes::new(STABLE_DATA * 3 / 2))
         .with_subnet_execution_memory(CAPACITY)
         .with_subnet_memory_reservation(0)
         .with_subnet_memory_threshold(THRESHOLD)
@@ -1522,6 +1551,7 @@ fn load_canister_snapshot_fails_when_heap_delta_rate_limited() {
 
     // Increase memory usage.
     grow_stable_memory(&mut test, canister_id, WASM_PAGE_SIZE, NUM_PAGES);
+    fill_stable_memory(&mut test, canister_id, STABLE_DATA);
 
     // Take a snapshot of the canister.
     let args: TakeCanisterSnapshotArgs =
@@ -1950,8 +1980,8 @@ fn take_canister_snapshot_charges_canister_cycles() {
 }
 
 // On a free subnet the real instruction charge for `take_canister_snapshot` is
-// zero, but its nominal amount must still be recorded on both the
-// consumed-cycles gauge and the monotonic counter. Regression test that the
+// zero, but its nominal amount must still be recorded in the consumed cycles
+// metrics. Regression test that the
 // nominal amount is not dropped along the way.
 #[test]
 fn take_canister_snapshot_records_nominal_cycles_on_free_subnet() {
@@ -1983,37 +2013,29 @@ fn take_canister_snapshot_records_nominal_cycles_on_free_subnet() {
     assert_ne!(expected_charge.nominal(), NominalCycles::zero());
 
     let instruction_cycles = |test: &ExecutionTest| {
-        let canister_metrics = test
-            .canister_state(canister_id)
+        test.canister_state(canister_id)
             .system_state
-            .canister_metrics();
-        let instructions = |use_cases: &BTreeMap<CyclesUseCase, NominalCycles>| {
-            use_cases
-                .get(&CyclesUseCase::Instructions)
-                .cloned()
-                .unwrap_or_default()
-        };
-        (
-            instructions(canister_metrics.consumed_cycles_by_use_cases()),
-            instructions(canister_metrics.consumed_cycles_by_use_cases_monotonic()),
-        )
+            .canister_metrics()
+            .consumed_cycles_by_use_cases_monotonic()
+            .get(&CyclesUseCase::Instructions)
+            .cloned()
+            .unwrap_or_default()
     };
 
     let initial_balance = test.canister_state(canister_id).system_state.balance();
-    let (gauge_before, counter_before) = instruction_cycles(&test);
+    let consumed_before = instruction_cycles(&test);
 
     let args = TakeCanisterSnapshotArgs::new(canister_id, None, None, None);
     test.subnet_message("take_canister_snapshot", args.encode())
         .unwrap();
 
-    let (gauge_after, counter_after) = instruction_cycles(&test);
+    let consumed_after = instruction_cycles(&test);
 
     assert_eq!(
         test.canister_state(canister_id).system_state.balance(),
         initial_balance,
     );
-    assert_eq!(gauge_after - gauge_before, expected_charge.nominal());
-    assert_eq!(counter_after - counter_before, expected_charge.nominal());
+    assert_eq!(consumed_after - consumed_before, expected_charge.nominal());
 }
 
 #[test]
@@ -3291,7 +3313,7 @@ fn canister_snapshot_invalid_metadata_fails() {
     assert_eq!(e.code(), ErrorCode::InvalidManagementPayload);
 
     let mut faulty_md = md_upload_args_original.clone();
-    faulty_md.globals = vec![Global::I32(42); 1001];
+    faulty_md.globals = BoundedGlobals::new(vec![Global::I32(42); 1001]);
     let e = test
         .subnet_message("upload_canister_snapshot_metadata", faulty_md.encode())
         .expect_err("Expected error");

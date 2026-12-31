@@ -28,7 +28,7 @@ pub async fn download_signed_proposal(
 
     fs::write(
         output,
-        serde_cbor::to_vec(&certificate).context("Failed to serialize certificate as CBOR")?,
+        serde_cbor_2::to_vec(&certificate).context("Failed to serialize certificate as CBOR")?,
     )
     .with_context(|| {
         format!(

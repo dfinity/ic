@@ -424,6 +424,16 @@ impl<B: BlocksAccess> LedgerBlocksSynchronizer<B> {
                     i, range.end
                 )));
             }
+            // Blocks past `range.end` would be stored without being checked
+            // against the certified tip.
+            if batch.len() as u64 > range.end - i {
+                return Err(Error::InternalError(format!(
+                    "Got {} blocks when asking for blocks [{},{})",
+                    batch.len(),
+                    i,
+                    range.end
+                )));
+            }
             if let Some(bar) = &progress_bar {
                 bar.set_message("decode blocks");
             };
@@ -483,7 +493,7 @@ mod test {
 
     use std::ops::Range;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::time::Duration;
 
     use async_trait::async_trait;
@@ -581,6 +591,40 @@ mod test {
             self.release.acquire().await.unwrap().forget();
             let end = range.end.min(range.start + self.max_blocks_per_fetch);
             Ok(self.blocks.blocks[range.start as usize..end as usize].to_vec())
+        }
+    }
+
+    /// Serves blocks like `RangeOfBlocks`, but while `append_extra_block` is
+    /// set, `multi_query_blocks` returns `extra_block` after the requested
+    /// blocks, like a faulty replica answering the query.
+    struct OverlongRangeOfBlocks {
+        blocks: RangeOfBlocks,
+        extra_block: EncodedBlock,
+        append_extra_block: AtomicBool,
+    }
+
+    #[async_trait]
+    impl BlocksAccess for OverlongRangeOfBlocks {
+        async fn query_raw_block(
+            &self,
+            height: BlockIndex,
+        ) -> Result<Option<EncodedBlock>, String> {
+            self.blocks.query_raw_block(height).await
+        }
+
+        async fn query_tip(&self) -> Result<TipOfChainRes, String> {
+            self.blocks.query_tip().await
+        }
+
+        async fn multi_query_blocks(
+            self: Arc<Self>,
+            range: Range<BlockIndex>,
+        ) -> Result<Vec<EncodedBlock>, String> {
+            let mut res = self.blocks.blocks[range.start as usize..range.end as usize].to_vec();
+            if self.append_extra_block.load(Relaxed) {
+                res.push(self.extra_block.clone());
+            }
+            Ok(res)
         }
     }
 
@@ -891,5 +935,47 @@ mod test {
         .expect("a sync waited for a dropped sync")
         .unwrap();
         assert_synced(&blocks_sync, &blocks).await;
+    }
+
+    /// Test that a sync rejects a response with blocks past the requested
+    /// range, storing none of them, and that the next honest sync succeeds.
+    #[tokio::test]
+    async fn sync_rejects_more_blocks_than_requested() {
+        let blocks = dummy_blocks(3);
+        let tip_hash = Block::block_hash(blocks.last().unwrap());
+        let blocks_access = Arc::new(OverlongRangeOfBlocks {
+            blocks: RangeOfBlocks::new(blocks.clone()),
+            extra_block: dummy_block(Some(tip_hash)),
+            append_extra_block: AtomicBool::new(true),
+        });
+        let blocks_sync = new_ledger_blocks_synchronizer_with(blocks_access.clone()).await;
+
+        blocks_sync
+            .sync_blocks(Arc::new(AtomicBool::new(false)), None)
+            .await
+            .unwrap_err();
+        assert!(
+            blocks_sync
+                .read_blocks()
+                .await
+                .get_latest_hashed_block()
+                .is_err()
+        );
+
+        blocks_access.append_extra_block.store(false, Relaxed);
+        blocks_sync
+            .sync_blocks(Arc::new(AtomicBool::new(false)), None)
+            .await
+            .unwrap();
+        assert_synced(&blocks_sync, &blocks).await;
+        assert_eq!(
+            blocks_sync
+                .read_blocks()
+                .await
+                .get_latest_hashed_block()
+                .unwrap()
+                .index,
+            2
+        );
     }
 }

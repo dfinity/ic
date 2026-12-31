@@ -10,6 +10,7 @@ use crate::{
 use futures::FutureExt;
 use ic_nervous_system_canisters::{cmc::MockCMC, ledger::MockIcpLedger};
 use ic_nervous_system_common::NervousSystemError;
+use ic_nns_constants::GOVERNANCE_CANISTER_ID;
 use ic_nns_governance_api::Governance as GovernanceApi;
 use icp_ledger::AccountIdentifier;
 use mockall::Sequence;
@@ -356,6 +357,87 @@ fn test_initiate_maturity_disbursement_neuron_invalid_destination() {
 }
 
 #[test]
+fn test_initiate_maturity_disbursement_to_minting_account_rejected() {
+    // Step 1: Prepare the world. The destinations below are every way of naming the ICP ledger
+    // minting account, which is the default account of the governance canister.
+    let mut neuron_store = NeuronStore::new(BTreeMap::new());
+    let neuron = create_neuron_builder().build();
+    neuron_store.add_neuron(neuron).unwrap();
+
+    let minting_account_destinations = vec![
+        (
+            Some(Account {
+                owner: Some(GOVERNANCE_CANISTER_ID.get()),
+                subaccount: None,
+            }),
+            None,
+        ),
+        (
+            Some(Account {
+                owner: Some(GOVERNANCE_CANISTER_ID.get()),
+                subaccount: Some(Subaccount {
+                    subaccount: vec![0_u8; 32],
+                }),
+            }),
+            None,
+        ),
+        (
+            None,
+            Some(governance_minting_account().into_proto_with_checksum()),
+        ),
+        (
+            None,
+            Some(AccountIdentifierProto::from(governance_minting_account())),
+        ),
+    ];
+
+    for (to_account, to_account_identifier) in minting_account_destinations {
+        // Step 2: Run the code under test.
+        let result = initiate_maturity_disbursement(
+            &mut neuron_store,
+            &CONTROLLER,
+            &NeuronId { id: 1 },
+            &DisburseMaturity {
+                percentage_to_disburse: 50,
+                to_account: to_account.clone(),
+                to_account_identifier: to_account_identifier.clone(),
+            },
+            NOW_SECONDS,
+        );
+
+        // Step 3: Verify result(s).
+
+        // Step 3.1: Inspect return value.
+        let Err(InitiateMaturityDisbursementError::InvalidDestination { reason }) = &result else {
+            panic!(
+                "Expected InvalidDestination for {to_account:?} / {to_account_identifier:?}, \
+                 got {result:?}"
+            );
+        };
+        assert!(reason.contains("minting account"), "{reason}");
+
+        // Step 3.2: Inspect the neuron. Nothing may be queued, and no maturity deducted.
+        neuron_store
+            .with_neuron(&NeuronId { id: 1 }, |neuron| {
+                // No maturity disbursements.
+                assert_eq!(
+                    neuron.maturity_disbursements_in_progress().to_vec(),
+                    vec![],
+                    "{to_account:?} - {to_account_identifier:?}",
+                );
+
+                // Maturity remained the same, not decremented.
+                assert_eq!(
+                    neuron.maturity_e8s_equivalent,
+                    1_000 * E8,
+                    "{to_account:?} - {to_account_identifier:?}",
+                );
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn test_initiate_maturity_disbursement_neuron_spawning() {
     let mut neuron_store = NeuronStore::new(BTreeMap::new());
     let neuron = create_neuron_builder()
@@ -392,6 +474,33 @@ fn test_initiate_maturity_disbursement_not_controller() {
             &NeuronId { id: 1 },
             &DisburseMaturity {
                 percentage_to_disburse: 50,
+                to_account: None,
+                to_account_identifier: None,
+            },
+            NOW_SECONDS,
+        ),
+        Err(InitiateMaturityDisbursementError::CallerIsNotNeuronController)
+    );
+}
+
+#[test]
+fn test_initiate_maturity_disbursement_not_controller_and_disbursement_too_small() {
+    let mut neuron_store = NeuronStore::new(BTreeMap::new());
+    let neuron = create_neuron_builder()
+        .with_maturity_e8s_equivalent(99 * E8)
+        .build();
+    neuron_store.add_neuron(neuron).unwrap();
+
+    // The caller requests 1% of 99 ICP, i.e. 0.99 ICP, which is below the minimum disbursement
+    // amount (MINIMUM_DISBURSEMENT_E8S, 1 ICP). Therefore, if the caller controlled the neuron,
+    // the result would be DisbursementTooSmall.
+    assert_eq!(
+        initiate_maturity_disbursement(
+            &mut neuron_store,
+            &PrincipalId::new_user_test_id(2),
+            &NeuronId { id: 1 },
+            &DisburseMaturity {
+                percentage_to_disburse: 1,
                 to_account: None,
                 to_account_identifier: None,
             },

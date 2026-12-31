@@ -68,7 +68,7 @@ pub fn input_deduplication_test(env: TestEnv) {
                     sender_pubkey: None,
                     sender_sig: None,
                 };
-                serde_cbor::ser::to_vec(&envelope).unwrap()
+                serde_cbor_2::ser::to_vec(&envelope).unwrap()
             };
 
             let submit_update_call = |body: Vec<u8>| async {

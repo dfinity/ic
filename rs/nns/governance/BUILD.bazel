@@ -55,7 +55,6 @@ filegroup(
 # See rs/nervous_system/feature_test.md
 DEPENDENCIES = [
     # Keep sorted.
-    "//packages/ic-dummy-getrandom-for-wasm",
     "//packages/ic-http-types",
     "//packages/icrc-ledger-types:icrc_ledger_types_storable",
     "//rs/crypto/sha2",
@@ -104,7 +103,6 @@ DEPENDENCIES = [
     "@crate_index//:build-info",
     "@crate_index//:candid",
     "@crate_index//:candid_parser",
-    "@crate_index//:chrono_canisters",
     "@crate_index//:comparable",
     "@crate_index//:futures",
     "@crate_index//:ic-cdk",
@@ -124,6 +122,7 @@ DEPENDENCIES = [
     "@crate_index//:serde",
     "@crate_index//:serde_bytes",
     "@crate_index//:strum",
+    "@crate_index//:time",
 ] + select({
     "@rules_rust//rust/platform:wasm32-unknown-unknown": [],
     "//conditions:default": [

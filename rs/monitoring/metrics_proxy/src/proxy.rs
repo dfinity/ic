@@ -8,7 +8,7 @@ use http::HeaderName;
 use hyper::body::Bytes;
 use itertools::Itertools;
 use prometheus_parse::{self, Sample, Value};
-use rand::Rng;
+use rand::RngExt;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::iter::zip;
@@ -352,9 +352,9 @@ impl MetricsProxier {
                                     // then the cache returns nothing.
                                     // Below, we insert it into the cache if nothing was returned
                                     // into the cache at all.
-                                    let mut rng = rand::thread_rng();
+                                    let mut rng = rand::rng();
                                     let wnd = *amplitude;
-                                    let randomness: f64 = rng.gen_range(-wnd..wnd);
+                                    let randomness: f64 = rng.random_range(-wnd..wnd);
                                     let quantized =
                                         (randomness * (1.0 / quantum)).round() * quantum;
                                     let new_value = match sample.value {
@@ -497,7 +497,7 @@ node_softnet_times_squeezed_total{cpu="9"} 0
     #[test]
     fn test_proxy_one_label_filtering() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_softnet_times_squeezed_total
   actions: [drop]
@@ -545,7 +545,7 @@ node_softnet_times_squeezed_total{cpu="1"} 0
     #[test]
     fn test_caching() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_frobnicated
   actions:
@@ -607,7 +607,7 @@ node_frobnicated{cpu="0"} 25.1
     #[test]
     fn test_random() {
         let adapter = make_adapter_filter_tester(
-            serde_yaml::from_str(
+            serde_saphyr::from_str(
                 r#"
 - regex: node_frobnicated
   actions:

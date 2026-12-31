@@ -643,9 +643,10 @@ mod tests {
     #[test]
     fn can_be_deserialized_from_blob() {
         let principal = PrincipalId::new_opaque(&[1, 2, 3, 4][..]);
-        let cbor_bytes = serde_cbor::to_vec(&principal).expect("failed to serialize principal id");
+        let cbor_bytes =
+            serde_cbor_2::to_vec(&principal).expect("failed to serialize principal id");
         let parsed: PrincipalId =
-            serde_cbor::from_slice(&cbor_bytes[..]).expect("failed to deserialize principal id");
+            serde_cbor_2::from_slice(&cbor_bytes[..]).expect("failed to deserialize principal id");
         assert_eq!(principal, parsed);
     }
 

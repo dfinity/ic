@@ -13,7 +13,7 @@ mod secretkeybytes {
             88, 32, 120, 72, 181, 215, 17, 188, 152, 131, 153, 99, 23, 163, 249, 201, 2, 105, 213,
             103, 113, 0, 93, 84, 10, 25, 24, 73, 57, 201, 232, 208, 219, 42,
         ];
-        let maybe_new_sk = serde_cbor::from_slice::<SecretKeyBytes>(&old);
+        let maybe_new_sk = serde_cbor_2::from_slice::<SecretKeyBytes>(&old);
         assert!(maybe_new_sk.is_ok());
     }
 
@@ -22,10 +22,10 @@ mod secretkeybytes {
         let seed = Seed::from_rng(&mut reproducible_rng());
         let (sk, _pk) = keypair_from_seed(seed);
 
-        let serialized = serde_cbor::to_vec(&sk).expect("failed to serialize SecretKeyBytes");
+        let serialized = serde_cbor_2::to_vec(&sk).expect("failed to serialize SecretKeyBytes");
         println!("Serialized: {serialized:?}");
 
-        let deserialized = serde_cbor::from_slice::<SecretKeyBytes>(&serialized)
+        let deserialized = serde_cbor_2::from_slice::<SecretKeyBytes>(&serialized)
             .expect("failed to deserialize SecretKeyBytes");
 
         assert_eq!(sk, deserialized);

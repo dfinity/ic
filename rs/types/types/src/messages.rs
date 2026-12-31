@@ -277,11 +277,11 @@ impl From<SignedRequestBytes> for Vec<u8> {
 }
 
 impl<T: Serialize> TryFrom<HttpRequestEnvelope<T>> for SignedRequestBytes {
-    type Error = serde_cbor::Error;
+    type Error = serde_cbor_2::Error;
 
     fn try_from(request: HttpRequestEnvelope<T>) -> Result<Self, Self::Error> {
         let mut serialized_bytes = Vec::new();
-        let mut serializer = serde_cbor::Serializer::new(&mut serialized_bytes);
+        let mut serializer = serde_cbor_2::Serializer::new(&mut serialized_bytes);
         serializer.self_describe()?;
         request.serialize(&mut serializer)?;
         Ok(serialized_bytes.into())
@@ -292,10 +292,10 @@ impl<'a, T> TryFrom<&'a SignedRequestBytes> for HttpRequestEnvelope<T>
 where
     for<'b> T: Deserialize<'b>,
 {
-    type Error = serde_cbor::Error;
+    type Error = serde_cbor_2::Error;
 
     fn try_from(bytes: &'a SignedRequestBytes) -> Result<Self, Self::Error> {
-        serde_cbor::from_slice::<HttpRequestEnvelope<T>>(bytes.as_ref())
+        serde_cbor_2::from_slice::<HttpRequestEnvelope<T>>(bytes.as_ref())
     }
 }
 
@@ -355,7 +355,7 @@ impl SubnetMessage {
     pub fn effective_canister_id(&self) -> Option<CanisterId> {
         match &self {
             SubnetMessage::Ingress(ingress) => ingress.effective_canister_id,
-            SubnetMessage::Request(request) => request.extract_effective_canister_id(),
+            SubnetMessage::Request(request) => request.effective_canister_id(),
             SubnetMessage::Response { .. } => None,
         }
     }
@@ -568,7 +568,7 @@ mod tests {
     use assert_matches::assert_matches;
     use ic_crypto_test_utils_reproducible_rng::reproducible_rng;
     use maplit::btreemap;
-    use serde_cbor::Value;
+    use serde_cbor_2::Value;
     use std::{convert::TryFrom, io::Cursor};
     use strum::IntoEnumIterator;
 
@@ -628,7 +628,7 @@ mod tests {
     where
         for<'de> T: serde::Deserialize<'de> + std::fmt::Debug + std::cmp::Eq,
     {
-        let obj2 = serde_cbor::value::from_value(val).expect("Could not read CBOR value");
+        let obj2 = serde_cbor_2::value::from_value(val).expect("Could not read CBOR value");
         assert_eq!(*obj, obj2);
     }
 
@@ -799,6 +799,7 @@ mod tests {
             method_payload: vec![0_u8, 1_u8, 2_u8, 3_u8, 4_u8, 5_u8],
             metadata: RequestMetadata::new(13, Time::from_nanos_since_unix_epoch(17)),
             deadline: CoarseTime::from_secs_since_unix_epoch(169),
+            effective_canister_id: None,
         };
         let bytes = bincode::serialize(&request).unwrap();
         let request1 = bincode::deserialize::<Request>(&bytes);

@@ -16,6 +16,9 @@ mod types;
 pub mod units;
 pub mod util;
 
+#[cfg(test)]
+mod tests;
+
 pub use crate::canister_logs::fetch_canister_logs_response_for_bench;
 pub use crate::ic00_permissions::Ic00MethodPermissions;
 use crate::ingress_filter::IngressFilterServiceImpl;
@@ -30,10 +33,11 @@ pub use history::{IngressHistoryReaderImpl, IngressHistoryWriterImpl};
 pub use hypervisor::{
     CanisterMemoryHandling, Hypervisor, HypervisorMetrics, MemoryHandling, MemorySource,
 };
-use ic_base_types::PrincipalId;
+use ic_base_types::{CanisterId, PrincipalId};
 use ic_config::{execution_environment::Config, subnet_config::SubnetConfig};
 use ic_cycles_account_manager::CyclesAccountManager;
 use ic_embedders::wasm_executor::WasmExecutor;
+use ic_error_types::{ErrorCode, UserError};
 use ic_interfaces::execution_environment::{
     IngressFilterService, IngressHistoryReader, QueryExecutionService, Scheduler,
     TransformExecutionService,
@@ -59,6 +63,18 @@ pub use scheduler::{
 };
 use std::{path::Path, sync::Arc};
 use tokio::sync::mpsc::Sender;
+
+/// Checks that the receiver of a request exists on this subnet.
+fn receiver_exists(state: &ReplicatedState, receiver: CanisterId) -> Result<(), UserError> {
+    if receiver == CanisterId::ic_00() || state.canister_state(&receiver).is_some() {
+        Ok(())
+    } else {
+        Err(UserError::new(
+            ErrorCode::CanisterNotFound,
+            format!("Canister {receiver} not found"),
+        ))
+    }
+}
 
 /// When executing a wasm method of query type, this enum indicates if we are
 /// running in an replicated or non-replicated context. This information is
@@ -378,9 +394,6 @@ fn setup_execution_helper(
         scheduler_config.canister_log_resize_instructions_per_byte,
         config.default_wasm_memory_limit,
         config.max_number_of_snapshots_per_canister,
-        config.max_environment_variables,
-        config.max_environment_variable_name_length,
-        config.max_environment_variable_value_length,
     );
     let canister_manager = Arc::new(CanisterManager::new(
         Arc::clone(&hypervisor),

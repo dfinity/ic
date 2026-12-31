@@ -57,6 +57,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     sync::atomic::AtomicU64,
@@ -65,7 +66,7 @@ use std::{
 use tokio::{
     sync::mpsc::Receiver,
     sync::mpsc::error::TryRecvError,
-    sync::{Mutex, RwLock, mpsc, oneshot},
+    sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore, mpsc, oneshot},
     task::{JoinHandle, JoinSet, spawn, spawn_blocking},
     time::{self, sleep},
 };
@@ -143,15 +144,33 @@ struct ProgressThread {
 struct Instance {
     progress_thread: Option<ProgressThread>,
     state: InstanceState,
+    // An operation is executed on the instance while holding the only permit of this semaphore.
+    // Queued operations (see `ApiState::update_instances_queued`) wait for the permit
+    // in the order in which they arrive; other operations only try to acquire the permit.
+    turn: Arc<Semaphore>,
+    // Notified whenever an operation submitting an ingress message completes
+    // so that the auto progress loop (without an artificial delay) executes its next round right away.
+    ingress_submitted: Arc<Notify>,
+}
+
+impl Instance {
+    fn new(pocket_ic: PocketIc) -> Self {
+        Self {
+            progress_thread: None,
+            state: InstanceState::Available(pocket_ic),
+            turn: Arc::new(Semaphore::new(1)),
+            ingress_submitted: Arc::new(Notify::new()),
+        }
+    }
 }
 
 struct HttpGateway {
     details: HttpGatewayDetails,
-    shutdown_handle: Handle,
+    shutdown_handle: Handle<SocketAddr>,
 }
 
 impl HttpGateway {
-    fn new(details: HttpGatewayDetails, shutdown_handle: Handle) -> Self {
+    fn new(details: HttpGatewayDetails, shutdown_handle: Handle<SocketAddr>) -> Self {
         Self {
             details,
             shutdown_handle,
@@ -227,12 +246,7 @@ impl PocketIcApiStateBuilder {
         let instances: Vec<_> = self
             .initial_instances
             .into_iter()
-            .map(|instance| {
-                Mutex::new(Instance {
-                    progress_thread: None,
-                    state: InstanceState::Available(instance),
-                })
-            })
+            .map(|instance| Mutex::new(Instance::new(instance)))
             .collect();
         let instances = Arc::new(RwLock::new(instances));
 
@@ -549,43 +563,37 @@ impl ApiState {
         op: impl Operation + Send + Sync + 'static,
         rx: &mut Receiver<()>,
     ) -> Option<OpOut> {
-        let op = Arc::new(op);
-        loop {
-            // It is safe to unwrap as there can only be an error if the instance does not exist
-            // and there cannot be a progress thread for a non-existing instance (progress threads
-            // are stopped before an instance is deleted).
-            match Self::update_instances_with_timeout(
-                instances.clone(),
-                graph.clone(),
-                op.clone(),
-                instance_id,
-                Some(AUTO_PROGRESS_OPERATION_TIMEOUT),
-            )
-            .await
-            .unwrap()
-            {
-                UpdateReply::Started { state_label, op_id } => {
-                    break loop {
-                        sleep(READ_GRAPH_DELAY).await;
-                        if let Some((_, op_out)) =
-                            Self::read_result(graph.clone(), state_label.clone(), op_id.clone())
-                                .await
-                        {
-                            Self::prune_result(graph.clone(), state_label.clone(), op_id.clone())
-                                .await;
-                            break Some(op_out);
-                        }
-                        if received_stop_signal(rx) {
-                            break None;
-                        }
-                    };
+        // The auto progress loop waits for its turn like the operations of other clients
+        // and stops waiting if it receives a stop signal.
+        let reply = Self::update_instances_queued(
+            instances,
+            graph.clone(),
+            Arc::new(op),
+            instance_id,
+            Some(AUTO_PROGRESS_OPERATION_TIMEOUT),
+            rx.recv(),
+        )
+        .await?;
+        // It is safe to unwrap as there can only be an error if the instance does not exist
+        // and there cannot be a progress thread for a non-existing instance (progress threads
+        // are stopped before an instance is deleted).
+        match reply.unwrap() {
+            UpdateReply::Started { state_label, op_id } => loop {
+                sleep(READ_GRAPH_DELAY).await;
+                if let Some((_, op_out)) =
+                    Self::read_result(graph.clone(), state_label.clone(), op_id.clone()).await
+                {
+                    Self::prune_result(graph.clone(), state_label.clone(), op_id.clone()).await;
+                    break Some(op_out);
                 }
-                UpdateReply::Busy { .. } => {}
-                UpdateReply::Output(op_out) => break Some(op_out),
-            };
-            if received_stop_signal(rx) {
-                break None;
+                if received_stop_signal(rx) {
+                    break None;
+                }
+            },
+            UpdateReply::Busy { .. } => {
+                unreachable!("A queued operation never finds the instance busy.")
             }
+            UpdateReply::Output(op_out) => Some(op_out),
         }
     }
 
@@ -655,10 +663,7 @@ impl ApiState {
         let topology = instance.topology();
         let mut instances = self.instances.write().await;
         let instance_id = instances.len();
-        instances.push(Mutex::new(Instance {
-            progress_thread: None,
-            state: InstanceState::Available(instance),
-        }));
+        instances.push(Mutex::new(Instance::new(instance)));
         drop(instances);
         if let Some(config) = auto_progress {
             // safe to unwrap here because the instance is fresh and thus auto progress
@@ -935,6 +940,7 @@ impl ApiState {
             match https_config {
                 Some(config) => {
                     axum_server::from_tcp_rustls(listener, config)
+                        .unwrap()
                         .handle(axum_handle)
                         .serve(router)
                         .await
@@ -942,6 +948,7 @@ impl ApiState {
                 }
                 None => {
                     axum_server::from_tcp(listener)
+                        .unwrap()
                         .handle(axum_handle)
                         .serve(router)
                         .await
@@ -1006,6 +1013,11 @@ impl ApiState {
         let mut instance = instances[instance_id].lock().await;
         if instance.progress_thread.is_none() {
             let (tx, mut rx) = mpsc::channel::<()>(1);
+            // Without an artificial delay, a round is executed as soon as an ingress message
+            // has been submitted instead of after the (idle) delay between rounds.
+            let ingress_submitted = artificial_delay
+                .is_zero()
+                .then(|| instance.ingress_submitted.clone());
             // Used to signal that the certified time has been set for the first time
             // so that this function only returns after that happened.
             let (certified_time_tx, certified_time_rx) = oneshot::channel::<()>();
@@ -1060,7 +1072,15 @@ impl ApiState {
                             break;
                         }
                         let sleep_duration = std::cmp::max(artificial_delay, MIN_OPERATION_DELAY);
-                        sleep(sleep_duration).await;
+                        match &ingress_submitted {
+                            Some(ingress_submitted) => {
+                                tokio::select! {
+                                    _ = sleep(sleep_duration) => {}
+                                    _ = ingress_submitted.notified() => {}
+                                }
+                            }
+                            None => sleep(sleep_duration).await,
+                        }
                         if received_stop_signal(&mut rx) {
                             break;
                         }
@@ -1140,10 +1160,9 @@ impl ApiState {
     /// * If the computation finished within the timeout or no timeout is provided,
     ///   [UpdateReply::Output] is returned containing the result.
     ///
-    /// Operations are _not_ queued by default. Thus, if the instance is busy with an existing operation,
-    /// the client has to retry until the operation is done. Some operations for which the client
-    /// might be unable to retry are exceptions to this rule and they are queued up implicitly
-    /// by a retry mechanism inside PocketIc.
+    /// Operations are _not_ queued by this function. Thus, if the instance is busy with an existing operation,
+    /// the client has to retry until the operation is done. Operations for which the client
+    /// might be unable to retry are queued by [Self::update_with_timeout_queued] instead.
     pub async fn update_with_timeout<O>(
         &self,
         op: Arc<O>,
@@ -1159,18 +1178,129 @@ impl ApiState {
             op,
             instance_id,
             sync_wait_time,
+            None,
         )
         .await
     }
 
+    /// Same as [Self::update_with_timeout] except that, if the instance is busy,
+    /// the operation waits for its turn instead of returning [UpdateReply::Busy].
+    /// Operations waiting for their turn are executed in the order in which they arrived
+    /// (operations that are not queued, see [Self::update_with_timeout], find the instance busy
+    /// while queued operations are waiting for their turn).
+    ///
+    /// Returns `None` if `abort` completes before the operation starts.
+    pub async fn update_with_timeout_queued<O>(
+        &self,
+        op: Arc<O>,
+        instance_id: InstanceId,
+        sync_wait_time: Option<Duration>,
+        abort: impl Future,
+    ) -> Option<UpdateResult>
+    where
+        O: Operation + Send + Sync + 'static,
+    {
+        Self::update_instances_queued(
+            self.instances.clone(),
+            self.graph.clone(),
+            op,
+            instance_id,
+            sync_wait_time,
+            abort,
+        )
+        .await
+    }
+
+    async fn update_instances_queued<O>(
+        instances: Arc<RwLock<Vec<Mutex<Instance>>>>,
+        graph: Arc<RwLock<Graph>>,
+        op: Arc<O>,
+        instance_id: InstanceId,
+        sync_wait_time: Option<Duration>,
+        abort: impl Future,
+    ) -> Option<UpdateResult>
+    where
+        O: Operation + Send + Sync + 'static,
+    {
+        let turn = {
+            let instances_locked = instances.read().await;
+            let Some(instance_mutex) = instances_locked.get(instance_id) else {
+                return Some(Err(UpdateError {
+                    message: "Instance not found".to_string(),
+                }));
+            };
+            instance_mutex.lock().await.turn.clone()
+        };
+        let permit = tokio::select! {
+            permit = turn.acquire_owned() => permit.expect("The semaphore of an instance is never closed."),
+            _ = abort => return None,
+        };
+        Some(
+            Self::update_instances_with_timeout(
+                instances,
+                graph,
+                op,
+                instance_id,
+                sync_wait_time,
+                Some(permit),
+            )
+            .await,
+        )
+    }
+
+    /// Acquires the turn on the instance without waiting for queued operations:
+    /// returns [UpdateReply::Busy] (as an error) if the instance is busy or queued operations
+    /// are waiting for their turn.
+    async fn try_acquire_turn(
+        instances: &RwLock<Vec<Mutex<Instance>>>,
+        instance_id: InstanceId,
+    ) -> Result<OwnedSemaphorePermit, UpdateResult> {
+        loop {
+            let instances_locked = instances.read().await;
+            let Some(instance_mutex) = instances_locked.get(instance_id) else {
+                return Err(Err(UpdateError {
+                    message: "Instance not found".to_string(),
+                }));
+            };
+            let instance = instance_mutex.lock().await;
+            if let Ok(permit) = instance.turn.clone().try_acquire_owned() {
+                return Ok(permit);
+            }
+            match &instance.state {
+                InstanceState::Deleted => {
+                    return Err(Err(UpdateError {
+                        message: "Instance was deleted".to_string(),
+                    }));
+                }
+                // If this instance is busy, return the running op and initial state
+                InstanceState::Busy { state_label, op_id } => {
+                    return Err(Ok(UpdateReply::Busy {
+                        state_label: state_label.clone(),
+                        op_id: op_id.clone(),
+                    }));
+                }
+                // A queued operation has its turn, but has not started yet:
+                // wait until it has started (so that the instance is busy with it).
+                InstanceState::Available(_) => {}
+            }
+            drop(instance);
+            drop(instances_locked);
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Same as [Self::update] except that the timeout can be specified manually. This is useful in
     /// cases when clients want to enforce a long-running blocking call.
+    /// The operation is executed while holding the given permit (the turn on the instance)
+    /// or, if no permit is given, a permit acquired without waiting
+    /// ([UpdateReply::Busy] is returned if no permit is available).
     async fn update_instances_with_timeout<O>(
         instances: Arc<RwLock<Vec<Mutex<Instance>>>>,
         graph: Arc<RwLock<Graph>>,
         op: Arc<O>,
         instance_id: InstanceId,
         sync_wait_time: Option<Duration>,
+        permit: Option<OwnedSemaphorePermit>,
     ) -> UpdateResult
     where
         O: Operation + Send + Sync + 'static,
@@ -1180,24 +1310,26 @@ impl ApiState {
             "update_with_timeout::start instance_id={} op_id={}",
             instance_id, op_id,
         );
+        let permit = match permit {
+            Some(permit) => permit,
+            None => match Self::try_acquire_turn(&instances, instance_id).await {
+                Ok(permit) => permit,
+                Err(update_result) => return update_result,
+            },
+        };
         let instances_cloned = instances.clone();
         let instances_locked = instances_cloned.read().await;
         let (bg_task, state_label) = if let Some(instance_mutex) = instances_locked.get(instance_id)
         {
             let mut instance = instance_mutex.lock().await;
-            // If this instance is busy, return the running op and initial state
             match &instance.state {
                 InstanceState::Deleted => {
                     return Err(UpdateError {
                         message: "Instance was deleted".to_string(),
                     });
                 }
-                // TODO: cache lookup possible with this state_label and our own op_id
-                InstanceState::Busy { state_label, op_id } => {
-                    return Ok(UpdateReply::Busy {
-                        state_label: state_label.clone(),
-                        op_id: op_id.clone(),
-                    });
+                InstanceState::Busy { .. } => {
+                    unreachable!("An instance is never busy if a permit is available.")
                 }
                 InstanceState::Available(pocket_ic) => {
                     // move pocket_ic out
@@ -1243,8 +1375,13 @@ impl ApiState {
                                 std::mem::drop(pocket_ic);
                             } else {
                                 instance.state = InstanceState::Available(pocket_ic);
+                                if op.submits_ingress_message() {
+                                    instance.ingress_submitted.notify_one();
+                                }
                             }
                             trace!("bg_task::end instance_id={} op_id={}", instance_id, op_id);
+                            // The next operation can start once this operation has completed.
+                            drop(permit);
                             result
                         }
                     };
@@ -1298,5 +1435,204 @@ impl ApiState {
             instance_id, op_id,
         );
         Ok(UpdateReply::Started { state_label, op_id })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ic_registry_routing_table::RoutingTable;
+    use ic_types::malicious_flags::MaliciousFlags;
+    use pocket_ic::common::rest::{ExtendedSubnetConfigSet, IcpConfig, SubnetSpec};
+    use std::sync::{Condvar, Mutex as StdMutex};
+    use tokio::runtime::Runtime;
+
+    #[derive(Default)]
+    struct Gate {
+        open: StdMutex<bool>,
+        condvar: Condvar,
+    }
+
+    impl Gate {
+        fn open(&self) {
+            *self.open.lock().unwrap() = true;
+            self.condvar.notify_all();
+        }
+
+        fn wait(&self) {
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.condvar.wait(open).unwrap();
+            }
+        }
+    }
+
+    /// An operation that waits for its gate to be opened and then records its index.
+    struct Gated {
+        index: usize,
+        gate: Arc<Gate>,
+        executed: Arc<StdMutex<Vec<usize>>>,
+    }
+
+    impl Operation for Gated {
+        fn compute(&self, _pocket_ic: &mut PocketIc) -> OpOut {
+            self.gate.wait();
+            self.executed.lock().unwrap().push(self.index);
+            OpOut::NoOutput
+        }
+
+        fn retry_if_busy(&self) -> bool {
+            true
+        }
+
+        fn id(&self) -> OpId {
+            OpId(format!("gated({})", self.index))
+        }
+    }
+
+    /// Queued operations are executed in the order in which they arrived,
+    /// queued operations that stop waiting do not prevent the remaining operations
+    /// from being executed, and an operation that is not queued finds the instance busy
+    /// with the queued operation that has its turn.
+    #[test]
+    fn queued_operations_execute_in_arrival_order() {
+        let runtime = Runtime::new().unwrap();
+        // A PocketIC instance must be created and dropped in a blocking context of a Tokio runtime.
+        let pocket_ic = runtime
+            .block_on(async {
+                spawn_blocking(|| {
+                    PocketIc::try_new(
+                        Arc::new(Runtime::new().unwrap()),
+                        RoutingTable::new(),
+                        0,
+                        ExtendedSubnetConfigSet {
+                            application: vec![SubnetSpec::default()],
+                            ..Default::default()
+                        },
+                        None,
+                        IcpConfig::default(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                        false,
+                        MaliciousFlags::default(),
+                    )
+                })
+                .await
+            })
+            .unwrap()
+            .unwrap();
+        let api_state = PocketIcApiStateBuilder::new()
+            .add_initial_instance(pocket_ic)
+            .build();
+        let instance_id = 0;
+
+        runtime.block_on(async {
+            const NUM_OPS: usize = 6;
+            let executed = Arc::new(StdMutex::new(vec![]));
+            let gated = |index: usize, gate: &Arc<Gate>| {
+                Arc::new(Gated {
+                    index,
+                    gate: gate.clone(),
+                    executed: executed.clone(),
+                })
+            };
+
+            // keep the instance busy
+            let first_gate = Arc::new(Gate::default());
+            let reply = api_state
+                .update_with_timeout(
+                    gated(NUM_OPS, &first_gate),
+                    instance_id,
+                    Some(Duration::ZERO),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(reply, UpdateReply::Started { .. }));
+
+            // queue operations in a known order: polling a queued operation for the first time
+            // makes it arrive in the queue
+            let gate = Arc::new(Gate::default());
+            let (abort_senders, abort_receivers): (Vec<_>, Vec<_>) =
+                (0..NUM_OPS).map(|_| oneshot::channel::<()>()).unzip();
+            let mut ops: Vec<_> = abort_receivers
+                .into_iter()
+                .enumerate()
+                .map(|(i, abort)| {
+                    Box::pin(api_state.update_with_timeout_queued(
+                        gated(i, &gate),
+                        instance_id,
+                        None,
+                        abort,
+                    ))
+                })
+                .collect();
+            for op in ops.iter_mut() {
+                assert!(futures::poll!(op.as_mut()).is_pending());
+            }
+
+            // the first and the third operation stop waiting
+            let mut abort_senders: Vec<_> = abort_senders.into_iter().map(Some).collect();
+            for i in [0, 2] {
+                abort_senders[i].take().unwrap().send(()).unwrap();
+                assert!(matches!(
+                    futures::poll!(ops[i].as_mut()),
+                    std::task::Poll::Ready(None)
+                ));
+            }
+            let remaining: Vec<_> = ops
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| ![0, 2].contains(i))
+                .map(|(_, op)| op)
+                .collect();
+
+            // the operation keeping the instance busy completes
+            first_gate.open();
+
+            // An operation that is not queued finds the instance busy with the second operation
+            // which has its turn next (and waits at its gate). The remaining operations are polled
+            // in the reverse order, but executed in the order in which they arrived.
+            let (busy_op_id, replies) = tokio::join!(
+                async {
+                    let busy_op_id = loop {
+                        match api_state
+                            .update_with_timeout(gated(NUM_OPS + 1, &gate), instance_id, None)
+                            .await
+                            .unwrap()
+                        {
+                            // the operation keeping the instance busy has not completed yet
+                            UpdateReply::Busy { op_id, .. }
+                                if op_id == gated(NUM_OPS, &gate).id() =>
+                            {
+                                tokio::task::yield_now().await
+                            }
+                            UpdateReply::Busy { op_id, .. } => break op_id,
+                            reply => panic!("Unexpected reply: {reply:?}"),
+                        }
+                    };
+                    gate.open();
+                    busy_op_id
+                },
+                futures::future::join_all(remaining.into_iter().rev()),
+            );
+            assert_eq!(busy_op_id, gated(1, &gate).id());
+            for reply in replies {
+                assert!(matches!(
+                    reply,
+                    Some(Ok(UpdateReply::Output(OpOut::NoOutput)))
+                ));
+            }
+            assert_eq!(*executed.lock().unwrap(), vec![NUM_OPS, 1, 3, 4, 5]);
+        });
+
+        runtime
+            .block_on(async { spawn_blocking(move || drop(api_state)).await })
+            .unwrap();
     }
 }

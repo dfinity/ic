@@ -1,8 +1,11 @@
 use clap::Parser;
 use ic_recovery::{NeuronArgs, RecoveryArgs, cli, util};
-use ic_subnet_merging::subnet_merging::{SubnetMerging, SubnetMergingArgs};
+use ic_subnet_merging::{
+    canister_commands::{self, DownloadArtifactsArgs, UploadArtifactAndSubmitMergeArgs},
+    subnet_merging::{SubnetMerging, SubnetMergingArgs},
+};
 use ic_types::ReplicaVersion;
-use slog::{Logger, info, warn};
+use slog::{Logger, error, info, warn};
 use url::Url;
 
 use std::path::PathBuf;
@@ -47,6 +50,17 @@ struct MergeArgs {
 enum Subcommand {
     /// Perform Subnet Merging
     Merge(MergeArgs),
+    /// Download the artifacts of a merge, i.e. the CUPs the two subnets halted
+    /// at and the manifests of their states, and the registry versions the
+    /// merge is submitted with, from the recovery directory of the `merge`
+    /// command on a node to a local directory, over SSH.
+    DownloadArtifacts(DownloadArtifactsArgs),
+    /// Upload the artifacts of a merge, as the `merge` command leaves them in
+    /// its recovery directory, to the subnet merging canister and submit the
+    /// merge, with the registry versions that the `merge` command recorded
+    /// there. The canister records the merge if the artifacts and the registry
+    /// show that the destination subnet was recovered from the merged state.
+    UploadArtifactAndSubmitMerge(UploadArtifactAndSubmitMergeArgs),
 }
 
 #[derive(Parser)]
@@ -120,7 +134,24 @@ fn main() {
 
     let logger = util::make_logger();
 
-    match args.subcommand {
-        Subcommand::Merge(merge_args) => do_merge(merge_args, logger),
+    let result = match args.subcommand {
+        Subcommand::Merge(merge_args) => {
+            // A step of a merge that fails logs its error and is retried,
+            // unless the user declines, so that `do_merge` returns no error.
+            do_merge(merge_args, logger.clone());
+            Ok(())
+        }
+        Subcommand::DownloadArtifacts(download_args) => {
+            canister_commands::download_artifacts(download_args, &logger)
+        }
+        Subcommand::UploadArtifactAndSubmitMerge(upload_args) => {
+            canister_commands::upload_artifacts_and_submit_merge(upload_args, &logger)
+        }
+    };
+    if let Err(err) = result {
+        error!(logger, "{err}");
+        // Dropping the last handle on the logger flushes its log messages.
+        drop(logger);
+        std::process::exit(1);
     }
 }

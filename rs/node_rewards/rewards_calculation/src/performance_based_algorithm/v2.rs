@@ -3,9 +3,9 @@ use crate::performance_based_algorithm::results::DailyResults;
 use crate::performance_based_algorithm::{
     PerformanceBasedAlgorithm, PerformanceBasedAlgorithmInputProvider,
 };
-use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
+use time::Date;
 
 pub struct RewardsCalculationV2;
 
@@ -23,7 +23,7 @@ impl AlgorithmVersion for RewardsCalculationV2 {
 
 impl RewardsCalculationV2 {
     pub fn calculate_rewards_for_date(
-        date: &NaiveDate,
+        date: &Date,
         input_provider: &impl PerformanceBasedAlgorithmInputProvider,
     ) -> Result<DailyResults, String> {
         <RewardsCalculationV2 as PerformanceBasedAlgorithm>::calculate_rewards_for_date(

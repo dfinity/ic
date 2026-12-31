@@ -22,7 +22,7 @@ use ic_types::{
     },
     consensus::{
         Block, BlockPayload, BlockProposal, ConsensusMessage, ConsensusMessageHash, DataPayload,
-        Payload, Rank, SummaryPayload,
+        Payload, Rank, StrippedMessageIds, SummaryPayload,
         dkg::{DkgDataPayload, DkgSummary},
         idkg::{
             IDkgArtifactId, IDkgArtifactIdData, IDkgArtifactIdDataOf, IDkgObject, IDkgPayload,
@@ -52,22 +52,17 @@ use std::{
     sync::Arc,
 };
 
-use crate::fetch_stripped_artifact::{
-    canister_http::MIN_STRIPPED_CONTENT_BYTES,
-    types::{
-        StrippedMessage, StrippedMessageId,
-        rpc::{
-            GetCanisterHttpResponseInBlockResponse, GetIDkgDealingInBlockResponse,
-            GetIngressMessageInBlockResponse,
-        },
-        stripped::{StrippedCanisterHttpResponses, StrippedIDkgDealings},
+use ic_types::batch::MIN_STRIPPED_CONTENT_BYTES;
+
+use crate::fetch_stripped_artifact::types::{
+    StrippedMessage, StrippedMessageId,
+    rpc::{
+        GetCanisterHttpResponseInBlockResponse, GetIDkgDealingInBlockResponse,
+        GetIngressMessageInBlockResponse,
     },
 };
 
-use super::types::{
-    SignedIngressId,
-    stripped::{StrippedBlockProposal, StrippedIngressPayload},
-};
+use super::types::{SignedIngressId, stripped::StrippedBlockProposal};
 
 impl StrippedMessage {
     pub(crate) fn id(&self) -> StrippedMessageId {
@@ -224,26 +219,30 @@ pub(crate) fn fake_block_proposal(
 pub(crate) fn fake_stripped_block_proposal_with_messages(
     stripped_messages: Vec<StrippedMessageId>,
 ) -> StrippedBlockProposal {
-    let mut ingress_messages = Vec::new();
-    let mut stripped_dealings = Vec::new();
-    let mut stripped_responses = Vec::new();
+    let mut stripped_message_ids = StrippedMessageIds::default();
     for msg_id in stripped_messages {
         match msg_id {
-            StrippedMessageId::Ingress(ingress_id) => ingress_messages.push(ingress_id),
+            StrippedMessageId::Ingress(ingress_id) => {
+                stripped_message_ids
+                    .ingress_messages
+                    .insert(ingress_id.ingress_message_id, ingress_id.ingress_bytes_hash);
+            }
             StrippedMessageId::IDkgDealing(dealing_id, node_index) => {
-                stripped_dealings.push((node_index, dealing_id))
+                stripped_message_ids
+                    .idkg_dealings
+                    .insert((node_index, dealing_id));
             }
             StrippedMessageId::CanisterHttpResponse(content_hash) => {
-                stripped_responses.push(content_hash)
+                stripped_message_ids
+                    .canister_http_responses
+                    .insert(content_hash);
             }
         }
     }
     StrippedBlockProposal {
         pruned_block_proposal_proto: pb::BlockProposal::default(),
-        stripped_ingress_payload: StrippedIngressPayload { ingress_messages },
         unstripped_consensus_message_id: fake_consensus_message_id(),
-        stripped_idkg_dealings: StrippedIDkgDealings { stripped_dealings },
-        stripped_canister_http_responses: StrippedCanisterHttpResponses { stripped_responses },
+        stripped_message_ids,
     }
 }
 
@@ -255,14 +254,14 @@ pub(crate) fn fake_summary_block_proposal() -> ConsensusMessage {
 
 fn fake_consensus_message_id() -> ConsensusMessageId {
     ConsensusMessageId {
-        hash: ConsensusMessageHash::BlockProposal(CryptoHashOf::new(CryptoHash(vec![]))),
+        hash: ConsensusMessageHash::BlockProposal(CryptoHashOf::new(CryptoHash::for_test())),
         height: Height::new(42),
     }
 }
 
 pub(crate) fn fake_finalization_consensus_message_id() -> ConsensusMessageId {
     ConsensusMessageId {
-        hash: ConsensusMessageHash::Finalization(CryptoHashOf::from(CryptoHash(Vec::new()))),
+        hash: ConsensusMessageHash::Finalization(CryptoHashOf::from(CryptoHash::for_test())),
         height: Height::new(101),
     }
 }
@@ -273,7 +272,7 @@ pub(crate) fn fake_idkg_dealing_support_artifact_id() -> IDkgArtifactId {
         dealing_support_prefix(&transcript_id, &NODE_1, &NODE_2),
         IDkgArtifactIdDataOf::new(IDkgArtifactIdData {
             height: Height::new(101),
-            hash: CryptoHash(Vec::new()),
+            hash: CryptoHash::for_test(),
             subnet_id: SUBNET_0,
         }),
     )

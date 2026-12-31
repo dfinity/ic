@@ -48,7 +48,7 @@ inferno = { workspace = true }
 prometheus = { workspace = true }
 prost = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-io-timeout = { workspace = true }
@@ -60,8 +60,6 @@ tracing-flame = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-ic-canister-client = { path = "../../canister_client" }
-ic-canister-client-sender = { path = "../../canister_client/sender" }
 ic-canonical-state = { path = "../../canonical_state" }
 ic-canonical-state-tree-hash = { path = "../../canonical_state/tree_hash" }
 ic-certification-test-utils = { path = "../../certification/test-utils" }

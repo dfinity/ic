@@ -37,17 +37,19 @@ pub fn client_config(
     let mut crypto_provider = rustls::crypto::aws_lc_rs::default_provider();
     crypto_provider.cipher_suites = vec![TLS13_AES_256_GCM_SHA384, TLS13_AES_128_GCM_SHA256];
 
-    Ok(
-        ClientConfig::builder_with_provider(Arc::new(crypto_provider))
-            .with_protocol_versions(&[&TLS13])
-            .expect("Valid rustls client config.")
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(server_cert_verifier))
-            .with_client_cert_resolver(static_cert_resolver(
-                certified_key(self_tls_cert, ed25519_signing_key),
-                SignatureScheme::ED25519,
-            )),
-    )
+    let mut config = ClientConfig::builder_with_provider(Arc::new(crypto_provider))
+        .with_protocol_versions(&[&TLS13])
+        .expect("Valid rustls client config.")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(server_cert_verifier))
+        .with_client_cert_resolver(static_cert_resolver(
+            certified_key(self_tls_cert, ed25519_signing_key),
+            SignatureScheme::ED25519,
+        ));
+    // Compressing node certificates costs far more CPU than the few bytes it saves.
+    config.cert_compressors = vec![];
+    config.cert_decompressors = vec![];
+    Ok(config)
 }
 
 fn static_cert_resolver(key: CertifiedKey, scheme: SignatureScheme) -> Arc<dyn ResolvesClientCert> {

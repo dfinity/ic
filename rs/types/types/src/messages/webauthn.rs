@@ -55,7 +55,7 @@ impl TryFrom<&[u8]> for WebAuthnSignature {
     type Error = String;
 
     fn try_from(blob: &[u8]) -> Result<Self, Self::Error> {
-        let signature: WebAuthnSignature = serde_cbor::from_slice(blob)
+        let signature: WebAuthnSignature = serde_cbor_2::from_slice(blob)
             .map_err(|err| format!("Signature CBOR parsing failed with: {err}"))?;
         Ok(signature)
     }

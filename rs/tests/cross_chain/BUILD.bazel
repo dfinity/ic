@@ -119,7 +119,7 @@ system_test_nns(
         "long_test",  # The P90 duration was over 8 minutes in the month up to 2026-09-17.
     ],
     runtime_deps = UNIVERSAL_CANISTER_RUNTIME_DEPS | {
-        "BTC_WASM_PATH": "@btc_canister//file",
+        "BTC_WASM_PATH": "@mainnet_canisters//:bitcoin_mainnet.wasm.gz",
         "BTC_UVM_CONFIG_IMAGE_PATH": ":btc_uvm_config_image",
     },
     deps = [

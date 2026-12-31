@@ -52,10 +52,10 @@ This takes about 5 min on my devenv.
 (This is a new way of doing upgrade/release testing (as of May 2024). The old way is still
 documented elsewhere in this README.)
 
-One special requirement for this to work is access to zh1-pyr07. This can be
+One special requirement for this to work is access to dm1-spm51. This can be
 requested from the consensus team, e.g. Christian Müller.
 
-If your devenv is not in zh1, this test will run much slower, because it
+If your devenv is not in dm1, this test will run much slower, because it
 downloads a large file.
 
 Other than that, the only thing non-standard about the above command are the two
@@ -219,9 +219,6 @@ the following requirements:
 1. There are no TODO items left in the proposal text.
 
 If your proposal text checks out, the script then prompts you for your HSM pin.
-
-After that, it prints out the command it is about to execute, and ask you to confirm. To confirm,
-type in "yes".
 
 Once the proposal(s) have been made, take a note of the proposal ID (printed at the end).
 

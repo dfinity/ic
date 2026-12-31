@@ -34,18 +34,19 @@ LAST_PUBLISHED_VERSION=${LAST_PUBLISHED_VERSION:-$(sns_mainnet_git_commit_id "$S
 
 IC_ROOT=$(repo_root)
 
-current_branch_has_commit() {
-    git branch $(git symbolic-ref --short HEAD) --contains $1 >/dev/null
-}
-
-current_branch_has_commit $LAST_PUBLISHED_VERSION || (
-    echo "Current branch did not contain last deployed version: $LAST_PUBLISHED_VERSION. Aborting"
+# Check that we actually have the new commit (i.e. the one that we want to
+# publish).
+if ! git rev-parse --verify "${TARGET_VERSION}^{commit}" >/dev/null 2>&1; then
+    echo "We do not have the new commit (${TARGET_VERSION}). Try \`git fetch origin\`? Aborting." >&2
     exit 1
-)
+fi
 
-current_branch_has_commit $TARGET_VERSION || (
-    echo "Current branch does not contain target version: $TARGET_VERSION.  Aborting."
+# Check that the previous commit (generally, the latest one in SNS-WASM) for the
+# same canister is an ancestor of the new one.
+if ! git merge-base --is-ancestor "${LAST_PUBLISHED_VERSION}" "${TARGET_VERSION}" 2>/dev/null; then
+    echo "The previous commit (${LAST_PUBLISHED_VERSION}) is NOT an ancestor of the commit we are trying " >&2
+    echo "to publish (${TARGET_VERSION}). Maybe, try setting LAST_PUBLISHED_VERSION? Aborting." >&2
     exit 1
-)
+fi
 
 generate_sns_bless_wasm_proposal_text "$LAST_PUBLISHED_VERSION" "$TARGET_VERSION" "$SNS_CANISTER_TYPE" "$OUTPUT_FILE"

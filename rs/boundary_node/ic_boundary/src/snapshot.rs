@@ -24,7 +24,7 @@ use ic_registry_client_helpers::{
 };
 use ic_registry_subnet_type::SubnetType;
 use ic_types::{NodeId, PrincipalId, RegistryVersion, SubnetId};
-use rand::seq::SliceRandom;
+use rand::seq::IndexedRandom;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -196,7 +196,7 @@ impl Subnet {
     pub fn pick_random_nodes(&self, n: usize) -> Result<Vec<Arc<Node>>, ErrorCause> {
         let nodes = self
             .nodes
-            .choose_multiple(&mut rand::thread_rng(), n)
+            .sample(&mut rand::rng(), n)
             .cloned()
             .collect::<Vec<_>>();
 
@@ -223,7 +223,7 @@ impl Subnet {
         let nodes = &self.nodes[0..m];
 
         let picked_nodes = nodes
-            .choose_multiple(&mut rand::thread_rng(), n)
+            .sample(&mut rand::rng(), n)
             .cloned()
             .collect::<Vec<_>>();
 
@@ -448,7 +448,7 @@ impl Snapshotter {
 
                 let ranges = ranges_by_subnet
                     .remove(&subnet_id.as_ref().0)
-                    .context("unable to find ranges")?;
+                    .unwrap_or_default();
 
                 let subnet = Subnet {
                     id: subnet_id.as_ref().0,
@@ -645,7 +645,8 @@ pub fn generate_stub_subnet(nodes: Vec<SocketAddr>) -> Subnet {
 pub(crate) mod test {
     use super::*;
     use crate::test_utils::{
-        create_fake_registry_client, valid_tls_certificate_and_validation_time,
+        create_fake_registry_client, create_fake_registry_client_with_rangeless_subnets,
+        valid_tls_certificate_and_validation_time,
     };
     use ic_registry_routing_table::CanisterIdRange;
 
@@ -705,5 +706,26 @@ pub(crate) mod test {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn test_subnet_without_ranges() {
+        let snapshot = Arc::new(ArcSwapOption::empty());
+        let (reg, _, ranges) = create_fake_registry_client_with_rangeless_subnets(2, 1, None, 1);
+        let (channel_send, _) = watch::channel(None);
+        let snapshotter = Snapshotter::new(
+            snapshot.clone(),
+            channel_send,
+            Arc::new(reg),
+            Duration::ZERO,
+        );
+        snapshotter.snapshot().unwrap();
+
+        let snapshot = snapshot.load_full().unwrap();
+        assert_eq!(snapshot.subnets.len(), 2);
+        assert_eq!(snapshot.subnets[0].id, ranges[0].0.get().0);
+        assert_eq!(snapshot.subnets[0].ranges.len(), 1);
+        assert!(snapshot.subnets[1].ranges.is_empty());
+        assert_eq!(snapshot.subnets[1].nodes.len(), 1);
     }
 }

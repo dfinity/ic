@@ -94,7 +94,7 @@ impl TryFrom<&PublicKeyProto> for CspFsEncryptionPop {
             .proof_data
             .as_ref()
             .ok_or(CspFsEncryptionPopFromPublicKeyProtoError::MissingProofData)?;
-        serde_cbor::from_slice::<CspFsEncryptionPop>(proof_bytes).map_err(|e| {
+        serde_cbor_2::from_slice::<CspFsEncryptionPop>(proof_bytes).map_err(|e| {
             CspFsEncryptionPopFromPublicKeyProtoError::MalformedPop {
                 pop_bytes: proof_bytes.clone(),
                 internal_error: format!("{e}"),

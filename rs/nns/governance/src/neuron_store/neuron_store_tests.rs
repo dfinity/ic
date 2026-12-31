@@ -856,6 +856,86 @@ fn test_get_full_neuron() {
 }
 
 #[test]
+fn test_get_full_neuron_of_indirectly_managed_neuron() {
+    // Step 1: Prepare the world. The principal controls neuron 1, which manages neuron 2, which
+    // manages neuron 3, which manages neuron 4. Thus, the principal can make ManageNeuron
+    // proposals for neuron 2 directly, and for neuron 3 indirectly (via a ManageNeuron proposal for
+    // neuron 2 with a MakeProposal command), but not for neuron 4 (that would need two levels of
+    // nesting). The same holds for a hotkey of neuron 1.
+    let controller_principal_id = PrincipalId::new_user_test_id(42);
+    let hot_key_principal_id = PrincipalId::new_user_test_id(44);
+
+    let new_neuron_managed_by = |id: u64, manager_id: NeuronId| {
+        simple_neuron_builder(id)
+            .with_followees(hashmap! {
+                Topic::NeuronManagement as i32 => Followees {
+                    followees: vec![manager_id],
+                }
+            })
+            .build()
+    };
+    let root_neuron = simple_neuron_builder(1)
+        .with_controller(controller_principal_id)
+        .with_hot_keys(vec![hot_key_principal_id])
+        .build();
+    let directly_managed_neuron = new_neuron_managed_by(2, root_neuron.id());
+    let indirectly_managed_neuron = new_neuron_managed_by(3, directly_managed_neuron.id());
+    let too_indirectly_managed_neuron = new_neuron_managed_by(4, indirectly_managed_neuron.id());
+
+    let neuron_store = NeuronStore::new(btreemap! {
+        1 => root_neuron.clone(),
+        2 => directly_managed_neuron.clone(),
+        3 => indirectly_managed_neuron.clone(),
+        4 => too_indirectly_managed_neuron.clone(),
+    });
+
+    // Step 2 & 3: Run the code under test, and verify results.
+
+    // Happy cases.
+    assert_eq!(
+        neuron_store.get_full_neuron(directly_managed_neuron.id(), controller_principal_id),
+        Ok(directly_managed_neuron)
+    );
+    assert_eq!(
+        neuron_store.get_full_neuron(indirectly_managed_neuron.id(), controller_principal_id),
+        Ok(indirectly_managed_neuron.clone())
+    );
+    assert_eq!(
+        neuron_store.get_full_neuron(indirectly_managed_neuron.id(), hot_key_principal_id),
+        Ok(indirectly_managed_neuron)
+    );
+
+    // Sad cases.
+    assert_eq!(
+        neuron_store.get_full_neuron(too_indirectly_managed_neuron.id(), hot_key_principal_id),
+        Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
+            neuron_id: too_indirectly_managed_neuron.id(),
+            principal_id: hot_key_principal_id,
+        })
+    );
+    assert_eq!(
+        neuron_store.get_full_neuron(too_indirectly_managed_neuron.id(), controller_principal_id),
+        Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
+            neuron_id: too_indirectly_managed_neuron.id(),
+            principal_id: controller_principal_id,
+        })
+    );
+
+    // An unrelated principal cannot read any of them.
+    let other_principal_id = PrincipalId::new_user_test_id(43);
+    for id in [1, 2, 3, 4] {
+        let neuron_id = NeuronId { id };
+        assert_eq!(
+            neuron_store.get_full_neuron(neuron_id, other_principal_id),
+            Err(NeuronStoreError::NotAuthorizedToGetFullNeuron {
+                neuron_id,
+                principal_id: other_principal_id,
+            })
+        );
+    }
+}
+
+#[test]
 fn test_approve_genesis_kyc() {
     let principal_1 = PrincipalId::new_self_authenticating(b"SID1");
     let principal_2 = PrincipalId::new_self_authenticating(b"SID2");

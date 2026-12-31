@@ -28,10 +28,10 @@ ic-canister-client-sender = { path = "../../../../canister_client/sender" }
 candid = { workspace = true }
 hex = { workspace = true }
 ic-agent = { workspace = true }
-rand = { workspace = true }
+rand = { workspace = true, features = ["thread_rng"] }
 reqwest = { workspace = true }
 serde = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 serde_json = { workspace = true }
 slog = { workspace = true }
 tokio = { workspace = true }

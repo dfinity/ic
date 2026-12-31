@@ -6,14 +6,34 @@ mod crypto_hash_tests {
     use std::hash::Hash;
 
     #[test]
+    fn should_convert_bytes_of_crypto_hash_length_into_crypto_hash() {
+        assert_eq!(
+            CryptoHash::try_from(vec![7; CryptoHash::LEN]).unwrap(),
+            CryptoHash([7; CryptoHash::LEN])
+        );
+    }
+
+    #[test]
+    fn should_not_convert_bytes_of_other_length_into_crypto_hash() {
+        for len in [0, 1, CryptoHash::LEN - 1, CryptoHash::LEN + 1] {
+            assert_matches::assert_matches!(
+                CryptoHash::try_from(vec![7; len]),
+                Err(ProxyDecodeError::InvalidDigestLength {
+                    expected: CryptoHash::LEN,
+                    actual,
+                }) if actual == len
+            );
+        }
+    }
+
+    #[test]
     fn crypto_hash_dependent_on_domain_and_bytes_from_hash_trait() {
         let struct_to_hash = CryptoHashableTestDummy(vec![1, 2, 3]);
         let hash_trait_bytes = bytes_fed_to_hasher_when_hashing_with_hash_trait(&struct_to_hash);
         let mut hash =
             Sha256::new_with_context(&DomainSeparationContext::new(struct_to_hash.domain()));
         hash.write(&hash_trait_bytes);
-        let expected_hash_incl_domain_and_bytes_from_hash_trait =
-            CryptoHash(hash.finish().to_vec());
+        let expected_hash_incl_domain_and_bytes_from_hash_trait = CryptoHash(hash.finish());
 
         let crypto_hash = crypto_hash(&struct_to_hash);
 
@@ -79,7 +99,7 @@ mod crypto_hash_stability {
         EquivocationProof, Finalization, FinalizationContent, FinalizationShare, HashedBlock,
         HashedRandomBeacon, Notarization, NotarizationContent, NotarizationShare, Payload,
         RandomBeacon, RandomBeaconContent, RandomTapeContent, Rank, SummaryPayload,
-        UpgradeAuthorizationShare, UpgradePermitRequest,
+        UpgradeAuthorizationContent, UpgradeAuthorizationShare,
         certification::{
             Certification, CertificationContent, CertificationMessage, CertificationShare,
         },
@@ -138,7 +158,7 @@ mod crypto_hash_stability {
 
     /// Helper to create a deterministic CryptoHashOf from a byte
     fn test_crypto_hash_of<T>(byte: u8) -> CryptoHashOf<T> {
-        CryptoHashOf::new(CryptoHash(vec![byte; 32]))
+        CryptoHashOf::new(CryptoHash::from([byte; 32]))
     }
 
     fn replica_version_for_stability() -> ReplicaVersion {
@@ -457,10 +477,10 @@ mod crypto_hash_stability {
         );
     }
 
-    /// Test stability of the signed bytes of UpgradePermitRequest
+    /// Test stability of the signed bytes of UpgradeAuthorizationContent
     #[test]
-    fn upgrade_permit_request_signed_bytes_stability() {
-        let data = UpgradePermitRequest {
+    fn upgrade_authorization_content_signed_bytes_stability() {
+        let data = UpgradeAuthorizationContent {
             requestor: NodeId::from(PrincipalId::new_node_test_id(42)),
             request_height: Height::from(42),
         };
@@ -469,7 +489,7 @@ mod crypto_hash_stability {
         assert_eq!(
             hex::encode(bytes),
             "a269726571756573746f724a2a00000000000000fd016e726571756573745f686569676874182a",
-            "Signed bytes of UpgradePermitRequest changed"
+            "Signed bytes of UpgradeAuthorizationContent changed"
         );
     }
 
@@ -477,7 +497,7 @@ mod crypto_hash_stability {
     #[test]
     fn upgrade_authorization_share_stability() {
         let data: UpgradeAuthorizationShare = Signed {
-            content: UpgradePermitRequest {
+            content: UpgradeAuthorizationContent {
                 requestor: NodeId::from(PrincipalId::new_node_test_id(42)),
                 request_height: Height::from(42),
             },
@@ -490,14 +510,14 @@ mod crypto_hash_stability {
         assert_eq!(
             hex::encode(hash.get_ref().0.as_slice()),
             "1e780154b2467bdf06efa99128aa50b5ad8db4a494a300cbe9d35b9747e85c98",
-            "Hash of UpgradeAuthorizationShare changed"
+            "Hash of UpgradeAuthorizationContent changed"
         );
     }
 
     /// Test stability of CertificationContent hash output
     #[test]
     fn certification_content_stability() {
-        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let data = CertificationContent::new(state_hash);
         let hash = crypto_hash(&data);
         assert_eq!(
@@ -520,7 +540,7 @@ mod crypto_hash_stability {
     /// Test stability of Certification hash output
     #[test]
     fn certification_stability() {
-        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let content = CertificationContent::new(state_hash);
         let data = Certification {
             height: Height::from(42),
@@ -544,7 +564,7 @@ mod crypto_hash_stability {
     /// Test stability of CertificationShare hash output
     #[test]
     fn certification_share_stability() {
-        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let content = CertificationContent::new(state_hash);
         let data = CertificationShare {
             height: Height::from(42),
@@ -588,7 +608,7 @@ mod crypto_hash_stability {
         let hashed_block: HashedBlock = Hashed::new(crypto_hash, block);
         let beacon = test_random_beacon();
         let hashed_beacon: HashedRandomBeacon = Hashed::new(crypto_hash, beacon);
-        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let data = CatchUpContent::new(hashed_block, hashed_beacon, state_hash, None);
         let hash = crypto_hash(&data);
         assert_eq!(
@@ -605,7 +625,7 @@ mod crypto_hash_stability {
         let hashed_block: HashedBlock = Hashed::new(crypto_hash, block);
         let beacon = test_random_beacon();
         let hashed_beacon: HashedRandomBeacon = Hashed::new(crypto_hash, beacon);
-        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let cup_content = CatchUpContent::new(hashed_block, hashed_beacon, state_hash, None);
         let data = CatchUpShareContent::from(&cup_content);
         let hash = crypto_hash(&data);
@@ -647,7 +667,7 @@ mod crypto_hash_stability {
         let hashed_block: HashedBlock = Hashed::new(crypto_hash, block);
         let beacon = test_random_beacon();
         let hashed_beacon: HashedRandomBeacon = Hashed::new(crypto_hash, beacon);
-        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let content = CatchUpContent::new(hashed_block, hashed_beacon, state_hash, None);
         let data: CatchUpPackage = Signed {
             content,
@@ -671,7 +691,7 @@ mod crypto_hash_stability {
         let hashed_block: HashedBlock = Hashed::new(crypto_hash, block);
         let beacon = test_random_beacon();
         let hashed_beacon: HashedRandomBeacon = Hashed::new(crypto_hash, beacon);
-        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let cup_content = CatchUpContent::new(
             hashed_block,
             hashed_beacon,
@@ -710,7 +730,7 @@ mod crypto_hash_stability {
     /// Test stability of CertificationMessage hash output
     #[test]
     fn certification_message_stability() {
-        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash(vec![0x42; 32]));
+        let state_hash: CryptoHashOfPartialState = CryptoHashOf::new(CryptoHash::from([0x42; 32]));
         let content = CertificationContent::new(state_hash);
         let cert = Certification {
             height: Height::from(42),

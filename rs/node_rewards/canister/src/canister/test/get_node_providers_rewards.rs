@@ -2,7 +2,7 @@ use crate::canister::NodeRewardsCanister;
 use crate::canister::test::test_utils::{
     CANISTER_TEST, LAST_DAY_SYNCED, VM, setup_thread_local_canister_for_test,
 };
-use crate::chrono_utils::{last_unix_timestamp_nanoseconds, to_native_date};
+use crate::date_utils::{last_unix_timestamp_nanoseconds, to_native_date};
 use crate::metrics::MetricsManager;
 use crate::pb::v1::{NodeMetrics, SubnetMetricsKey, SubnetMetricsValue};
 use crate::storage::NaiveDateStorable;
@@ -303,7 +303,7 @@ fn setup_data_for_test_rewards_calculation(
             }],
         },
     );
-    LAST_DAY_SYNCED.with_borrow_mut(|cell| cell.set(Some(NaiveDateStorable(day2))).unwrap());
+    LAST_DAY_SYNCED.with_borrow_mut(|cell| cell.set(Some(NaiveDateStorable(day2))));
 }
 
 #[test]

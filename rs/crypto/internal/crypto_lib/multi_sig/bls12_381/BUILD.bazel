@@ -19,7 +19,6 @@ rust_library(
         "@crate_index//:base64",
         "@crate_index//:hex",
         "@crate_index//:rand",
-        "@crate_index//:rand_chacha",
         "@crate_index//:serde",
         "@crate_index//:zeroize",
     ],
@@ -34,7 +33,8 @@ rust_test(
         "//rs/crypto/test_utils/reproducible_rng",
         "@crate_index//:assert_matches",
         "@crate_index//:proptest",
-        "@crate_index//:serde_cbor",
+        "@crate_index//:rand_chacha",
+        "@crate_index//:serde_cbor_2",
     ],
 )
 

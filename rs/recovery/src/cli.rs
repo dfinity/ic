@@ -61,7 +61,7 @@ and place it in the expected location (i.e.
 for example using the following commands:
 
 mkdir -p {dir}/recovery/working_dir/data/ic_registry_local_store
-rsync --archive --checksum --delete --partial --progress --no-g backup@[IPV6]:/var/lib/ic/data/ic_registry_local_store/ {dir}/recovery/working_dir/data/ic_registry_local_store -e "ssh -o StrictHostKeyChecking=no -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15 -A
+rsync --archive --checksum --delete --partial --progress --no-g backup@[IPV6]:/var/lib/ic/data/ic_registry_local_store/ {dir}/recovery/working_dir/data/ic_registry_local_store -e "ssh -o StrictHostKeyChecking=no -o NumberOfPasswordPrompts=0 -o ConnectionAttempts=4 -o ConnectTimeout=15 -o ForwardAgent=no"
 "#,
         dir = dir_path.display()
     )

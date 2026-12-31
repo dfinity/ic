@@ -56,7 +56,7 @@ system_test(
         "manual",
     ],
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
     },
     deps = [
         "//rs/tests/driver:ic-system-test-driver",
@@ -89,7 +89,7 @@ system_test(
     ],
     test_timeout = "eternal",
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
     },
     deps = [
         "//rs/tests/driver:ic-system-test-driver",
@@ -106,7 +106,7 @@ system_test(
     ],
     test_timeout = "eternal",
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
     },
     deps = [
         "//rs/tests/driver:ic-system-test-driver",
@@ -123,7 +123,7 @@ system_test(
     ],
     test_timeout = "eternal",
     runtime_deps = NNS_CANISTER_RUNTIME_DEPS | SNS_CANISTER_RUNTIME_DEPS | {
-        "SNS_AGGREGATOR_WASM_PATH": "@sns_aggregator//file",
+        "SNS_AGGREGATOR_WASM_PATH": "@mainnet_canisters//:sns_aggregator_test.wasm.gz",
     },
     deps = [
         "//rs/tests/driver:ic-system-test-driver",

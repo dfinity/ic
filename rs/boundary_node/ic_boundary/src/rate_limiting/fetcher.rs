@@ -34,8 +34,7 @@ impl FetchesRules for FileFetcher {
             .await
             .context("unable to read rules file")?;
 
-        let rules: Vec<RateLimitRule> =
-            serde_yaml::from_slice(&data).context("unable to parse rules")?;
+        let rules = RateLimitRule::list_from_bytes_yaml(&data).context("unable to parse rules")?;
 
         Ok(rules)
     }
@@ -119,7 +118,7 @@ impl FetchesRules for CanisterFetcher {
                     bail!("rule with id {} ({:?}) is None", x.rule_id, x.description);
                 };
 
-                let rule = RateLimitRule::from_bytes_yaml(&raw)
+                let rule = RateLimitRule::from_bytes_json(&raw)
                     .context(format!("unable to decode raw rule with id {}", x.rule_id))?;
 
                 Ok(rule)
@@ -157,34 +156,34 @@ mod test {
                         OutputRule {
                             rule_id: "foobar".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: aaaaa-aa
-                                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
-                                sender_id: 2vxsx-fae
-                                methods_regex: ^foo|bar$
-                                limit: block
-                            "}.into()),
+                            rule_raw: Some(indoc! {r#"
+                                {
+                                  "canister_id": "aaaaa-aa",
+                                  "subnet_id": "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                                  "sender_id": "2vxsx-fae",
+                                  "methods_regex": "^foo|bar$",
+                                  "limit": "block"
+                                }
+                            "#}.into()),
                             description: None
                         },
                         OutputRule {
                             rule_id: "foobaz".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: 5s2ji-faaaa-aaaaa-qaaaq-cai
-                                subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
-                                methods_regex: ^baz|bax$
-                                limit: 1/10s
-                            "}.into()),
+                            rule_raw: Some(indoc! {r#"
+                                {
+                                  "canister_id": "5s2ji-faaaa-aaaaa-qaaaq-cai",
+                                  "subnet_id": "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe",
+                                  "methods_regex": "^baz|bax$",
+                                  "limit": "1/10s"
+                                }
+                            "#}.into()),
                             description: None
                         },
                         OutputRule {
                             rule_id: "deadbeef".into(),
                             incident_id: "barfoo".into(),
-                            rule_raw: Some(indoc! {"
-                                canister_id: aaaaa-aa
-                                methods_regex: ^foo|bax$
-                                limit: 10/1m
-                            "}.into()),
+                            rule_raw: Some(rule_nested_as_deep_as_the_canister_accepts()),
                             description: None
                         },
                     ],
@@ -193,6 +192,24 @@ mod test {
 
             Ok(Encode!(&resp).unwrap())
         }
+    }
+
+    /// A rule with an unknown field nested as deeply as the rate-limit canister accepts. The
+    /// canister stores any `rule_raw` that `serde_json` parses into a `Value`.
+    fn rule_nested_as_deep_as_the_canister_accepts() -> Vec<u8> {
+        let rule = |depth: usize| {
+            format!(
+                r#"{{"canister_id": "aaaaa-aa", "methods_regex": "^foo|bax$", "limit": "10/1m", "note": {}{}}}"#,
+                "[".repeat(depth),
+                "]".repeat(depth),
+            )
+            .into_bytes()
+        };
+        let depth = (1..)
+            .take_while(|&depth| serde_json::from_slice::<serde_json::Value>(&rule(depth)).is_ok())
+            .last()
+            .unwrap();
+        rule(depth)
     }
 
     struct FakeConfigFetcherBadSchema;
@@ -291,5 +308,72 @@ mod test {
                 }
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn test_file_fetcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.yaml");
+        let file_fetcher = FileFetcher(path.clone());
+
+        // No file -> no rules
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        fs::write(
+            &path,
+            indoc! {"
+                # Comment
+                - canister_id: aaaaa-aa
+                  methods_regex: ^(foo|bar)$
+                  request_types: [query_v2, call]
+                  limit: 10/1m
+
+                - subnet_id: 3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe
+                  sender_id: 2vxsx-fae
+                  ip: 10.0.0.0/8
+                  ip_prefix_group:
+                    v4: 24
+                    v6: 64
+                  limit: 1/1s
+            "},
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            file_fetcher.fetch_rules().await.unwrap(),
+            vec![
+                RateLimitRule {
+                    canister_id: Some(principal!("aaaaa-aa")),
+                    methods_regex: Some(Regex::new("^(foo|bar)$").unwrap()),
+                    request_types: Some(vec![v1::RequestType::QueryV2, v1::RequestType::CallV2]),
+                    limit: v1::Action::Limit(10, Duration::from_secs(60)),
+                    ..Default::default()
+                },
+                RateLimitRule {
+                    subnet_id: Some(principal!(
+                        "3hhby-wmtmw-umt4t-7ieyg-bbiig-xiylg-sblrt-voxgt-bqckd-a75bf-rqe"
+                    )),
+                    sender_id: Some(principal!("2vxsx-fae")),
+                    ip: Some("10.0.0.0/8".parse().unwrap()),
+                    ip_prefix_group: Some(v1::IpPrefixes { v4: 24, v6: 64 }),
+                    limit: v1::Action::Limit(1, Duration::from_secs(1)),
+                    ..Default::default()
+                },
+            ]
+        );
+
+        // An empty file -> no rules
+        fs::write(&path, "").await.unwrap();
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        // A document without rules -> no rules
+        fs::write(&path, "---\n# - canister_id: aaaaa-aa\n#   limit: block\n")
+            .await
+            .unwrap();
+        assert_eq!(file_fetcher.fetch_rules().await.unwrap(), vec![]);
+
+        // A rule without a filtering condition
+        fs::write(&path, "- limit: 10/1m\n").await.unwrap();
+        assert!(file_fetcher.fetch_rules().await.is_err());
     }
 }

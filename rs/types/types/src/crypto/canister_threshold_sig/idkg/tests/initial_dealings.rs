@@ -369,12 +369,12 @@ fn should_not_deserialize_if_invariants_violated() {
             params: random_params,
             dealings: vec![],
         };
-    let serialization: Vec<u8> = serde_cbor::to_vec(
+    let serialization: Vec<u8> = serde_cbor_2::to_vec(
         &initial_dealings_with_violated_invariants_created_without_new_constructor,
     )
     .expect("serialization failed");
 
-    let deserialization_result = serde_cbor::from_slice::<InitialIDkgDealings>(&serialization);
+    let deserialization_result = serde_cbor_2::from_slice::<InitialIDkgDealings>(&serialization);
 
     assert_matches!(deserialization_result, Err(serde_error)
         if serde_error.to_string().contains("invariants violated: InvalidTranscriptOperation")

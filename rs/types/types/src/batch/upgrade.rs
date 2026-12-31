@@ -2,10 +2,9 @@ use ic_base_types::NumBytes;
 use ic_protobuf::proxy::{ProxyDecodeError, try_from_option_field};
 use ic_protobuf::types::v1 as pb;
 use pb::upgrade_permit_action::Action;
-use std::collections::BTreeMap;
 
 use super::{iterator_to_bytes, slice_to_messages};
-use crate::consensus::UpgradePermitRequest;
+use crate::consensus::UpgradeAuthorizationContent;
 use crate::consensus::upgrade::UpgradePermitAction;
 use crate::crypto::Signed;
 use crate::signature::{BasicSignature, BasicSignatureBatch};
@@ -53,7 +52,9 @@ impl From<&UpgradePermitAction> for pb::UpgradePermitAction {
             }
             UpgradePermitAction::AuthorizePermit(authorization) => {
                 Action::AuthorizePermit(pb::AuthorizeUpgradePermit {
-                    request: Some(pb::UpgradePermitRequest::from(&authorization.content)),
+                    request: Some(pb::UpgradeAuthorizationContent::from(
+                        &authorization.content,
+                    )),
                     signatures: authorization
                         .signature
                         .signatures_map
@@ -69,6 +70,11 @@ impl From<&UpgradePermitAction> for pb::UpgradePermitAction {
             }
             UpgradePermitAction::ReturnPermit { node } => {
                 Action::ReturnPermit(pb::ReturnUpgradePermit {
+                    node: Some(crate::node_id_into_protobuf(*node)),
+                })
+            }
+            UpgradePermitAction::ExpirePermit { node } => {
+                Action::ExpirePermit(pb::ExpireUpgradePermit {
                     node: Some(crate::node_id_into_protobuf(*node)),
                 })
             }
@@ -100,6 +106,9 @@ impl TryFrom<pb::UpgradePermitAction> for UpgradePermitAction {
             Action::ReturnPermit(return_permit) => UpgradePermitAction::ReturnPermit {
                 node: crate::node_id_try_from_option(return_permit.node)?,
             },
+            Action::ExpirePermit(expire_permit) => UpgradePermitAction::ExpirePermit {
+                node: crate::node_id_try_from_option(expire_permit.node)?,
+            },
         })
     }
 }
@@ -108,30 +117,22 @@ impl TryFrom<pb::UpgradePermitAction> for UpgradePermitAction {
 /// [`BasicSignatureBatch`], rejecting duplicate signers.
 fn signature_batch(
     signatures: Vec<pb::BasicSignature>,
-) -> Result<BasicSignatureBatch<UpgradePermitRequest>, ProxyDecodeError> {
-    let mut signatures_map = BTreeMap::new();
-    for signature in signatures {
-        let signature: BasicSignature<UpgradePermitRequest> = signature.try_into()?;
-        if let Some(previous) = signatures_map.insert(signature.signer, signature.signature) {
-            // Unwrap is fine, entry has just been inserted
-            let new = signatures_map.get(&signature.signer).unwrap();
-            return Err(ProxyDecodeError::DuplicateEntry {
-                key: format!("{:?}", signature.signer),
-                v1: format!("{previous:?}"),
-                v2: format!("{new:?}"),
-            });
-        }
-    }
+) -> Result<BasicSignatureBatch<UpgradeAuthorizationContent>, ProxyDecodeError> {
+    let signatures_map = crate::decode_map(signatures, |signature| {
+        let signature: BasicSignature<UpgradeAuthorizationContent> = signature.try_into()?;
+        Ok((signature.signer, signature.signature))
+    })?;
     Ok(BasicSignatureBatch { signatures_map })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Height;
     use crate::NodeId;
+    use crate::consensus::UpgradePermitRequest;
     use crate::crypto::{BasicSig, BasicSigOf};
     use ic_base_types::PrincipalId;
+    use std::collections::BTreeMap;
 
     fn node(node_index: u64) -> NodeId {
         NodeId::from(PrincipalId::new_node_test_id(node_index))
@@ -148,7 +149,6 @@ mod tests {
         round_trip(UpgradePayload {
             actions: vec![UpgradePermitAction::RequestPermit(UpgradePermitRequest {
                 requestor: node(3),
-                request_height: Height::new(42),
             })],
         });
     }
@@ -157,9 +157,9 @@ mod tests {
     fn test_round_trip_authorize() {
         round_trip(UpgradePayload {
             actions: vec![UpgradePermitAction::AuthorizePermit(Signed {
-                content: UpgradePermitRequest {
+                content: UpgradeAuthorizationContent {
                     requestor: node(5),
-                    request_height: Height::new(3),
+                    request_height: 1.into(),
                 },
                 signature: BasicSignatureBatch {
                     signatures_map: BTreeMap::new(),
@@ -196,9 +196,9 @@ mod tests {
         let payload = UpgradePayload {
             actions: vec![
                 UpgradePermitAction::AuthorizePermit(Signed {
-                    content: UpgradePermitRequest {
+                    content: UpgradeAuthorizationContent {
                         requestor: node(1),
-                        request_height: Height::new(4),
+                        request_height: 1.into(),
                     },
                     signature: BasicSignatureBatch {
                         signatures_map: BTreeMap::from([(
@@ -224,17 +224,40 @@ mod tests {
     }
 
     #[test]
+    fn test_authorize_permit_signers_are_distinct() {
+        let action = UpgradePermitAction::AuthorizePermit(Signed {
+            content: UpgradeAuthorizationContent {
+                requestor: node(1),
+                request_height: 1.into(),
+            },
+            signature: BasicSignatureBatch {
+                signatures_map: BTreeMap::from([(
+                    node(2),
+                    BasicSigOf::new(BasicSig(vec![0x42; 64])),
+                )]),
+            },
+        });
+        crate::tests::assert_repeated_entries_fail_to_decode(
+            &pb::UpgradePermitAction::from(&action),
+            UpgradePermitAction::try_from,
+            &[|proto| {
+                let Some(Action::AuthorizePermit(authorize)) = proto.action.as_mut() else {
+                    panic!("Expected an authorization");
+                };
+                authorize.signatures.push(authorize.signatures[0].clone());
+            }],
+        );
+    }
+
+    #[test]
     fn test_round_trip_multiple_actions() {
         round_trip(UpgradePayload {
             actions: vec![
-                UpgradePermitAction::RequestPermit(UpgradePermitRequest {
-                    requestor: node(1),
-                    request_height: Height::new(10),
-                }),
+                UpgradePermitAction::RequestPermit(UpgradePermitRequest { requestor: node(1) }),
                 UpgradePermitAction::AuthorizePermit(Signed {
-                    content: UpgradePermitRequest {
+                    content: UpgradeAuthorizationContent {
                         requestor: node(2),
-                        request_height: Height::new(4),
+                        request_height: 1.into(),
                     },
                     signature: BasicSignatureBatch {
                         signatures_map: BTreeMap::new(),

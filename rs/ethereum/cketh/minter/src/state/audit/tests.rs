@@ -202,8 +202,7 @@ impl GetEventsFile {
                 .expect("BUG: failed to deserialize sent ETH transaction")
             {
                 TxEnvelope::Eip1559(signed) => {
-                    signed
-                        .recover_signer()
+                    ic_cketh_test_utils::response::recover_signer(&signed)
                         .expect("BUG: unrecoverable signature on sent ETH transaction");
                     (
                         map_eip_1559_transaction(signed.tx()),

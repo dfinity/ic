@@ -46,7 +46,7 @@ package(default_visibility = ["//visibility:public"])
             "@crate_index//:num-traits",
             "@crate_index//:serde",
             "@crate_index//:serde_bytes",
-            "@crate_index//:serde_cbor",
+            "@crate_index//:serde_cbor_2",
         ],
     )
     for (name_suffix, features) in [

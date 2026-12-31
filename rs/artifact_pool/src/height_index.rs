@@ -3,17 +3,17 @@ use ic_types::{
     consensus::*,
     crypto::{CryptoHash, CryptoHashOf},
 };
-use std::time::Instant;
 use std::{
     collections::{BTreeMap, HashMap},
     marker::PhantomData,
+    time::Instant,
 };
 
-pub struct HeightIndex<T: Eq> {
+pub struct HeightIndex<T> {
     buckets: BTreeMap<Height, Vec<T>>,
 }
 
-impl<T: Eq> Default for HeightIndex<T> {
+impl<T> Default for HeightIndex<T> {
     fn default() -> Self {
         Self {
             buckets: BTreeMap::new(),
@@ -23,52 +23,42 @@ impl<T: Eq> Default for HeightIndex<T> {
 
 /// Provides a thin wrapper around a sorted map of buckets and provides
 /// height-indexed access to the buckets.
-impl<T: Eq + Clone> HeightIndex<T> {
+impl<T: Eq> HeightIndex<T> {
     pub fn new() -> HeightIndex<T> {
         HeightIndex::default()
     }
 
-    /// Inserts `value` at `height`. Returns `true` if `value` was inserted,
-    /// `false` if already present.
-    pub fn insert(&mut self, height: Height, value: &T) -> bool {
-        let values = self.buckets.entry(height).or_default();
-        if !values.contains(value) {
-            values.push(value.clone());
-            return true;
+    /// Inserts `value` at `height`. Does not check for duplicates, this
+    /// responsibility is left to the caller.
+    pub fn insert(&mut self, height: Height, value: T) {
+        self.buckets.entry(height).or_default().push(value);
+    }
+
+    pub fn remove_all_below(
+        &mut self,
+        height: Height,
+    ) -> impl Iterator<Item = (Height, T)> + use<T> {
+        let above_height = self.buckets.split_off(&height);
+        let below_height = std::mem::replace(&mut self.buckets, above_height);
+
+        below_height
+            .into_iter()
+            .flat_map(|(height, values)| values.into_iter().map(move |value| (height, value)))
+    }
+
+    /// Removes `value` from `height`. Returns `true` if `value` was present.
+    pub fn remove(&mut self, height: &Height, value: &T) -> bool {
+        let Some(bucket) = self.buckets.get_mut(height) else {
+            return false;
+        };
+
+        let len = bucket.len();
+        bucket.retain(|x| x != value);
+        let removed = bucket.len() != len;
+        if bucket.is_empty() {
+            self.buckets.remove(height);
         }
-        false
-    }
-
-    pub fn remove_all(&mut self, height: Height) -> Vec<T> {
-        self.buckets.remove(&height).unwrap_or_default()
-    }
-
-    pub fn remove_all_below(&mut self, height: Height) {
-        self.buckets = self.buckets.split_off(&height);
-    }
-
-    /// Removes `value` from `height`. Returns `true` if `value` was removed,
-    /// `false` if not present.
-    pub fn remove(&mut self, height: Height, value: &T) -> bool {
-        self.retain(height, |x| x != value)
-    }
-
-    /// Retains only the elements of the given height that match the predicate.
-    /// Returns `true` if any value was removed, otherwise `false`.
-    pub fn retain<F>(&mut self, height: Height, f: F) -> bool
-    where
-        F: FnMut(&T) -> bool,
-    {
-        if let Some(bucket) = self.buckets.get_mut(&height) {
-            let len = bucket.len();
-            bucket.retain(f);
-            let removed = len != bucket.len();
-            if bucket.is_empty() {
-                self.buckets.remove(&height);
-            }
-            return removed;
-        }
-        false
+        removed
     }
 
     pub fn lookup(&self, height: Height) -> impl Iterator<Item = &T> {
@@ -83,16 +73,21 @@ impl<T: Eq + Clone> HeightIndex<T> {
         self.buckets.values().map(Vec::len).sum()
     }
 
-    /// Returns all heights of the index, in sorted order.
-    pub fn heights(&self) -> impl Iterator<Item = &Height> {
-        self.buckets.keys()
+    pub fn min_height(&self) -> Option<Height> {
+        self.buckets.keys().next().copied()
     }
 
-    pub fn range<R>(&self, range: R) -> std::collections::btree_map::Range<'_, Height, Vec<T>>
+    pub fn max_height(&self) -> Option<Height> {
+        self.buckets.keys().next_back().copied()
+    }
+
+    pub fn get_by_range<R>(&self, range: R) -> impl Iterator<Item = &T>
     where
         R: std::ops::RangeBounds<Height>,
     {
-        self.buckets.range(range)
+        self.buckets
+            .range(range)
+            .flat_map(|(_height, values)| values)
     }
 }
 
@@ -130,86 +125,66 @@ impl Indexes {
         }
     }
 
-    pub fn insert(&mut self, msg: &ConsensusMessage, hash: &CryptoHash) {
-        match msg {
-            ConsensusMessage::RandomBeacon(artifact) => self
-                .random_beacon
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::Finalization(artifact) => self
-                .finalization
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::Notarization(artifact) => self
-                .notarization
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::BlockProposal(artifact) => self
-                .block_proposal
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomBeaconShare(artifact) => self
-                .random_beacon_share
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::NotarizationShare(artifact) => self
-                .notarization_share
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::FinalizationShare(artifact) => self
-                .finalization_share
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomTape(artifact) => self
-                .random_tape
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomTapeShare(artifact) => self
-                .random_tape_share
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::CatchUpPackage(artifact) => self
-                .catch_up_package
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::CatchUpPackageShare(artifact) => self
-                .catch_up_package_share
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::EquivocationProof(artifact) => self
-                .equivocation_proof
-                .insert(artifact.height(), &CryptoHashOf::from(hash.clone())),
+    pub fn insert(&mut self, height: Height, cm_hash: ConsensusMessageHash) {
+        match cm_hash {
+            ConsensusMessageHash::RandomBeacon(hash) => self.random_beacon.insert(height, hash),
+            ConsensusMessageHash::Finalization(hash) => self.finalization.insert(height, hash),
+            ConsensusMessageHash::Notarization(hash) => self.notarization.insert(height, hash),
+            ConsensusMessageHash::BlockProposal(hash) => self.block_proposal.insert(height, hash),
+            ConsensusMessageHash::RandomBeaconShare(hash) => {
+                self.random_beacon_share.insert(height, hash)
+            }
+            ConsensusMessageHash::NotarizationShare(hash) => {
+                self.notarization_share.insert(height, hash)
+            }
+            ConsensusMessageHash::FinalizationShare(hash) => {
+                self.finalization_share.insert(height, hash)
+            }
+            ConsensusMessageHash::RandomTape(hash) => self.random_tape.insert(height, hash),
+            ConsensusMessageHash::RandomTapeShare(hash) => {
+                self.random_tape_share.insert(height, hash)
+            }
+            ConsensusMessageHash::CatchUpPackage(hash) => {
+                self.catch_up_package.insert(height, hash)
+            }
+            ConsensusMessageHash::CatchUpPackageShare(hash) => {
+                self.catch_up_package_share.insert(height, hash)
+            }
+            ConsensusMessageHash::EquivocationProof(hash) => {
+                self.equivocation_proof.insert(height, hash)
+            }
         };
     }
 
-    pub fn remove(&mut self, msg: &ConsensusMessage, hash: &CryptoHash) {
-        match msg {
-            ConsensusMessage::RandomBeacon(artifact) => self
-                .random_beacon
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::Finalization(artifact) => self
-                .finalization
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::Notarization(artifact) => self
-                .notarization
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::BlockProposal(artifact) => self
-                .block_proposal
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomBeaconShare(artifact) => self
-                .random_beacon_share
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::NotarizationShare(artifact) => self
-                .notarization_share
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::FinalizationShare(artifact) => self
-                .finalization_share
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomTape(artifact) => self
-                .random_tape
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::RandomTapeShare(artifact) => self
-                .random_tape_share
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::CatchUpPackage(artifact) => self
-                .catch_up_package
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::CatchUpPackageShare(artifact) => self
-                .catch_up_package_share
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-            ConsensusMessage::EquivocationProof(artifact) => self
-                .equivocation_proof
-                .remove(artifact.height(), &CryptoHashOf::from(hash.clone())),
-        };
+    pub fn remove(&mut self, height: &Height, cm_hash: &ConsensusMessageHash) -> bool {
+        match cm_hash {
+            ConsensusMessageHash::RandomBeacon(hash) => self.random_beacon.remove(height, hash),
+            ConsensusMessageHash::Finalization(hash) => self.finalization.remove(height, hash),
+            ConsensusMessageHash::Notarization(hash) => self.notarization.remove(height, hash),
+            ConsensusMessageHash::BlockProposal(hash) => self.block_proposal.remove(height, hash),
+            ConsensusMessageHash::RandomBeaconShare(hash) => {
+                self.random_beacon_share.remove(height, hash)
+            }
+            ConsensusMessageHash::NotarizationShare(hash) => {
+                self.notarization_share.remove(height, hash)
+            }
+            ConsensusMessageHash::FinalizationShare(hash) => {
+                self.finalization_share.remove(height, hash)
+            }
+            ConsensusMessageHash::RandomTape(hash) => self.random_tape.remove(height, hash),
+            ConsensusMessageHash::RandomTapeShare(hash) => {
+                self.random_tape_share.remove(height, hash)
+            }
+            ConsensusMessageHash::CatchUpPackage(hash) => {
+                self.catch_up_package.remove(height, hash)
+            }
+            ConsensusMessageHash::CatchUpPackageShare(hash) => {
+                self.catch_up_package_share.remove(height, hash)
+            }
+            ConsensusMessageHash::EquivocationProof(hash) => {
+                self.equivocation_proof.remove(height, hash)
+            }
+        }
     }
 }
 
@@ -340,8 +315,8 @@ mod tests {
         let mut index = HeightIndex::new();
         let fifteen = Height::from(15);
         let one_hundred = Height::from(100);
-        index.insert(fifteen, &12);
-        index.insert(one_hundred, &13);
+        index.insert(fifteen, 12);
+        index.insert(one_hundred, 13);
 
         let mut expected = vec![13];
         assert_eq!(
@@ -349,7 +324,7 @@ mod tests {
             &expected
         );
 
-        index.insert(one_hundred, &17);
+        index.insert(one_hundred, 17);
         expected.push(17);
 
         assert_eq!(
@@ -358,11 +333,11 @@ mod tests {
         );
 
         let sixty_six = Height::from(66);
-        index.insert(sixty_six, &44);
+        index.insert(sixty_six, 44);
 
         assert_eq!(
             vec![fifteen, sixty_six, one_hundred],
-            index.heights().cloned().collect::<Vec<_>>()
+            index.buckets.keys().copied().collect::<Vec<_>>()
         );
 
         let expected_values = vec![&12, &13, &17, &44];
@@ -371,8 +346,8 @@ mod tests {
         assert_eq!(actual_values, expected_values);
 
         let twelve = Height::from(12);
-        index.insert(twelve, &1);
-        index.insert(twelve, &2);
+        index.insert(twelve, 1);
+        index.insert(twelve, 2);
 
         let mut expected = vec![1, 2];
         assert_eq!(
@@ -380,7 +355,7 @@ mod tests {
             &expected
         );
 
-        index.remove(twelve, &1);
+        index.remove(&twelve, &1);
 
         expected.retain(|x| x != &1);
         assert_eq!(
@@ -389,7 +364,7 @@ mod tests {
         );
         assert_eq!(index.buckets.len(), 4);
 
-        index.remove(twelve, &2);
+        index.remove(&twelve, &2);
         assert_eq!(index.buckets.len(), 3);
     }
 
@@ -410,36 +385,134 @@ mod tests {
         let elems: Vec<_> = elems.iter().collect(); // shuffled vector
 
         for (i, e) in elems.iter().enumerate() {
-            index.insert(Height::from((i % num_heights) as u64), e);
+            index.insert(Height::from((i % num_heights) as u64), *e);
         }
 
         for (i, e) in elems.iter().enumerate() {
-            index.remove(Height::from((i % num_heights) as u64), e);
+            index.remove(&Height::from((i % num_heights) as u64), e);
         }
 
         assert!(index.buckets.is_empty());
     }
 
     #[test]
-    fn test_height_index_retain() {
+    fn test_height_index_insert_does_not_dedup() {
+        let mut index = HeightIndex::new();
+        let height = Height::from(10);
+
+        // `insert` does not deduplicate
+        index.insert(height, 1);
+        index.insert(height, 1);
+        assert_eq!(
+            index.lookup(height).cloned().collect::<Vec<i32>>(),
+            vec![1, 1]
+        );
+        assert_eq!(index.size(), 2);
+
+        // `remove` removes all copies at once.
+        index.remove(&height, &1);
+        assert!(index.buckets.is_empty());
+    }
+
+    #[test]
+    fn test_remove_all_below() {
+        let mut index = HeightIndex::new();
+        index.insert(Height::from(1), 10);
+        index.insert(Height::from(2), 20);
+        index.insert(Height::from(5), 50);
+        index.insert(Height::from(5), 51);
+        index.insert(Height::from(8), 80);
+
+        // The bound is exclusive: elements at exactly the given height stay.
+        let removed: Vec<_> = index.remove_all_below(Height::from(5)).collect();
+        assert_eq!(removed, vec![(Height::from(1), 10), (Height::from(2), 20)]);
+        assert_eq!(index.min_height(), Some(Height::from(5)));
+        assert_eq!(index.size(), 3);
+
+        // The removal takes effect even when the returned iterator is dropped.
+        drop(index.remove_all_below(Height::from(8)));
+        assert_eq!(index.min_height(), Some(Height::from(8)));
+        assert_eq!(index.size(), 1);
+
+        // Nothing is below the minimum height.
+        assert_eq!(index.remove_all_below(Height::from(0)).count(), 0);
+        assert_eq!(index.size(), 1);
+    }
+
+    #[test]
+    fn test_height_index_remove() {
         let mut index = HeightIndex::new();
         let max = 100;
         let height = Height::from(0);
 
         for i in 0..max {
-            index.insert(height, &i);
+            index.insert(height, i);
         }
 
-        assert!(!index.retain(height, |&x| x < max));
-        assert!(index.retain(height, |&x| x % 2 == 0));
+        assert!(index.remove(&height, &0));
+        // Absent values, or values at another height, are not removed.
+        assert!(!index.remove(&height, &100));
+        assert!(!index.remove(&Height::from(1), &1));
+        assert_eq!(
+            index.lookup(height).copied().collect::<Vec<i32>>(),
+            (1..max).collect::<Vec<i32>>()
+        );
+    }
 
-        assert!(
-            !index
-                .buckets
-                .get(&height)
-                .unwrap()
-                .iter()
-                .any(|x| x % 2 != 0)
+    #[test]
+    fn test_min_max_height() {
+        let mut index = HeightIndex::new();
+        assert_eq!(index.min_height(), None);
+        assert_eq!(index.max_height(), None);
+
+        index.insert(Height::from(66), 1);
+        assert_eq!(index.min_height(), Some(Height::from(66)));
+        assert_eq!(index.max_height(), Some(Height::from(66)));
+
+        index.insert(Height::from(15), 2);
+        index.insert(Height::from(100), 3);
+        assert_eq!(index.min_height(), Some(Height::from(15)));
+        assert_eq!(index.max_height(), Some(Height::from(100)));
+
+        index.remove(&Height::from(15), &2);
+        index.remove(&Height::from(100), &3);
+        assert_eq!(index.min_height(), Some(Height::from(66)));
+        assert_eq!(index.max_height(), Some(Height::from(66)));
+
+        index.remove(&Height::from(66), &1);
+        assert_eq!(index.min_height(), None);
+        assert_eq!(index.max_height(), None);
+    }
+
+    #[test]
+    fn test_get_by_range() {
+        let mut index = HeightIndex::new();
+        index.insert(Height::from(1), 10);
+        index.insert(Height::from(3), 30);
+        index.insert(Height::from(3), 31);
+        index.insert(Height::from(7), 70);
+
+        assert_eq!(
+            index.get_by_range(..).copied().collect::<Vec<_>>(),
+            vec![10, 30, 31, 70]
+        );
+        assert_eq!(
+            index
+                .get_by_range(Height::from(3)..=Height::from(7))
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![30, 31, 70]
+        );
+        assert_eq!(
+            index
+                .get_by_range(Height::from(2)..Height::from(7))
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![30, 31]
+        );
+        assert_eq!(
+            index.get_by_range(Height::from(4)..Height::from(7)).count(),
+            0
         );
     }
 
@@ -452,7 +525,7 @@ mod tests {
         fn new(height: u64, hash: u8) -> Self {
             Self {
                 height: Height::from(height),
-                hash: CryptoHash(vec![hash]),
+                hash: CryptoHash::from([hash; 32]),
             }
         }
     }

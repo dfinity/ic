@@ -9,16 +9,11 @@ on the process that this file is part of, see
 
 ## Added
 
-- Added the optional `minimum_incoming_canister_call_cycles` and
-  `status_visibility` fields to `CanisterSettings` in the Candid API. The first
-  sets the minimum number of cycles that calls from other canisters must attach,
-  and the second sets who may read the canister's status. Until now, the cycles
-  minting canister ignored these two settings, so a new canister always got
-  their default values. This is a non-breaking change impacting the types
-  `CreateCanisterArg` and `NotifyCreateCanisterArg` and the endpoints
-  `create_canister` and `notify_create_canister`.
-
 ## Changed
+
+* When several subnets are eligible for a new canister, `create_canister` and
+  `notify_create_canister` still pick one uniformly at random, but the same
+  `raw_rand` randomness can now pick a different subnet than before.
 
 ## Deprecated
 

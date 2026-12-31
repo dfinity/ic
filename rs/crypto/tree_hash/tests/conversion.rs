@@ -96,8 +96,8 @@ fn convert_too_deep_tree() {
         let mixed_tree = dummy_mixed_hash_tree_of_depth(depth);
 
         assert_matches!(
-            serde_cbor::from_slice::<MixedHashTree>(
-                serde_cbor::to_vec(&mixed_tree)
+            serde_cbor_2::from_slice::<MixedHashTree>(
+                serde_cbor_2::to_vec(&mixed_tree)
                     .expect("Failed to serialize mixed hash tree")
                     .as_slice()
             ),

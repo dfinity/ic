@@ -1,5 +1,5 @@
 use crate::canister_state::system_state::log_memory_store::{
-    header::Header,
+    header::{HEADER_ENCODED_SIZE, Header},
     index_table::{IndexEntry, IndexTable},
     log_record::LogRecord,
     memory::{MemoryAddress, MemoryPosition, MemorySize},
@@ -30,47 +30,14 @@ impl StructIO {
 
     pub fn load_header(&self) -> Header {
         *self.header_cache.get_or_init(|| {
-            let (magic, addr) = self.read_raw_bytes::<3>(HEADER_OFFSET);
-            let (version, addr) = self.read_raw_u8(addr);
-            let (index_table_pages, addr) = self.read_raw_u16(addr);
-            let (index_entries_count, addr) = self.read_raw_u16(addr);
-            let (data_offset, addr) = self.read_raw_u64(addr);
-            let (data_capacity, addr) = self.read_raw_u64(addr);
-            let (data_size, addr) = self.read_raw_u64(addr);
-            let (data_head, addr) = self.read_raw_u64(addr);
-            let (data_tail, addr) = self.read_raw_u64(addr);
-            let (next_idx, addr) = self.read_raw_u64(addr);
-            let (max_timestamp, _addr) = self.read_raw_u64(addr);
-            Header {
-                magic,
-                version,
-                index_table_pages,
-                index_entries_count,
-                data_offset: MemoryAddress::new(data_offset),
-                data_capacity: MemorySize::new(data_capacity),
-                data_size: MemorySize::new(data_size),
-                data_head: MemoryPosition::new(data_head),
-                data_tail: MemoryPosition::new(data_tail),
-                next_idx,
-                max_timestamp,
-            }
+            let (bytes, _addr) = self.read_raw_bytes::<HEADER_ENCODED_SIZE>(HEADER_OFFSET);
+            Header::from_bytes(&bytes)
         })
     }
 
     pub fn save_header(&mut self, header: &Header) {
         self.header_cache = OnceLock::from(*header);
-        let mut addr = HEADER_OFFSET;
-        addr = self.write_raw_bytes(addr, &header.magic);
-        addr = self.write_raw_u8(addr, header.version);
-        addr = self.write_raw_u16(addr, header.index_table_pages);
-        addr = self.write_raw_u16(addr, header.index_entries_count);
-        addr = self.write_raw_u64(addr, header.data_offset.get());
-        addr = self.write_raw_u64(addr, header.data_capacity.get());
-        addr = self.write_raw_u64(addr, header.data_size.get());
-        addr = self.write_raw_u64(addr, header.data_head.get());
-        addr = self.write_raw_u64(addr, header.data_tail.get());
-        addr = self.write_raw_u64(addr, header.next_idx);
-        _ = self.write_raw_u64(addr, header.max_timestamp);
+        self.write_raw_bytes(HEADER_OFFSET, &header.to_bytes());
     }
 
     pub fn load_index_table(&self) -> IndexTable {
@@ -285,16 +252,6 @@ impl StructIO {
         (position + len) % capacity
     }
 
-    fn read_raw_u8(&self, address: MemoryAddress) -> (u8, MemoryAddress) {
-        let (bytes, addr) = self.read_raw_bytes::<1>(address);
-        (bytes[0], addr)
-    }
-
-    fn read_raw_u16(&self, address: MemoryAddress) -> (u16, MemoryAddress) {
-        let (bytes, addr) = self.read_raw_bytes::<2>(address);
-        (u16::from_le_bytes(bytes), addr)
-    }
-
     fn read_raw_u32(&self, address: MemoryAddress) -> (u32, MemoryAddress) {
         let (bytes, addr) = self.read_raw_bytes::<4>(address);
         (u32::from_le_bytes(bytes), addr)
@@ -303,14 +260,6 @@ impl StructIO {
     fn read_raw_u64(&self, address: MemoryAddress) -> (u64, MemoryAddress) {
         let (bytes, addr) = self.read_raw_bytes::<8>(address);
         (u64::from_le_bytes(bytes), addr)
-    }
-
-    fn write_raw_u8(&mut self, address: MemoryAddress, value: u8) -> MemoryAddress {
-        self.write_raw_bytes(address, &value.to_le_bytes())
-    }
-
-    fn write_raw_u16(&mut self, address: MemoryAddress, value: u16) -> MemoryAddress {
-        self.write_raw_bytes(address, &value.to_le_bytes())
     }
 
     fn write_raw_u32(&mut self, address: MemoryAddress, value: u32) -> MemoryAddress {

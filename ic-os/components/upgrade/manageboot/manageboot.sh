@@ -239,7 +239,7 @@ case "${ACTION}" in
         elif [ "$#" == 1 ]; then
             TMPDIR=$(mktemp -d -t upgrade-image-XXXXXXXXXXXX)
             trap "rm -rf '${TMPDIR}'" EXIT
-            tar -xaf "$1" -C "${TMPDIR}"
+            tar -xaf "$1" -C "${TMPDIR}" boot.img root.img
             BOOT_IMG="${TMPDIR}"/boot.img
             ROOT_IMG="${TMPDIR}"/root.img
         else

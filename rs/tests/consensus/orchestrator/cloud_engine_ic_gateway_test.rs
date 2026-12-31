@@ -159,8 +159,8 @@ async fn await_healthy_on_ic_gateway(node: &IcNodeSnapshot, logger: &Logger) -> 
                 );
             }
 
-            let cbor = serde_cbor::from_slice(&body).expect("response is not encoded as cbor");
-            let status_response = serde_cbor::value::from_value::<HttpStatusResponse>(cbor)
+            let cbor = serde_cbor_2::from_slice(&body).expect("response is not encoded as cbor");
+            let status_response = serde_cbor_2::value::from_value::<HttpStatusResponse>(cbor)
                 .expect("failed to deserialize a response to HttpStatusResponse");
 
             match status_response.replica_health_status {

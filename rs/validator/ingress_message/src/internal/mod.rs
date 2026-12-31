@@ -289,14 +289,7 @@ impl TimeProvider {
 }
 
 fn time() -> u64 {
-    #[cfg(all(target_family = "wasm", not(feature = "js")))]
-    {
-        ic_cdk::api::time()
-    }
-    #[cfg(any(not(target_family = "wasm"), feature = "js"))]
-    {
-        time::OffsetDateTime::now_utc().unix_timestamp_nanos() as u64
-    }
+    time::OffsetDateTime::now_utc().unix_timestamp_nanos() as u64
 }
 
 pub struct ConstantRootOfTrustProvider {

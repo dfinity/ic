@@ -64,7 +64,7 @@ use ic_types::{
 use maplit::btreemap;
 use on_wire::bytes;
 use prost::Message;
-use rand::RngCore;
+use rand::Rng;
 use registry_canister::mutations::node_management::{
     common::make_add_node_registry_mutations, do_add_node::connection_endpoint_from_string,
 };
@@ -924,6 +924,7 @@ pub fn prepare_add_node_payload(
         p2p_flow_endpoints: Default::default(),
         prometheus_metrics_endpoint: Default::default(),
         node_reward_type: Some(node_reward_type.to_string()),
+        node_operator_id: None,
     };
 
     (payload, node_public_keys)

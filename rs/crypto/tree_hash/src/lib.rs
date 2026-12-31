@@ -845,7 +845,7 @@ pub enum MixedHashTreeFilterError {
     PathTooLong,
 }
 
-/// The maximum recursion depth of [`serde_cbor`] deserialization is currently 128.
+/// The maximum recursion depth of [`serde_cbor_2`] deserialization is currently 128.
 const MAX_HASH_TREE_DEPTH: u8 = 128;
 // error handling does not work if `MAX_HASH_TREE_DEPTH == u8::MAX`, since we
 // cannot reach the error bound of `u8::MAX + 1` with `u8`

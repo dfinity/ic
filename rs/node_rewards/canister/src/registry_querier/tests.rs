@@ -1,4 +1,4 @@
-use crate::chrono_utils::{last_unix_timestamp_nanoseconds, to_native_date};
+use crate::date_utils::{days_from, last_unix_timestamp_nanoseconds, to_native_date};
 use crate::registry_querier::RegistryQuerier;
 use ic_base_types::{NodeId, PrincipalId, SubnetId};
 use ic_nervous_system_canisters::registry::RegistryCanister;
@@ -287,7 +287,7 @@ fn test_node_re_registered_after_deletion() {
         to_native_date("2025-07-10"),
     ];
 
-    for day in from.iter_days().take_while(|d| *d <= to) {
+    for day in days_from(from).take_while(|d| *d <= to) {
         let rewardables = client
             .get_rewardable_nodes_per_provider(&day, None)
             .unwrap()

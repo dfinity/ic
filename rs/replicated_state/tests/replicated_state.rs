@@ -3,18 +3,19 @@ use ic_base_types::{CanisterId, NumBytes, NumSeconds, PrincipalId, SubnetId};
 use ic_btc_replica_types::{
     BitcoinAdapterResponse, BitcoinAdapterResponseWrapper, BitcoinReject,
     GetSuccessorsRequestInitial, GetSuccessorsResponseComplete, Network, SendTransactionRequest,
+    SendTransactionResponse,
 };
 use ic_error_types::RejectCode;
 use ic_management_canister_types_private::{
     BitcoinGetSuccessorsResponse, CanisterChange, CanisterChangeDetails, CanisterChangeOrigin,
-    Payload as _,
+    CanisterIdRecord, EcdsaCurve, EcdsaKeyId, EmptyBlob, Method as Ic00Method, Payload as _,
 };
 use ic_registry_routing_table::{CANISTER_IDS_PER_SUBNET, CanisterIdRange, RoutingTable};
 use ic_registry_subnet_type::SubnetType;
 use ic_replicated_state::{
-    CallContext, CallOrigin, CanisterQueues, CanisterState, ExecutionTask, IngressHistoryState,
-    InputSource, OutputRequest, RefundPool, ReplicatedState, SchedulerState, StateError,
-    SystemMetadata, SystemState,
+    CallContext, CallOrigin, CanisterPriority, CanisterQueues, CanisterState, ExecutionTask,
+    IngressHistoryState, InputSource, OutputRequest, RefundPool, ReplicatedState, SchedulerState,
+    StateError, SystemMetadata, SystemState,
     canister_state::{
         canister_snapshots::{CanisterSnapshot, CanisterSnapshots},
         execution_state::{CustomSection, CustomSectionType, WasmMetadata},
@@ -22,8 +23,9 @@ use ic_replicated_state::{
     metadata_state::{
         UnflushedCheckpointOp,
         subnet_call_context_manager::{
-            BitcoinGetSuccessorsContext, BitcoinSendTransactionInternalContext, InstallCodeCallId,
-            StopCanisterCall, SubnetCallContext,
+            BitcoinGetSuccessorsContext, BitcoinSendTransactionInternalContext, EcdsaArguments,
+            InstallCodeCallId, SignWithThresholdContext, StopCanisterCall, SubnetCallContext,
+            ThresholdArguments,
         },
         testing::{NetworkTopologyTesting, SystemMetadataTesting},
     },
@@ -39,15 +41,16 @@ use ic_test_utilities_state::{ExecutionStateBuilder, arb_replicated_state_with_o
 use ic_test_utilities_types::ids::{SUBNET_1, canister_test_id, message_test_id, user_test_id};
 use ic_test_utilities_types::messages::IngressBuilder;
 use ic_test_utilities_types::messages::{RequestBuilder, ResponseBuilder};
-use ic_types::batch::RawQueryStats;
+use ic_types::batch::{ConsensusResponse, RawQueryStats};
 use ic_types::ingress::{IngressState, IngressStatus};
 use ic_types::messages::{
-    CallbackId, CanisterCall, CanisterMessage, MAX_RESPONSE_COUNT_BYTES, NO_DEADLINE, Payload,
-    Refund, RejectContext, Request, RequestMetadata, RequestOrResponse, Response, SubnetMessage,
+    CallbackId, CanisterCall, CanisterMessage, CanisterMessageOrTask, MAX_RESPONSE_COUNT_BYTES,
+    NO_DEADLINE, Payload, Refund, RejectContext, Request, RequestMetadata, RequestOrResponse,
+    Response, SubnetMessage,
 };
 use ic_types::time::{CoarseTime, UNIX_EPOCH};
 use ic_types::xnet::StreamIndex;
-use ic_types::{CountBytes, MemoryAllocation, SnapshotId, Time};
+use ic_types::{CountBytes, ExecutionRound, Height, MemoryAllocation, SnapshotId, Time};
 use ic_types_cycles::{
     CanisterCyclesCostSchedule, CompoundCycles, Cycles, CyclesUseCase, Instructions, Memory,
     NominalCycles, NominalCyclesTesting,
@@ -55,7 +58,7 @@ use ic_types_cycles::{
 use maplit::btreemap;
 use proptest::prelude::*;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 use std::sync::Arc;
 use strum::IntoEnumIterator;
@@ -764,6 +767,82 @@ fn push_input_queues_respects_local_remote_subnet() {
     assert_eq!(fixture.local_subnet_input_schedule(&CANISTER_ID).len(), 2);
 }
 
+fn start_canister_request(target: CanisterId) -> Request {
+    RequestBuilder::default()
+        .sender(CANISTER_ID)
+        .receiver(SUBNET_ID.into())
+        .method_name(Ic00Method::StartCanister)
+        .method_payload(CanisterIdRecord::from(target).encode())
+        .build()
+}
+
+/// Pushes `request` into the subnet queues of `state` and pops it back out.
+fn push_and_pop_subnet_request(state: &mut ReplicatedState, request: Arc<Request>) -> Arc<Request> {
+    assert_eq!(
+        state.push_input(
+            RequestOrResponse::Request(request),
+            &mut SUBNET_AVAILABLE_GUARANTEED_RESPONSE_MEMORY.clone()
+        ),
+        Ok(true)
+    );
+    match state.pop_subnet_input() {
+        Some(SubnetMessage::Request(request)) => request,
+        msg => panic!("Expected a subnet request, got {msg:?}"),
+    }
+}
+
+#[test]
+fn subnet_queue_push_input_caches_effective_canister_id() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // A request whose `Arc` is not shared (e.g. from an XNet stream slice) is
+    // cached in place, without a copy.
+    let target = canister_test_id(13);
+    let request = Arc::new(start_canister_request(target));
+    let request_ptr = Arc::as_ptr(&request);
+    let inducted = push_and_pop_subnet_request(&mut state, request);
+    assert_eq!(inducted.effective_canister_id, Some(Box::new(target)));
+    assert_eq!(Arc::as_ptr(&inducted), request_ptr);
+
+    // A request without an effective canister ID is not cached.
+    let mut request = start_canister_request(target);
+    request.method_payload = vec![1, 2, 3];
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::new(request));
+    assert_eq!(inducted.effective_canister_id, None);
+}
+
+#[test]
+fn subnet_queue_push_input_shared_request_already_cached_is_not_copied() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // An already cached request whose `Arc` is shared (as it is with the loopback
+    // stream).
+    let target = canister_test_id(13);
+    let mut request = start_canister_request(target);
+    request.effective_canister_id = Some(Box::new(target));
+    let request = Arc::new(request);
+
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::clone(&request));
+
+    assert!(Arc::ptr_eq(&inducted, &request));
+}
+
+#[test]
+fn subnet_queue_push_input_shared_request_not_cached_is_copied() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    // An uncached request whose `Arc` is shared.
+    let target = canister_test_id(13);
+    let request = Arc::new(start_canister_request(target));
+
+    let inducted = push_and_pop_subnet_request(&mut state, Arc::clone(&request));
+
+    // The inducted request was copied and cached; the shared one is unchanged.
+    assert!(!Arc::ptr_eq(&inducted, &request));
+    assert_eq!(inducted.effective_canister_id, Some(Box::new(target)));
+    assert_eq!(request.effective_canister_id, None);
+}
+
 #[test]
 fn subnet_queue_push_input_response() {
     let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
@@ -802,10 +881,7 @@ fn insert_bitcoin_response_non_matching() {
     );
 }
 
-#[test]
-fn insert_bitcoin_response() {
-    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
-
+fn push_get_successors_context(state: &mut ReplicatedState) -> CallbackId {
     state.metadata.subnet_call_context_manager.push_context(
         SubnetCallContext::BitcoinGetSuccessors(BitcoinGetSuccessorsContext {
             request: RequestBuilder::default().build(),
@@ -816,64 +892,10 @@ fn insert_bitcoin_response() {
             },
             time: UNIX_EPOCH,
         }),
-    );
-
-    let response = GetSuccessorsResponseComplete {
-        blocks: vec![],
-        next: vec![],
-    };
-
-    state
-        .push_response_bitcoin(BitcoinAdapterResponse {
-            response: BitcoinAdapterResponseWrapper::GetSuccessorsResponse(response.clone()),
-            callback_id: 0,
-        })
-        .unwrap();
-
-    assert_eq!(
-        state.consensus_queue[0].payload,
-        Payload::Data(BitcoinGetSuccessorsResponse::Complete(response).encode())
-    );
+    )
 }
 
-#[test]
-fn insert_bitcoin_get_successor_reject_response() {
-    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
-
-    state.metadata.subnet_call_context_manager.push_context(
-        SubnetCallContext::BitcoinGetSuccessors(BitcoinGetSuccessorsContext {
-            request: RequestBuilder::default().build(),
-            payload: GetSuccessorsRequestInitial {
-                network: Network::BitcoinRegtest,
-                anchor: vec![],
-                processed_block_hashes: vec![],
-            },
-            time: UNIX_EPOCH,
-        }),
-    );
-
-    let error_message = "Request failed with error.".to_string();
-    let response = BitcoinReject {
-        message: error_message.clone(),
-        reject_code: RejectCode::SysTransient,
-    };
-
-    state
-        .push_response_bitcoin(BitcoinAdapterResponse {
-            response: BitcoinAdapterResponseWrapper::GetSuccessorsReject(response.clone()),
-            callback_id: 0,
-        })
-        .unwrap();
-    assert_eq!(
-        state.consensus_queue[0].payload,
-        Payload::Reject(RejectContext::new(RejectCode::SysTransient, error_message))
-    );
-}
-
-#[test]
-fn insert_bitcoin_send_transaction_reject_response() {
-    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
-
+fn push_send_transaction_context(state: &mut ReplicatedState) -> CallbackId {
     state.metadata.subnet_call_context_manager.push_context(
         SubnetCallContext::BitcoinSendTransactionInternal(BitcoinSendTransactionInternalContext {
             request: RequestBuilder::default().build(),
@@ -883,24 +905,204 @@ fn insert_bitcoin_send_transaction_reject_response() {
             },
             time: UNIX_EPOCH,
         }),
-    );
+    )
+}
 
-    let error_message = "Request failed with error.".to_string();
-    let response = BitcoinReject {
-        message: error_message.clone(),
+fn bitcoin_reject() -> BitcoinReject {
+    BitcoinReject {
+        message: "Request failed with error.".to_string(),
         reject_code: RejectCode::SysTransient,
-    };
+    }
+}
 
+fn bitcoin_reject_payload() -> Payload {
+    let reject = bitcoin_reject();
+    Payload::Reject(RejectContext::new(reject.reject_code, reject.message))
+}
+
+fn get_successors_response() -> BitcoinAdapterResponseWrapper {
+    BitcoinAdapterResponseWrapper::GetSuccessorsResponse(GetSuccessorsResponseComplete {
+        blocks: vec![],
+        next: vec![],
+    })
+}
+
+fn send_transaction_response() -> BitcoinAdapterResponseWrapper {
+    BitcoinAdapterResponseWrapper::SendTransactionResponse(SendTransactionResponse {})
+}
+
+fn send_transaction_reject() -> BitcoinAdapterResponseWrapper {
+    BitcoinAdapterResponseWrapper::SendTransactionReject(bitcoin_reject())
+}
+
+fn get_successors_reject() -> BitcoinAdapterResponseWrapper {
+    BitcoinAdapterResponseWrapper::GetSuccessorsReject(bitcoin_reject())
+}
+
+/// Pushes `response` for `callback_id` and asserts that it is the only response
+/// in the consensus queue, with the given `payload`.
+fn assert_bitcoin_response_accepted(
+    state: &mut ReplicatedState,
+    response: BitcoinAdapterResponseWrapper,
+    callback_id: CallbackId,
+    payload: Payload,
+) {
     state
         .push_response_bitcoin(BitcoinAdapterResponse {
-            response: BitcoinAdapterResponseWrapper::SendTransactionReject(response.clone()),
-            callback_id: 0,
+            response,
+            callback_id: callback_id.get(),
         })
         .unwrap();
     assert_eq!(
-        state.consensus_queue[0].payload,
-        Payload::Reject(RejectContext::new(RejectCode::SysTransient, error_message))
+        state.consensus_queue,
+        vec![ConsensusResponse::new(callback_id, payload)]
     );
+}
+
+/// Asserts that pushing `response` for `callback_id` is rejected and changes
+/// neither the consensus queue nor the stored `get_successors` follow-ups.
+fn assert_bitcoin_response_rejected(
+    state: &mut ReplicatedState,
+    response: BitcoinAdapterResponseWrapper,
+    callback_id: CallbackId,
+) {
+    let follow_ups_before = state
+        .metadata
+        .bitcoin_get_successors_follow_up_responses
+        .clone();
+    assert_eq!(
+        state.push_response_bitcoin(BitcoinAdapterResponse {
+            response,
+            callback_id: callback_id.get(),
+        }),
+        Err(StateError::BitcoinNonMatchingResponse {
+            callback_id: callback_id.get()
+        })
+    );
+    assert!(state.consensus_queue.is_empty());
+    assert_eq!(
+        state.metadata.bitcoin_get_successors_follow_up_responses,
+        follow_ups_before
+    );
+}
+
+#[test]
+fn insert_bitcoin_response() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    push_send_transaction_context(&mut state);
+    let callback_id = push_get_successors_context(&mut state);
+
+    assert_bitcoin_response_accepted(
+        &mut state,
+        get_successors_response(),
+        callback_id,
+        Payload::Data(
+            BitcoinGetSuccessorsResponse::Complete(GetSuccessorsResponseComplete {
+                blocks: vec![],
+                next: vec![],
+            })
+            .encode(),
+        ),
+    );
+}
+
+#[test]
+fn insert_bitcoin_get_successor_reject_response() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    push_send_transaction_context(&mut state);
+    let callback_id = push_get_successors_context(&mut state);
+
+    assert_bitcoin_response_accepted(
+        &mut state,
+        get_successors_reject(),
+        callback_id,
+        bitcoin_reject_payload(),
+    );
+}
+
+#[test]
+fn insert_bitcoin_send_transaction_reject_response() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    push_get_successors_context(&mut state);
+    let callback_id = push_send_transaction_context(&mut state);
+
+    assert_bitcoin_response_accepted(
+        &mut state,
+        send_transaction_reject(),
+        callback_id,
+        bitcoin_reject_payload(),
+    );
+}
+
+#[test]
+fn insert_bitcoin_send_transaction_response() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    push_get_successors_context(&mut state);
+    let callback_id = push_send_transaction_context(&mut state);
+
+    assert_bitcoin_response_accepted(
+        &mut state,
+        send_transaction_response(),
+        callback_id,
+        Payload::Data(EmptyBlob.encode()),
+    );
+}
+
+#[test]
+fn insert_bitcoin_response_without_pending_context_is_rejected() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+
+    for response in [
+        get_successors_response(),
+        send_transaction_response(),
+        send_transaction_reject(),
+        get_successors_reject(),
+    ] {
+        assert_bitcoin_response_rejected(&mut state, response, CallbackId::new(0));
+    }
+}
+
+#[test]
+fn insert_bitcoin_response_for_sign_with_threshold_context_is_rejected() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    let callback_id = state.metadata.subnet_call_context_manager.push_context(
+        SubnetCallContext::SignWithThreshold(SignWithThresholdContext {
+            request: RequestBuilder::default().build_arc(),
+            args: ThresholdArguments::Ecdsa(EcdsaArguments {
+                key_id: EcdsaKeyId {
+                    curve: EcdsaCurve::Secp256k1,
+                    name: "key_1".to_string(),
+                },
+                message_hash: [0; 32],
+                pre_signature: None,
+            }),
+            derivation_path: Arc::new(vec![]),
+            batch_time: UNIX_EPOCH,
+            nonce: None,
+        }),
+    );
+
+    // A Bitcoin adapter response must not resolve a pending signature request.
+    for response in [
+        get_successors_response(),
+        send_transaction_response(),
+        send_transaction_reject(),
+        get_successors_reject(),
+    ] {
+        assert_bitcoin_response_rejected(&mut state, response, callback_id);
+    }
+}
+
+#[test]
+fn insert_bitcoin_response_for_other_bitcoin_request_type_is_rejected() {
+    let mut state = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
+    let get_successors_id = push_get_successors_context(&mut state);
+    let send_transaction_id = push_send_transaction_context(&mut state);
+
+    assert_bitcoin_response_rejected(&mut state, send_transaction_response(), get_successors_id);
+    assert_bitcoin_response_rejected(&mut state, send_transaction_reject(), get_successors_id);
+    assert_bitcoin_response_rejected(&mut state, get_successors_response(), send_transaction_id);
+    assert_bitcoin_response_rejected(&mut state, get_successors_reject(), send_transaction_id);
 }
 
 #[test]
@@ -1152,8 +1354,8 @@ fn split() {
             .unwrap()
     );
 
-    // Set up input schedules. Add a couple of input messages to each canister.
-    for sender in CANISTERS {
+    // Each resulting subnet must classify its own principal as local.
+    for sender in [CANISTER_1, CANISTER_2, SUBNET_A.into(), SUBNET_B.into()] {
         for receiver in CANISTERS {
             assert!(
                 fixture
@@ -1169,8 +1371,8 @@ fn split() {
         }
     }
     for canister in CANISTERS {
-        assert_eq!(2, fixture.local_subnet_input_schedule(&canister).len());
-        assert_eq!(0, fixture.remote_subnet_input_schedule(&canister).len());
+        assert_eq!(3, fixture.local_subnet_input_schedule(&canister).len());
+        assert_eq!(1, fixture.remote_subnet_input_schedule(&canister).len());
     }
 
     // Add some refunds. Should be retained on subnet A' only.
@@ -1212,11 +1414,12 @@ fn split() {
     // Ingress history should only contain the message to `CANISTER_1`.
     expected.metadata.ingress_history = make_ingress_history(&[CANISTER_1]);
     // The input schedules of `CANISTER_1` should have been repartitioned.
-    let mut canister_state = expected.take_canister_state(&CANISTER_1).unwrap();
-    Arc::make_mut(&mut canister_state)
+    expected
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_1, expected.canister_states());
-    expected.put_canister_state(canister_state);
+        .split_input_schedules(&BTreeSet::from([CANISTER_1, SUBNET_A.into()]));
+
     // And the split marker should be reset.
     expected.metadata.split_from = None;
     // Everything else should be the same as in phase 1.
@@ -1261,11 +1464,12 @@ fn split() {
     // Ingress history should only contain the message to `CANISTER_2`.
     expected.metadata.ingress_history = make_ingress_history(&[CANISTER_2]);
     // The input schedules of `CANISTER_2` should have been repartitioned.
-    let mut canister_state = expected.take_canister_state(&CANISTER_2).unwrap();
-    Arc::make_mut(&mut canister_state)
+    expected
+        .canister_state_make_mut(&CANISTER_2)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_2, expected.canister_states());
-    expected.put_canister_state(canister_state);
+        .split_input_schedules(&BTreeSet::from([CANISTER_2, SUBNET_B.into()]));
+
     // And the split marker should be reset.
     expected.metadata.split_from = None;
     // The canister priority for `CANISTER_2` is replaced with the default, as it
@@ -1310,8 +1514,8 @@ fn online_split() {
         request_to(CANISTER_2).into(),
     ]);
 
-    // Set up input schedules. Add a couple of input messages to each canister.
-    for sender in CANISTERS {
+    // Each resulting subnet must classify its own principal as local.
+    for sender in [CANISTER_1, CANISTER_2, SUBNET_A.into(), SUBNET_B.into()] {
         for receiver in CANISTERS {
             assert!(
                 fixture
@@ -1327,8 +1531,8 @@ fn online_split() {
         }
     }
     for canister in CANISTERS {
-        assert_eq!(2, fixture.local_subnet_input_schedule(&canister).len());
-        assert_eq!(0, fixture.remote_subnet_input_schedule(&canister).len());
+        assert_eq!(3, fixture.local_subnet_input_schedule(&canister).len());
+        assert_eq!(1, fixture.remote_subnet_input_schedule(&canister).len());
     }
 
     // Subnet queues. Should be preserved on subnet A' only.
@@ -1373,15 +1577,10 @@ fn online_split() {
         canister
             .system_state
             .consume_cycles(prepaid_install_code_cycles);
-        // The prepayment was consumed in full: out of the balance and into the
-        // consumed cycles gauge.
+        // The prepayment was taken out of the balance.
         assert_eq!(
             canister.system_state.balance(),
             balance_before_prepayment - prepaid_install_code_cycles.real()
-        );
-        assert_eq!(
-            canister.system_state.canister_metrics().consumed_cycles(),
-            prepaid_install_code_cycles.nominal()
         );
         canister
             .system_state
@@ -1414,12 +1613,11 @@ fn online_split() {
     // from tip.
     expected.remove_canister(&CANISTER_2);
     // The input schedules of `CANISTER_1` should have been repartitioned.
-    let mut canister_state_arc = expected.take_canister_state(&CANISTER_1).unwrap();
-    let canister_state = Arc::make_mut(&mut canister_state_arc);
-    canister_state
+    expected
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
         .system_state
-        .split_input_schedules(&CANISTER_1, expected.canister_states());
-    expected.put_canister_state(canister_state_arc);
+        .split_input_schedules(&BTreeSet::from([CANISTER_1, SUBNET_A.into()]));
 
     // And the split marker should be set.
     expected.metadata.subnet_split_from = Some(SUBNET_A);
@@ -1445,18 +1643,16 @@ fn online_split() {
     // from tip.
     expected.remove_canister(&CANISTER_1);
     // The input schedules of `CANISTER_2` should have been repartitioned.
-    let mut canister_state_arc = expected.take_canister_state(&CANISTER_2).unwrap();
-    let canister_state = Arc::make_mut(&mut canister_state_arc);
+    let canister_state = expected.canister_state_make_mut(&CANISTER_2).unwrap();
     canister_state
         .system_state
-        .split_input_schedules(&CANISTER_2, expected.canister_states());
+        .split_input_schedules(&BTreeSet::from([CANISTER_2, SUBNET_B.into()]));
     // The in-progress `install_code` task should have been dropped, with the cycles
     // prepaid for it refunded in full.
     canister_state.system_state.task_queue = Default::default();
     canister_state
         .system_state
         .refund_cycles(prepaid_install_code_cycles, prepaid_install_code_cycles);
-    expected.put_canister_state(canister_state_arc);
 
     // Streams, subnet queues and refunds should be empty.
     expected.take_streams();
@@ -1482,9 +1678,115 @@ fn online_split() {
 }
 
 #[test]
+fn after_merge_repartitions_canister_and_subnet_input_schedules() {
+    let subnet = CanisterId::from(SUBNET_ID);
+    let remote = canister_test_id(3);
+    let mut fixture = ReplicatedStateFixture::with_canisters(&[CANISTER_ID, OTHER_CANISTER_ID]);
+    let imported = fixture
+        .state
+        .take_canister_state(&OTHER_CANISTER_ID)
+        .unwrap();
+
+    // A management canister response is already waiting in the caller's local queue.
+    let callback = fixture
+        .push_output_request(
+            OutputRequestBuilder::default()
+                .sender(CANISTER_ID)
+                .receiver(subnet)
+                .build(),
+            UNIX_EPOCH,
+        )
+        .unwrap();
+    fixture.pop_output().unwrap();
+    let response = Response {
+        originator_reply_callback: callback,
+        ..response_from(subnet)
+    };
+    assert_eq!(Ok(true), fixture.push_input(response.into()));
+
+    // Neither sender is hosted yet, so both management requests are enqueued in the
+    // subnet's remote sender schedule.
+    for sender in [OTHER_CANISTER_ID, remote] {
+        let request = Request {
+            sender,
+            ..request_to(subnet)
+        };
+        assert_eq!(Ok(true), fixture.push_input(request.into()));
+    }
+
+    fixture.state.put_canister_state(imported);
+    fixture.state.metadata.subnet_merged = true;
+    fixture.state.after_merge(
+        Height::new(1),
+        UNIX_EPOCH,
+        NumBytes::from(u64::MAX),
+        |_, _| {},
+    );
+
+    assert_eq!(fixture.local_subnet_input_schedule(&CANISTER_ID), &[subnet]);
+    assert!(
+        fixture
+            .remote_subnet_input_schedule(&CANISTER_ID)
+            .is_empty()
+    );
+    let queues = fixture.state.subnet_queues();
+    assert_eq!(queues.local_sender_schedule(), &[OTHER_CANISTER_ID]);
+    assert_eq!(queues.remote_sender_schedule(), &[remote]);
+}
+
+#[test]
+fn after_merge_repartitions_sender_of_expired_input() {
+    let mut fixture = ReplicatedStateFixture::with_canisters(&[CANISTER_ID, OTHER_CANISTER_ID]);
+    let imported = fixture
+        .state
+        .take_canister_state(&OTHER_CANISTER_ID)
+        .unwrap();
+    assert_eq!(
+        Ok(true),
+        fixture.push_input(best_effort_request_from(OTHER_CANISTER_ID).into())
+    );
+    fixture.state.metadata.batch_time = Time::from_nanos_since_unix_epoch(u64::MAX);
+    assert_eq!(1, fixture.time_out_messages());
+    assert!(
+        !fixture
+            .state
+            .canister_state(&CANISTER_ID)
+            .unwrap()
+            .has_input()
+    );
+    assert_eq!(
+        fixture.remote_subnet_input_schedule(&CANISTER_ID),
+        &[OTHER_CANISTER_ID]
+    );
+
+    fixture.state.put_canister_state(imported);
+    fixture.state.metadata.subnet_merged = true;
+    fixture.state.after_merge(
+        Height::new(1),
+        fixture.state.time(),
+        NumBytes::from(u64::MAX),
+        |_, _| {},
+    );
+
+    // Without repartitioning, a later message from this sender would be served from
+    // the stale remote schedule entry.
+    assert_eq!(
+        fixture.local_subnet_input_schedule(&CANISTER_ID),
+        &[OTHER_CANISTER_ID]
+    );
+    assert!(
+        fixture
+            .remote_subnet_input_schedule(&CANISTER_ID)
+            .is_empty()
+    );
+}
+
+#[test]
 fn after_merge() {
     const CANISTER_1: CanisterId = CanisterId::from_u64(1);
     const CANISTER_2: CanisterId = CanisterId::from_u64(2);
+    const CANISTER_3: CanisterId = CanisterId::from_u64(3);
+    const CANISTER_4: CanisterId = CanisterId::from_u64(4);
 
     // A time different from the state time (`UNIX_EPOCH`), so that pre-existing
     // ingress history entries can be told apart from newly recorded ones.
@@ -1514,6 +1816,18 @@ fn after_merge() {
             message_test_id(message),
             "update".into(),
         )
+    }
+
+    // Makes an aborted execution of the given input. `after_merge()` does not look
+    // at the prepaid execution cycles, so any amount will do.
+    fn aborted_execution(input: CanisterMessage) -> ExecutionTask {
+        ExecutionTask::AbortedExecution {
+            input: CanisterMessageOrTask::Message(input),
+            prepaid_execution_cycles: CompoundCycles::new(
+                Cycles::zero(),
+                CanisterCyclesCostSchedule::Normal,
+            ),
+        }
     }
 
     // Makes an ingress status with the given receiver, message and state.
@@ -1590,6 +1904,34 @@ fn after_merge() {
             .system_state
             .with_call_context(open_call_context(ingress_origin(message)));
     }
+    // An ingress message to `CANISTER_2` whose execution was aborted, with no
+    // ingress history entry. It has no call context, as that is only created once
+    // its execution completes.
+    canister_2
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Ingress(Arc::new(
+            IngressBuilder::new()
+                .source(user_test_id(7))
+                .receiver(CANISTER_2)
+                .message_id(message_test_id(7))
+                .build(),
+        ))));
+    // An aborted execution of a canister request to `CANISTER_1`. It should not be
+    // recorded in the ingress history.
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_1)
+        .unwrap()
+        .system_state
+        .task_queue
+        .enqueue(aborted_execution(CanisterMessage::Request(Arc::new(
+            RequestBuilder::default()
+                .sender(CANISTER_2)
+                .receiver(CANISTER_1)
+                .build(),
+        ))));
+
     let processing_5 = ingress_status(CANISTER_2, 5, before, IngressState::Processing);
     let received_6 = ingress_status(CANISTER_2, 6, before, IngressState::Received);
     for (message, status) in [(5, processing_5.clone()), (6, received_6.clone())] {
@@ -1602,11 +1944,54 @@ fn after_merge() {
         );
     }
 
+    // Two more canisters that were hosted by the other subnet before the merge:
+    // `CANISTER_3` has a heap delta debit; `CANISTER_4` has a task, but nothing that
+    // requires it to be in the subnet schedule.
+    for canister_id in [CANISTER_3, CANISTER_4] {
+        let canister_state = ReplicatedStateFixture::with_canisters(&[canister_id])
+            .state
+            .canister_state(&canister_id)
+            .unwrap()
+            .clone();
+        fixture.state.put_canister_state(canister_state);
+    }
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_3)
+        .unwrap()
+        .scheduler_state
+        .heap_delta_debit = NumBytes::from(1);
+    fixture
+        .state
+        .canister_state_make_mut(&CANISTER_4)
+        .unwrap()
+        .system_state
+        .task_queue
+        .enqueue(ExecutionTask::Heartbeat);
+
     let mut state = fixture.state;
     state.metadata.subnet_merged = true;
 
+    // The subnet schedule only covers `CANISTER_1`, with a long execution start
+    // round. The other canisters were hosted by the other subnet, so they have no
+    // scheduling priority.
+    let original_start_round = ExecutionRound::new(7);
+    let merge_height = Height::new(20);
+    state
+        .canister_priority_mut(CANISTER_1)
+        .long_execution_start_round = Some(original_start_round);
+    let scheduled_canisters = |state: &ReplicatedState| {
+        state
+            .canister_priorities()
+            .iter()
+            .map(|(canister_id, _)| *canister_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(vec![CANISTER_1], scheduled_canisters(&state));
+
     let unexpected_statuses = RefCell::new(Vec::new());
     state.after_merge(
+        merge_height,
         batch_time,
         NumBytes::from(u64::MAX),
         |message_id, status| {
@@ -1614,6 +1999,32 @@ fn after_merge() {
                 .borrow_mut()
                 .push((message_id.clone(), status.clone()));
         },
+    );
+
+    // `CANISTER_2` (long execution) and `CANISTER_3` (heap delta debit) were added
+    // to the subnet schedule; `CANISTER_4` was not.
+    assert_eq!(
+        vec![CANISTER_1, CANISTER_2, CANISTER_3],
+        scheduled_canisters(&state)
+    );
+    // The long execution start round of `CANISTER_1` was preserved; that of
+    // `CANISTER_2` was initialized; and `CANISTER_3` has none.
+    assert_eq!(
+        state
+            .canister_priority(&CANISTER_1)
+            .long_execution_start_round,
+        Some(original_start_round)
+    );
+    assert_eq!(
+        state.canister_priority(&CANISTER_2),
+        &CanisterPriority {
+            long_execution_start_round: Some(ExecutionRound::new(merge_height.get())),
+            ..CanisterPriority::DEFAULT
+        }
+    );
+    assert_eq!(
+        state.canister_priority(&CANISTER_3),
+        &CanisterPriority::DEFAULT
     );
 
     // The merge marker was reset.
@@ -1638,7 +2049,7 @@ fn after_merge() {
         unexpected_statuses.into_inner()
     );
 
-    // Messages 1 and 4 were recorded as `Processing` at the batch time; the existing
+    // Messages 1, 4 and 7 were recorded as `Processing` at the batch time; the existing
     // entries of messages 5 and 6 were left alone; and nothing else was recorded.
     let expected = BTreeMap::from([
         (
@@ -1651,6 +2062,10 @@ fn after_merge() {
         ),
         (message_test_id(5), processing_5),
         (message_test_id(6), received_6),
+        (
+            message_test_id(7),
+            ingress_status(CANISTER_2, 7, batch_time, IngressState::Processing),
+        ),
     ]);
     assert_eq!(
         expected,
@@ -1667,6 +2082,7 @@ fn after_merge() {
 #[should_panic(expected = "Not a state resulting from a subnet merge")]
 fn after_merge_without_merge_marker() {
     ReplicatedStateFixture::new().state.after_merge(
+        Height::new(1),
         UNIX_EPOCH,
         NumBytes::from(u64::MAX),
         |_, _| {},
@@ -1769,13 +2185,12 @@ fn credit_refund() {
 }
 
 /// A replica restarting from a checkpoint must arrive at the same
-/// `consumed_cycles_total_including_canisters` (and
-/// `consumed_cycles_total_including_canisters_monotonic`) as one that keeps running:
+/// `consumed_cycles_total_including_canisters_monotonic` as one that keeps running:
 /// `ReplicatedState::new_from_checkpoint` re-derives the aggregate from the
 /// persisted subnet-level total and the loaded canisters, exactly as
 /// `refresh_consumed_cycles` does on every commit. Were the two to diverge, the
 /// certified `/subnet/<subnet_id>/metrics` subtree -- and hence the state hash
-/// from certification version `V29` on -- would differ across a restart.
+/// -- would differ across a restart.
 #[test]
 fn consumed_cycles_total_is_the_same_across_a_restart() {
     // Non-zero subnet-level consumption, covering both ways it accumulates:
@@ -1798,9 +2213,9 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
     let subnet_level = metadata.subnet_metrics.consumed_cycles_total();
     assert!(subnet_level > NominalCycles::zero());
 
-    // A still-existing canister that has consumed some cycles: both via a direct
-    // charge (raising the gauge and the monotonic amount) and via a prepayment
-    // whose refund is still outstanding (raising the gauge only).
+    // A still-existing canister that has consumed some cycles via a direct charge,
+    // and has prepaid some more whose refund is still outstanding (and thus does
+    // not count as consumed yet).
     let mut canister = CanisterState::new(
         SystemState::new_running_for_testing(
             CANISTER_ID,
@@ -1812,37 +2227,26 @@ fn consumed_cycles_total_is_the_same_across_a_restart() {
         SchedulerState::default(),
         CanisterSnapshots::default(),
     );
-    canister
-        .system_state
-        .consume_cycles(CompoundCycles::<Memory>::new(
-            Cycles::new(7_890),
-            CanisterCyclesCostSchedule::Normal,
-        ));
+    let memory_charge =
+        CompoundCycles::<Memory>::new(Cycles::new(7_890), CanisterCyclesCostSchedule::Normal);
+    canister.system_state.consume_cycles(memory_charge);
     canister
         .system_state
         .consume_cycles(CompoundCycles::<Instructions>::new(
             Cycles::new(123_456),
             CanisterCyclesCostSchedule::Normal,
         ));
-    let consumed_by_canister = canister.system_state.canister_metrics().consumed_cycles();
     let consumed_by_canister_monotonic = canister
         .system_state
         .canister_metrics()
         .consumed_cycles_monotonic();
-    assert!(consumed_by_canister_monotonic > NominalCycles::zero());
-    assert!(consumed_by_canister > consumed_by_canister_monotonic);
+    assert_eq!(consumed_by_canister_monotonic, memory_charge.nominal());
 
     // A running replica publishes the aggregate on every commit.
     let mut live = ReplicatedState::new(SUBNET_ID, SubnetType::Application);
     live.metadata.subnet_metrics = metadata.subnet_metrics.clone();
     live.put_canister_state(canister.clone());
     live.refresh_consumed_cycles();
-    assert_eq!(
-        live.metadata
-            .subnet_metrics
-            .consumed_cycles_total_including_canisters(),
-        subnet_level + consumed_by_canister
-    );
     assert_eq!(
         live.metadata
             .subnet_metrics

@@ -21,7 +21,7 @@ ic-verify-bls-signature = { version = "0.6", default-features = false, features 
 ic_principal = "0.1"
 serde = { workspace = true }
 serde_bytes = { workspace = true }
-serde_cbor = { workspace = true }
+serde_cbor_2 = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]

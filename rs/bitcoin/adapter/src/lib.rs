@@ -122,8 +122,12 @@ trait ProcessNetworkMessage<Network: BlockchainNetwork> {
 /// Commands sent back to the router in order perform actions on the blockchain state.
 #[derive(Debug)]
 pub(crate) enum BlockchainManagerRequest {
-    /// Inform the adapter to enqueue the next block headers into the syncing queue.
-    EnqueueNewBlocksToDownload(Vec<PureHeader>),
+    /// Inform the adapter which blocks to download next: the headers on the most-work chain, and
+    /// the headers of the other branches. They replace the previous contents of the syncing queue.
+    EnqueueNewBlocksToDownload {
+        most_work_chain: Vec<PureHeader>,
+        other: Vec<PureHeader>,
+    },
     /// Inform the adapter to prune the following block hashes from the cache.
     PruneBlocks(BlockHash, Vec<BlockHash>),
 }
