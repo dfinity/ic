@@ -17,7 +17,7 @@ use std::{
 };
 
 use crate::wasmtime_embedder::{
-    STABLE_BYTEMAP_MEMORY_NAME, STABLE_MEMORY_NAME, WASM_HEAP_MEMORY_NAME,
+    MAX_STORE_TABLE_ELEMENTS, STABLE_BYTEMAP_MEMORY_NAME, STABLE_MEMORY_NAME, WASM_HEAP_MEMORY_NAME,
 };
 use crate::{
     MAX_WASM_STACK_SIZE, MIN_GUARD_REGION_SIZE,
@@ -79,6 +79,9 @@ pub const MAX_RAW_CUSTOM_SECTIONS: usize = 1024;
 /// A canister may only import the fixed set of `ic0` system-API functions (<80)
 /// plus `env.memory` and `env.table`.
 pub const MAX_NUMBER_IMPORTS: usize = 200;
+/// Maximum number of entries in the active element segments of a module, unless
+/// every one of those segments is static.
+pub const MAX_NONSTATIC_ELEMENT_ENTRIES: u64 = 1000;
 
 // Represents the expected function signature for any System APIs the Internet
 // Computer provides or any special exported user functions.
@@ -1822,17 +1825,90 @@ fn can_compile(
     })
 }
 
+fn decoding_error(err: wasmparser::BinaryReaderError) -> WasmValidationError {
+    WasmValidationError::DecodingError(format!("{err}"))
+}
+
+/// Returns the offset of an active segment if it is a single integer constant.
+fn constant_offset(expr: &wasmparser::ConstExpr<'_>) -> Option<u64> {
+    let mut ops = expr.get_operators_reader();
+    let offset = match ops.read().ok()? {
+        wasmparser::Operator::I32Const { value } => u64::from(value.cast_unsigned()),
+        wasmparser::Operator::I64Const { value } => value.cast_unsigned(),
+        _ => return None,
+    };
+    matches!(ops.read(), Ok(wasmparser::Operator::End)).then_some(offset)
+}
+
+/// Rejects passive element segments and bounds the entries of active ones, see
+/// [`MAX_NONSTATIC_ELEMENT_ENTRIES`].
+///
+/// `tables` holds, for each table of the module, the initial size if the table
+/// can be the target of a static segment and `None` otherwise.
+fn check_element_section(
+    reader: wasmparser::ElementSectionReader<'_>,
+    tables: &[Option<u64>],
+) -> Result<(), WasmValidationError> {
+    let mut active_entries: u64 = 0;
+    let mut all_static = true;
+    for element in reader {
+        let element = element.map_err(decoding_error)?;
+        let (entries, function_indices) = match &element.items {
+            wasmparser::ElementItems::Functions(items) => (u64::from(items.count()), true),
+            wasmparser::ElementItems::Expressions(_, items) => (u64::from(items.count()), false),
+        };
+        match element.kind {
+            // Canister code cannot use a passive segment because `table.init`
+            // is not supported, but Wasmtime still initializes its entries on
+            // every instantiation.
+            wasmparser::ElementKind::Passive => {
+                return Err(WasmValidationError::PassiveElementSegment);
+            }
+            // A declared segment only makes its functions referenceable.
+            wasmparser::ElementKind::Declared => {}
+            wasmparser::ElementKind::Active {
+                table_index,
+                offset_expr,
+            } => {
+                active_entries = active_entries.saturating_add(entries);
+                let table_size = tables
+                    .get(table_index.unwrap_or(0) as usize)
+                    .copied()
+                    .flatten();
+                let end = constant_offset(&offset_expr).and_then(|o| o.checked_add(entries));
+                all_static &= function_indices
+                    && matches!(
+                        (end, table_size),
+                        (Some(end), Some(size)) if end <= size.min(MAX_STORE_TABLE_ELEMENTS as u64)
+                    );
+            }
+        }
+    }
+    if !all_static && active_entries > MAX_NONSTATIC_ELEMENT_ENTRIES {
+        return Err(WasmValidationError::TooManyElementEntries {
+            defined: active_entries,
+            allowed: MAX_NONSTATIC_ELEMENT_ENTRIES,
+        });
+    }
+    Ok(())
+}
+
 /// Streams the module once, before Wasmtime or Wirm parse it.
 ///
 /// Counts every custom section and rejects the module once the count exceeds
 /// [`MAX_RAW_CUSTOM_SECTIONS`]. Also records the code-section size and rejects an oversized
-/// code section. The code section body is skipped rather than parsed.
+/// code section. The code section body is skipped rather than parsed. Element
+/// segments are checked by [`check_element_section`].
 fn check_custom_sections_and_code_size(
     wasm: &BinaryEncodedWasm,
 ) -> Result<NumBytes, WasmValidationError> {
     let mut parser = wasmparser::Parser::new(0);
     let mut data = wasm.as_slice();
     let mut custom_sections: usize = 0;
+    // For each table, in index order: its initial size if a static element
+    // segment can target it, i.e. if it is a funcref table that the module
+    // defines; `None` otherwise.
+    let mut tables: Vec<Option<u64>> = vec![];
     // Running total of function-name entries across every name section in the module.
     let mut name_section_entries: usize = 0;
     let mut code_section_size = NumBytes::from(0);
@@ -1902,6 +1978,20 @@ fn check_custom_sections_and_code_size(
                         allowed: MAX_NUMBER_IMPORTS,
                     });
                 }
+                for import in reader.into_imports() {
+                    if let wasmparser::TypeRef::Table(_) = import.map_err(decoding_error)?.ty {
+                        tables.push(None);
+                    }
+                }
+            }
+            wasmparser::Payload::TableSection(reader) => {
+                for table in reader {
+                    let ty = table.map_err(decoding_error)?.ty;
+                    tables.push(ty.element_type.is_func_ref().then_some(ty.initial));
+                }
+            }
+            wasmparser::Payload::ElementSection(reader) => {
+                check_element_section(reader, &tables)?;
             }
             wasmparser::Payload::CodeSectionStart { size, .. } => {
                 if !seen_code_section {

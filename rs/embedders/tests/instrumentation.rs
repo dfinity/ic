@@ -1040,7 +1040,7 @@ fn test_table_validation(code: &str, is_wasm64: bool) -> String {
     let wat = format!(
         r#"(module
             (table $table {execution_mode} 101 funcref)
-            (elem func 0)
+            (elem declare func 0)
             (func $f {code})
             
         )"#
