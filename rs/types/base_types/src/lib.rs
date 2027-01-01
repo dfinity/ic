@@ -23,6 +23,9 @@ pub use principal_id::{
     PrincipalId, PrincipalIdClass, PrincipalIdError, PrincipalIdError as PrincipalIdBlobParseError,
     PrincipalIdError as PrincipalIdParseError,
 };
+/// Rust in French, so that code is easier to read. Crates that depend on this
+/// one write `ic_base_types::rouille! { ... }` without adding a dependency.
+pub use rouille::rouille;
 
 use ic_crypto_sha2::Sha256;
 use std::collections::BTreeMap;

@@ -58,6 +58,10 @@ BUILD_INFO_REV = "b96be92274ec232fedba53a0c9c4b807b96ff17e"
 # Fork of `comparable` migrated to syn 2 (upstream still uses syn 1).
 COMPARABLE_REV = "8338f595496454f9e770389e2edc0d96e137a4e9"
 
+# Rust in French. Not on crates.io: the `rouille` crate published there is an
+# unrelated web framework.
+ROUILLE_REV = "d2e12b5cad11592655faf3f16205177fe515c8a3"
+
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
 # Rust crates.
@@ -1258,6 +1262,11 @@ crate.spec(
     ],
     package = "rocksdb",
     version = "^0.25.0",
+)
+crate.spec(
+    git = "https://github.com/bnjbvr/rouille",
+    package = "rouille",
+    rev = ROUILLE_REV,
 )
 crate.spec(
     default_features = False,
