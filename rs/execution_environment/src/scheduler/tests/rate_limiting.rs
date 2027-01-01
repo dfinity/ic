@@ -223,7 +223,6 @@ fn smooth_heap_delta_rate_limiting() {
     let mut test = SchedulerTestBuilder::new()
         .with_scheduler_config(SchedulerConfig {
             subnet_heap_delta_capacity: PAGE_SIZE * 10,
-            heap_delta_initial_reserve: NumBytes::from(1),
             ..SchedulerConfig::application_subnet()
         })
         .with_round_summary(ExecutionRoundSummary {
@@ -241,19 +240,25 @@ fn smooth_heap_delta_rate_limiting() {
 
     test.send_ingress(canister_id, ingress(10).dirty_pages(1));
     test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // The execution should be rate limited in this round.
-    assert_eq!(test.ingress_queue_size(canister_id), 2);
-    assert_eq!(
-        test.scheduler()
-            .metrics
-            .round_skipped_due_to_current_heap_delta_above_limit
-            .get(),
-        1
-    );
+    // The execution should be rate limited in the next two rounds. The rounds of
+    // this 10-round interval weigh 1, 1, 2, 2, 2, 2, 2, 2, 1, 1 (see
+    // `scheduled_heap_delta_limit`), so after one and two rounds 1/16 and 2/16 of
+    // the capacity are available, less than the 2 pages (a fifth) dirtied.
+    for skipped in 1..=2 {
+        test.execute_round(ExecutionRoundType::OrdinaryRound);
+        assert_eq!(test.ingress_queue_size(canister_id), 2);
+        assert_eq!(
+            test.scheduler()
+                .metrics
+                .round_skipped_due_to_current_heap_delta_above_limit
+                .get(),
+            skipped
+        );
+    }
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // The previous messages should be executed in this round.
+    // After three rounds, 4/16 of the capacity are available: the previous
+    // messages should be executed in this round.
     assert_eq!(test.ingress_queue_size(canister_id), 0);
 
     assert_eq!(
@@ -268,65 +273,6 @@ fn smooth_heap_delta_rate_limiting() {
 
 #[test]
 #[cfg(not(all(target_arch = "aarch64", target_vendor = "apple")))]
-fn smooth_heap_delta_rate_limiting_with_initial_burst() {
-    fn rounds_skipped_metric(test: &SchedulerTest) -> u64 {
-        test.scheduler()
-            .metrics
-            .round_skipped_due_to_current_heap_delta_above_limit
-            .get()
-    }
-
-    // Create scheduler test allowing one dirty page per round with 2 pages burst.
-    let mut test = SchedulerTestBuilder::new()
-        .with_scheduler_config(SchedulerConfig {
-            subnet_heap_delta_capacity: PAGE_SIZE * 10,
-            heap_delta_initial_reserve: PAGE_SIZE * 2,
-            ..SchedulerConfig::application_subnet()
-        })
-        .with_round_summary(ExecutionRoundSummary {
-            next_checkpoint_round: 10.into(),
-            current_interval_length: 9.into(),
-        })
-        .build();
-
-    let canister_id = test.create_canister();
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // Both messages should be executed.
-    assert_eq!(test.ingress_queue_size(canister_id), 0);
-
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // Thanks to the burst, the execution should be successful again.
-    assert_eq!(test.ingress_queue_size(canister_id), 0);
-    assert_eq!(rounds_skipped_metric(&test), 0);
-
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.send_ingress(canister_id, ingress(10).dirty_pages(1));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // Now it should be rate limited
-    assert_eq!(test.ingress_queue_size(canister_id), 2);
-    assert_eq!(rounds_skipped_metric(&test), 1);
-
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // The previous messages should be executed in this round.
-    assert_eq!(test.ingress_queue_size(canister_id), 0);
-    assert_eq!(rounds_skipped_metric(&test), 1);
-
-    assert_eq!(
-        test.state()
-            .metadata
-            .subnet_metrics
-            .update_transactions_total,
-        6
-    );
-    assert_eq!(test.state().metadata.subnet_metrics.num_canisters, 1);
-}
-
-#[test]
-#[cfg(not(all(target_arch = "aarch64", target_vendor = "apple")))]
 fn smooth_heap_delta_rate_limiting_reaches_the_limit() {
     let rounds = 10;
     // Create scheduler test allowing two dirty page per round.
@@ -334,7 +280,6 @@ fn smooth_heap_delta_rate_limiting_reaches_the_limit() {
         .with_scheduler_config(SchedulerConfig {
             subnet_heap_delta_capacity: PAGE_SIZE * rounds * 2,
             max_heap_delta_per_iteration: PAGE_SIZE,
-            heap_delta_initial_reserve: 1.into(),
             ..SchedulerConfig::application_subnet()
         })
         .with_round_summary(ExecutionRoundSummary {
@@ -344,17 +289,21 @@ fn smooth_heap_delta_rate_limiting_reaches_the_limit() {
         .build();
     let canister_id = test.create_canister();
 
-    // Each message dirties 4 pages, so only half of them should be executed
-    for i in 0..rounds {
+    // Each message dirties 4 pages, so only half of them should be executed. The
+    // rounds of this 10-round interval weigh 1, 1, 2, 2, 2, 2, 2, 2, 1, 1 (see
+    // `scheduled_heap_delta_limit`), so with one message executed per round at
+    // most (`max_heap_delta_per_iteration`), they run in rounds 0, 3, 5, 6 and 8:
+    // whenever the heap delta so far is below the limit.
+    let executed_after_round = [1, 1, 1, 2, 2, 3, 4, 4, 5, 5];
+    for executed in executed_after_round {
         test.send_ingress(canister_id, ingress(10).dirty_pages(4));
         test.execute_round(ExecutionRoundType::OrdinaryRound);
-        // The messages should be executed every second round.
         assert_eq!(
             test.state()
                 .metadata
                 .subnet_metrics
                 .update_transactions_total,
-            i / 2 + 1
+            executed
         );
     }
     // Only half of the messages should be executed.
@@ -369,7 +318,6 @@ fn smooth_heap_delta_rate_limiting_for_two_canisters() {
     let mut test = SchedulerTestBuilder::new()
         .with_scheduler_config(SchedulerConfig {
             subnet_heap_delta_capacity: PAGE_SIZE * 10,
-            heap_delta_initial_reserve: 1.into(),
             ..SchedulerConfig::application_subnet()
         })
         .with_round_summary(ExecutionRoundSummary {
@@ -389,20 +337,27 @@ fn smooth_heap_delta_rate_limiting_for_two_canisters() {
 
     test.send_ingress(a_id, ingress(10).dirty_pages(1));
     test.send_ingress(b_id, ingress(10).dirty_pages(1));
-    test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // The execution should be rate limited in this round for both canisters.
-    assert_eq!(test.ingress_queue_size(a_id), 1);
-    assert_eq!(test.ingress_queue_size(b_id), 1);
-    assert_eq!(
-        test.scheduler()
-            .metrics
-            .round_skipped_due_to_current_heap_delta_above_limit
-            .get(),
-        1
-    );
+    // The execution should be rate limited in the next two rounds for both
+    // canisters. The rounds of this 10-round interval weigh 1, 1, 2, 2, 2, 2, 2,
+    // 2, 1, 1 (see `scheduled_heap_delta_limit`), so after one and two rounds
+    // 1/16 and 2/16 of the capacity are available, less than the 2 pages (a
+    // fifth) dirtied.
+    for skipped in 1..=2 {
+        test.execute_round(ExecutionRoundType::OrdinaryRound);
+        assert_eq!(test.ingress_queue_size(a_id), 1);
+        assert_eq!(test.ingress_queue_size(b_id), 1);
+        assert_eq!(
+            test.scheduler()
+                .metrics
+                .round_skipped_due_to_current_heap_delta_above_limit
+                .get(),
+            skipped
+        );
+    }
 
     test.execute_round(ExecutionRoundType::OrdinaryRound);
-    // The previous messages should be executed in this round.
+    // After three rounds, 4/16 of the capacity are available: the previous
+    // messages should be executed in this round.
     assert_eq!(test.ingress_queue_size(a_id), 0);
     assert_eq!(test.ingress_queue_size(b_id), 0);
 
@@ -452,7 +407,7 @@ fn system_subnets_are_rate_limited_like_application_subnets() {
     }
 
     let system = skipped_rounds(SubnetType::System);
-    // The initial reserve lets the first rounds run, then the limit catches up.
+    // The first round runs, then the subnet gets ahead of the schedule.
     assert!(!system[0]);
     assert!(system.contains(&true));
     assert_eq!(system, skipped_rounds(SubnetType::Application));
