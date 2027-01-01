@@ -66,7 +66,7 @@ static MAINNET_ROUTING_TABLE: &[u8] = include_bytes!(env!("MAINNET_ROUTING_TABLE
 
 #[derive(Parser)]
 #[clap(name = "pocket-ic-server")]
-#[clap(version = "16.1.0")]
+#[clap(version = "17.0.0")]
 struct Args {
     /// The IP address to which the PocketIC server should bind (defaults to 127.0.0.1)
     #[clap(long, short)]
