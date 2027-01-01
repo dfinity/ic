@@ -31,7 +31,9 @@ use crate::consensus::{
     random_beacon_maker::RandomBeaconMaker, random_tape_maker::RandomTapeMaker,
     share_aggregator::ShareAggregator, validator::Validator,
 };
+use ic_artifact_pool::upgrade_permit_auth_pool::UpgradePermitAuthPoolImpl;
 use ic_consensus_dkg::DkgKeyManager;
+use ic_consensus_upgrade::payload_builder::UpgradePayloadBuilder;
 use ic_consensus_utils::{
     RoundRobin, bouncer_metrics::BouncerMetrics, crypto::ConsensusCrypto,
     get_notarization_delay_settings, membership::Membership, pool_reader::PoolReader,
@@ -48,6 +50,7 @@ use ic_interfaces::{
     p2p::consensus::{Bouncer, BouncerFactory, PoolMutationsProducer},
     self_validating_payload::SelfValidatingPayloadBuilder,
     time_source::TimeSource,
+    upgrade_permit_auth::UpgradePermitAuthPool,
 };
 use ic_interfaces_registry::{POLLING_PERIOD, RegistryClient};
 use ic_interfaces_state_manager::{StateManager, StateReader};
@@ -58,6 +61,7 @@ use ic_replicated_state::ReplicatedState;
 use ic_types::{
     Time, artifact::ConsensusMessageId, consensus::ConsensusMessageHashable,
     malicious_flags::MaliciousFlags, replica_config::ReplicaConfig,
+    replica_version::ReplicaVersion,
 };
 use rayon::ThreadPool;
 use std::{
@@ -94,6 +98,23 @@ enum ConsensusSubcomponent {
     Validator,
     Aggregator,
     Purger,
+}
+
+/// Describe expected version and artifact version when there is a mismatch.
+#[derive(Debug)]
+pub(crate) struct ReplicaVersionMismatch {}
+
+/// The function checks if the version of the given artifact matches the default
+/// protocol version and returns an error if it does not.
+pub(crate) fn check_protocol_version(
+    version: &ReplicaVersion,
+    expected_version: &ReplicaVersion,
+) -> Result<(), ReplicaVersionMismatch> {
+    if version != expected_version {
+        Err(ReplicaVersionMismatch {})
+    } else {
+        Ok(())
+    }
 }
 
 /// [ConsensusImpl] holds all consensus subcomponents, and implements the
@@ -136,7 +157,7 @@ impl ConsensusImpl {
         canister_http_payload_builder: Arc<dyn BatchPayloadBuilder>,
         query_stats_payload_builder: Arc<dyn BatchPayloadBuilder>,
         chain_key_payload_builder: Arc<dyn BatchPayloadBuilder>,
-        upgrade_payload_builder: Arc<dyn BatchPayloadBuilder>,
+        upgrade_permit_auth_pool: Arc<RwLock<UpgradePermitAuthPoolImpl>>,
         dkg_pool: Arc<RwLock<dyn DkgPool>>,
         idkg_pool: Arc<RwLock<dyn IDkgPool>>,
         dkg_key_manager: Arc<Mutex<DkgKeyManager>>,
@@ -167,7 +188,15 @@ impl ConsensusImpl {
             canister_http_payload_builder,
             query_stats_payload_builder,
             chain_key_payload_builder,
-            upgrade_payload_builder,
+            Arc::new(UpgradePayloadBuilder::new(
+                replica_config.node_id,
+                membership.clone(),
+                state_manager.clone(),
+                upgrade_permit_auth_pool.clone() as Arc<RwLock<dyn UpgradePermitAuthPool>>,
+                crypto.clone(),
+                replica_config.needs_reboot(),
+                logger.clone(),
+            )),
             metrics_registry.clone(),
             logger.clone(),
         ));
@@ -642,6 +671,7 @@ mod tests {
             state_manager,
             dkg_pool,
             idkg_pool,
+            upgrade_permit_auth_pool,
             ..
         } = DependenciesBuilder::single_subnet(pool_config, subnet_test_id(0), vec![(1, record)])
             .build();
@@ -671,7 +701,7 @@ mod tests {
             Arc::new(FakeCanisterHttpPayloadBuilder::new()),
             Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
             Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
-            Arc::new(MockBatchPayloadBuilder::new().expect_noop()),
+            upgrade_permit_auth_pool,
             dkg_pool,
             idkg_pool,
             Arc::new(Mutex::new(DkgKeyManager::new(

@@ -3,7 +3,9 @@ mod framework;
 
 use crate::framework::ConsensusDriver;
 use assert_matches::assert_matches;
-use ic_artifact_pool::{consensus_pool, dkg_pool, idkg_pool};
+use ic_artifact_pool::{
+    consensus_pool, dkg_pool, idkg_pool, upgrade_permit_auth_pool::UpgradePermitAuthPoolImpl,
+};
 use ic_consensus_certification::CertifierImpl;
 use ic_consensus_dkg::{DkgKeyManager, get_dkg_summary_from_cup_contents};
 use ic_consensus_utils::{MAX_CONSENSUS_THREADS, build_thread_pool, pool_reader::PoolReader};
@@ -65,9 +67,6 @@ fn consensus_produces_expected_batches() {
 
         let chain_key_payload_builder = MockBatchPayloadBuilder::new().expect_noop();
         let chain_key_payload_builder = Arc::new(chain_key_payload_builder);
-
-        let upgrade_payload_builder = MockBatchPayloadBuilder::new().expect_noop();
-        let upgrade_payload_builder = Arc::new(upgrade_payload_builder);
 
         let mut state_manager = MockStateManager::new();
         state_manager.expect_remove_states_below().return_const(());
@@ -175,6 +174,10 @@ fn consensus_produces_expected_batches() {
             registry_client.clone(),
             replica_config.clone(),
         )));
+        let upgrade_permit_auth_pool = Arc::new(RwLock::new(UpgradePermitAuthPoolImpl::new(
+            metrics_registry.clone(),
+            no_op_logger(),
+        )));
 
         let consensus = ic_consensus::consensus::ConsensusImpl::new(
             replica_config.clone(),
@@ -187,7 +190,7 @@ fn consensus_produces_expected_batches() {
             Arc::clone(&canister_http_payload_builder) as Arc<_>,
             query_stats_payload_builder,
             chain_key_payload_builder,
-            upgrade_payload_builder,
+            upgrade_permit_auth_pool,
             Arc::clone(&dkg_pool) as Arc<_>,
             Arc::clone(&idkg_pool) as Arc<_>,
             dkg_key_manager.clone(),

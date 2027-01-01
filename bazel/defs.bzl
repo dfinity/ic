@@ -44,11 +44,6 @@ def _zstd_compress(ctx):
 
     ctx.actions.run(
         executable = ctx.file._zstd,
-        # Higher --long setting produces compressed files that most zstd decompressors (e.g. zstd, tar or mc) won't
-        # decompress unless additional args are specified.
-        # --single-thread: zstd's multi-threaded mode (-T#) produces different output (the same for any number of
-        # threads), which for the GuestOS images is ~3% larger. In single-threaded mode the action uses about one CPU
-        # and ~150 MiB, which Bazel's default resource estimate (1 CPU, 250 MB) covers, so it needs no resource_set.
         arguments = ["-q", "--single-thread", "--long=27", "-8", "-f", "-z", "-o", out.path] + [s.path for s in ctx.files.srcs],
         inputs = ctx.files.srcs,
         outputs = [out],

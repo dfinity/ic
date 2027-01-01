@@ -8,11 +8,13 @@ documentation.workspace = true
 
 [dependencies]
 ic-config = { path = "../config" }
+ic-artifact-pool = { path = "../artifact_pool" }
 ic-consensus-cup-utils = { path = "./cup_utils" }
 ic-consensus-idkg = { path = "./idkg" }
 ic-consensus-dkg = { path = "./dkg" }
 ic-consensus-utils = { path = "./utils" }
 ic-consensus-chain-key = { path = "./chain_key" }
+ic-consensus-upgrade = { path = "./upgrade" }
 ic-crypto-prng = { path = "../crypto/prng" }
 ic-crypto-utils-threshold-sig-der = { path = "../crypto/utils/threshold_sig_der" }
 ic-error-types = { path = "../../packages/ic-error-types" }
@@ -38,7 +40,6 @@ strum_macros = { workspace = true }
 [dev-dependencies]
 assert_matches = { workspace = true }
 criterion = { workspace = true }
-ic-artifact-pool = { path = "../artifact_pool" }
 ic-btc-replica-types = { path = "../bitcoin/replica_types" }
 ic-config = { path = "../config" }
 ic-consensus = { path = ".", features = ["malicious_code"] }

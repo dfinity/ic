@@ -15,7 +15,7 @@
 
 use ic_protobuf::proxy::{ProxyDecodeError, try_from_option_field};
 use ic_protobuf::types::v1 as pb;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::artifact::{IdentifiableArtifact, PbArtifact};
 use crate::consensus::HasHeight;
@@ -34,9 +34,7 @@ pub enum UpgradePermitAction {
     RequestPermit(UpgradePermitRequest),
     /// Authorize a node to reboot — the signed request and the basic
     /// signatures over it collected from other nodes.
-    AuthorizePermit(
-        Signed<UpgradeAuthorizationContent, BasicSignatureBatch<UpgradeAuthorizationContent>>,
-    ),
+    AuthorizePermit(BatchSignedAuthorizationShares),
     /// Release a previously authorized permit (reboot complete).
     ReturnPermit { node: NodeId },
     /// Expire a permit, if the request is no longer valid. e.g. The node has
@@ -72,6 +70,8 @@ impl HasHeight for UpgradeAuthorizationContent {
 }
 
 pub type UpgradeAuthorizationShare = BasicSigned<UpgradeAuthorizationContent>;
+pub type BatchSignedAuthorizationShares =
+    Signed<UpgradeAuthorizationContent, BasicSignatureBatch<UpgradeAuthorizationContent>>;
 
 /// Upgrade permit authorization message identifier carries both a message hash
 /// and a height, used by the upgrade permit auth pool for lookup.
@@ -187,4 +187,11 @@ impl TryFrom<pb::UpgradeAuthorizationShareId> for UpgradeAuthorizationShareId {
             height: Height::from(id.height),
         })
     }
+}
+
+/// The response to the `/_/upgrade_state` HTTP endpoint.
+#[derive(Clone, Eq, PartialEq, Debug, Deserialize, Serialize)]
+pub struct UpgradeStateResponse {
+    /// Whether this node is authorized to reboot.
+    pub has_permit: bool,
 }
