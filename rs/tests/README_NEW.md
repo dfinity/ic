@@ -50,15 +50,15 @@ If you omit *--include-pattern*, the whole `hourly` test suite will be executed.
 
 **Important**: GuestOs image specified by the IC_VERSION_ID should be available in http://download.proxy-global.dfinity.network:8080/ic/IC_VERSION_ID/guest-os/disk-img-dev/disk-img.tar.zst. Otherwise, Farm will fail to setup the IC nodes and the test will fail in the setup phase.
 # How do I get Grafana dashboards on a testnet?
-System tests and testnets declared with `enable_metrics = True` spawn a Prometheus VM that also runs Grafana. To additionally provision the IC's Grafana dashboards (maintained in the [dfinity-ops/k8s](https://github.com/dfinity-ops/k8s) repository under `bases/apps/ic-dashboards`), set the `IC_DASHBOARDS_BRANCH` environment variable to the k8s branch you want to sync the dashboards from:
+System tests and testnets declared with `enable_metrics = True` (or run with `--enable-metrics`) spawn a Prometheus VM that also runs Grafana. To additionally provision the IC's Grafana dashboards (maintained in the [dfinity-ops/k8s](https://github.com/dfinity-ops/k8s) repository under `bases/apps/ic-dashboards`) together with the Prometheus recording and alerting rules they query (under `bases/apps/ic-metrics-configs/rules`), set the `IC_DASHBOARDS_BRANCH` environment variable to the k8s branch you want to sync them from:
 ```
 devenv-container$ IC_DASHBOARDS_BRANCH=main bazel run //rs/tests/testnets:small_farm -- --keepalive
 ```
-The dashboards are checked out by [run_systest.sh](https://github.com/dfinity/ic/blob/master/rs/tests/run_systest.sh) (which requires SSH access to the k8s repository) and exposed to the test driver via the `IC_DASHBOARDS_DIR` environment variable. For colocated tests the checked out directory is forwarded to the colocated test-driver VM automatically.
+The dashboards and rules are checked out by [run_systest.sh](https://github.com/dfinity/ic/blob/master/rs/tests/run_systest.sh) (which requires SSH access to the k8s repository) and exposed to the test driver via the `IC_DASHBOARDS_DIR` and `IC_PROMETHEUS_RULES_DIR` environment variables. For colocated tests the checked out directories are forwarded to the colocated test-driver VM automatically.
 
-If you already have a local clone of the dashboards, point `IC_DASHBOARDS_DIR` at it directly to skip the checkout:
+If you already have a local clone of the k8s repository, point `IC_DASHBOARDS_DIR` and `IC_PROMETHEUS_RULES_DIR` at it directly to skip the checkout:
 ```
-devenv-container$ IC_DASHBOARDS_DIR=~/k8s/bases/apps/ic-dashboards bazel run //rs/tests/testnets:small_farm
+devenv-container$ IC_DASHBOARDS_DIR=~/k8s/bases/apps/ic-dashboards IC_PROMETHEUS_RULES_DIR=~/k8s/bases/apps/ic-metrics-configs/rules bazel run //rs/tests/testnets:small_farm
 ```
 
 # Where do I get test logs and logs of the IC nodes?

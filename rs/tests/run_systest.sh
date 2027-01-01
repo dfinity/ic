@@ -124,22 +124,25 @@ done
 # Set environment variables based on volatile status variables:
 export FARM_METADATA="$(grep '^FARM_METADATA ' "$RUN_SCRIPT_VOLATILE_STATUS_PATH" | cut -d' ' -f2-)"
 
-# Optionally sync Grafana dashboards from the dfinity-ops/k8s repo so they can be
-# provisioned on the Prometheus VM (see prometheus_vm.rs). This is enabled by setting
-# IC_DASHBOARDS_BRANCH to the desired branch of the k8s repo. The resulting directory is
-# exported as IC_DASHBOARDS_DIR which is read by the test driver (and forwarded to the
-# colocated UVM by colocate_test.rs). If IC_DASHBOARDS_DIR is already set (e.g. pointing
-# at a local clone) we use that directly and skip the checkout.
-if [ -n "${IC_DASHBOARDS_DIR:-}" ]; then
-    # A dashboards directory was provided directly. The driver is later executed with
-    # `env -C "$TEST_TMPDIR"`, so normalize a relative path to an absolute one now;
-    # otherwise it would be resolved against $TEST_TMPDIR and the dashboards wouldn't
-    # be found. Keep the original value if realpath fails (best-effort, non-fatal).
-    export IC_DASHBOARDS_DIR="$(realpath "$IC_DASHBOARDS_DIR" 2>/dev/null || echo "$IC_DASHBOARDS_DIR")"
-elif [ -n "${IC_DASHBOARDS_BRANCH:-}" ]; then
+# Optionally sync Grafana dashboards and the Prometheus rules they depend on from the
+# dfinity-ops/k8s repo so they can be provisioned on the Prometheus VM (see
+# prometheus_vm.rs). This is enabled by setting IC_DASHBOARDS_BRANCH to the desired branch
+# of the k8s repo. The resulting directories are exported as IC_DASHBOARDS_DIR and
+# IC_PROMETHEUS_RULES_DIR which are read by the test driver (and forwarded to the
+# colocated UVM by colocate_test.rs). Either variable that is already set (e.g. pointing
+# at a local clone) is used directly. The driver is later executed with
+# `env -C "$TEST_TMPDIR"`, so a relative path is normalized to an absolute one now;
+# otherwise it would be resolved against $TEST_TMPDIR. The original value is kept if
+# realpath fails (best-effort, non-fatal).
+for var in IC_DASHBOARDS_DIR IC_PROMETHEUS_RULES_DIR; do
+    if [ -n "${!var:-}" ]; then
+        export "$var=$(realpath "${!var}" 2>/dev/null || echo "${!var}")"
+    fi
+done
+if [ -n "${IC_DASHBOARDS_BRANCH:-}" ] && { [ -z "${IC_DASHBOARDS_DIR:-}" ] || [ -z "${IC_PROMETHEUS_RULES_DIR:-}" ]; }; then
     dashboards_repo="$TEST_TMPDIR/k8s_dashboards"
     rm -rf "$dashboards_repo" || true
-    echo "Syncing Grafana dashboards from k8s branch '$IC_DASHBOARDS_BRANCH' ..." >&2
+    echo "Syncing Grafana dashboards and Prometheus rules from k8s branch '$IC_DASHBOARDS_BRANCH' ..." >&2
     # Keep the clone fully non-interactive so it can't hang a Bazel run:
     # - BatchMode disables password/passphrase prompts.
     # - StrictHostKeyChecking=accept-new auto-accepts the host key on first contact
@@ -154,12 +157,14 @@ elif [ -n "${IC_DASHBOARDS_BRANCH:-}" ]; then
         git clone --depth 1 --filter=blob:none --no-checkout --branch "$IC_DASHBOARDS_BRANCH" \
         git@github.com:dfinity-ops/k8s.git "$dashboards_repo" \
         && git -C "$dashboards_repo" config core.sparseCheckout true \
-        && echo "bases/apps/ic-dashboards" >>"$dashboards_repo/.git/info/sparse-checkout" \
+        && printf '%s\n' bases/apps/ic-dashboards bases/apps/ic-metrics-configs/rules \
+            >>"$dashboards_repo/.git/info/sparse-checkout" \
         && git -C "$dashboards_repo" checkout HEAD; then
-        export IC_DASHBOARDS_DIR="$dashboards_repo/bases/apps/ic-dashboards"
-        echo "Synced Grafana dashboards to $IC_DASHBOARDS_DIR" >&2
+        export IC_DASHBOARDS_DIR="${IC_DASHBOARDS_DIR:-$dashboards_repo/bases/apps/ic-dashboards}"
+        export IC_PROMETHEUS_RULES_DIR="${IC_PROMETHEUS_RULES_DIR:-$dashboards_repo/bases/apps/ic-metrics-configs/rules}"
+        echo "Synced Grafana dashboards to $IC_DASHBOARDS_DIR and Prometheus rules to $IC_PROMETHEUS_RULES_DIR" >&2
     else
-        echo "WARNING: failed to sync Grafana dashboards from k8s branch '$IC_DASHBOARDS_BRANCH'; continuing without them" >&2
+        echo "WARNING: failed to sync Grafana dashboards and Prometheus rules from k8s branch '$IC_DASHBOARDS_BRANCH'; continuing without them" >&2
     fi
 fi
 
