@@ -52,7 +52,8 @@ thread_local! {
 
 fn new_management_canister_client() -> impl ManagementCanisterClient {
     let client =
-        ManagementCanisterClientImpl::<CdkRuntime>::new(Some(&PROXIED_CANISTER_CALLS_TRACKER));
+        ManagementCanisterClientImpl::<CdkRuntime>::new(Some(&PROXIED_CANISTER_CALLS_TRACKER))
+            .with_best_effort_canister_status();
 
     // Here, VIP = is an NNS canister
     let is_caller_vip = CanisterId::try_from(caller())

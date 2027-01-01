@@ -336,6 +336,20 @@ where
         .map(|response: (CanisterStatusResultFromManagementCanister,)| response.0)
 }
 
+/// Like `canister_status`, except that the call is best-effort (see
+/// `Runtime::best_effort_call_with_cleanup`). Since `canister_status` is
+/// read-only, the caller can simply retry if the outcome is unknown.
+pub async fn best_effort_canister_status<Rt>(
+    canister_id_record: CanisterIdRecord,
+) -> Result<CanisterStatusResultFromManagementCanister, (i32, String)>
+where
+    Rt: Runtime,
+{
+    Rt::best_effort_call_with_cleanup(IC_00, "canister_status", (canister_id_record,))
+        .await
+        .map(|response: (CanisterStatusResultFromManagementCanister,)| response.0)
+}
+
 /// Copy-and-paste of types from management_canister_types, without deprecated fields.
 #[derive(Clone, Eq, PartialEq, Debug, CandidType, Deserialize)]
 pub struct CanisterStatusResultV2 {
