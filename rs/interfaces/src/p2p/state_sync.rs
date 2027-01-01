@@ -1,4 +1,4 @@
-//! The file contains the synchronous interface used from P2P, to drive the StateSync protocol.  
+//! The synchronous interface used by P2P to drive the StateSync protocol.
 use ic_protobuf::{p2p::v1 as p2p_pb, proxy::ProxyDecodeError};
 use ic_types::{Height, crypto::CryptoHash};
 use phantom_newtype::Id;
@@ -63,10 +63,16 @@ pub type ChunkId = Id<ChunkIdTag, u32>;
 
 /// A 'Chunkable' object is used to assemble a single ongoing state sync.
 pub trait Chunkable<T> {
-    /// Returns the remaining chunks needed to complete the state sync.
-    /// The list is dynamic and may change over time based on addition of new chunks.
+    /// Returns the remaining chunks needed to complete the state sync, in the order
+    /// that they should be downloaded in.
+    ///
+    /// The list is dynamic and may change over time: new chunks are returned only
+    /// after the previously returned batch of chunks have all been delivered, so
+    /// clients should only call again after completing it.
+    ///
     /// The function will return empty iff the corresponding state sync is completed.
     fn chunks_to_download(&self) -> Box<dyn Iterator<Item = ChunkId>>;
+
     /// Delivers the corresponding chunk.
     fn add_chunk(&mut self, chunk_id: ChunkId, chunk: Chunk) -> Result<(), AddChunkError>;
 }

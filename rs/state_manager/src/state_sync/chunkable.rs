@@ -15,7 +15,9 @@ use crate::{
 };
 use ic_interfaces::p2p::state_sync::{AddChunkError, Chunk, ChunkId, Chunkable};
 use ic_logger::{ReplicaLogger, debug, error, fatal, info, trace, warn};
-use ic_state_layout::{CheckpointLayout, ReadOnly, RwPolicy, StateLayout, error::LayoutError};
+use ic_state_layout::{
+    CheckpointLayout, ReadOnly, RwPolicy, StateLayout, error::LayoutError, rank_by_longevity,
+};
 use ic_sys::mmap::ScopedMmap;
 use ic_types::{CryptoHashOfState, Height, malicious_flags::MaliciousFlags};
 use ic_utils::thread::parallel_map;
@@ -28,6 +30,9 @@ use std::{
 };
 
 pub mod cache;
+
+#[cfg(test)]
+mod tests;
 
 // If set to true, we validate chunks even in situations where it might not be
 // necessary.
@@ -1750,6 +1755,62 @@ fn maliciously_alter_chunk_data(
     chunk
 }
 
+/// The order to fetch the chunks with IDs `fetch_chunks` of `manifest` in: by
+/// `rank_by_longevity()`, files least likely to change first (to be reused once
+/// the next checkpoint interrupts the sync); then from the files with the
+/// smallest share of their chunks left (an interrupted sync hard-links complete
+/// files, but copies the chunks of partial ones one at a time); then by offset.
+/// File group chunks come last.
+///
+/// Complexity: `O(|manifest|)`, but `chunks_to_download()` is called once per
+/// sync attempt, and again only for chunks whose downloads were lost (see
+/// `Chunkable::chunks_to_download()`).
+fn download_order(manifest: &Manifest, fetch_chunks: &HashSet<usize>) -> Vec<ChunkId> {
+    let file_ranks = rank_by_longevity(
+        manifest
+            .file_table
+            .iter()
+            .map(|file| file.relative_path.as_path()),
+    );
+    let mut chunks_per_file = vec![0_u64; manifest.file_table.len()];
+    for chunk in manifest.chunk_table.iter() {
+        chunks_per_file[chunk.file_index as usize] += 1;
+    }
+
+    let mut file_chunks = Vec::with_capacity(fetch_chunks.len());
+    // Collects all file group chunks, to be sorted after the regular file chunks.
+    let mut other_chunk_ids = Vec::new();
+    for &id in fetch_chunks {
+        let id = id as u32;
+        match state_sync_chunk_type(id) {
+            StateSyncChunk::FileChunk(index) => file_chunks.push(index),
+            _ => other_chunk_ids.push(id),
+        }
+    }
+    // The chunk table lists each file's chunks together, by offset.
+    file_chunks.sort_unstable();
+    other_chunk_ids.sort_unstable();
+
+    let file = |index: &u32| manifest.chunk_table[*index as usize].file_index as usize;
+    // Each file's chunks left, keyed by the file's rank, then the share of its
+    // chunks left (in units of 2^-32), then the file.
+    let mut runs: Vec<_> = file_chunks
+        .chunk_by(|a, b| file(a) == file(b))
+        .map(|run| {
+            let file_index = file(&run[0]);
+            let share = ((run.len() as u64) << 32) / chunks_per_file[file_index].max(1);
+            ((file_ranks[file_index], share, run[0]), run)
+        })
+        .collect();
+    runs.sort_unstable_by_key(|(key, _)| *key);
+
+    runs.into_iter()
+        .flat_map(|(_, run)| run.iter().map(|index| index + FILE_CHUNK_ID_OFFSET as u32))
+        .chain(other_chunk_ids)
+        .map(ChunkId::new)
+        .collect()
+}
+
 impl Chunkable<StateSyncMessage> for IncompleteState {
     fn chunks_to_download(&self) -> Box<dyn Iterator<Item = ChunkId>> {
         match self.state {
@@ -1764,17 +1825,11 @@ impl Chunkable<StateSyncMessage> for IncompleteState {
             }
             DownloadState::Loading {
                 meta_manifest: _,
-                manifest: _,
+                ref manifest,
                 state_sync_file_group: _,
                 ref fetch_chunks,
                 copied_chunks_from_file_group: _,
-            } => {
-                let ids: Vec<_> = fetch_chunks
-                    .iter()
-                    .map(|id| ChunkId::new(*id as u32))
-                    .collect();
-                Box::new(ids.into_iter())
-            }
+            } => Box::new(download_order(manifest, fetch_chunks).into_iter()),
             DownloadState::Complete => Box::new(std::iter::empty()),
         }
     }

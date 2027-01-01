@@ -1758,3 +1758,36 @@ mod mainnet_compatibility_tests {
         }
     }
 }
+
+#[test]
+fn rank_by_longevity_counts_from_the_bottom_of_each_stack() {
+    let paths = [
+        "c1/vmemory_0.bin",
+        "c1/00000000000000c8_0000_vmemory_0.overlay",
+        "c1/0000000000000064_0000_vmemory_0.overlay",
+        "c1/0000000000000064_0001_vmemory_0.overlay",
+        "c1/0000000000000064_0000_stable_memory.overlay",
+        "c1/00000000000000c8_0000_stable_memory.overlay",
+        "c1/00000000000000c8_0001_stable_memory.overlay",
+        "c2/00000000000000c8_0000_vmemory_0.overlay",
+        "c1/software.wasm",
+        "c1/canister.pbuf",
+        "system_metadata.pbuf",
+    ];
+    assert_eq!(
+        rank_by_longevity(paths.map(Path::new)),
+        vec![
+            0,
+            2,
+            1,
+            1, // The base lies under every shard.
+            0,
+            1,
+            0,
+            0, // Another canister's stack.
+            0,
+            PROTOBUF_RANK,
+            PROTOBUF_RANK,
+        ]
+    );
+}
