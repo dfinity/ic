@@ -53,7 +53,7 @@ This takes about 5 min on my devenv.
 documented elsewhere in this README.)
 
 One special requirement for this to work is access to dm1-spm51. This can be
-requested from the consensus team, e.g. Christian Müller.
+requested from the core protocol team.
 
 If your devenv is not in dm1, this test will run much slower, because it
 downloads a large file.

@@ -24,7 +24,7 @@ require some package installation.
 
 To install Bazel follow the instructions on
 [https://github.com/bazelbuild/bazelisk](https://github.com/bazelbuild/bazelisk).
-IDX recommends and only supports `bazelisk` - do not install the `bazel`
+Only `bazelisk` is supported - do not install the `bazel`
 package with native package managers such as apt get, homebrew, etc..
 Use Bazelisk v1.21 or newer: only those run Bazel through
 `ci/scripts/bazelisk/bazel` (configured in `.bazeliskrc`), which checks the
@@ -570,7 +570,7 @@ offer merits over Rust
 - Mature community API client library support [e.g. GitLab API client libraries]
 
 Historically, DFINITY used Python as an infrastructure or scripting languages.
-The IDX team has written automation scripts and daemons in Python, and the Node
+The infra team has written automation scripts and daemons in Python, and the Node
 team has maintained Python scripts to build the IC-OS disk image. While Python
 is ubiquitous and offers a fast learning curve, it notoriously “converts your
 compile time errors into run-time errors” which can increase software
@@ -578,7 +578,7 @@ development times and cause unexpected breakages. Furthermore, while better than
 shell scripts, Python codebases eventually become more difficult to read,
 maintain and extend.
 
-Therefore, IDX strongly recommends **Golang** over Python for CLIs,
+Therefore, the infra team strongly recommends **Golang** over Python for CLIs,
 infrastructure tools and scripting tasks. The Bazel build infrastructure
 provides seamless Golang integration into the CI and build system - automation
 tools handles the heavy lifting to generate BUILD files and manage external
@@ -630,7 +630,7 @@ hello world
 
 The command `bazel run //:gazelle` will generates the correct `BUILD.bazel`
 file. You can then build and execute the Go binary with `bazel run //demo:demo`
-. The CI system is batteries included. IDX’s infrastructure automatically
+. The CI system is batteries included. It automatically
 picks-up and builds these new targets on the CI merge requests pipelines.
 
 ### Hello World Advanced
