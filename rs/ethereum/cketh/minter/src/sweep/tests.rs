@@ -15,17 +15,18 @@ use crate::storage::with_event_iter;
 use crate::sweep::create_pending_sweeper_requests;
 use crate::test_fixtures::mock::MockCanisterRuntime;
 use crate::test_fixtures::{
-    LATEST_BLOCK, account, another_account, automatic_deposit, delegation_response,
-    deposit_address, gas_fee_estimate, init_state, initial_state, only_one, prepay_sweep_gas,
-    state_with_deposit_helper, stub_rpc_client, transaction_signature, usdc, usdt,
+    LATEST_BLOCK, account, add_stub, another_account, automatic_deposit, delegation_response,
+    deposit_address, gas_fee_estimate, init_state, initial_state, nonce_response, only_one,
+    prepay_sweep_gas, state_with_deposit_helper, stub_rpc_client, stub_rpc_client_answering,
+    transaction_signature, usdc, usdt,
 };
 use crate::tx::{
     AuthorizationRequest, GasFeeEstimate, SignableTransaction, Signed, SignedAuthorization,
     TransactionSignature,
 };
 use ethnum::u256;
-use evm_rpc_types::{Hex, MultiRpcResult};
-use ic_canister_runtime::IcError;
+use evm_rpc_types::{Hex, MultiRpcResult, Nat256};
+use ic_canister_runtime::{IcError, StubRuntime};
 use ic_cdk_management_canister::EcdsaPublicKeyResult;
 use ic_ethereum_types::Address;
 use ic_secp256k1::{DerivationIndex, DerivationPath, PrivateKey};
@@ -370,42 +371,78 @@ async fn should_sweep_a_delegated_address_without_an_authorization() {
     );
     assert_eq!(
         sweep.gas_limit(),
-        GasAmount::new(185_000),
+        GasAmount::new(400_000),
         "the sweep must not budget the gas of an authorization it does not carry"
     );
 }
 
 #[tokio::test]
-async fn should_sweep_an_address_delegated_elsewhere_with_a_nonce_zero_authorization() {
+async fn should_authorize_an_address_delegated_elsewhere_at_its_nonce_on_chain() {
+    let rotation = authorization_request(SWEEPER_CONTRACT, TransactionNonce::from(3_u8));
     init_state(state_ready_to_sign(&[(account(), usdc())]));
     let mut runtime = mock();
     runtime.expect_time().return_const(NOW);
-    expect_authorization_signing(
-        &mut runtime,
-        &authorization_request(SWEEPER_CONTRACT, TransactionNonce::ZERO),
-    );
+    expect_authorization_signing(&mut runtime, &rotation);
     expect_signing(&mut runtime);
-    expect_delegation_read(
+    expect_chain_reads(
         &mut runtime,
         &[(account(), Delegation::Delegated(ANOTHER_SWEEPER_CONTRACT))],
+        vec![(account(), nonce_response(3))],
     );
 
     create_pending_sweeper_requests(&runtime).await;
 
     let sweep = one_pending_sweep();
-    let signature = stored_authorization(SWEEPER_CONTRACT)
-        .expect("BUG: expected a signed authorization for the configured sweeper contract");
     assert_eq!(
         only_one(&sweep.items).authorization,
-        Some(
-            authorization_request(SWEEPER_CONTRACT, TransactionNonce::ZERO).signed_with(signature)
-        ),
-        "an address delegated to another contract must get an authorization for the configured one at its tracked nonce, zero while none of its authorizations ever applied"
+        signed_stored_authorization(&rotation),
+        "an address delegated to another contract must get an authorization for the configured one \
+         at the nonce the address has reached on chain"
     );
     assert_eq!(
         sweep.gas_limit(),
-        GasAmount::new(225_000),
+        GasAmount::new(660_000),
         "the sweep must budget the gas of the authorization it carries"
+    );
+}
+
+#[tokio::test]
+async fn should_leave_out_an_address_whose_nonce_could_not_be_read() {
+    init_state(state_ready_to_sign(&[
+        (account(), usdc()),
+        (another_account(), usdc()),
+    ]));
+    let mut runtime = mock();
+    runtime.expect_time().return_const(NOW);
+    expect_signing(&mut runtime);
+    expect_chain_reads(
+        &mut runtime,
+        &[
+            (account(), Delegation::NotDelegated),
+            (another_account(), Delegation::NotDelegated),
+        ],
+        vec![
+            (account(), Err(IcError::CallPerformFailed)),
+            (another_account(), nonce_response(0)),
+        ],
+    );
+
+    create_pending_sweeper_requests(&runtime).await;
+
+    let sweep = one_pending_sweep();
+    assert_eq!(
+        sweep
+            .items
+            .iter()
+            .map(|item| item.item.account)
+            .collect::<Vec<_>>(),
+        vec![another_account()],
+        "an authorization must not be signed for a nonce that was not read"
+    );
+    assert_eq!(
+        read_state(|s| s.automatic_deposits.sweep_len()),
+        2,
+        "the deposit whose nonce could not be read stays queued for a later tick"
     );
 }
 
@@ -532,56 +569,51 @@ async fn should_skip_the_tick_when_the_sweeper_contract_changed_since_the_read()
 }
 
 #[tokio::test]
-async fn should_sign_a_rotation_authorization_at_the_tracked_nonce() {
-    let rotation = authorization_request(SWEEPER_CONTRACT, TransactionNonce::ONE);
+async fn should_authorize_again_at_the_same_nonce_when_a_sweep_did_not_apply_its_authorization() {
+    let first = authorization_request(SWEEPER_CONTRACT, TransactionNonce::ZERO);
     let mut runtime = mock();
-    expect_authorization_signing(&mut runtime, &rotation);
+    expect_authorization_signing(&mut runtime, &first);
     finalize_a_first_sweep(&mut runtime).await;
     queue_deposit(&account(), &usdc());
 
-    expect_delegation_read(
+    // The finalized sweep ran out of gas before execution, which reverted its authorization: the
+    // address still holds no code, at nonce zero.
+    expect_chain_reads(
         &mut runtime,
-        &[(account(), Delegation::Delegated(ANOTHER_SWEEPER_CONTRACT))],
+        &[(account(), Delegation::NotDelegated)],
+        vec![(account(), nonce_response(0))],
     );
     create_pending_sweeper_requests(&runtime).await;
 
-    assert_eq!(
-        recorded_events()
-            .into_iter()
-            .filter(|event| matches!(event, EventType::AuthorizedDepositAddress { request, .. } if *request == rotation))
-            .count(),
-        1,
-        "rotating an address onto the configured contract must sign an authorization for the nonce the \
-         address has reached"
-    );
     let sweep = one_pending_sweep();
     assert_eq!(
         only_one(&sweep.items).authorization,
-        signed_stored_authorization(&rotation),
-        "the sweep must carry the rotation, which is what makes it a type-0x04 transaction"
+        signed_stored_authorization(&first),
+        "the next sweep must carry an authorization at the nonce still on chain, reusing the one \
+         already signed rather than skipping ahead of the address"
+    );
+    assert_eq!(
+        recorded_events()
+            .into_iter()
+            .filter(|event| matches!(event, EventType::AuthorizedDepositAddress { .. }))
+            .count(),
+        1,
+        "the authorization already signed must not be paid for a second time"
     );
 }
 
 #[tokio::test]
-async fn should_rebuild_the_delegation_nonce_from_the_event_log() {
+async fn should_rebuild_the_sweep_state_from_the_event_log() {
     let mut runtime = mock();
 
     finalize_a_first_sweep(&mut runtime).await;
 
     let live = read_state(|s| s.automatic_deposits.clone());
-    assert_eq!(
-        live.delegation_nonce(&deposit_address(&account())),
-        TransactionNonce::ONE
-    );
     let mut replayed = state_ready_to_sign(&[(account(), usdc())]);
     for event in recorded_events() {
         apply_state_transition(&mut replayed, &event);
     }
-    assert_eq!(
-        replayed.automatic_deposits.is_equivalent_to(&live),
-        Ok(()),
-        "the nonce a sweep spent must be rebuilt by replaying the log, without an event of its own"
-    );
+    assert_eq!(replayed.automatic_deposits.is_equivalent_to(&live), Ok(()));
 }
 
 async fn finalize_a_first_sweep(runtime: &mut MockCanisterRuntime) {
@@ -818,16 +850,56 @@ fn mock() -> MockCanisterRuntime {
     MockCanisterRuntime::new()
 }
 
-/// Expects the next tick to read the delegations once and answers it with `delegations`.
+/// Expects the next tick to read the delegations once, answering with `delegations`, and the nonce
+/// of every address an authorization must delegate to [`SWEEPER_CONTRACT`], answering zero.
 fn expect_delegation_read(
     runtime: &mut MockCanisterRuntime,
     delegations: &[(Account, Delegation)],
 ) {
-    let response = delegation_read(delegations);
+    let nonces: Vec<_> = delegations
+        .iter()
+        .map(|(account, _)| (*account, nonce_response(0)))
+        .collect();
+    expect_chain_reads(runtime, delegations, nonces);
+}
+
+/// Expects the next tick to read the delegations once, answering with `delegations`, and then the
+/// nonce of every address an authorization must delegate to [`SWEEPER_CONTRACT`], in the order of
+/// their addresses, answering each with its response in `nonces`.
+fn expect_chain_reads(
+    runtime: &mut MockCanisterRuntime,
+    delegations: &[(Account, Delegation)],
+    nonces: Vec<(Account, Result<MultiRpcResult<Nat256>, IcError>)>,
+) {
+    let mut nonces: BTreeMap<DepositAddress, _> = nonces
+        .into_iter()
+        .map(|(account, nonce)| (deposit_address(&account), nonce))
+        .collect();
+    let stub = delegations
+        .iter()
+        .map(|(account, delegation)| (deposit_address(account), *delegation))
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .filter(|(_, delegation)| match delegation {
+            Delegation::NotDelegated => true,
+            Delegation::Delegated(installed) => *installed != SWEEPER_CONTRACT,
+            Delegation::Other => false,
+        })
+        .fold(
+            add_stub(StubRuntime::new(), delegation_read(delegations)),
+            |stub, (address, _)| {
+                add_stub(
+                    stub,
+                    nonces
+                        .remove(&address)
+                        .expect("BUG: no nonce answer for an address to authorize"),
+                )
+            },
+        );
     runtime
         .expect_evm_rpc_client()
         .times(1)
-        .return_once(move || stub_rpc_client(vec![response]));
+        .return_once(move || stub_rpc_client_answering(stub));
 }
 
 /// The answer to a delegation read of these accounts' addresses, ordered as the read lists them.

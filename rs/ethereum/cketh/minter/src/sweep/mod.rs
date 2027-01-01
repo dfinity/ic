@@ -20,7 +20,7 @@ use crate::balance_scan::batcher::{
 use crate::balance_scan::call_args;
 use crate::deposit_address::DepositAddress;
 use crate::eth_rpc_client::{MIN_ATTACHED_CYCLES, NoReduction, ToReducedWithStrategy};
-use crate::numeric::BlockNumber;
+use crate::numeric::{BlockNumber, TransactionNonce};
 use crate::sweeper_contract::SweepItem;
 use crate::{
     deposit_address::AddressSchema,
@@ -43,6 +43,7 @@ use crate::{
     withdraw::{fetch_receipts_for_round, latest_transaction_count, send_signed_transactions},
 };
 use evm_rpc_client::{CandidResponseConverter, DoubleCycles, EvmRpcClient};
+use evm_rpc_types::BlockTag;
 use futures::future::join_all;
 use ic_canister_log::log;
 use ic_canister_runtime::Runtime;
@@ -111,7 +112,8 @@ pub async fn create_pending_sweeper_requests<R: CanisterRuntime>(runtime: &R) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let delegations = read_delegations(&addresses, latest_block, &runtime.evm_rpc_client()).await;
+    let client = runtime.evm_rpc_client();
+    let delegations = read_delegations(&addresses, latest_block, &client).await;
     let Some((chain_id, delegate)) = read_state(|s| {
         s.sweeper_contract_address
             .map(|delegate| (s.ethereum_network.chain_id(), delegate))
@@ -122,11 +124,26 @@ pub async fn create_pending_sweeper_requests<R: CanisterRuntime>(runtime: &R) {
         );
         return;
     };
+    let to_authorize: Vec<DepositAddress> = delegations
+        .iter()
+        .filter(|(_, delegation)| match delegation {
+            Delegation::NotDelegated => true,
+            Delegation::Delegated(installed) => *installed != delegate,
+            Delegation::Other => false,
+        })
+        .map(|(address, _)| *address)
+        .collect();
+    let nonces = read_nonces(&to_authorize, latest_block, &client).await;
 
     for (asset, targets) in batch_per_asset {
         let batch = read_state(|s| {
-            s.automatic_deposits
-                .sweep_delegations(&targets, &delegations, chain_id, delegate)
+            s.automatic_deposits.sweep_delegations(
+                &targets,
+                &delegations,
+                &nonces,
+                chain_id,
+                delegate,
+            )
         });
         let Some(attestation_requests) = read_state(|s| s.attestation_requests(&batch.targets))
         else {
@@ -180,6 +197,49 @@ async fn read_delegations<Rt: Runtime>(
         }
     }
     delegations
+}
+
+/// Reads on chain, at `latest_block`, the nonce each of `addresses` has reached, which is the nonce
+/// its next authorization must be signed for. Read at the same block as the delegations, so both
+/// describe the same state.
+///
+/// An address whose nonce failed to be read is simply absent from the result, which leaves its
+/// deposits queued for a later tick rather than signing an authorization for a guessed nonce.
+async fn read_nonces<Rt: Runtime>(
+    addresses: &[DepositAddress],
+    latest_block: BlockNumber,
+    client: &EvmRpcClient<Rt, CandidResponseConverter, DoubleCycles>,
+) -> BTreeMap<DepositAddress, TransactionNonce> {
+    let mut nonces = BTreeMap::new();
+    for chunk in addresses.chunks(MAX_DEPOSITS_PER_SWEEP) {
+        let reads = join_all(chunk.iter().map(|address| async move {
+            let result = client
+                .get_transaction_count((
+                    address.as_address().into_bytes(),
+                    BlockTag::from(latest_block),
+                ))
+                .with_cycles(MIN_ATTACHED_CYCLES)
+                .try_send()
+                .await
+                .map(|res| res.map(TransactionCount::from))
+                .reduce_with_strategy(NoReduction);
+            (*address, result)
+        }))
+        .await;
+        for (address, result) in reads {
+            match result {
+                Ok(count) => {
+                    nonces.insert(address, count.change_units());
+                }
+                Err(e) => log!(
+                    INFO,
+                    "[create_pending_sweeper_requests]: nonce read of {} failed: {e:?}",
+                    address.as_address()
+                ),
+            }
+        }
+    }
+    nonces
 }
 
 /// Enqueues one sweep of `asset` from the targets both signing passes covered, so the pipeline can

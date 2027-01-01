@@ -268,52 +268,78 @@ pub struct AuthorizedSweepItem {
     pub authorization: Option<SignedAuthorization>,
 }
 
-/// This and the constants below are derived from the EVM's own costs rather than from the ~42'000
-/// per deposit measured for a batch of 20, which does not record how many distinct tokens that
-/// batch covered and so cannot separate the work that grows with the pairs from the work that grows
-/// with the transfers. Each is deliberately generous: unspent gas is refunded, whereas an
-/// underestimate wastes the whole transaction.
+/// The gas budgets below come from sweeps measured with Glamsterdam on Sepolia: real sweep batches
+/// of 1, 2 and 10 deposit addresses, replayed with the minimum gas limit found by binary search
+/// (2026-12). Of the tokens measured, USDC costs the most per address. Each budget is
+/// deliberately generous: unspent gas is not paid for, whereas an underestimate wastes the whole
+/// transaction.
+///
+/// [EIP-8037] charges creating state per byte, as "state gas". A sweep's limit must cover the state
+/// gas it holds at its peak even when, as for the `approve` of an ERC-20 sweep, the transaction
+/// gives it back before it ends.
+///
+/// [EIP-8037]: https://eips.ethereum.org/EIPS/eip-8037
 const SWEEP_BASE_GAS: GasAmount = GasAmount::new(60_000);
 
-/// Gas each `balanceOf` the delegate makes costs. `sweepErc20Batch` hands the whole token array to
-/// every item and `sweepErc20` loops over it, so a sweep pays one balance check per
-/// `(address, token)` pair whether or not the pair holds anything — and therefore at least one per
-/// address, which is where that address' calldata, `ecrecover` and delegated call are accounted
-/// for. A cold `balanceOf` is ~5'000 (2'600 account access, 2'100 cold slot, call overhead) and the
-/// per-address dispatch ~10'000.
+/// Gas a new storage slot holds in state gas: 64 bytes at 1'530 gas per byte ([EIP-8037]).
+///
+/// [EIP-8037]: https://eips.ethereum.org/EIPS/eip-8037
+const NEW_STORAGE_SLOT_STATE_GAS: u128 = 64 * 1_530;
+
+/// Gas an ERC-20 sweep needs once, however many addresses it walks, on top of
+/// [`SWEEP_BASE_GAS`]: up to two new storage slots, plus the cold accesses of the first address.
+///
+/// The first is the allowance `sweepErc20` approves the helper for. It is created and then cleared
+/// by the helper's `transferFrom`, which gives its state gas back for the next address to reuse,
+/// so a batch holds it once. The second is the minter's balance of the token, which the sweep
+/// creates when the minter holds none of it. Measured: 146'639 gas once per sweep, 244'559 when
+/// the minter holds none of the token.
+const SWEEP_ERC20_GAS: GasAmount = GasAmount::new(SWEEP_ERC20);
+const SWEEP_ERC20: u128 = 250_000;
+const _: () = assert!(2 * NEW_STORAGE_SLOT_STATE_GAS < SWEEP_ERC20);
+
+/// Gas each `balanceOf` the delegate makes costs. `sweepErc20Batch` hands the token to every item,
+/// so a sweep pays one balance check per address, which is also where that address' calldata,
+/// `ecrecover` and delegated call are accounted for.
 const SWEEP_GAS_PER_BALANCE_CHECK: GasAmount = GasAmount::new(15_000);
 
-/// Gas moving one pair costs beyond its balance check: the `approve` (a 20'000 slot write), the
-/// helper's `depositErc20` and the `transferFrom` it makes (two slot writes and two logs), ~55'000
-/// in the worst case, doubled.
+/// Gas moving the token out of one address costs beyond its balance check: the `approve` and the
+/// helper's `depositErc20` with the `transferFrom` it makes. Measured with the balance check:
+/// 58'825 per address for USDC, 56'937 for LINK.
 ///
-/// Budgeted for every pair the batch touches rather than only for the deposits the queue named:
+/// Budgeted for every address the batch walks rather than only for the deposits the queue named:
 /// `sweepErc20` moves whatever balance it finds, and a deposit address accumulates residue — a pair
-/// armed but not yet scanned, a pair whose watchlist window closed before the funds arrived, a token
-/// the sender was never asked for. A pair therefore costs a balance check and, on top of it,
-/// possibly a transfer.
-const SWEEP_GAS_PER_TRANSFER: GasAmount = GasAmount::new(110_000);
+/// armed but not yet scanned, a pair whose watchlist window closed before the funds arrived.
+const SWEEP_GAS_PER_TRANSFER: GasAmount = GasAmount::new(75_000);
 
-/// Gas one EIP-7702 authorization costs: 25'000 (`PER_EMPTY_ACCOUNT_COST`) charged upfront for
-/// every tuple, before any of them is looked at.
+/// Gas creating an account costs: 120 bytes at 1'530 gas per byte ([EIP-8037]).
 ///
-/// Budgeted for the authorizations the sweep carries, which are those of the addresses it still has
-/// to delegate. An authorization the EVM skips — another sweep delegated the address in between, so
-/// the nonce it was signed for no longer matches — still costs the full 25'000: [EIP-7702] refunds
-/// 12'500 for an authority that already exists only once the authorization passed every check,
-/// including the nonce. That refund lands after execution and so cannot shrink the limit the
-/// transaction had to declare, leaving 25'000 the figure to budget either way. Rounded up as its
-/// siblings are.
+/// [EIP-8037]: https://eips.ethereum.org/EIPS/eip-8037
+const NEW_ACCOUNT_STATE_GAS: u128 = 120 * 1_530;
+
+/// Gas one EIP-7702 authorization of an address that already exists costs: measured at 49'106,
+/// most of it the state gas of the 23-byte delegation designator it installs.
 ///
-/// [EIP-7702]: https://eips.ethereum.org/EIPS/eip-7702
-const SWEEP_GAS_PER_AUTHORIZATION: GasAmount = GasAmount::new(40_000);
+/// An ETH sweep's addresses always exist, since they hold the ETH being swept.
+const SWEEP_GAS_PER_AUTHORIZATION_OF_EXISTING_ADDRESS: GasAmount =
+    GasAmount::new(AUTHORIZATION_OF_EXISTING_ADDRESS);
+const AUTHORIZATION_OF_EXISTING_ADDRESS: u128 = 75_000;
+
+/// Gas one EIP-7702 authorization costs when its address may not exist yet: an address that holds
+/// only tokens has no account on chain, and its first authorization creates it. Measured at
+/// 232'706: [`NEW_ACCOUNT_STATE_GAS`] more than for an address that exists.
+///
+/// The authorizations are processed before execution, and running out of gas there reverts them
+/// all, so the limit must cover every one the sweep carries, including those the EVM skips.
+const SWEEP_GAS_PER_AUTHORIZATION: GasAmount = GasAmount::new(AUTHORIZATION);
+const AUTHORIZATION: u128 = 260_000;
+const _: () = assert!(NEW_ACCOUNT_STATE_GAS + AUTHORIZATION_OF_EXISTING_ADDRESS <= AUTHORIZATION);
 
 /// Gas one address of an ETH sweep costs beyond its authorization: the per-address dispatch
 /// (calldata, `ecrecover`, the delegated call), one warm `address(this).balance` read and the
-/// helper's `depositEth`, a value transfer and one log. `sweepEth` walks no token array, so unlike
-/// an ERC-20 address there is no balance check or transfer to budget per pair. Measured at ~14'000
-/// on top of the tuple's 25'000 for a ten-deposit batch, rounded up as its siblings are.
-const SWEEP_GAS_PER_ETH_DEPOSIT: GasAmount = GasAmount::new(40_000);
+/// helper's `depositEth`, a value transfer and one log. `sweepEth` walks no token, so there is no
+/// balance check or transfer to budget. Measured at 34'943 per address.
+const SWEEP_GAS_PER_ETH_DEPOSIT: GasAmount = GasAmount::new(50_000);
 
 pub fn sweep_gas_limit(asset: Asset, items: &[AuthorizedSweepItem]) -> GasAmount {
     let addresses = items
@@ -325,14 +351,23 @@ pub fn sweep_gas_limit(asset: Asset, items: &[AuthorizedSweepItem]) -> GasAmount
         .iter()
         .filter(|authorized| authorized.authorization.is_some())
         .count() as u64;
-    let gas_per_address: &[GasAmount] = match asset {
-        Asset::Eth => &[SWEEP_GAS_PER_ETH_DEPOSIT],
-        Asset::Erc20(_) => &[SWEEP_GAS_PER_BALANCE_CHECK, SWEEP_GAS_PER_TRANSFER],
-    };
+    let (once, gas_per_address, gas_per_authorization): (GasAmount, &[GasAmount], GasAmount) =
+        match asset {
+            Asset::Eth => (
+                GasAmount::ZERO,
+                &[SWEEP_GAS_PER_ETH_DEPOSIT],
+                SWEEP_GAS_PER_AUTHORIZATION_OF_EXISTING_ADDRESS,
+            ),
+            Asset::Erc20(_) => (
+                SWEEP_ERC20_GAS,
+                &[SWEEP_GAS_PER_BALANCE_CHECK, SWEEP_GAS_PER_TRANSFER],
+                SWEEP_GAS_PER_AUTHORIZATION,
+            ),
+        };
     gas_per_address
         .iter()
         .map(|gas_each| (*gas_each, addresses))
-        .chain([(SWEEP_GAS_PER_AUTHORIZATION, authorizations)])
+        .chain([(once, 1), (gas_per_authorization, authorizations)])
         .fold(SWEEP_BASE_GAS, |total, (gas_each, occurrences)| {
             total
                 .checked_add(gas_each.checked_mul(occurrences).unwrap_or(GasAmount::MAX))
@@ -357,8 +392,8 @@ impl SweepRequest {
 
     /// The delegations the sweep installs on the way, one per deposit address it still has to point
     /// at the configured sweeper contract, an address delegated to another contract included.
-    /// Signed for the nonce the minter tracks for the address, so an authorization another sweep's
-    /// delegation raced is skipped rather than sinking the sweep. Empty once every address the
+    /// Signed for the address' nonce read on chain, so an authorization another sweep's delegation
+    /// raced is skipped rather than sinking the sweep. Empty once every address the
     /// sweep touches is delegated to that contract, which is what makes it a plain EIP-1559
     /// transaction.
     pub fn authorizations(&self) -> Vec<SignedAuthorization> {
