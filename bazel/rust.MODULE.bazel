@@ -1824,7 +1824,7 @@ crate.spec(
 crate.spec(
     features = ["parallel"],
     package = "wirm",
-    version = "5.2.0",
+    version = "6.0.0",
 )
 crate.spec(
     default_features = False,

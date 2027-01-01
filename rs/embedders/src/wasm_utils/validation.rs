@@ -27,14 +27,14 @@ use crate::{
     },
 };
 use wirm::{
-    DataSegment, DataSegmentKind, DataType, InitInstr, Module,
+    DataSegment, DataSegmentKind, DataType, Module,
     ir::{
         id::{FunctionID, TypeID},
         module::{
             LocalOrImport, module_functions::FuncKind, module_globals::GlobalKind,
             module_types::Types,
         },
-        types::{Body, Value},
+        types::Body,
     },
     wasmparser::{ExternalKind, Operator, RefType, TypeRef, ValType},
 };
@@ -1262,7 +1262,7 @@ fn validate_data_section(module: &Module) -> Result<(), WasmValidationError> {
                 },
                 WasmMemoryType::Wasm32,
             ) => match offset_expr.instructions() {
-                [InitInstr::Value(Value::I32(_))] => Ok(()),
+                [Operator::I32Const { .. }] => Ok(()),
                 other => Err(WasmValidationError::InvalidDataSection(format!(
                     "Invalid offset expression in data segment for 32bit memory: {other:?}"
                 ))),
@@ -1274,7 +1274,7 @@ fn validate_data_section(module: &Module) -> Result<(), WasmValidationError> {
                 },
                 WasmMemoryType::Wasm64,
             ) => match offset_expr.instructions() {
-                [InitInstr::Value(Value::I64(_))] => Ok(()),
+                [Operator::I64Const { .. }] => Ok(()),
                 _ => Err(WasmValidationError::InvalidDataSection(format!(
                     "Invalid offset expression in data segment for 64bit memory: {offset_expr:?}"
                 ))),

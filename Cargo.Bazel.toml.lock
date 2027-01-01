@@ -13986,9 +13986,9 @@ dependencies = [
 
 [[package]]
 name = "wirm"
-version = "5.2.0"
+version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "120597258f67c24d250a5124fbfd7955280c35a47c9ea0ba9c3352df84b4e405"
+checksum = "d29f1e90f774573ecbfb997c62859aba899d2ac89f15b082c856f72724d655a7"
 dependencies = [
  "log",
  "paste",
