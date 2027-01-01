@@ -232,7 +232,9 @@ pub struct SubnetCallContextManager {
     pub bitcoin_send_transaction_internal_contexts:
         BTreeMap<CallbackId, BitcoinSendTransactionInternalContext>,
     canister_management_calls: CanisterManagementCalls,
-    pub raw_rand_contexts: VecDeque<RawRandContext>,
+    /// Requests that need randomness, postponed to the start of the next round,
+    /// in the order in which they were postponed.
+    pub postponed_requests: VecDeque<PostponedRequest>,
     pub pre_signature_stashes: BTreeMap<IDkgMasterPublicKeyId, PreSignatureStash>,
 }
 
@@ -447,25 +449,25 @@ impl SubnetCallContextManager {
         self.canister_management_calls.stop_canister_calls_len()
     }
 
-    pub fn push_raw_rand_request(
+    pub fn push_postponed_request(
         &mut self,
-        request: Request,
+        request: Arc<Request>,
         execution_round_id: ExecutionRound,
         time: Time,
     ) {
-        self.raw_rand_contexts.push_back(RawRandContext {
+        self.postponed_requests.push_back(PostponedRequest {
             request,
             execution_round_id,
             time,
         });
     }
 
-    pub fn remove_non_local_raw_rand_calls(
+    pub fn remove_non_local_postponed_requests(
         &mut self,
         is_local_canister: impl Fn(CanisterId) -> bool,
-    ) -> Vec<RawRandContext> {
+    ) -> Vec<PostponedRequest> {
         let mut removed = Vec::new();
-        self.raw_rand_contexts.retain(|context| {
+        self.postponed_requests.retain(|context| {
             if is_local_canister(context.request.sender()) {
                 true
             } else {
@@ -493,7 +495,7 @@ impl SubnetCallContextManager {
             bitcoin_get_successors_contexts,
             bitcoin_send_transaction_internal_contexts,
             canister_management_calls,
-            raw_rand_contexts,
+            postponed_requests,
             // Not a call context; exported separately, by key ID.
             pre_signature_stashes: _,
         } = self;
@@ -518,7 +520,7 @@ impl SubnetCallContextManager {
                 "bitcoin_send_transaction_internal",
                 bitcoin_send_transaction_internal_contexts.len(),
             ),
-            ("raw_rand", raw_rand_contexts.len()),
+            ("postponed_request", postponed_requests.len()),
             (
                 "install_code",
                 canister_management_calls.install_code_calls_len(),
@@ -804,10 +806,10 @@ pub struct StopCanisterCall {
     pub time: Time,
 }
 
-/// Struct for tracking the required information needed for creating a response.
+/// A request that needs randomness, postponed to the start of the next round.
 #[derive(Clone, Eq, PartialEq, Debug)]
-pub struct RawRandContext {
-    pub request: Request,
+pub struct PostponedRequest {
+    pub request: Arc<Request>,
     pub time: Time,
     pub execution_round_id: ExecutionRound,
 }
@@ -849,7 +851,7 @@ mod testing {
             bitcoin_get_successors_contexts: Default::default(),
             bitcoin_send_transaction_internal_contexts: Default::default(),
             canister_management_calls,
-            raw_rand_contexts: Default::default(),
+            postponed_requests: Default::default(),
             pre_signature_stashes: Default::default(),
         };
     }

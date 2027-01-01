@@ -127,9 +127,12 @@ fn test_create_and_update_many_canisters() {
         .unwrap();
     let _ = assert_reply(result);
 
-    assert!(
-        matches!(canister_creation_status(), CanisterCreationStatus::InProgress(n) if n == num_canisters)
-    );
+    // Creating the canisters takes a few rounds, so it may already be done.
+    assert!(match canister_creation_status() {
+        CanisterCreationStatus::InProgress(n) => n == num_canisters,
+        CanisterCreationStatus::Done(ids) => ids.len() as u64 == num_canisters,
+        CanisterCreationStatus::Idle => false,
+    });
 
     while !matches!(canister_creation_status(), CanisterCreationStatus::Done(_)) {
         env.tick();

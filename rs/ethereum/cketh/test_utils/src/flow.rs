@@ -340,8 +340,6 @@ impl DepositFlow {
             .build()
             .expect_rpc_calls(&self.setup);
 
-        self.setup.advance_time(SCRAPING_ETH_LOGS_INTERVAL);
-
         match &self.params {
             DepositParams::CkEth(_) => {
                 // 1st scrape for ckETH deposit without subaccount
@@ -855,13 +853,19 @@ impl<T: AsRef<CkEthSetup>, Req: HasWithdrawalId> LatestTransactionCountProcessWi
         self,
         status: RetrieveEthStatus,
     ) -> SendRawTransactionProcessWithdrawal<T, Req> {
-        assert_eq!(
-            self.setup
-                .as_ref()
-                .retrieve_eth_status(self.withdrawal_request.withdrawal_id()),
-            status,
-            "BUG: unexpected status while processing withdrawal"
-        );
+        let actual = self
+            .setup
+            .as_ref()
+            .retrieve_eth_status(self.withdrawal_request.withdrawal_id());
+        // The created transaction may already have been signed.
+        let already_signed = status == RetrieveEthStatus::TxCreated
+            && matches!(actual, RetrieveEthStatus::TxSent(_));
+        if !already_signed {
+            assert_eq!(
+                actual, status,
+                "BUG: unexpected status while processing withdrawal"
+            );
+        }
         SendRawTransactionProcessWithdrawal {
             setup: self.setup,
             withdrawal_request: self.withdrawal_request,
