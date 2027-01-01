@@ -1563,8 +1563,8 @@ fn test_canister_http_on_fresh_and_resumed_instance() {
 // ---------------------------------------------------------------------------
 
 /// The cycles attached to the outcalls in these tests, comfortably above anything
-/// an outcall can cost. Whatever the outcall does not spend is refunded when its
-/// response is delivered.
+/// an outcall can cost. Whatever the outcall does not spend is refunded, at the
+/// latest a round after its response is delivered.
 const OUTCALL_CYCLES: u128 = 1_000_000_000_000;
 
 /// The number of nodes of a PocketIC application subnet.
@@ -2433,7 +2433,7 @@ fn test_canister_http_pay_as_you_go_cycles() {
 
         // The whole attached payment leaves the canister while the outcall is in
         // flight (along with what the call itself reserves for transmitting and
-        // executing the response); the unspent part comes back with the response.
+        // executing the response); the unspent part comes back a round after the response.
         let balance_in_flight = pic.cycle_balance(canister_id);
         assert!(
             balance_before - balance_in_flight >= OUTCALL_CYCLES,
@@ -2503,6 +2503,8 @@ fn test_canister_http_pay_as_you_go_cycles() {
             + consensus_fee(responses * (per_response + CANDID_SLACK))
             + EXECUTION_SLACK;
 
+        // The refund of the unspent allowances lands a round after the response.
+        pic.tick();
         let charged = balance_before - pic.cycle_balance(canister_id);
         assert!(
             charged >= floor,
@@ -2542,6 +2544,8 @@ fn test_canister_http_pay_as_you_go_reject_cycles() {
     // A reject's size is its reject code plus its message.
     let http_cost =
         fully_replicated_base_fee(REQUEST_BYTES) + consensus_fee(1 + MESSAGE.len() as u128);
+    // The refund of the unspent allowances lands a round after the response.
+    pic.tick();
     let charged = balance_before - pic.cycle_balance(canister_id);
     assert!(
         charged >= http_cost,
@@ -2572,6 +2576,8 @@ fn test_canister_http_pay_as_you_go_is_cheaper_for_a_small_response() {
         mock_uniform(&pic, &request, reply(&body));
         let outcome = await_outcome(&pic, call_id, &outcall);
         assert_eq!(outcome.bodies(&outcall.label())[0], body);
+        // The refund of the unspent allowances lands a round after the response.
+        pic.tick();
         charged.insert(
             pay_as_you_go,
             balance_before - pic.cycle_balance(canister_id),
@@ -2874,6 +2880,8 @@ fn test_canister_http_derived_spend_is_only_charged_under_pay_as_you_go() {
                 mock_uniform(&pic, &request, reply(&body));
                 let outcome = await_outcome(&pic, call_id, &outcall);
                 assert_eq!(outcome.bodies(&label)[0], body, "{label}");
+                // The refund of the unspent allowances lands a round after the response.
+                pic.tick();
                 charged.push(balance_before - pic.cycle_balance(canister_id));
             }
             let [with_empty_body, with_large_body] = charged[..] else {
