@@ -397,7 +397,7 @@ pub async fn lazy_refresh_gas_fee_estimate<T: TimeProvider>(
     async fn eth_fee_history() -> Result<FeeHistory, MultiCallError<FeeHistory>> {
         read_state(rpc_client)
             .fee_history((5_u8, BlockTag::Latest))
-            .with_reward_percentiles(vec![20])
+            .with_reward_percentiles(vec![PRIORITY_FEE_REWARD_PERCENTILE])
             .with_cycles(MIN_ATTACHED_CYCLES)
             .try_send()
             .await
@@ -422,18 +422,32 @@ pub enum TransactionFeeEstimationError {
     Overflow(String),
 }
 
+/// Percentile of the priority fees paid in each block that the fee history reports.
+///
+/// The median transaction's priority fee follows the market when tips rise. Lower percentiles
+/// read about zero almost all the time on mainnet, because many transactions tip nothing
+/// (e.g. builders' own transactions), so they would leave the priority fee at its minimum even
+/// while the market moves.
+const PRIORITY_FEE_REWARD_PERCENTILE: u8 = 50;
+
+/// Minimum max priority fee per gas of a transaction sent by the minter.
+///
+/// Transactions are sent in strict nonce order, so a transaction that is never included blocks
+/// all later ones. The minimum keeps the priority fee positive when the fee history reports
+/// zero. It is at or above the median priority fee of most mainnet blocks, so it rarely raises
+/// the priority fee above what the market pays.
+const MIN_MAX_PRIORITY_FEE_PER_GAS: WeiPerGas = WeiPerGas::new(100_000_000); // 0.1 gwei
+
 /// Estimate the transaction fee based on the fee history.
 ///
 /// From the fee history, the current base fee per gas and the max priority fee per gas are determined.
+/// The max priority fee per gas is the median over the last blocks of the
+/// [`PRIORITY_FEE_REWARD_PERCENTILE`] priority fees, but at least [`MIN_MAX_PRIORITY_FEE_PER_GAS`].
 /// Then, the max fee per gas is computed as `2 * base_fee_per_gas + max_priority_fee_per_gas` to ensure that
 /// the estimate remains valid for the next few blocks, see `<https://www.blocknative.com/blog/eip-1559-fees>`.
 pub fn estimate_transaction_fee(
     fee_history: &FeeHistory,
 ) -> Result<GasFeeEstimate, TransactionFeeEstimationError> {
-    // average value between the `minSuggestedMaxPriorityFeePerGas`
-    // used by Metamask, see
-    // https://github.com/MetaMask/core/blob/f5a4f52e17f407c6411e4ef9bd6685aab184b91d/packages/gas-fee-controller/src/fetchGasEstimatesViaEthFeeHistory/calculateGasFeeEstimatesForPriorityLevels.ts#L14
-    const MIN_MAX_PRIORITY_FEE_PER_GAS: WeiPerGas = WeiPerGas::new(1_500_000_000); //1.5 gwei
     let base_fee_per_gas_next_block = fee_history
         .base_fee_per_gas
         .last()

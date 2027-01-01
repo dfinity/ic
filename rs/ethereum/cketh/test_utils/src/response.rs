@@ -127,20 +127,20 @@ pub fn default_signed_eip_1559_transaction()
         chain_id: 1,
         nonce: 0,
         gas_limit: 21_000,
-        max_fee_per_gas: 33_003_708_258,
-        max_priority_fee_per_gas: 1_500_000_000,
+        max_fee_per_gas: 31_603_708_258,
+        max_priority_fee_per_gas: 100_000_000,
         to: alloy_primitives::TxKind::Call(DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.parse().unwrap()),
-        value: alloy_primitives::U256::from(99_306_922_126_581_990_u64),
+        value: alloy_primitives::U256::from(99_336_322_126_581_990_u64),
         access_list: Default::default(),
         input: alloy_primitives::Bytes::new(),
     };
     let sig = alloy_primitives::Signature::new(
         alloy_primitives::U256::from_str(
-            "78378320896144165623306772901883835881146801392437857873186382435197931981331",
+            "102192855338151739196848179364033395858148858136590954970501069271582496908088",
         )
         .unwrap(),
         alloy_primitives::U256::from_str(
-            "11573774696968647626294885286453366440757932248598190533848223153778081228091",
+            "51024405412863357300571874479339050636087565007940129157416552462580382794734",
         )
         .unwrap(),
         true,
@@ -154,21 +154,21 @@ pub fn default_erc20_signed_eip_1559_transaction()
         chain_id: 1,
         nonce: 0,
         gas_limit: 65_000,
-        max_fee_per_gas: 33_003_708_258,
-        max_priority_fee_per_gas: 1_500_000_000,
+        max_fee_per_gas: 31_603_708_258,
+        max_priority_fee_per_gas: 100_000_000,
         to: alloy_primitives::TxKind::Call(USDC_ERC20_CONTRACT_ADDRESS.parse().unwrap()),
         value: alloy_primitives::U256::ZERO,
         access_list: Default::default(),
         input: alloy_primitives::Bytes::from_str("0xa9059cbb000000000000000000000000221e931fbfcb9bd54ddd26ce6f5e29e98add01c000000000000000000000000000000000000000000000000000000000001e8480").unwrap(),
     };
     let sig = alloy_primitives::Signature::from_scalars_and_parity(
-        "0xda4f476ede0aaf7da633371a938d5e2525a65a23699b55761779871a313f8cb3"
+        "0x77c695af17f161ae87b6cc5be3b356e05ed6d1e23b0e8cbf443f2fec31148e32"
             .parse()
             .unwrap(),
-        "0x45833d409eba50e3e9b145d04ea294ee791c14465503818f8b325a881938ddc1"
+        "0x215b0ff765a4e10d8381e34a0033e1afad05177d0e1091122c03fa6d9c07e47a"
             .parse()
             .unwrap(),
-        false,
+        true,
     );
     (tx, sig)
 }

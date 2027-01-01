@@ -107,9 +107,9 @@ fn should_deposit_and_withdraw() {
         let withdrawal_id = cketh.withdrawal_id().clone();
 
         let time = cketh.setup.env.get_time().as_nanos_since_unix_epoch();
-        let max_fee_per_gas = Nat::from(33003708258_u64);
+        let max_fee_per_gas = Nat::from(31_603_708_258_u64);
         let gas_limit = Nat::from(21_000_u32);
-        let max_priority_fee_per_gas = Nat::from(1_500_000_000_u32);
+        let max_priority_fee_per_gas = Nat::from(100_000_000_u32);
 
         let finalized = cketh.wait_and_validate_withdrawal(ProcessWithdrawalParams::default());
         finalized
@@ -534,7 +534,7 @@ fn should_reimburse() {
         .unwrap()
         .checked_sub(tx.value.to::<u128>())
         .unwrap();
-    assert_eq!(cost_of_failed_transaction, 693_077_873_418_000);
+    assert_eq!(cost_of_failed_transaction, 663_677_873_418_000);
 
     let balance_after_withdrawal = cketh.balance_of(caller);
     assert_eq!(
@@ -554,7 +554,7 @@ fn should_reimburse() {
         })
     );
 
-    let max_fee_per_gas = Nat::from(33003708258_u64);
+    let max_fee_per_gas = Nat::from(31_603_708_258_u64);
     let gas_limit = Nat::from(21_000_u32);
 
     cketh
@@ -586,7 +586,7 @@ fn should_reimburse() {
                 transaction: UnsignedTransaction {
                     chain_id: Nat::from(1_u8),
                     nonce: Nat::from(0_u8),
-                    max_priority_fee_per_gas: Nat::from(1_500_000_000_u32),
+                    max_priority_fee_per_gas: Nat::from(100_000_000_u32),
                     max_fee_per_gas: max_fee_per_gas.clone(),
                     gas_limit: gas_limit.clone(),
                     destination,
@@ -650,16 +650,16 @@ fn should_resubmit_new_transaction_when_price_increased() {
     let withdrawal_amount = Nat::from(CKETH_WITHDRAWAL_AMOUNT);
     let (expected_tx, expected_sig) = default_signed_eip_1559_transaction();
     let first_tx_hash = hash_transaction(expected_tx.clone(), expected_sig);
-    let resubmitted_sent_tx = "0x02f873018084625900808507b81d70e382520894221e931fbfcb9bd54ddd26ce6f5e29e98add01c0880160cc412e75c2de80c001a0a50a97743db2c45bfafaa668abb848ea6a15818d7c704b06c8957827fa68c6e8a04175e5fa7fbda1bb84e254f31acafd0fdf95f094127b0520b4e447e80d1afe37";
+    let resubmitted_sent_tx = "0x02f873018084068e778085075c52e7e382520894221e931fbfcb9bd54ddd26ce6f5e29e98add01c0880160e9aaecac0ade80c080a0391aacbe788aa849cfe34b53b5b8cf1b029ba7b3e0c0aed6d4f6f4ffaf907847a0300bfab22e7eb8a710d58b3f06a1882f3fe228b8c851bb7d4730e248df75cca9";
     let resubmitted = decode_transaction(resubmitted_sent_tx);
     let (resubmitted_tx, resubmitted_tx_sig) = (resubmitted.tx().clone(), *resubmitted.signature());
     let resubmitted_tx_hash = *resubmitted.hash();
     assert_eq!(
         resubmitted_tx,
         TxEip1559 {
-            value: U256::from(99_303_772_126_560_990_u64),
-            max_priority_fee_per_gas: 1_650_000_000,
-            max_fee_per_gas: 33_153_708_259,
+            value: U256::from(99_336_112_126_560_990_u64),
+            max_priority_fee_per_gas: 110_000_000,
+            max_fee_per_gas: 31_613_708_259,
             ..expected_tx.clone()
         }
     );

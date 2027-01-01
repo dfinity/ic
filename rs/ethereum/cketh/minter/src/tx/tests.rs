@@ -22,7 +22,7 @@ mod estimate_transaction_price {
                 let mut sorted_reward = reward.clone();
                 sorted_reward.sort();
                 let median = sorted_reward[2];
-                max(median, 1_500_000_000_u64)
+                max(median, 100_000_000_u64)
             };
             let fee_history = fee_history(base_fee_per_gas, reward);
 
@@ -84,9 +84,9 @@ mod estimate_transaction_price {
 }
 
 mod resubmit_transaction_price {
-    use crate::numeric::WeiPerGas;
-    use crate::tx::GasFeeEstimate;
+    use crate::numeric::{GasAmount, WeiPerGas};
     use crate::tx::tests::{arb_gas_fee_estimate, arb_transaction_price};
+    use crate::tx::{GasFeeEstimate, TransactionPrice};
     use proptest::{prop_assert, prop_assert_eq, proptest};
 
     proptest! {
@@ -157,6 +157,32 @@ mod resubmit_transaction_price {
             prop_assert!(updated_price.max_fee_per_gas >= initial_price.max_fee_per_gas);
             prop_assert!(updated_price.max_priority_fee_per_gas >= initial_price.max_priority_fee_per_gas);
         }
+    }
+
+    #[test]
+    fn should_follow_a_sudden_rise_in_priority_fees_at_once() {
+        // Sent at the minimum priority fee of 0.1 gwei while the base fee was 0.1 gwei.
+        let initial_price = TransactionPrice {
+            gas_limit: GasAmount::new(21_000),
+            max_fee_per_gas: WeiPerGas::new(300_000_000),
+            max_priority_fee_per_gas: WeiPerGas::new(100_000_000),
+        };
+        // The market's priority fee jumps to 2 gwei, far more than the minimum 10% increase.
+        let new_gas_fee = GasFeeEstimate {
+            base_fee_per_gas: WeiPerGas::new(100_000_000),
+            max_priority_fee_per_gas: WeiPerGas::new(2_000_000_000),
+        };
+
+        let updated_price = initial_price.resubmit_transaction_price(new_gas_fee);
+
+        assert_eq!(
+            updated_price,
+            TransactionPrice {
+                gas_limit: GasAmount::new(21_000),
+                max_fee_per_gas: WeiPerGas::new(2_100_000_000),
+                max_priority_fee_per_gas: WeiPerGas::new(2_000_000_000),
+            }
+        );
     }
 }
 
