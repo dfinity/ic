@@ -35,7 +35,7 @@ pub mod ingress_status_completed {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum WasmResult {
         #[prost(bytes, tag = "2")]
-        Reply(::prost::alloc::vec::Vec<u8>),
+        Reply(::prost::bytes::Bytes),
         #[prost(string, tag = "3")]
         Reject(::prost::alloc::string::String),
     }

@@ -1758,3 +1758,132 @@ mod mainnet_compatibility_tests {
         }
     }
 }
+
+mod proto_file {
+    use super::*;
+    use prost::Message as _;
+
+    /// A protobuf ingress history with a status for each of `reply_lens`, with a reply
+    /// of that many bytes.
+    fn ingress_history_proto(reply_lens: &[usize]) -> pb_ingress::IngressHistoryState {
+        let statuses = reply_lens
+            .iter()
+            .enumerate()
+            .map(|(i, reply_len)| pb_ingress::IngressStatusEntry {
+                message_id: vec![i as u8; 32],
+                status: Some(pb_ingress::IngressStatus {
+                    status: Some(pb_ingress::ingress_status::Status::Completed(
+                        pb_ingress::IngressStatusCompleted {
+                            user_id: None,
+                            time_nanos: i as u64,
+                            receiver: None,
+                            wasm_result: Some(
+                                pb_ingress::ingress_status_completed::WasmResult::Reply(
+                                    bytes::Bytes::from(vec![i as u8; *reply_len]),
+                                ),
+                            ),
+                        },
+                    )),
+                }),
+            })
+            .collect();
+        pb_ingress::IngressHistoryState {
+            statuses,
+            pruning_times: vec![pb_ingress::PruningEntry {
+                time_nanos: 7,
+                messages: vec![vec![1; 32]],
+            }],
+            next_terminal_time: 1 << 40,
+        }
+    }
+
+    #[test]
+    fn proto_file_writer_writes_the_encoding_through_any_buffer_size() {
+        let tempdir = tmpdir("proto_file_writer");
+        // Replies smaller and larger than the buffer.
+        let message = ingress_history_proto(&[10, 100, 100_000, 0, 5]);
+        for capacity in [1, 7, 64, 1000, 1 << 20] {
+            let path = tempdir.path().join(capacity.to_string());
+            let mut writer = ProtoFileWriter::new(File::create(&path).unwrap(), capacity);
+            message.encode(&mut writer).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                message.encode_to_vec(),
+                "capacity {capacity}"
+            );
+        }
+    }
+
+    #[test]
+    fn proto_file_writer_returns_the_first_write_error() {
+        let file = File::options().write(true).open("/dev/full").unwrap();
+        let mut writer = ProtoFileWriter::new(file, 64);
+        ingress_history_proto(&[10, 100_000])
+            .encode(&mut writer)
+            .unwrap();
+        let err = writer.finish().unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
+    }
+
+    #[test]
+    fn proto_file_serialize_and_deserialize() {
+        let tempdir = tmpdir("proto_file");
+        // Smaller than the write buffer, larger than it, and large enough to be mapped
+        // when read.
+        for reply_lens in [vec![10], vec![100_000, 10], vec![1 << 20, 10, 1 << 20]] {
+            let path = tempdir.path().join("ingress_history.pbuf");
+            let message = ingress_history_proto(&reply_lens);
+
+            ProtoFileWith::<pb_ingress::IngressHistoryState, WriteOnly>::from(path.clone())
+                .serialize(message.clone())
+                .unwrap();
+
+            assert_eq!(std::fs::read(&path).unwrap(), message.encode_to_vec());
+            assert_eq!(
+                ProtoFileWith::<pb_ingress::IngressHistoryState, ReadOnly>::from(path.clone())
+                    .deserialize()
+                    .unwrap(),
+                message
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn proto_file_serialize_empty_message_writes_no_file() {
+        let tempdir = tmpdir("proto_file");
+        let path = tempdir.path().join("ingress_history.pbuf");
+
+        ProtoFileWith::<pb_ingress::IngressHistoryState, WriteOnly>::from(path.clone())
+            .serialize(pb_ingress::IngressHistoryState::default())
+            .unwrap();
+
+        assert!(!path.exists());
+        assert_eq!(
+            ProtoFileWith::<pb_ingress::IngressHistoryState, ReadOnly>::from(path)
+                .deserialize()
+                .unwrap(),
+            pb_ingress::IngressHistoryState::default()
+        );
+    }
+
+    #[test]
+    fn proto_file_deserialize_truncated_file_fails() {
+        let tempdir = tmpdir("proto_file");
+        let path = tempdir.path().join("ingress_history.pbuf");
+        // Large enough to be mapped, and too small to be.
+        for reply_lens in [vec![1 << 20, 10], vec![10, 10]] {
+            let encoded = ingress_history_proto(&reply_lens).encode_to_vec();
+            std::fs::write(&path, &encoded[..encoded.len() - 20]).unwrap();
+
+            let result =
+                ProtoFileWith::<pb_ingress::IngressHistoryState, ReadOnly>::from(path.clone())
+                    .deserialize();
+            assert!(
+                matches!(result, Err(LayoutError::CorruptedLayout { .. })),
+                "{result:?}"
+            );
+        }
+    }
+}

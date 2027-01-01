@@ -11,6 +11,7 @@ use ic_protobuf::{
     state::ingress::v1 as pb_ingress,
     types::v1 as pb_types,
 };
+use prost::bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -226,9 +227,9 @@ impl fmt::Display for WasmResult {
 impl From<&WasmResult> for pb_ingress::ingress_status_completed::WasmResult {
     fn from(item: &WasmResult) -> Self {
         match item {
-            WasmResult::Reply(bytes) => {
-                pb_ingress::ingress_status_completed::WasmResult::Reply(bytes.clone())
-            }
+            WasmResult::Reply(bytes) => pb_ingress::ingress_status_completed::WasmResult::Reply(
+                Bytes::copy_from_slice(bytes),
+            ),
             WasmResult::Reject(str) => {
                 pb_ingress::ingress_status_completed::WasmResult::Reject(str.clone())
             }
@@ -240,7 +241,7 @@ impl From<pb_ingress::ingress_status_completed::WasmResult> for WasmResult {
     fn from(item: pb_ingress::ingress_status_completed::WasmResult) -> Self {
         match item {
             pb_ingress::ingress_status_completed::WasmResult::Reply(bytes) => {
-                WasmResult::Reply(bytes)
+                WasmResult::Reply(bytes.into())
             }
             pb_ingress::ingress_status_completed::WasmResult::Reject(str) => {
                 WasmResult::Reject(str)
@@ -251,31 +252,57 @@ impl From<pb_ingress::ingress_status_completed::WasmResult> for WasmResult {
 
 impl From<&IngressStatus> for pb_ingress::IngressStatus {
     fn from(item: &IngressStatus) -> Self {
+        item.to_protobuf_with(|result| result.into())
+    }
+}
+
+impl IngressStatus {
+    /// Converts the status to protobuf like `pb_ingress::IngressStatus::from()`,
+    /// except that a reply is not copied: the returned `Bytes` share it with
+    /// `self`, which they keep alive.
+    pub fn to_protobuf_sharing_reply(self: &Arc<Self>) -> pb_ingress::IngressStatus {
+        self.to_protobuf_with(|result| match result {
+            WasmResult::Reply(_) => pb_ingress::ingress_status_completed::WasmResult::Reply(
+                Bytes::from_owner(SharedReply(Arc::clone(self))),
+            ),
+            WasmResult::Reject(_) => result.into(),
+        })
+    }
+
+    /// Converts `self` to protobuf, converting its `WasmResult` (if completed) with
+    /// `wasm_result_into_protobuf`.
+    fn to_protobuf_with(
+        &self,
+        wasm_result_into_protobuf: impl FnOnce(
+            &WasmResult,
+        )
+            -> pb_ingress::ingress_status_completed::WasmResult,
+    ) -> pb_ingress::IngressStatus {
         use pb_ingress::ingress_status::Status;
 
-        match item {
+        match self {
             IngressStatus::Known {
                 receiver,
                 user_id,
                 time,
                 state,
             } => match state {
-                IngressState::Received => Self {
+                IngressState::Received => pb_ingress::IngressStatus {
                     status: Some(Status::Received(pb_ingress::IngressStatusReceived {
                         receiver: Some(pb_types::PrincipalId::from(*receiver)),
                         user_id: Some(crate::user_id_into_protobuf(*user_id)),
                         time_nanos: time.as_nanos_since_unix_epoch(),
                     })),
                 },
-                IngressState::Completed(result) => Self {
+                IngressState::Completed(result) => pb_ingress::IngressStatus {
                     status: Some(Status::Completed(pb_ingress::IngressStatusCompleted {
                         receiver: Some(pb_types::PrincipalId::from(*receiver)),
                         user_id: Some(crate::user_id_into_protobuf(*user_id)),
-                        wasm_result: Some(result.into()),
+                        wasm_result: Some(wasm_result_into_protobuf(result)),
                         time_nanos: time.as_nanos_since_unix_epoch(),
                     })),
                 },
-                IngressState::Failed(error) => Self {
+                IngressState::Failed(error) => pb_ingress::IngressStatus {
                     status: Some(Status::Failed(pb_ingress::IngressStatusFailed {
                         receiver: Some(pb_types::PrincipalId::from(*receiver)),
                         user_id: Some(crate::user_id_into_protobuf(*user_id)),
@@ -284,14 +311,14 @@ impl From<&IngressStatus> for pb_ingress::IngressStatus {
                         err_code: pb_ingress::ErrorCode::from(error.code()).into(),
                     })),
                 },
-                IngressState::Processing => Self {
+                IngressState::Processing => pb_ingress::IngressStatus {
                     status: Some(Status::Processing(pb_ingress::IngressStatusProcessing {
                         receiver: Some(pb_types::PrincipalId::from(*receiver)),
                         user_id: Some(crate::user_id_into_protobuf(*user_id)),
                         time_nanos: time.as_nanos_since_unix_epoch(),
                     })),
                 },
-                IngressState::Done => Self {
+                IngressState::Done => pb_ingress::IngressStatus {
                     status: Some(Status::Done(pb_ingress::IngressStatusDone {
                         receiver: Some(pb_types::PrincipalId::from(*receiver)),
                         user_id: Some(crate::user_id_into_protobuf(*user_id)),
@@ -299,9 +326,24 @@ impl From<&IngressStatus> for pb_ingress::IngressStatus {
                     })),
                 },
             },
-            IngressStatus::Unknown => Self {
+            IngressStatus::Unknown => pb_ingress::IngressStatus {
                 status: Some(Status::Unknown(pb_ingress::IngressStatusUnknown {})),
             },
+        }
+    }
+}
+
+/// An `IngressStatus` holding a reply, as the owner of `Bytes` sharing the reply.
+struct SharedReply(Arc<IngressStatus>);
+
+impl AsRef<[u8]> for SharedReply {
+    fn as_ref(&self) -> &[u8] {
+        match self.0.as_ref() {
+            IngressStatus::Known {
+                state: IngressState::Completed(WasmResult::Reply(reply)),
+                ..
+            } => reply,
+            _ => unreachable!("SharedReply of an ingress status without a reply"),
         }
     }
 }
