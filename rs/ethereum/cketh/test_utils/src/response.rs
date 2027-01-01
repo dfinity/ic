@@ -126,21 +126,21 @@ pub fn default_signed_eip_1559_transaction()
     let tx = alloy_consensus::TxEip1559 {
         chain_id: 1,
         nonce: 0,
-        gas_limit: 21_000,
+        gas_limit: 210_000,
         max_fee_per_gas: 31_603_708_258,
         max_priority_fee_per_gas: 100_000_000,
         to: alloy_primitives::TxKind::Call(DEFAULT_WITHDRAWAL_DESTINATION_ADDRESS.parse().unwrap()),
-        value: alloy_primitives::U256::from(99_336_322_126_581_990_u64),
+        value: alloy_primitives::U256::from(93_363_221_265_819_990_u64),
         access_list: Default::default(),
         input: alloy_primitives::Bytes::new(),
     };
     let sig = alloy_primitives::Signature::new(
         alloy_primitives::U256::from_str(
-            "102192855338151739196848179364033395858148858136590954970501069271582496908088",
+            "36484230947005014886731513578030998442060545631711416134178132792752413842739",
         )
         .unwrap(),
         alloy_primitives::U256::from_str(
-            "51024405412863357300571874479339050636087565007940129157416552462580382794734",
+            "51998340706668568827658770250512342907628905523765972557372179716086701398203",
         )
         .unwrap(),
         true,
@@ -153,7 +153,7 @@ pub fn default_erc20_signed_eip_1559_transaction()
     let tx = alloy_consensus::TxEip1559 {
         chain_id: 1,
         nonce: 0,
-        gas_limit: 65_000,
+        gas_limit: 160_000,
         max_fee_per_gas: 31_603_708_258,
         max_priority_fee_per_gas: 100_000_000,
         to: alloy_primitives::TxKind::Call(USDC_ERC20_CONTRACT_ADDRESS.parse().unwrap()),
@@ -162,13 +162,13 @@ pub fn default_erc20_signed_eip_1559_transaction()
         input: alloy_primitives::Bytes::from_str("0xa9059cbb000000000000000000000000221e931fbfcb9bd54ddd26ce6f5e29e98add01c000000000000000000000000000000000000000000000000000000000001e8480").unwrap(),
     };
     let sig = alloy_primitives::Signature::from_scalars_and_parity(
-        "0x77c695af17f161ae87b6cc5be3b356e05ed6d1e23b0e8cbf443f2fec31148e32"
+        "0x404d84c39d1bb20356b92572aa60101eb13475a281a563baa0205dc7ddfa87bf"
             .parse()
             .unwrap(),
-        "0x215b0ff765a4e10d8381e34a0033e1afad05177d0e1091122c03fa6d9c07e47a"
+        "0x2675815fb3aec00d5d0c5fee35f2e57bf47a3b454f7ec0dbcb93980990f1c592"
             .parse()
             .unwrap(),
-        true,
+        false,
     );
     (tx, sig)
 }

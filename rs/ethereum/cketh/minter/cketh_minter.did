@@ -1064,7 +1064,9 @@ service : (MinterArg) -> {
     get_minter_info : () -> (MinterInfo) query;
 
     // Withdraw the specified amount in Wei to the given Ethereum address.
-    // IMPORTANT: The current gas limit is set to 21,000 for a transaction so withdrawals to smart contract addresses will likely fail.
+    // IMPORTANT: The transaction's gas limit is fixed at 210,000. That covers an address that has never held anything
+    // and an address with simple code, e.g. a wallet's EIP-7702 smart account, but a withdrawal to a smart contract
+    // whose code needs more gas to receive ETH will fail.
     withdraw_eth : (WithdrawalArg) -> (variant { Ok : RetrieveEthRequest; Err : WithdrawalError });
 
     // Withdraw the specified amount of ERC-20 tokens to the given Ethereum address.
