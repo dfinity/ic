@@ -34,9 +34,7 @@ pub enum UpgradePermitAction {
     RequestPermit(UpgradePermitRequest),
     /// Authorize a node to reboot — the signed request and the basic
     /// signatures over it collected from other nodes.
-    AuthorizePermit(
-        Signed<UpgradeAuthorizationContent, BasicSignatureBatch<UpgradeAuthorizationContent>>,
-    ),
+    AuthorizePermit(BatchSignedAuthorizationShares),
     /// Release a previously authorized permit (reboot complete).
     ReturnPermit { node: NodeId },
     /// Expire a permit, if the request is no longer valid. e.g. The node has
@@ -72,6 +70,8 @@ impl HasHeight for UpgradeAuthorizationContent {
 }
 
 pub type UpgradeAuthorizationShare = BasicSigned<UpgradeAuthorizationContent>;
+pub type BatchSignedAuthorizationShares =
+    Signed<UpgradeAuthorizationContent, BasicSignatureBatch<UpgradeAuthorizationContent>>;
 
 /// Upgrade permit authorization message identifier carries both a message hash
 /// and a height, used by the upgrade permit auth pool for lookup.

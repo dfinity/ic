@@ -129,6 +129,7 @@ fn signature_batch(
 mod tests {
     use super::*;
     use crate::NodeId;
+    use crate::consensus::BatchSignedAuthorizationShares;
     use crate::consensus::UpgradePermitRequest;
     use crate::crypto::{BasicSig, BasicSigOf};
     use ic_base_types::PrincipalId;
@@ -156,15 +157,17 @@ mod tests {
     #[test]
     fn test_round_trip_authorize() {
         round_trip(UpgradePayload {
-            actions: vec![UpgradePermitAction::AuthorizePermit(Signed {
-                content: UpgradeAuthorizationContent {
-                    requestor: node(5),
-                    request_height: 1.into(),
+            actions: vec![UpgradePermitAction::AuthorizePermit(
+                BatchSignedAuthorizationShares {
+                    content: UpgradeAuthorizationContent {
+                        requestor: node(5),
+                        request_height: 1.into(),
+                    },
+                    signature: BasicSignatureBatch {
+                        signatures_map: BTreeMap::new(),
+                    },
                 },
-                signature: BasicSignatureBatch {
-                    signatures_map: BTreeMap::new(),
-                },
-            })],
+            )],
         });
     }
 
@@ -195,7 +198,7 @@ mod tests {
         // action after it still does.
         let payload = UpgradePayload {
             actions: vec![
-                UpgradePermitAction::AuthorizePermit(Signed {
+                UpgradePermitAction::AuthorizePermit(BatchSignedAuthorizationShares {
                     content: UpgradeAuthorizationContent {
                         requestor: node(1),
                         request_height: 1.into(),
@@ -254,7 +257,7 @@ mod tests {
         round_trip(UpgradePayload {
             actions: vec![
                 UpgradePermitAction::RequestPermit(UpgradePermitRequest { requestor: node(1) }),
-                UpgradePermitAction::AuthorizePermit(Signed {
+                UpgradePermitAction::AuthorizePermit(BatchSignedAuthorizationShares {
                     content: UpgradeAuthorizationContent {
                         requestor: node(2),
                         request_height: 1.into(),
