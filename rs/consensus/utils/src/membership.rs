@@ -1,5 +1,6 @@
 use crate::{
-    active_high_threshold_committee, active_low_threshold_committee, registry_version_at_height,
+    active_high_threshold_committee, active_low_threshold_committee, get_active_data_at,
+    registry_version_at_height,
 };
 use ic_crypto_prng::{Csprng, RandomnessPurpose};
 use ic_interfaces::consensus_pool::ConsensusPoolCache;
@@ -76,6 +77,23 @@ impl Membership {
             .map_err(MembershipError::RegistryClientError)?;
 
         Ok(list.unwrap_or_default())
+    }
+
+    /// Return the oldest registry version still in use by the DKG summary
+    /// block of the given height's interval. A height in the interval after
+    /// the latest CUP's (or finalized summary block's) gets that block's
+    /// older version.
+    pub fn get_oldest_registry_version_in_use(
+        &self,
+        height: Height,
+    ) -> Result<RegistryVersion, MembershipError> {
+        get_active_data_at(self.consensus_cache.as_ref(), height, |block, height| {
+            let summary = block.payload.as_ref().as_summary();
+            (summary.dkg.current_interval_includes(height)
+                || summary.dkg.next_interval_includes(height))
+            .then(|| summary.get_oldest_registry_version_in_use())
+        })
+        .ok_or(MembershipError::UnableToRetrieveDkgSummary(height))
     }
 
     /// Return a shuffled list of the node IDs at a given height using the given

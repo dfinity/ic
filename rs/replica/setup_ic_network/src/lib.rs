@@ -543,6 +543,8 @@ fn start_consensus(
         log.clone(),
     ));
 
+    // NOTE: This is currently mocked with a builder that accepts no upgrade
+    // payloads, while the feature is being implemented in parts.
     let upgrade_payload_builder = Arc::new(FakeUpgradePayloadBuilder::new());
     // ------------------------------------------------------------------------
 

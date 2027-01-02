@@ -54,7 +54,7 @@ impl SummaryPayload {
     /// `RegistryVersion`.
     ///
     /// Note that this function should generally be called on the CUP instead.
-    pub(crate) fn get_oldest_registry_version_in_use(&self) -> RegistryVersion {
+    pub fn get_oldest_registry_version_in_use(&self) -> RegistryVersion {
         let dkg_version = self.dkg.get_oldest_registry_version_in_use();
         if let Some(idkg_version) = self
             .idkg

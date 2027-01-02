@@ -19,6 +19,7 @@ slog = { workspace = true }
 ic-artifact-pool = { path = "../../artifact_pool" }
 ic-config = { path = "../../config" }
 ic-consensus-mocks = { path = "../mocks" }
+ic-interfaces-mocks = { path = "../../interfaces/mocks" }
 ic-interfaces-registry = { path = "../../interfaces/registry" }
 ic-metrics = { path = "../../monitoring/metrics" }
 ic-protobuf = { path = "../../protobuf" }
